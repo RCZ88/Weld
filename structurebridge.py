@@ -239,6 +239,11 @@ class Doc:
         self.cells = {}              # (x,y,z) -> Cell
         self.diags = []
         self.last_room = None
+        # Named parts of the building - a floor, a room, a wing - so the
+        # viewer can show one at a time instead of only slicing by height.
+        # A building is not one object; without this there is no way to say
+        # "the second floor" or to hide the shell and look inside.
+        self.zones = []              # {name, lo, hi, kind, level}
 
     def err(self, line, msg, fix=""):
         self.diags.append(("error", line, msg, fix))
@@ -351,6 +356,37 @@ def parse(text):
                 else:
                     doc.err(ln, "size needs three numbers", "size=(24,12,24)")
             doc.seed = int(kw.get("seed", 1))
+            continue
+
+        if head == "zone":
+            # zone "ground floor" (0,0,0) (24,4,24) kind=interior level=0
+            lo = _tup(tups[0]) if len(tups) > 0 else None
+            hi = _tup(tups[1]) if len(tups) > 1 else None
+            if not lo or not hi or len(lo) != 3 or len(hi) != 3:
+                doc.err(ln, "zone needs a name and two corners",
+                        'zone "ground floor" (0,0,0) (24,4,24) kind=interior level=0')
+                continue
+            # The name may contain spaces, so take it from the raw line:
+            # everything between `zone` and the first bracket.
+            head_txt = raw.split("(", 1)[0]
+            zname = head_txt.strip()[len("zone"):].strip().strip('"\'')
+            if not zname:
+                zname = f"zone {len(doc.zones) + 1}"
+            kind = (kw.get("kind", "interior") or "interior").lower()
+            if kind not in ("interior", "exterior", "shell", "roof"):
+                doc.warn(ln, f"kind={kind} is not one of interior, exterior, shell, roof",
+                         "kind=interior")
+                kind = "interior"
+            try:
+                lvl = int(float(kw.get("level", 0)))
+            except ValueError:
+                lvl = 0
+            doc.zones.append({
+                "name": zname,
+                "lo": [min(a, b) for a, b in zip(lo, hi)],
+                "hi": [max(a, b) for a, b in zip(lo, hi)],
+                "kind": kind, "level": lvl,
+            })
             continue
 
         if head == "material":
@@ -823,6 +859,21 @@ def report(doc, allowed_forms=None):
             if sur["dark_standable"]:
                 L.append(f"  darkest standable cell is level {sur['darkest']}")
     L.append("")
+    if doc.zones:
+        L.append("ZONES")
+        for z in doc.zones:
+            n = sum(1 for (x, y, z2) in doc.cells
+                    if z["lo"][0] <= x <= z["hi"][0]
+                    and z["lo"][1] <= y <= z["hi"][1]
+                    and z["lo"][2] <= z2 <= z["hi"][2])
+            L.append(f"  level {z['level']}  {z['kind']:<8} {z['name']}  "
+                     f"({n} cell(s))")
+        L.append("")
+    else:
+        L.append("ZONES")
+        L.append("  none declared - the viewer can only slice this by height.")
+        L.append('  Add e.g.  zone "ground floor" (0,0,0) (24,4,24) kind=interior level=0')
+        L.append("")
     L.append("CHECKS")
     for sev, msg, fix in issues:
         L.append(f"  [{sev.upper():5s}] {msg}")

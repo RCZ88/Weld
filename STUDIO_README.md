@@ -1683,3 +1683,368 @@ asset:
     ======================================================================
 
 Measured: three briefs in, three prompts out, 37,010 characters in one clipboard.
+
+## Round 28 — block shapes, a palette sheet, real darkness, and a scale bug
+
+**The briefing was teaching the wrong scale.** It said *"a 32-unit-tall model is
+a 32-block-tall character"*. 16 voxels is one metre, so 32 units is 2 m. Every
+agent set up with that briefing had the world a factor of sixteen out. Replaced
+with a THE SCALE section: 16 voxels = 1 m = 1 block, a 2.2 m boss is 35 units, a
+1/8 m step is 2 units.
+
+**The briefing now lists what the Studio can do**, so an agent can take the
+initiative instead of waiting to be told: PLAN THE BLOCKS, ANIMATE A REVISION,
+PICK BY JSON, BULK RENAME, BLOCK SHAPE MODE, REGION PALETTES, MATERIAL SLOTS,
+TEXTURE TARGETS, LIGHT, SELF-CHECK — each with one line on when to ask for it,
+and an instruction not to invent a json shape but to ask for the prompt that
+defines it.
+
+**BLOCK SHAPE MODE.** A custom non-cube block — a stair, a thin rail, a pipe
+with flanges — is a model in a one-block envelope on the 1/8 m grid. Since 16
+voxels is a metre, the envelope is 0..16 and the grid step is 2, so this needed
+no new compiler and no grammar change: a different contract in the prompt, a
+validator, and an exporter.
+
+The validator names exactly what is wrong:
+
+    stair: to.x=21 is outside the 0..16 block envelope
+    stair: to.z=7 is off the 1/8 m grid (use a multiple of 2)
+    2 bones - a block shape uses one, since nothing moves
+
+and the asset exports `shape.json` carrying both fractions of a block and 1/8
+steps for the shape mesher and collision `worldBoxes`.
+
+The prompt also states how size and texture interact, which was the other half
+of the request: the texture is laid on at a fixed density, one tile per block,
+rather than stretched to fit. A half-height slab shows the bottom half of the
+tile and a thin rail a narrow strip, so the grain stays the same size whatever
+the box — and the model is told never to compensate for that in the geometry.
+
+**PROJECT PALETTE**, off the project chip: one sheet answering what a project is
+built out of — block types with cell counts and which assets use them, materials
+with their texture or a `colour only` warning, textures with their target and
+what they are used on (or `unused`), and every custom block shape with its box
+count and whether it fits. Clicking anything opens that asset.
+
+**Darkness is dark now.** The studio lights were dimmed to 6% in LIT mode and
+the vertex floor was also 6%, so a cell at light level 0 read as dim grey rather
+than as unlit. Both are 1.5%: enough to make out a silhouette, far too little to
+read detail by.
+
+## Round 29 — the bottom of the screen exists
+
+Everything about *what you are looking at* had accumulated on the right rail,
+next to everything about *what you are making*. Those are different questions,
+and the viewport controls now live along the bottom of the stage in their own
+band: zone picker, cut slider, LIGHT, LEVELS, and a sun you can move.
+
+**Interior zones.** `zone "upper gallery" (4,8,4) (20,14,20) kind=interior
+level=2` in the structure source, with `Doc.zones`, a ZONES section in the
+report that nudges when a building declares none, and a round trip — `ADD
+INTERIOR ZONES` is step 6 in PROMPTS, the AI answers with zone lines, and
+`merge_zones` replaces by name the way the animation merge does. Picking one
+zone on `foundry_hall` dropped the drawn geometry from 86,400 position floats
+to 39,258, which is what makes stepping inside a building possible at all.
+
+**A movable sun.** Azimuth, elevation and a sky dial. Measured: intensity
+1.966 at elevation 55 in day, **0 below the horizon** — the sun does not light
+the building from underneath — and 0.197 at sky 10, which is night.
+
+### The stage bar was cramped into the dock, twice
+
+First version used Tailwind's `absolute bottom-3`, which the test harness stubs
+out, so the bar reported `position: static` and I could not tell whether it was
+anchored. Moving the positioning into the page's own stylesheet fixed that —
+the same blind spot as the folder indent in round 22, and the second time
+load-bearing layout has had to come off utility classes.
+
+The worse one was only visible once the geometry could be read: the bar had
+been nested **inside the camera-disc group, inside the dock pill**. It was
+technically at the bottom of the screen and still crammed in among other
+controls. It is now its own band, 92px above the floor, centred, and outside
+the dock entirely — verified by measurement rather than by looking at markup.
+
+## Round 30 — your own textures, on models too
+
+Every texture in the studio had to be authored in the texture DSL. That is the
+right tool for a block face you want to stay consistent and the wrong one when
+the artist already has the PNG.
+
+An imported texture is stored as bytes and listed beside the authored ones, so
+it reaches a model's material slots and a building's `material` line through
+the paths that already existed. **No grammar changed**, because the binding
+never lived in the document — which is precisely why a model can wear one.
+
+**TEXTURE LIBRARY** is a sheet, not another card on a rail. Drop PNGs on it or
+paste them; the file name becomes the binding name (`My Hand Painted
+Brick!.png` → `My_Hand_Painted_Brick`). Then pick one of the model's colours
+and click the picture. Binding used to be a dropdown of names, which meant
+choosing a texture without seeing it.
+
+- Re-importing the same name replaces the bytes everywhere it is already bound.
+- A non-square or non-power-of-two file is accepted and *says* it will not tile
+  on a block face, because it is still fine on a model panel.
+- Non-PNG files in a multi-select are named in the report rather than dropped
+  silently.
+- Deleting an import makes anything bound to it report `missing`, which is
+  honest, instead of quietly losing its surface.
+- `foundry_hall` named three textures that did not exist. Importing
+  `stone_block.png` and `timber_plank.png` flipped two of them from `missing`
+  to `ok`, sourced from the imported files.
+
+### A bug this uncovered: textures were being stripped on every refresh
+
+`applySlotTextures` set the map correctly — the trace said `mats:1, mapped:1`
+— and a later probe found `maps:0`. `applyStructureTextures` was traversing
+**every** mesh with no kind guard. On a model it found no matching group for
+the part, took the "no texture here" branch, and nulled the map that the
+material slots had just set. Binding appeared to work and then silently undid
+itself on the next re-render.
+
+This was not specific to imported textures; it stripped authored slot bindings
+too, and had been doing so since slots existed. The guard is the mirror of the
+structure check already inside `applySlotTextures`. Verified mapped and
+**still mapped** at 1.5s, 3s and 5s, through a re-render, on both a model
+(`/api/imported/…`, tile 16) and a building (tile 1).
+
+Two harness gaps closed on the way: the stub's `TextureLoader` called `onLoad`
+with no argument where real THREE passes the texture, and the `textured` probe
+reported one `hasMap` boolean — it now reports groups, material count, mapped
+count and the actual map URLs, which is what made the stripping visible.
+
+## Round 31 — the view controls move to the rail, and the light becomes visible
+
+The bottom band was the wrong place after all. It sat over the 2D blueprints,
+and the block counts collided with it. These are per-asset controls, so they
+belong beside the asset: **VIEW** is now a pod in the left rail, under the
+revisions, and it folds away because it is something you set and then stop
+looking at. The fold state is re-asserted from `renderStageBar` rather than
+only at wire time — saved settings arrive after the controls are wired, so a
+collapsed pod used to come back expanded on reload.
+
+**Split by what the asset actually is.** Only a building has an inside, so the
+zone picker, the cut slider, LIGHT and LEVELS appear for structures alone. The
+sun is shading, not architecture, so **every** 3D kind gets it — a model and a
+prop can be turned in the light like anything else. A texture has no 3D view
+at all and the pod hides entirely, instead of inheriting the last asset's.
+
+**You can see where the light is.** A ball with a soft halo sits at the sun's
+position with a short shaft pointing back toward the subject, so direction
+reads at a glance rather than being inferred from shadows. It is drawn unlit,
+marked `userData.helper`, and sits outside the asset — viewport furniture, not
+geometry. Below the horizon it dims and drops under the floor, because at that
+point the sun is not lighting anything. `SOURCE` turns it off.
+
+Verified by measurement: azimuth 0° puts the marker at `[79, -14, 0]`, 90° at
+`[0, -14, 79]`, 180° at `[-79, -14, 0]` — it tracks the dial, rather than the
+dial merely changing a number.
+
+### The bug the marker exposed
+
+`applySun` returned early when the sun was off — setting both intensities to
+zero and leaving before the marker was touched. So switching the sun off left
+a glowing ball hanging in the scene, pointing at a light that was no longer
+on, and dragging the direction dial while off moved nothing. The marker is now
+updated on the way out of that branch too.
+
+Three stub gaps closed to make the marker testable at all: `SphereGeometry`
+(carrying `parameters.radius`, which is how the ball is told from its halo),
+`MeshBasicMaterial`, and `Line`.
+
+## Round 32 — borders, the mapping prompt, and a scan for block shapes
+
+**BORDERS.** Every mesh has always carried an `EdgesGeometry` outline at 15%
+opacity, with no way to turn it off. On a building that is one outline per
+cell, which reads as graph paper; on a model it is often the only thing
+separating two boxes of the same colour. So it is a toggle in the VIEW pod,
+remembered between sessions.
+
+**MAP TEXTURES TO A MODEL.** A building writes `material wall stone_block`
+into its own source, so its mapping merges as text. A model has no texture
+binding in its grammar at all — the colour *is* the slot, and the binding
+lives beside the asset — so there was no line to write and no prompt to ask
+for. The mapping now comes back as JSON instead: the prompt hands over the
+model's own colours (with where each is used and what it is currently bound
+to) and the textures that may legally go on them, and the reply is
+`{"bind": {"#9AA0AC": "rust_plate", "#C8CCD4": null}}`. Same round trip as
+zones and animations, different carrier — because the binding was never in
+the document.
+
+It is reachable from the PROMPTS shelf and from an `ASK AI TO MAP` button in
+the texture library, which is the moment you actually want it: the colours and
+the textures are both already on screen.
+
+The reply is validated rather than trusted. A colour that is not in the asset
+is skipped by name, a texture that does not exist leaves the colour flat, a
+texture declared for another surface is bound with a warning, and `null` means
+*stay a flat colour* — because a tiled image on a two-voxel indicator reads as
+noise, and the prompt says so.
+
+The paste door now runs that same validation as a **dry run while the reply is
+being pasted**. The dialog lists every asset, the colour under it, and the
+texture it is about to receive — or the reason it will be skipped — before
+`APPLY` is pressed. The parser accepts the documented multi-asset shape,
+`{"assets": {"name": {...}}}` and a bare `{"asset_name": {"#hex": "texture"}}`,
+because all three carry the same information.
+
+For several assets, one reply carries one `bind` per asset:
+
+    {"format":"strata.slotmap.v2","assets":[
+      {"asset":"moss_stalker","bind":{"#9AA0AC":"rust_plate","#C8CCD4":null}},
+      {"asset":"slag_hound","bind":{"#6E7378":"rust_plate"}}]}
+
+Each `bind` holds only the colours of its own asset; a colour from another
+asset is skipped and named in the preview rather than applied to the wrong
+model.
+
+**WHICH ASSETS ARE BLOCK SHAPES.** Block shape mode is a per-asset switch, and
+deciding which of thirty models deserve it is exactly the judgement nobody
+wants to make by hand. The prompt lists every model with its **measured**
+extent and asks for JSON. Anything bigger than one block is refused on apply
+with its measurements, so a model named `bad_stair` at 21×16×16 cannot be
+switched on by an AI that went by the name.
+
+### Size is not placement
+
+The first version of the scan reported almost every asset as too big, because
+it tested whether the model sat inside the `0..16` envelope. Most models are
+authored centred on the origin, so a 4×6×4 bat spans −2..2 and failed — which
+would have had the AI marking everything false for the wrong reason.
+
+Those are two different facts. Whether the *shape* fits one block is its
+extent; whether it is *already* inside the envelope is where it was placed,
+and that is fixed with an offset. The scan now reports both, and the prompt
+says plainly that needing an offset is a correction rather than a
+disqualification. Models with no boxes at all are dropped from the list, since
+there is no shape to judge.
+
+### The bug the borders toggle exposed
+
+`applyZone` and `applyBuildCut` rewrite the mesh positions to drop triangles,
+but nothing rebuilt the outlines. Slicing a building left a ghost wireframe of
+the *whole* structure hanging around the part you had kept — most visible
+precisely when you are trying to look inside. Edges are now regenerated from
+the geometry as it stands, after those passes run, and only when the triangle
+count has actually moved so a re-render does not pay for `EdgesGeometry` twice.
+
+## Round 33 — a batch is three steps, and nothing is created until it compiles
+
+Describing six mobs used to create six empty assets on the spot, each of which
+then had to be opened to find its own prompt. That is backwards. An asset with
+no document is not worth filing, and the prompt is the only thing you actually
+want at that moment.
+
+CREATE now stages the describe path, and the dialog never closes in between:
+
+1. **DESCRIBE THEM** — one line each. `name: description` names it.
+2. **COPY THE PROMPTS** — every item listed with its track, and one copy
+   holding all of their prompts, each under its own `ASSET n OF m` header.
+   **Nothing has been created at this point.**
+3. **PASTE THE ANSWER** — in the same dialog. Documents are matched to items
+   by name and the match is shown live, item by item, before you commit.
+
+Only the last step writes anything, and what it writes is finished: assets
+whose first revision is the compiled document. The items live in the browser
+until then, so abandoning a batch halfway leaves nothing behind.
+
+**The track is per item, because it changes the prompt completely.** A texture
+is asked for in layers, a structure in cells, a model in boxes and bones, a
+prop as a swept profile. One track for a mixed batch makes most of the prompts
+wrong. Each line's track is guessed from its own words — `tileable` reads as a
+texture, `two-storey building` as a structure, `revolved valve` as a prop — and
+is a dropdown per row when the guess is wrong. Verified with one four-line
+batch that produced one of each, four correct prompts, and four compiling
+assets.
+
+The brief typed in step 1 now survives the round trip as the revision's note.
+It used to be replaced by `Intake 3 of 4`, which records the mechanics of the
+import and nothing about what was asked for.
+
+The old behaviour is kept deliberately, as a link in step 3: *file them as
+briefs, with no documents yet*. Reserving names before the answers exist is
+reasonable — it just should not be what happens by default.
+
+### A latent bug this surfaced
+
+`_insert_project` checked whether an id was free in `projects`, but a project
+also owns a row in `branches`. A branch row left behind by a half-deleted
+asset made every later attempt at that name fail with a raw
+`UNIQUE constraint failed: branches.project_id` straight from SQLite — which
+tells the operator nothing and cannot be cleared from the UI. The id is now
+required to be free in both tables.
+
+### And one about the test harness
+
+Two of the four suites went green for the wrong reason. The slotmap
+diagnostic called the endpoint but skipped the re-render the real door does,
+so whether the texture arrived depended on leftover state from an earlier
+suite; and the batch assertion checked `'Intake:' not in brief` against a
+field the bootstrap does not expose at all, so an empty string passed it. A
+check that cannot fail is worse than no check: both now exercise the real path
+and read the real record.
+
+## Rounds 34–35 — batch mappings, and the reason no textures showed up
+
+### 34: one JSON for many assets
+
+`strata.slotmap.v2` carries several assets in one reply:
+
+    {"format":"strata.slotmap.v2","assets":[
+      {"asset":"moss_stalker","bind":{"#9AA0AC":"rust_plate","#C8CCD4":null}},
+      {"asset":"slag_hound","bind":{"#6E7378":"rust_plate"}}]}
+
+Asking per asset meant one round trip per mob, and the answers drifted — the
+same grey came back as rust on one and bare metal on the next, because nothing
+held them side by side. Listed together, a colour appearing on more than one
+asset is marked `SHARED` and the prompt asks for it to be bound the same way
+everywhere unless there is a reason not to. The prompt's worked example is
+built from the first two real assets, so "one `bind` per asset" is shown with
+the actual names and colours rather than a generic placeholder.
+
+The prompt scopes itself to whatever you are plainly working on: selected
+assets, else the open one, else every model and prop in the project. One door
+takes either shape — `{"bind": …}` or `{"assets": […]}` — because an operator
+pasting the wrong one into the other is not an error worth refusing. The paste
+dialog previews the parsed result before applying it: each asset, each colour,
+and the texture or skip reason, so a reply that names the wrong asset or a
+colour it does not own is visible before anything is written. A batch touches
+assets that are not on screen, so what changed is listed afterwards rather
+than left to be discovered one asset at a time.
+
+### 35: it found no textures, and that was a default pretending to be a decision
+
+The real complaint: the mapping UI detected none of the available textures.
+It was filtering by the texture's declared target — and the default target is
+`block`. So in a workspace where nobody had ever opened a texture and set
+THIS TEXTURE IS FOR, **every** authored texture was hidden when mapping a
+model, and the feature looked broken rather than empty. Measured here: 16
+textures in the workspace, 5 offered for a model, 11 hidden on a guess the
+studio made on the operator's behalf.
+
+A default is not a declaration. Every texture is now offered, each marked with
+whether it was drawn for this surface; a mismatched one binds with a note that
+it may not tile cleanly, instead of being refused. The prompts say the same:
+prefer a fitting texture, reach for another only when nothing better exists.
+
+**Scope.** Where textures are searched is now yours to set — everywhere in the
+workspace, or one folder and everything under it, listed with a count each.
+The scope applies to the library grid, the slot dropdowns and both prompts
+together.
+
+**Pick the asset.** The library paints whichever model or prop you choose from
+a picker covering the whole project, not only the one open in the viewport, so
+mapping thirty mobs no longer means opening thirty assets.
+
+### The bug underneath that
+
+`bindSlot` took no asset: it always wrote to whatever was open. With a picker
+in front of it, clicking a texture for `bad_stair` wrote
+`#6E7378 → soot_iron_plate` onto `grp_one` — **a colour `grp_one` does not
+even have** — and reported success. It now takes the asset explicitly and only
+touches viewport state when the painted asset is the open one.
+
+That edit had been written once already and lost: a batch of four edits threw
+on its last assertion and wrote nothing, so three good changes silently went
+with it. The surviving symptom was a toast saying TEXTURE BOUND while the
+database recorded it against the wrong asset. Worth remembering that a failed
+edit batch is not a no-op — it is a partial intention with no record.

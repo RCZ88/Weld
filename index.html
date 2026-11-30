@@ -242,6 +242,8 @@
 
   /* The guide rail and the elbow that say an asset sits inside a folder.
      A 10px margin was not a signal anyone could see. */
+  /* The stage bar's position is the point of it, so it does not ride on
+     utility classes. */
   .tree-branch {
     position: relative;
     margin-left: 7px;
@@ -551,6 +553,66 @@
       <div class="hidden items-center justify-center gap-2 mt-1.5 px-3 py-3 rounded-xl border border-dashed border-white/25 bg-white/[0.04]" id="ver-drop">
         <span class="material-symbols-outlined text-[16px] text-zinc-300">move_up</span>
         <span class="font-mono text-[9px] font-semibold text-zinc-200" id="ver-drop-label">DROP TO MAKE IT ITS OWN ASSET</span>
+      </div>
+    </div>
+
+    <!-- C. VIEW — what you are looking at and how it is lit.
+         It lived along the bottom of the stage, where it covered the 2D
+         blueprints and the block counts. It is a per-asset control, so it
+         belongs beside the asset. The sun is here for every kind of asset
+         because a moving light is just shading; the interior controls are
+         structures only, because only a building has an inside. -->
+    <div class="mt-3 p-3 rounded-2xl bg-black/60 border border-white/[0.1] shadow-glass-well flex-col gap-2 relative overflow-hidden hidden" id="view-pod">
+      <div class="flex items-center gap-1.5 font-mono text-[9px]">
+        <span class="material-symbols-outlined text-[13px] text-zinc-300">visibility</span>
+        <span class="text-zinc-300 uppercase font-semibold tracking-wide">VIEW</span>
+        <span class="text-zinc-500 text-[8px] truncate" id="view-kind"></span>
+        <button class="ml-auto w-5 h-5 rounded-md hover:bg-white/10 flex items-center justify-center tactile-btn" id="view-collapse" title="Collapse">
+          <span class="material-symbols-outlined text-[13px] text-zinc-400" id="view-chevron">expand_less</span>
+        </button>
+      </div>
+
+      <div class="flex flex-col gap-2.5" id="view-body">
+        <!-- SUN — every kind -->
+        <div class="flex flex-col gap-1.5">
+          <div class="flex items-center gap-1.5">
+            <button class="px-2 py-1 rounded-full font-mono text-[8.5px] font-semibold border tactile-btn" id="sb-sun" title="A directional sun you can move">SUN</button>
+            <button class="px-2 py-1 rounded-full font-mono text-[8.5px] font-semibold border tactile-btn" id="sb-gizmo" title="Show a marker where the light is coming from">SOURCE</button>
+            <button class="px-2 py-1 rounded-full font-mono text-[8.5px] font-semibold border tactile-btn" id="sb-edges" title="Outline every block or box. Off reads as solid form; on reads as construction.">BORDERS</button>
+          </div>
+          <div class="hidden flex-col gap-1" id="sb-sun-row">
+            <div class="flex items-center gap-1.5">
+              <span class="font-mono text-[7.5px] text-zinc-500 uppercase tracking-wider w-10 shrink-0">Dir</span>
+              <input class="flex-1 min-w-0 accent-amber-300" id="sb-azi" type="range" min="0" max="359" step="5" value="45"/>
+              <span class="font-mono text-[7.5px] text-zinc-400 w-7 text-right shrink-0" id="sb-azi-label">45&deg;</span>
+            </div>
+            <div class="flex items-center gap-1.5">
+              <span class="font-mono text-[7.5px] text-zinc-500 uppercase tracking-wider w-10 shrink-0">Height</span>
+              <input class="flex-1 min-w-0 accent-amber-300" id="sb-ele" type="range" min="-10" max="90" step="5" value="55"/>
+              <span class="font-mono text-[7.5px] text-zinc-400 w-7 text-right shrink-0" id="sb-ele-label">55&deg;</span>
+            </div>
+            <div class="flex items-center gap-1.5">
+              <span class="font-mono text-[7.5px] text-zinc-500 uppercase tracking-wider w-10 shrink-0">Sky</span>
+              <input class="flex-1 min-w-0 accent-amber-300" id="sb-sky" type="range" min="0" max="100" step="5" value="100"/>
+              <span class="font-mono text-[7.5px] text-zinc-400 w-7 text-right shrink-0" id="sb-sky-label">day</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- INSIDE — structures only -->
+        <div class="hidden flex-col gap-1.5 pt-2 border-t border-white/[0.08]" id="view-interior">
+          <div class="font-mono text-[7.5px] text-zinc-500 uppercase tracking-wider">Inside the building</div>
+          <select class="w-full bg-black/60 border border-white/[0.1] rounded-lg px-1.5 py-1 font-mono text-[8.5px] text-zinc-200" id="sb-zone"></select>
+          <div class="flex items-center gap-1.5">
+            <span class="font-mono text-[7.5px] text-zinc-500 uppercase tracking-wider w-10 shrink-0">Cut</span>
+            <input class="flex-1 min-w-0 accent-white" id="sb-cut" type="range" min="0" max="1" step="1" value="1"/>
+            <span class="font-mono text-[7.5px] text-zinc-400 w-7 text-right shrink-0" id="sb-cut-label">all</span>
+          </div>
+          <div class="flex items-center gap-1.5">
+            <button class="px-2 py-1 rounded-full font-mono text-[8.5px] font-semibold border tactile-btn" id="sb-lit" title="The game's own light levels, not the renderer's">LIGHT</button>
+            <button class="px-2 py-1 rounded-full font-mono text-[8.5px] font-semibold border tactile-btn" id="sb-heat" title="Colour every cell by how dark it is">LEVELS</button>
+          </div>
+        </div>
       </div>
     </div>
 
@@ -1127,6 +1189,26 @@
         </div>
 
         <!-- STYLE LOCK — standing art direction, sent with every prompt -->
+        <!-- BLOCK SHAPE MODE — a model constrained to one block -->
+        <div class="p-3.5 glass-card-item rounded-2xl flex-col gap-2.5 hidden" id="blockshape-card">
+          <div class="flex items-center gap-2 min-w-0">
+            <span class="material-symbols-outlined text-[14px] text-zinc-300">deployed_code</span>
+            <span class="font-mono text-[10px] font-semibold text-white uppercase tracking-wide">BLOCK SHAPE</span>
+            <span class="font-mono text-[8px] text-zinc-500 truncate" id="blockshape-state"></span>
+          </div>
+          <p class="font-mono text-[8.5px] text-zinc-400 leading-snug">
+            A stair, a thin rail, a pipe with flanges — a block, not a character.
+            Everything must sit inside one block (0–16) on the 1/8 m grid (multiples
+            of 2), one bone, no animation. Exports as <span class="text-zinc-300">shape.json</span>
+            with 1/8 steps for the shape mesher.
+          </p>
+          <label class="flex items-center gap-2 cursor-pointer">
+            <input class="rounded focus:ring-0 w-3 h-3" id="blockshape-on" type="checkbox"/>
+            <span class="font-mono text-[9px] text-zinc-300">Author this asset as a block shape</span>
+          </label>
+          <div class="hidden rounded-xl border border-white/[0.09] bg-black/40 p-2 font-mono text-[8px] leading-relaxed" id="blockshape-report"></div>
+        </div>
+
         <!-- PALETTE / REGION VARIANTS — branches off the project's locked style -->
         <!-- TEXTURE IS FOR — a texture is not always a cube -->
         <div class="p-3.5 glass-card-item rounded-2xl flex-col gap-2.5 hidden" id="texintent-card">
@@ -1153,6 +1235,7 @@
             <span class="material-symbols-outlined text-[14px] text-zinc-300">layers</span>
             <span class="font-mono text-[10px] font-semibold text-white uppercase tracking-wide">MATERIAL SLOTS</span>
             <span class="font-mono text-[8px] text-zinc-500 truncate" id="slots-count"></span>
+            <button class="ml-auto px-2 py-1 rounded-lg bg-white/[0.07] border border-white/[0.1] font-mono text-[8px] text-zinc-200 tactile-btn shrink-0" id="slots-library">LIBRARY</button>
           </div>
           <p class="font-mono text-[8.5px] text-zinc-400 leading-snug">
             Every box and solid already carries a colour, and the region palette names it —
@@ -1486,6 +1569,8 @@
       <div class="w-[1px] h-3.5 bg-white/15 mx-0.5"></div>
       <div class="hidden absolute top-10 left-0 px-2.5 py-1 rounded-xl bg-black/70 border border-white/[0.09] backdrop-blur-sm" id="lit-hud"></div>
 
+
+
       <!-- ===============================================================
            BUILD INSPECTOR — the structure track's own controls, on the
            viewport rather than buried in a settings panel: which blocks
@@ -1502,23 +1587,6 @@
           <span class="material-symbols-outlined text-[15px] text-zinc-500 transition-transform" id="build-hud-caret">expand_more</span>
         </button>
         <div class="px-3 pb-3 overflow-y-auto space-y-2.5" id="build-hud-body">
-
-          <div class="pt-1">
-            <div class="font-mono text-[8px] text-zinc-500 uppercase tracking-wider mb-1">View</div>
-            <div class="flex items-center gap-1.5 mb-1.5">
-              <button class="flex-1 py-1 rounded-full font-mono text-[8.5px] font-semibold border tactile-btn" data-buildview="outside">EXTERIOR</button>
-              <button class="flex-1 py-1 rounded-full font-mono text-[8.5px] font-semibold border tactile-btn" data-buildview="inside">INTERIOR</button>
-            </div>
-            <div class="flex items-center gap-2">
-              <span class="font-mono text-[8px] text-zinc-500 w-8 shrink-0">CUT</span>
-              <input class="flex-1 accent-white" id="build-cut" type="range" min="0" max="1" step="1" value="1"/>
-              <span class="font-mono text-[8px] text-zinc-400 w-12 text-right shrink-0" id="build-cut-label">all</span>
-            </div>
-            <div class="flex items-center gap-1.5 mt-1.5">
-              <button class="flex-1 py-1 rounded-full font-mono text-[8.5px] font-semibold border tactile-btn" id="build-lit-btn">LIGHT OFF</button>
-              <button class="flex-1 py-1 rounded-full font-mono text-[8.5px] font-semibold border tactile-btn" id="build-heat-btn">LEVELS</button>
-            </div>
-          </div>
 
           <div>
             <div class="font-mono text-[8px] text-zinc-500 uppercase tracking-wider mb-1">Blocks used</div>
@@ -1865,7 +1933,7 @@
 <!-- DIALOG — one modal for every question the app asks                       -->
 <!-- ======================================================================= -->
 <div class="fixed inset-0 z-[75] hidden items-center justify-center bg-black/70 backdrop-blur-md p-6" id="ask-modal">
-  <div class="glass-pod-panel w-full max-w-md rounded-[22px] p-5 flex flex-col gap-3 animate-modal-in relative">
+  <div class="glass-pod-panel w-full max-w-md max-h-[92vh] overflow-y-auto rounded-[22px] p-5 flex flex-col gap-3 animate-modal-in relative">
     <div class="absolute inset-x-0 top-0 h-[1px] bg-gradient-to-r from-transparent via-white/40 to-transparent"></div>
     <div class="flex items-start gap-2.5">
       <div class="w-7 h-7 rounded-lg bg-white/10 border border-white/20 flex items-center justify-center text-zinc-100 shrink-0" id="ask-icon-wrap">
@@ -1884,6 +1952,10 @@
       </div>
       <textarea class="hidden w-full mt-0 px-3 py-2.5 rounded-xl recessed-well font-mono text-[11px] leading-relaxed text-white placeholder-zinc-500 resize-y" id="ask-area" rows="9" spellcheck="false"></textarea>
       <p class="font-mono text-[8.5px] text-zinc-500 leading-snug mt-1" id="ask-help"></p>
+      <div class="hidden mt-2 rounded-xl bg-black/30 border border-white/[0.08] overflow-hidden" id="ask-preview-wrap">
+        <div class="px-2.5 py-1.5 border-b border-white/[0.07] font-mono text-[8px] uppercase tracking-wider text-zinc-500" id="ask-preview-label">preview</div>
+        <div class="px-2.5 py-2 max-h-56 overflow-y-auto font-mono text-[8.5px] leading-relaxed text-zinc-300" id="ask-preview"></div>
+      </div>
     </div>
     <div class="flex items-center justify-end gap-2 pt-1">
       <button class="px-4 py-2 rounded-full bg-white/[0.07] hover:bg-white/[0.15] font-mono text-xs text-zinc-300 tactile-btn" id="ask-cancel">CANCEL</button>
@@ -1935,6 +2007,83 @@
       <button class="px-3 py-1.5 rounded-full bg-white/[0.07] hover:bg-white/[0.16] border border-white/[0.08] font-mono text-[9px] font-semibold text-zinc-200 tactile-btn" id="animate-cancel">CANCEL</button>
       <button class="px-3.5 py-1.5 rounded-full bg-emerald-400/90 hover:bg-emerald-300 font-mono text-[9px] font-bold text-black tactile-btn" id="animate-apply">MERGE &amp; COMPILE</button>
     </div>
+  </div>
+</div>
+
+<!-- PROJECT PALETTE — what this world is built out of -->
+<!-- ===================================================================
+     TEXTURE LIBRARY — your own PNGs, and what they are painted on.
+     Binding used to be a dropdown on the right rail, which meant picking
+     a texture by name without seeing it. This is a sheet because a
+     texture is a picture: you pick a colour, then you click the picture.
+     =================================================================== -->
+<div class="fixed inset-0 z-[122] hidden items-center justify-center bg-black/70 backdrop-blur-sm" id="texlib-modal">
+  <div class="w-[900px] max-w-[96vw] max-h-[90vh] flex flex-col rounded-3xl bg-[#0d0f14] border border-white/[0.1] shadow-2xl overflow-hidden">
+    <div class="px-5 pt-4 pb-3 border-b border-white/[0.08] flex items-center gap-2">
+      <span class="material-symbols-outlined text-[16px] text-zinc-300">texture</span>
+      <div class="min-w-0">
+        <div class="font-mono text-[11px] font-bold text-white">TEXTURE LIBRARY</div>
+        <div class="font-mono text-[8.5px] text-zinc-400 truncate" id="texlib-sub">Authored textures and your own imported PNGs</div>
+      </div>
+      <div class="ml-auto flex items-center gap-1.5 shrink-0">
+        <button class="px-2.5 py-1 rounded-xl bg-white/[0.08] border border-white/[0.12] font-mono text-[8.5px] font-semibold text-zinc-100 tactile-btn" id="texlib-askai" title="Copy the prompt that asks an AI which texture goes on which colour. Select several assets first to cover a whole batch.">ASK AI TO MAP</button>
+        <button class="px-2.5 py-1 rounded-xl bg-white/[0.08] border border-white/[0.12] font-mono text-[8.5px] font-semibold text-zinc-100 tactile-btn" id="texlib-paste" title="Paste the JSON mapping back - one asset or a whole batch">PASTE MAPPING</button>
+      </div>
+      <button class="p-1 rounded-lg hover:bg-white/10 tactile-btn shrink-0" id="texlib-close">
+        <span class="material-symbols-outlined text-[16px] text-zinc-400">close</span>
+      </button>
+    </div>
+
+    <!-- IMPORT: its own strip, full width, so it is not competing for room -->
+    <div class="px-5 py-3 border-b border-white/[0.08] shrink-0">
+      <div class="rounded-2xl border border-dashed border-white/[0.14] bg-black/30 px-4 py-3 flex items-center gap-3 flex-wrap" id="texlib-drop">
+        <span class="material-symbols-outlined text-[20px] text-zinc-400">upload_file</span>
+        <div class="min-w-0 flex-1">
+          <div class="font-mono text-[9.5px] text-zinc-200">Drop PNG files here, or paste an image</div>
+          <div class="font-mono text-[8px] text-zinc-500">The file name becomes the texture name, so <span class="text-zinc-300">rust_plate.png</span> is bound as <span class="text-zinc-300">rust_plate</span>. 16, 32, 64, 128 or 256 square tiles on a block face; any size works on a model panel.</div>
+        </div>
+        <select class="bg-black/50 border border-white/[0.1] rounded-lg px-2 py-1.5 font-mono text-[8.5px] text-zinc-200 shrink-0" id="texlib-target" title="Where this texture is allowed to be used">
+          <option value="any">usable anywhere</option>
+          <option value="block">block faces only</option>
+          <option value="model">model panels only</option>
+          <option value="prop">prop wraps only</option>
+        </select>
+        <button class="px-3 py-1.5 rounded-xl bg-white text-black font-mono text-[9px] font-bold tactile-btn shrink-0" id="texlib-pick">CHOOSE PNG</button>
+        <input class="hidden" id="texlib-file" type="file" accept="image/png" multiple/>
+      </div>
+      <div class="hidden mt-2 font-mono text-[8.5px] text-amber-300" id="texlib-warn"></div>
+      <!-- Which asset is being painted, and which folders the textures come
+           from. Both used to be implicit - the open asset and the whole
+           workspace - which meant you could not map an asset without first
+           opening it, and a workspace with textures in several folders
+           offered them all at once with no way to narrow. -->
+      <div class="flex items-center gap-2 mt-2.5 flex-wrap">
+        <span class="font-mono text-[7.5px] text-zinc-500 uppercase tracking-wider">Paint</span>
+        <select class="bg-black/50 border border-white/[0.1] rounded-lg px-1.5 py-1 font-mono text-[8.5px] text-zinc-200 max-w-[210px]" id="texlib-asset"></select>
+        <span class="w-px h-5 bg-white/10"></span>
+        <span class="font-mono text-[7.5px] text-zinc-500 uppercase tracking-wider">Textures from</span>
+        <select class="bg-black/50 border border-white/[0.1] rounded-lg px-1.5 py-1 font-mono text-[8.5px] text-zinc-200 max-w-[210px]" id="texlib-scope"></select>
+        <span class="font-mono text-[8px] text-zinc-500" id="texlib-scope-hint"></span>
+      </div>
+    </div>
+
+    <div class="flex-1 overflow-y-auto px-5 py-3 min-h-0 space-y-4" id="texlib-body"></div>
+  </div>
+</div>
+
+<div class="fixed inset-0 z-[120] hidden items-center justify-center bg-black/70 backdrop-blur-sm" id="palsheet-modal">
+  <div class="w-[800px] max-w-[95vw] max-h-[88vh] flex flex-col rounded-3xl bg-[#0d0f14] border border-white/[0.1] shadow-2xl overflow-hidden" style="animation:modalIn .16s ease-out">
+    <div class="px-5 pt-4 pb-3 border-b border-white/[0.08] flex items-center gap-2">
+      <span class="material-symbols-outlined text-[16px] text-zinc-300">grid_view</span>
+      <div class="min-w-0">
+        <div class="font-mono text-[11px] font-bold text-white" id="palsheet-title">PROJECT PALETTE</div>
+        <div class="font-mono text-[8.5px] text-zinc-400 truncate" id="palsheet-sub">Every block, material and texture this project uses</div>
+      </div>
+      <button class="ml-auto p-1 rounded-lg hover:bg-white/10 tactile-btn" id="palsheet-close">
+        <span class="material-symbols-outlined text-[16px] text-zinc-400">close</span>
+      </button>
+    </div>
+    <div class="flex-1 overflow-y-auto px-5 py-3 min-h-0 space-y-4" id="palsheet-body"></div>
   </div>
 </div>
 
@@ -2174,7 +2323,7 @@
 <!-- MODAL: BATCH NEW ASSETS                                                  -->
 <!-- ======================================================================= -->
 <div class="fixed inset-0 z-50 hidden items-center justify-center bg-black/70 backdrop-blur-md p-6" id="bulk-modal">
-  <div class="glass-pod-panel w-full max-w-xl rounded-[24px] p-5 flex flex-col gap-3 animate-modal-in relative">
+  <div class="glass-pod-panel w-full max-w-3xl max-h-[92vh] rounded-[24px] p-5 flex flex-col gap-3 animate-modal-in relative">
     <div class="absolute inset-x-0 top-0 h-[1px] bg-gradient-to-r from-transparent via-white/40 to-transparent"></div>
     <div class="flex items-center justify-between">
       <div class="flex items-center gap-2.5 min-w-0">
@@ -2205,6 +2354,30 @@
         <button class="px-3 py-1.5 rounded-full font-mono text-[9.5px] font-semibold tactile-btn border transition-colors" data-create-batch="1">BATCH &mdash; SEVERAL AT ONCE</button>
       </div>
     </div>
+    <!-- ===============================================================
+         THE THREE STEPS OF A BATCH.
+         Describing a batch used to create the assets immediately and then
+         leave you to find the prompt for each one, which is the wrong
+         order: there is nothing to look at until the documents come back.
+         So nothing is created until step 3 compiles. The items are held in
+         the browser until then.
+         =============================================================== -->
+    <div class="hidden items-center gap-1.5" id="bulk-steps">
+      <button class="flex-1 px-2 py-1.5 rounded-xl border font-mono text-[8.5px] font-semibold tactile-btn text-left" data-bulk-step="1">
+        <span class="opacity-60">1 &middot;</span> DESCRIBE THEM
+      </button>
+      <span class="material-symbols-outlined text-[13px] text-zinc-600">chevron_right</span>
+      <button class="flex-1 px-2 py-1.5 rounded-xl border font-mono text-[8.5px] font-semibold tactile-btn text-left" data-bulk-step="2">
+        <span class="opacity-60">2 &middot;</span> COPY THE PROMPTS
+      </button>
+      <span class="material-symbols-outlined text-[13px] text-zinc-600">chevron_right</span>
+      <button class="flex-1 px-2 py-1.5 rounded-xl border font-mono text-[8.5px] font-semibold tactile-btn text-left" data-bulk-step="3">
+        <span class="opacity-60">3 &middot;</span> PASTE THE ANSWER
+      </button>
+    </div>
+
+    <div class="flex-1 min-h-0 overflow-y-auto pr-1 flex flex-col gap-3" id="bulk-scroll">
+    <div class="flex flex-col gap-3" id="bulk-stage-1">
     <label class="flex items-center gap-2 cursor-pointer" id="bulk-group-row">
       <input class="rounded focus:ring-0 w-3 h-3" id="bulk-group" type="checkbox" checked/>
       <span class="font-mono text-[9px] text-zinc-300">Keep this batch together in its own dated folder</span>
@@ -2236,8 +2409,43 @@
         </div>
       </div>
     </div>
+    </div><!-- /stage 1 -->
+
+    <!-- STEP 2 - what each item is, and the prompt that asks for it -->
+    <div class="hidden flex-col gap-2.5" id="bulk-stage-2">
+      <div class="flex items-center gap-2">
+        <span class="font-mono text-[10px] text-zinc-400 uppercase">What you are asking for</span>
+        <span class="font-mono text-[8.5px] text-zinc-500" id="bulk-items-count"></span>
+        <div class="flex-1"></div>
+        <span class="font-mono text-[8px] text-zinc-500">track per item &mdash; a texture is not asked for like a model</span>
+      </div>
+      <div class="flex flex-col gap-1 max-h-52 overflow-y-auto pr-0.5" id="bulk-items"></div>
+      <div class="flex items-center gap-2 pt-1">
+        <span class="font-mono text-[10px] text-zinc-400 uppercase">The prompt</span>
+        <span class="font-mono text-[8.5px] text-zinc-500" id="bulk-prompt-meta"></span>
+        <div class="flex-1"></div>
+        <button class="px-3 py-1.5 rounded-xl bg-white text-black font-mono text-[9px] font-bold tactile-btn" id="bulk-prompt-copy">COPY ALL</button>
+      </div>
+      <pre class="h-48 overflow-auto rounded-xl bg-black/50 border border-white/[0.09] p-2.5 font-mono text-[8.5px] text-zinc-300 whitespace-pre-wrap" id="bulk-prompt-body"></pre>
+      <p class="font-mono text-[8.5px] text-zinc-500 leading-snug">
+        One copy carries every item, each under its own <span class="text-zinc-300">ASSET n OF m</span> header.
+        Nothing has been created yet &mdash; paste the answer in step 3 and the assets arrive compiled.
+      </p>
+    </div>
+
+    <!-- STEP 3 - the answer, compiled, and only then filed -->
+    <div class="hidden flex-col gap-2" id="bulk-stage-3">
+      <label class="font-mono text-[10px] text-zinc-400 uppercase block">Paste the whole answer</label>
+      <textarea class="w-full h-40 px-3.5 py-2.5 rounded-xl recessed-well font-mono text-[11px] leading-relaxed placeholder-zinc-600 focus:outline-none" id="bulk-results" placeholder="Paste everything the AI sent back. Fenced or bare, in any order - each document is matched to its item by name."></textarea>
+      <div class="flex flex-col gap-1 max-h-44 overflow-y-auto pr-0.5" id="bulk-match"></div>
+      <p class="font-mono text-[8.5px] text-zinc-500 leading-snug" id="bulk-match-note"></p>
+      <button class="self-start font-mono text-[8.5px] text-zinc-500 hover:text-zinc-300 underline decoration-dotted" id="bulk-briefs-btn"
+              title="Create the assets now with no document, the way this used to work">or file them as briefs, with no documents yet</button>
+    </div>
+    </div><!-- /scroll -->
     <div class="flex items-center justify-between gap-2 pt-2 border-t border-white/[0.08]">
       <div class="flex items-center gap-2 min-w-0">
+        <button class="hidden px-3 py-2 rounded-full bg-white/[0.07] hover:bg-white/[0.15] font-mono text-[10px] text-zinc-300 tactile-btn shrink-0" id="bulk-back-btn">BACK</button>
         <span class="font-mono text-[9px] text-zinc-500" id="bulk-tally">0 briefs</span>
         <button class="font-mono text-[8.5px] text-zinc-500 hover:text-zinc-300 underline decoration-dotted shrink-0" id="open-guided-btn" title="What each track is for, with examples">which track?</button>
       </div>
@@ -2450,6 +2658,7 @@
     textureList: [],       // textures available to bind
     workspaces: [],        // projects: a top-level folder treated as a repo
     locks: [],             // style locks by scope
+    blockShape: false,     // authoring this asset as a one-block shape
     lockResolved: null,    // the layered lock for the open asset
     blockPlan: null,       // the forms and materials this build agreed to
     activeProjectId: null,
@@ -2473,7 +2682,8 @@
       orthoCollapsed: false, dockCollapsed: false,
       activeProjectId: null, activeMode: 'edit', activeRightTab: 'workbench',
       autoFork: false, includeReport: true, fullDslSpec: false, systemContext: true,
-      wireframe: false, litMode: false, autoRotate: false, cameraPreset: 'iso', showFloor: true,
+      wireframe: false, litMode: false, sunOn: false, sunAzi: 45, sunEle: 55,
+      skyLevel: 100, autoRotate: false, cameraPreset: 'iso', showFloor: true,
       llmEnabled: false, llmProvider: 'ollama',
       llmEndpoint: 'http://127.0.0.1:11434/v1/chat/completions',
       llmModel: 'qwen2.5-coder:7b', llmApiKey: '', llmAutoCompile: true,
@@ -2551,6 +2761,13 @@
       markToggle('cam-wireframe', wireframe);
       litMode = !!s.litMode;
       markToggle('cam-lit', litMode);
+      sunOn = !!s.sunOn;
+      if (s.sunGizmo !== undefined) sunGizmo = !!s.sunGizmo;
+      if (s.viewFolded !== undefined) viewFolded = !!s.viewFolded;
+      if (s.showEdges !== undefined) showEdges = !!s.showEdges;
+      if (typeof s.sunAzi === 'number') sunAzi = s.sunAzi;
+      if (typeof s.sunEle === 'number') sunEle = s.sunEle;
+      if (typeof s.skyLevel === 'number') skyLevel = s.skyLevel;
       autoRotate = !!s.autoRotate;
       markToggle('cam-autorotate', autoRotate);
       showFloor = s.showFloor !== false;
@@ -3139,6 +3356,9 @@
         } else {
           assetRoot.add(buildFailureMarker());
         }
+        // Every path, so the VIEW pod matches the asset actually on screen -
+        // a texture has no sun to move and must not inherit the last one's.
+        renderStageBar();
         fitGrid();
         resetView(true);
       } catch (err) {
@@ -3294,38 +3514,6 @@
   }
   document.getElementById('play-pause-btn').addEventListener('click', () => { isPlaying = !isPlaying; updatePlayIcon(); });
 
-  (function wireBuildHud() {
-    const t = document.getElementById('build-hud-toggle');
-    if (!t) return;
-    t.addEventListener('click', () => { buildHudOpen = !buildHudOpen; renderBuildHud(); });
-    document.querySelectorAll('[data-buildview]').forEach(b =>
-      b.addEventListener('click', () => {
-        const [lo, hi] = buildLevels();
-        if (b.dataset.buildview === 'outside') {
-          buildCut = null;
-        } else {
-          // Open it at roughly head height, which is where you want to look.
-          buildCut = Math.max(lo, Math.min(hi - 1, lo + Math.round((hi - lo) * 0.55)));
-        }
-        document.getElementById('build-cut').value = String(buildCut === null ? hi : buildCut);
-        refreshBuildView();
-      }));
-    document.getElementById('build-cut').addEventListener('input', e => {
-      const [lo, hi] = buildLevels();
-      const v = parseInt(e.target.value, 10);
-      buildCut = (v >= hi) ? null : v;
-      refreshBuildView();
-    });
-    document.getElementById('build-lit-btn').addEventListener('click', () => {
-      document.getElementById('cam-lit').click();
-      renderBuildHud();
-    });
-    document.getElementById('build-heat-btn').addEventListener('click', () => {
-      buildHeat = !buildHeat;
-      if (buildHeat && litMode) { litMode = false; markToggle('cam-lit', false); }
-      refreshBuildView();
-    });
-  })();
 
   document.getElementById('cam-lit').addEventListener('click', () => {
     const L = lightData();
@@ -3495,6 +3683,23 @@
                          data: lightData() }; },
     clipsFromBrief(t) { return clipsFromBrief(t); },
     reveal(pid) { revealAsset(pid, { flash: true }); },
+    texlib: {
+      open: () => openTexLib(),
+      list: () => (state.textureList || []).map(t => ({
+        name: t.name, source: t.source, target: t.intent && t.intent.target,
+        w: t.w, h: t.h, url: t.url })),
+      mine: () => (state.textureList || []).filter(t => t.source === 'imported').map(t => t.name),
+      slot: () => texlibSlot,
+      pick: (hex) => { texlibSlot = hex; renderTexLib(); return texlibSlot; },
+      paint: (name) => {
+        const el = document.querySelector(`[data-texlib-tex="${name}"]`);
+        if (!el) return 'not offered: ' + name;
+        el.click(); return 'clicked ' + name;
+      },
+      tiles: () => [...document.querySelectorAll('[data-texlib-tex]')].length,
+      shown: () => [...document.querySelectorAll('#texlib-body img')].map(i => ({
+        src: i.getAttribute('src'), w: i.naturalWidth })),
+    },
     probeSlots() {
       const st = (state.mesh && state.mesh.slotTextures) || null;
       const out = { st, meshes: [] };
@@ -3525,21 +3730,132 @@
       }
       return n;
     },
-    get build() { return { cut: buildCut, heat: buildHeat, levels: buildLevels() }; },
+    get build() { return { cut: buildCut, heat: buildHeat, levels: buildLevels(),
+                           zone: activeZone, zones: zonesOf(),
+                           sun: { on: sunOn, azi: sunAzi, ele: sunEle, sky: skyLevel,
+                                  intensity: sunLight ? sunLight.intensity : 0 } }; },
     get plan() { return state.blockPlan; },
+    get shape() { return { on: state.blockShape, report: state.blockShapeReport }; },
+    palette() { return openProjectPalette(); },
     get projects() { return { all: state.workspaces, active: state.settings.activeWorkspaceId || '' }; },
     setProject(id) { return setActiveWorkspace(id); },
     projectHistory(id) { return openProjectHistory(id); },
     get forms() { return activeStyle().forms; },
+    get view() {
+      const pod = document.getElementById('view-pod');
+      const inside = document.getElementById('view-interior');
+      const vis = el => !!el && !el.classList.contains('hidden');
+      return {
+        kind: (state.mesh && state.mesh.kind) || '',
+        pod: vis(pod), interior: vis(inside), sunRow: vis(document.getElementById('sb-sun-row')),
+        inLeftRail: !!(pod && pod.closest('#left-pod-content')),
+        sunOn, sunGizmo, azi: sunAzi, ele: sunEle, sky: skyLevel,
+        marker: sunMarker ? {
+          visible: sunMarker.visible,
+          at: [Math.round(sunMarker.position.x), Math.round(sunMarker.position.y),
+               Math.round(sunMarker.position.z)],
+          parts: sunMarker.children.length,
+          line: !!(sunMarker.userData.line && sunMarker.userData.line.visible),
+        } : null,
+        showEdges,
+        edgeLines: (() => {
+          let n = 0, vis = 0;
+          if (assetRoot) assetRoot.traverse(o => {
+            const ln = o.userData && o.userData.edges;
+            if (ln) { n++; if (ln.visible) vis++; }
+          });
+          return { total: n, visible: vis };
+        })(),
+        controls: ['sb-sun', 'sb-gizmo', 'sb-edges', 'sb-azi', 'sb-ele', 'sb-sky',
+                   'sb-zone', 'sb-cut', 'sb-lit', 'sb-heat']
+          .filter(i => document.getElementById(i)).length,
+      };
+    },
+    maps: {
+      prompt: () => shelfText('slotmap'),
+      // Mirrors the real door, refresh included: an apply that does not
+      // re-render proves nothing about whether the texture arrives.
+      apply: async (t) => {
+        const p = getActiveProject();
+        const r = await apiCall('/api/slotmap/apply', {
+          method: 'POST', body: JSON.stringify({ projectId: (p || {}).id || '', text: t }),
+        });
+        state.slotInfo = r;
+        await loadTextureList();
+        renderSlots();
+        await rebuildStage();
+        return r;
+      },
+      shapesPrompt: () => shelfText('blockshapes'),
+      shapesApply: (t) => apiCall('/api/blockshapes/apply', {
+        method: 'POST', body: JSON.stringify({ text: t }),
+      }),
+      askVisible: () => !document.getElementById('texlib-askai').classList.contains('hidden'),
+      pasteVisible: () => !!document.getElementById('texlib-paste'),
+      batchPrompt: () => slotmapPromptFor(),
+      batchApply: (t) => apiCall('/api/slotmap/apply', {
+        method: 'POST', body: JSON.stringify({ text: t }),
+      }),
+      scope: (v) => {
+        const el = document.getElementById('texlib-scope');
+        if (v !== undefined) { el.value = v; el.dispatchEvent(new Event('change', { bubbles: true })); }
+        return { scope: texScope, options: [...el.options].map(o => o.value) };
+      },
+      paintAsset: (id) => {
+        const el = document.getElementById('texlib-asset');
+        if (id !== undefined) { el.value = id; el.dispatchEvent(new Event('change', { bubbles: true })); }
+        return { asset: texlibAsset, options: [...el.options].length };
+      },
+      offered: () => (state.textureList || []).map(t => ({ name: t.name, fits: t.fits })),
+      bound: () => ((texlibInfo || {}).bindings) || {},
+      select: (names) => {
+        state.selection = Object.values(state.projects)
+          .filter(p => names.includes(p.name)).map(p => p.id);
+        return state.selection.length;
+      },
+      steps: () => PROMPT_SHELF.map(p => p.id),
+    },
+    batch: {
+      stage: () => bulkStage,
+      items: () => bulkItems.map(i => ({ name: i.name, track: i.track, brief: i.brief })),
+      go: (n) => { setBulkStage(n); return bulkStage; },
+      type: (txt) => {
+        const el = document.getElementById('bulk-input');
+        el.value = txt; el.dispatchEvent(new Event('input', { bubbles: true }));
+        return bulkLines().length;
+      },
+      paste: (txt) => {
+        const el = document.getElementById('bulk-results');
+        el.value = txt; el.dispatchEvent(new Event('input', { bubbles: true }));
+        return (document.getElementById('bulk-match-note').textContent || '');
+      },
+      prompt: () => document.getElementById('bulk-prompt-body').textContent || '',
+      label: () => document.getElementById('confirm-bulk-btn').textContent,
+      visible: () => [1, 2, 3].filter(n =>
+        !document.getElementById('bulk-stage-' + n).classList.contains('hidden')),
+      next: () => document.getElementById('confirm-bulk-btn').click(),
+      open: (o) => { openBulk(o || { have: false, batch: true }); return bulkStage; },
+      count: () => Object.keys(state.projects).length,
+      made: (names) => Object.values(state.projects)
+        .filter(p => names.includes(p.name))
+        .map(p => ({ name: p.name, track: resolvedTrack(p),
+                     brief: (p.brief || '').slice(0, 40) })),
+    },
+    get slotTrace() { return slotTrace; },
     get textured() {
       const out = [];
       if (assetRoot) {
         assetRoot.traverse(o => {
           if (o.geometry && o.geometry.attributes && o.geometry.attributes.uv) {
+            const ms = Array.isArray(o.material) ? o.material : [o.material];
             out.push({ part: o.userData.part,
                        uvs: o.geometry.attributes.uv.array.length,
                        pos: o.geometry.attributes.position.array.length,
-                       hasMap: !!(o.material && o.material.map) });
+                       groups: (o.geometry.groups || []).length,
+                       mats: ms.length,
+                       maps: ms.filter(m => m && m.map).length,
+                       mapUrls: ms.map(m => (m && m.map && (m.map.url || m.map.src)) || '').filter(Boolean),
+                       hasMap: ms.some(m => m && m.map) });
           }
         });
       }
@@ -3582,7 +3898,10 @@
     if (!HAS3D) return;
     const L = lightData();
     const on = litMode && !!L;
-    studioLights.forEach(([lt, base]) => { lt.intensity = on ? base * 0.06 : base; });
+    // Unlit must actually look unlit. At 6% the studio lights still showed
+    // every surface, so a cell at level 0 read as "dim grey" rather than as
+    // "you cannot see this" - which is the one thing the mode exists to say.
+    studioLights.forEach(([lt, base]) => { lt.intensity = on ? base * 0.015 : base; });
     clearGameLights();
     if (!on) {
       assetRoot.traverse(o => {
@@ -3647,7 +3966,9 @@
           }
         }
         // Ambient floor of 0.06 so a dark cell reads as dark, not missing.
-        const f = 0.06 + 0.94 * Math.pow(lvl / L.max, 1.35);
+        // Floor of 1.5%: enough to make a silhouette out, far too little to
+        // read detail by. Level 0 is dark, not merely dimmer.
+        const f = 0.015 + 0.985 * Math.pow(lvl / L.max, 1.6);
         col[i] = flat[i] * f;
         col[i + 1] = flat[i + 1] * f;
         col[i + 2] = flat[i + 2] * f;
@@ -3765,11 +4086,13 @@
     return '#' + [r, g, b].map(v => v.toString(16).padStart(2, '0')).join('').toUpperCase();
   }
 
+  let slotTrace = [];
   function applySlotTextures() {
-    if (!HAS3D || !assetRoot) return;
+    slotTrace = [];
+    if (!HAS3D || !assetRoot) { slotTrace.push({ stop: 'no3d', HAS3D, root: !!assetRoot }); return; }
     // A structure's textures come from its own `material` lines, not from
     // slot bindings - this pass would strip them.
-    if (state.mesh && state.mesh.kind === 'structure') return;
+    if (state.mesh && state.mesh.kind === 'structure') { slotTrace.push({ stop: 'structure' }); return; }
     const st = (state.mesh && state.mesh.slotTextures) || null;
     assetRoot.traverse(o => {
       if (!o.geometry || !o.userData.part) return;
@@ -3806,7 +4129,10 @@
         if (!buckets.has(key)) buckets.set(key, []);
         buckets.get(key).push(i);
       }
-      if (buckets.size === 1 && buckets.has('')) return;   // nothing textured here
+      if (buckets.size === 1 && buckets.has('')) {
+        slotTrace.push({ part: o.userData.part, stop: 'nothing bound here' });
+        return;
+      }
 
       const order = [...buckets.keys()].sort();            // '' first
       const nP = new Float32Array(P.length);
@@ -3843,6 +4169,9 @@
       generatePlanarUVsInto(nP, nU, (st[order.find(k => k)] || {}).tile || 16);
       geo.setAttribute('uv', new THREE.Float32BufferAttribute(nU, 2));
       o.material = mats.length > 1 ? mats : mats[0];
+      slotTrace.push({ part: o.userData.part, keys: [...buckets.keys()],
+                       mats: mats.length,
+                       mapped: mats.filter(m => m && m.map).length });
     });
   }
 
@@ -3946,28 +4275,7 @@
         }${painted ? `${painted} never named one.` : ''}</div>`);
     }
 
-    // view controls
-    const [lo, hi] = buildLevels();
-    const cut = document.getElementById('build-cut');
-    cut.min = String(lo); cut.max = String(hi);
-    if (buildCut === null) cut.value = String(hi);
-    document.getElementById('build-cut-label').textContent =
-      buildCut === null ? 'all' : `y ≤ ${buildCut}`;
-    document.querySelectorAll('[data-buildview]').forEach(b => {
-      const inside = b.dataset.buildview === 'inside';
-      const on = inside ? (buildCut !== null) : (buildCut === null);
-      b.className = `flex-1 py-1 rounded-full font-mono text-[8.5px] font-semibold border tactile-btn ${
-        on ? 'bg-white text-zinc-950 border-white' : 'bg-white/[0.05] text-zinc-300 border-white/[0.1]'}`;
-    });
-    const litBtn = document.getElementById('build-lit-btn');
-    litBtn.textContent = litMode ? 'LIGHT ON' : 'LIGHT OFF';
-    litBtn.className = `flex-1 py-1 rounded-full font-mono text-[8.5px] font-semibold border tactile-btn ${
-      litMode ? 'bg-amber-300 text-zinc-950 border-amber-300' : 'bg-white/[0.05] text-zinc-300 border-white/[0.1]'}`;
-    const heatBtn = document.getElementById('build-heat-btn');
-    heatBtn.className = `flex-1 py-1 rounded-full font-mono text-[8.5px] font-semibold border tactile-btn ${
-      buildHeat ? 'bg-white text-zinc-950 border-white' : 'bg-white/[0.05] text-zinc-300 border-white/[0.1]'}`;
-    heatBtn.disabled = !L;
-    heatBtn.style.opacity = L ? '1' : '.45';
+    renderStageBar();
   }
 
   /** Drop every triangle that sits above the cut, so you see inside. */
@@ -4047,6 +4355,13 @@
   /** A structure's textures come from its own document, not from slots. */
   function applyStructureTextures() {
     if (!HAS3D || !assetRoot) return;
+    // Only a structure binds textures this way. Without this guard the pass
+    // ran over a model too, found no matching group for its part, and took
+    // the "no texture here" branch - nulling the map that the material
+    // slots had just set. Binding appeared to work and then silently undid
+    // itself on the next refresh, which is the mirror of the structure
+    // guard inside applySlotTextures.
+    if (!state.mesh || state.mesh.kind !== 'structure') return;
     const groups = (state.mesh && state.mesh.groups) || [];
     assetRoot.traverse(o => {
       if (!o.material || !o.geometry || !o.userData.part) return;
@@ -4071,9 +4386,274 @@
 
   function refreshBuildView() {
     applyBuildCut();
+    if (activeZone) applyZone();
+    applySun();
     applyStructureTextures();
     if (buildHeat) applyBuildHeat(); else applyLitMode();
+    applyEdges();          // last: the passes above change the triangles
     renderBuildHud();
+  }
+
+  /* =====================================================================
+   * THE STAGE BAR
+   * Everything here used to live in the right rail, which was carrying the
+   * asset list's settings, the art direction, the prompts AND the viewport
+   * controls. What you are looking at and how it is lit are properties of
+   * the view, so they belong on the view - along the bottom, where there
+   * was empty space the whole time.
+   *
+   * The sun is a real directional light you can move: a build lit only by
+   * its own lamps tells you nothing about how it reads at noon or at
+   * night, and "is this dark" depends on both.
+   * =================================================================== */
+  let sunOn = false;
+  let sunAzi = 45, sunEle = 55, skyLevel = 100;
+  let sunLight = null, skyLight = null;
+  let sunGizmo = true, sunMarker = null;
+  let viewFolded = false;
+  // Edges are built with every mesh and were always on at 15% opacity. On a
+  // building that is one outline per cell, which reads as graph paper; on a
+  // model it is the only thing separating two boxes of the same colour. So
+  // it is a toggle rather than a constant.
+  let showEdges = true;
+  // Applied from renderStageBar as well as from the click, because the
+  // saved settings arrive after the controls are wired: asserting the fold
+  // only at wire time meant a collapsed pod came back expanded on reload.
+  function setViewFold(fold) {
+    viewFolded = fold;
+    const body = document.getElementById('view-body');
+    const chev = document.getElementById('view-chevron');
+    const btn = document.getElementById('view-collapse');
+    if (!body) return;
+    body.classList.toggle('hidden', fold);
+    body.classList.toggle('flex', !fold);
+    if (chev) chev.textContent = fold ? 'expand_more' : 'expand_less';
+    if (btn) btn.title = fold ? 'Expand' : 'Collapse';
+  }
+  let activeZone = '';          // '' = the whole building
+
+  function zonesOf() {
+    return (state.mesh && state.mesh.ok && state.mesh.zones) || [];
+  }
+
+  function renderStageBar() {
+    const pod = document.getElementById('view-pod');
+    if (!pod) return;
+    // A texture has no 3D view to light, so there is nothing to show. Every
+    // other kind gets the sun; only a building gets the inside.
+    const kind = (state.mesh && state.mesh.kind) || '';
+    const is3D = kind === 'model' || kind === 'prop' || kind === 'structure';
+    pod.classList.toggle('hidden', !is3D);
+    pod.classList.toggle('flex', is3D);
+    if (!is3D) return;
+    document.getElementById('view-kind').textContent = kind;
+    setViewFold(viewFolded);
+
+    const inside = document.getElementById('view-interior');
+    const struct = kind === 'structure';
+    inside.classList.toggle('hidden', !struct);
+    inside.classList.toggle('flex', struct);
+
+    const mark = (id, on, tone) => {
+      const b = document.getElementById(id);
+      if (!b) return;
+      b.className = `px-2 py-1 rounded-full font-mono text-[8.5px] font-semibold border tactile-btn ${
+        on ? (tone || 'bg-white text-zinc-950 border-white')
+           : 'bg-white/[0.05] text-zinc-300 border-white/[0.1]'}`;
+    };
+    mark('sb-sun', sunOn, 'bg-sky-300 text-zinc-950 border-sky-300');
+    mark('sb-gizmo', sunGizmo, 'bg-amber-200 text-zinc-950 border-amber-200');
+    mark('sb-edges', showEdges);
+    const gz = document.getElementById('sb-gizmo');
+    if (gz) {
+      gz.disabled = !sunOn;
+      gz.style.opacity = sunOn ? '1' : '.45';
+      gz.title = sunOn ? 'Show a marker where the light is coming from'
+                       : 'Turn the sun on first';
+    }
+    const row = document.getElementById('sb-sun-row');
+    row.classList.toggle('hidden', !sunOn);
+    row.classList.toggle('flex', sunOn);
+    document.getElementById('sb-azi-label').textContent = `${sunAzi}\u00b0`;
+    document.getElementById('sb-ele-label').textContent = `${sunEle}\u00b0`;
+    document.getElementById('sb-sky-label').textContent =
+      skyLevel >= 85 ? 'day' : skyLevel >= 45 ? 'dusk' : skyLevel >= 15 ? 'night' : 'pitch';
+
+    if (!struct) return;
+
+    const zs = zonesOf();
+    const sel = document.getElementById('sb-zone');
+    const want = activeZone;
+    sel.innerHTML = ['<option value="">the whole building</option>']
+      .concat(zs.map(z => `<option value="${escapeHtml(z.name)}"${z.name === want ? ' selected' : ''}>`
+        + `L${z.level} · ${escapeHtml(z.name)} (${escapeHtml(z.kind)})</option>`))
+      .concat(zs.length ? [] : ['<option value="" disabled>— no zones declared —</option>'])
+      .join('');
+    sel.disabled = !zs.length;
+    sel.style.opacity = zs.length ? '1' : '.5';
+    sel.title = zs.length ? 'Show one named part and fade the rest'
+      : 'This building declares no zones. Use ADD INTERIOR ZONES in PROMPTS.';
+
+    const [lo, hi] = buildLevels();
+    const cut = document.getElementById('sb-cut');
+    cut.min = String(lo); cut.max = String(hi);
+    if (buildCut === null) cut.value = String(hi);
+    document.getElementById('sb-cut-label').textContent =
+      buildCut === null ? 'all' : `y≤${buildCut}`;
+
+    mark('sb-lit', litMode, 'bg-amber-300 text-zinc-950 border-amber-300');
+    mark('sb-heat', buildHeat);
+  }
+
+  /** A sun you can move, so a build can be judged at noon and at night. */
+  function applySun() {
+    if (!HAS3D || !scene) return;
+    if (!sunLight) {
+      sunLight = new THREE.DirectionalLight(0xfff2d8, 0);
+      scene.add(sunLight);
+      skyLight = new THREE.AmbientLight(0x9fb6d0, 0);
+      scene.add(skyLight);
+    }
+    const sky = skyLevel / 100;
+    // The marker has to be updated on the way out too: returning here left
+    // it hanging in the scene after the sun was switched off, pointing at a
+    // light that was no longer on.
+    if (!sunOn) {
+      sunLight.intensity = 0; skyLight.intensity = 0;
+      applySunMarker();
+      return;
+    }
+    const a = sunAzi * Math.PI / 180, e = sunEle * Math.PI / 180;
+    const r = 80;
+    sunLight.position.set(Math.cos(a) * Math.cos(e) * r, Math.sin(e) * r,
+                          Math.sin(a) * Math.cos(e) * r);
+    // Below the horizon there is no sun, only whatever sky is left.
+    const above = Math.max(0, Math.sin(e));
+    sunLight.intensity = 2.4 * sky * above;
+    skyLight.intensity = 0.55 * sky * (0.25 + 0.75 * above);
+    applySunMarker();
+  }
+
+  /* A light you cannot see the position of is a light you cannot aim. The
+   * marker is a ball at the sun's position with a shaft pointing back at the
+   * subject, so the direction reads at a glance; it dims below the horizon
+   * because at that point the sun is not lighting anything. It is drawn
+   * unlit and is excluded from the exported geometry - it is furniture for
+   * the viewport, not part of the asset. */
+  function applySunMarker() {
+    if (!HAS3D || !scene) return;
+    const want = sunOn && sunGizmo;
+    if (!sunMarker) {
+      if (!want) return;
+      sunMarker = new THREE.Group();
+      sunMarker.name = 'sun-marker';
+      sunMarker.userData.helper = true;
+      const ball = new THREE.Mesh(
+        new THREE.SphereGeometry(2.6, 16, 12),
+        new THREE.MeshBasicMaterial({ color: 0xffe9b0 }));
+      ball.userData.helper = true;
+      sunMarker.add(ball);
+      // A short shaft from the ball toward the origin: which way the light
+      // travels, not just where it sits.
+      const halo = new THREE.Mesh(
+        new THREE.SphereGeometry(4.4, 16, 12),
+        new THREE.MeshBasicMaterial({ color: 0xffd27a, transparent: true, opacity: 0.18 }));
+      halo.userData.helper = true;
+      sunMarker.add(halo);
+      const g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.Float32BufferAttribute(
+        new Float32Array([0, 0, 0, 0, 0, 0]), 3));
+      const line = new THREE.Line(g, new THREE.LineBasicMaterial({
+        color: 0xffd27a, transparent: true, opacity: 0.5 }));
+      line.userData.helper = true;
+      sunMarker.userData.line = line;
+      scene.add(line);
+      scene.add(sunMarker);
+    }
+    sunMarker.visible = want;
+    if (sunMarker.userData.line) sunMarker.userData.line.visible = want;
+    if (!want) return;
+    const p = sunLight.position;
+    sunMarker.position.set(p.x, p.y, p.z);
+    // Dim it when the sun is under the floor, matching what it is doing.
+    const under = p.y <= 0;
+    sunMarker.children.forEach(c => {
+      if (c.material) c.material.opacity = under ? 0.12 : (c.geometry && c.geometry.parameters
+        && c.geometry.parameters.radius > 3 ? 0.18 : 1);
+      if (c.material) c.material.transparent = under || c.material.opacity < 1;
+    });
+    const ln = sunMarker.userData.line;
+    if (ln && ln.geometry && ln.geometry.attributes.position) {
+      const a = ln.geometry.attributes.position.array;
+      const L = Math.hypot(p.x, p.y, p.z) || 1;
+      // Stop short of the subject so the shaft reads as a direction rather
+      // than a line stabbing through the model.
+      const k = 0.55;
+      a[0] = p.x; a[1] = p.y; a[2] = p.z;
+      a[3] = p.x * (1 - k); a[4] = p.y * (1 - k); a[5] = p.z * (1 - k);
+      ln.geometry.attributes.position.needsUpdate = true;
+    }
+  }
+
+  /** Outline every block, or none - against the geometry as it stands now.
+   *
+   * The cut and the zone passes rewrite the mesh positions to drop triangles,
+   * but nothing rebuilt the outlines, so slicing a building left a ghost
+   * wireframe of the whole thing hanging around the part you had kept. The
+   * edges are therefore regenerated here, after those passes have run, and
+   * this is the last thing refreshBuildView does. */
+  function applyEdges() {
+    if (!HAS3D || !assetRoot) return;
+    assetRoot.traverse(o => {
+      const ln = o.userData && o.userData.edges;
+      if (!ln) return;
+      ln.visible = showEdges;
+      if (!showEdges || !o.geometry) return;
+      const sig = (o.geometry.attributes && o.geometry.attributes.position)
+        ? o.geometry.attributes.position.array.length : -1;
+      // Only rebuild when the triangle count actually moved: EdgesGeometry
+      // is not cheap and a re-render must not pay for it twice.
+      if (o.userData.edgeSig === sig) return;
+      try {
+        const next = new THREE.EdgesGeometry(o.geometry, 18);
+        if (ln.geometry && ln.geometry.dispose) ln.geometry.dispose();
+        ln.geometry = next;
+        o.userData.edgeSig = sig;
+      } catch { /* a driver fault here must not stop the view */ }
+    });
+  }
+
+  /** Show one named part of the building and fade the rest. */
+  function applyZone() {
+    if (!HAS3D || !assetRoot) return;
+    const zs = zonesOf();
+    const z = zs.find(x => x.name === activeZone);
+    assetRoot.traverse(o => {
+      if (!o.geometry || !o.userData.part) return;
+      const geo = o.geometry;
+      if (!o.userData.zoneBase) {
+        const p = geo.attributes.position.array;
+        o.userData.zoneBase = p.slice ? p.slice(0) : Array.from(p);
+      }
+      if (!z) return;                     // the cut/base pass owns this case
+      const B = o.userData.zoneBase;
+      const mn = (state.mesh && state.mesh.min) || [0, 0, 0];
+      const P = [];
+      for (let i = 0; i < B.length; i += 9) {
+        let keep = false;
+        for (let v = 0; v < 3 && !keep; v++) {
+          const cx = Math.floor(B[i + v * 3] - mn[0]);
+          const cy = Math.floor(B[i + v * 3 + 1] - mn[1]);
+          const cz = Math.floor(B[i + v * 3 + 2] - mn[2]);
+          keep = cx >= z.lo[0] - 1 && cx <= z.hi[0] && cy >= z.lo[1] - 1
+              && cy <= z.hi[1] && cz >= z.lo[2] - 1 && cz <= z.hi[2];
+        }
+        if (keep) for (let k = 0; k < 9; k++) P.push(B[i + k]);
+      }
+      geo.attributes.position.array = new Float32Array(P);
+      if (geo.setDrawRange) geo.setDrawRange(0, P.length / 3);
+      geo.attributes.position.needsUpdate = true;
+    });
   }
 
   function animate(now) {
@@ -4410,6 +4990,7 @@
       blocks: reuseActive() ? (state.blocks || []) : [],
       textures: (state.textures || []),
       blockPlan: state.blockPlan || null,
+      blockShape: !!state.blockShape,
     };
     if (API.LIVE) {
       try {
@@ -5550,6 +6131,7 @@
     renderPalettes();
     renderProjectChip();
     renderLockScope();
+    renderBlockShape();
     renderTexIntent();
     renderSlots();
     buildSetupGroups();
@@ -6188,6 +6770,9 @@
     });
     if (tab === 'diff') renderDiff();
     if (tab === 'history') renderChatHistory();
+    // The shelf is generated, so restoring the saved tab without this left
+    // it empty until the tab was clicked again.
+    if (tab === 'prompts') renderPromptShelf();
     if (!silent) syncSettings({ activeRightTab: tab });
   }
   document.querySelectorAll('.right-tab-btn').forEach(b => b.addEventListener('click', () => {
@@ -6424,7 +7009,90 @@
   }
   function closeBranchMap() { dagModal.classList.add('hidden'); dagModal.classList.remove('flex'); }
   document.getElementById('open-branch-graph-btn').addEventListener('click', openBranchMap);
+  (function wireStageBar() {
+    const z = document.getElementById('sb-zone');
+    if (!z) return;
+    z.addEventListener('change', () => {
+      activeZone = z.value;
+      buildCut = null;                 // a zone and a cut fight each other
+      refreshBuildView();
+      const zz = zonesOf().find(x => x.name === activeZone);
+      if (zz) toast('LOOKING AT', `${zz.name} — level ${zz.level}, ${zz.kind}`, 'ok');
+    });
+    document.getElementById('sb-cut').addEventListener('input', e => {
+      const [lo, hi] = buildLevels();
+      const v = parseInt(e.target.value, 10);
+      buildCut = (v >= hi) ? null : v;
+      activeZone = '';
+      refreshBuildView();
+    });
+    document.getElementById('sb-lit').addEventListener('click', () => {
+      document.getElementById('cam-lit').click();
+      renderStageBar();
+    });
+    document.getElementById('sb-heat').addEventListener('click', () => {
+      buildHeat = !buildHeat;
+      if (buildHeat && litMode) { litMode = false; markToggle('cam-lit', false); }
+      refreshBuildView();
+    });
+    document.getElementById('sb-sun').addEventListener('click', () => {
+      sunOn = !sunOn;
+      applySun();
+      renderStageBar();
+      syncSettings({ sunOn, sunAzi, sunEle, skyLevel });
+    });
+    const slide = (id, set) => document.getElementById(id).addEventListener('input', e => {
+      set(parseInt(e.target.value, 10));
+      applySun(); renderStageBar();
+      syncSettings({ sunOn, sunAzi, sunEle, skyLevel });
+    });
+    slide('sb-azi', v => { sunAzi = v; });
+    slide('sb-ele', v => { sunEle = v; });
+    slide('sb-sky', v => { skyLevel = v; });
+    // The left rail already holds the asset list and the revisions, so this
+    // folds away: it is a control you set and then stop looking at.
+    const vcol = document.getElementById('view-collapse');
+    vcol.addEventListener('click', () => {
+      setViewFold(!viewFolded);
+      syncSettings({ viewFolded });
+    });
+    setViewFold(viewFolded);
+    document.getElementById('sb-edges').addEventListener('click', () => {
+      showEdges = !showEdges;
+      applyEdges();
+      renderStageBar();
+      syncSettings({ showEdges });
+    });
+    document.getElementById('sb-gizmo').addEventListener('click', () => {
+      if (!sunOn) return;
+      sunGizmo = !sunGizmo;
+      applySunMarker();
+      renderStageBar();
+      syncSettings({ sunOn, sunAzi, sunEle, skyLevel, sunGizmo });
+    });
+  })();
+
   document.getElementById('top-project-btn').addEventListener('click', e => projectMenu(e));
+  document.getElementById('palsheet-close').addEventListener('click', () => {
+    const m = document.getElementById('palsheet-modal');
+    m.classList.add('hidden'); m.classList.remove('flex');
+  });
+  document.getElementById('palsheet-modal').addEventListener('click', e => {
+    if (e.target.id === 'palsheet-modal') { e.target.classList.add('hidden'); e.target.classList.remove('flex'); }
+  });
+  document.getElementById('blockshape-on').addEventListener('change', async e => {
+    const p = getActiveProject(); if (!p) return;
+    try {
+      const r = await apiCall('/api/blockshape/mode', {
+        method: 'POST', body: JSON.stringify({ projectId: p.id, on: e.target.checked }),
+      });
+      state.blockShape = !!r.on;
+      await checkBlockShape();
+      await refreshPromptPreview();
+      toast(state.blockShape ? 'BLOCK SHAPE MODE' : 'NORMAL MODEL',
+        state.blockShape ? 'One block, 1/8 m grid, exports shape.json' : 'Full freedom again', 'ok');
+    } catch (err) { toast('COULD NOT SWITCH', err.message, 'err'); }
+  });
   document.getElementById('prjhist-close').addEventListener('click', () => {
     const m = document.getElementById('prjhist-modal');
     m.classList.add('hidden'); m.classList.remove('flex');
@@ -6748,6 +7416,7 @@
       { label: 'View compiler report', kbd: '', icon: 'assignment', run: () => switchRightTab('report') },
       { label: 'Compare revisions', kbd: '', icon: 'difference', run: () => switchRightTab('diff') },
       { label: 'View prompt history', kbd: '', icon: 'history', run: () => switchRightTab('history') },
+      { label: 'Texture library — import your own PNG', kbd: '', icon: 'texture', run: openTexLib },
       { label: 'Toggle 2D blueprints', kbd: '', icon: 'square_foot', run: toggleOrtho },
       { label: 'Reset the 3D view', kbd: 'F', icon: 'recenter', run: () => document.getElementById('cam-reset').click() },
       { label: 'Toggle the floor grid', kbd: 'G', icon: 'grid_on', run: () => document.getElementById('cam-floor').click() },
@@ -7253,7 +7922,182 @@
         + 'back when you have it. Bullets and dashes are stripped.';
       sub.textContent = batch ? 'Descriptions now, prompts to copy' : 'A description, and a prompt to copy';
     }
+    // The staged path is for describing things. "I already have the output"
+    // is one step by nature: paste, compile, done.
+    const staged = !have;
+    if (!staged) bulkStage = 1;
+    const strip = document.getElementById('bulk-steps');
+    strip.classList.toggle('hidden', !staged);
+    strip.classList.toggle('flex', staged);
+    [1, 2, 3].forEach(n => {
+      const panel = document.getElementById('bulk-stage-' + n);
+      const on = staged ? (bulkStage === n) : (n === 1);
+      panel.classList.toggle('hidden', !on);
+      panel.classList.toggle('flex', on);
+      const tab = document.querySelector(`[data-bulk-step="${n}"]`);
+      if (tab) {
+        const done = staged && n < bulkStage;
+        tab.className = 'flex-1 px-2 py-1.5 rounded-xl border font-mono text-[8.5px] font-semibold '
+          + 'tactile-btn text-left ' + (bulkStage === n
+            ? 'bg-white text-zinc-950 border-white'
+            : done ? 'bg-emerald-400/[0.12] text-emerald-200 border-emerald-400/30'
+                   : 'bg-white/[0.04] text-zinc-400 border-white/[0.08]');
+      }
+    });
+    const back = document.getElementById('bulk-back-btn');
+    const showBack = staged && bulkStage > 1;
+    back.classList.toggle('hidden', !showBack);
     renderBulkTally();
+  }
+
+  /* =====================================================================
+   * A BATCH, IN THREE STEPS
+   *
+   * Describing six mobs used to create six empty assets on the spot, each
+   * of which then had to be opened to find its prompt. That is backwards:
+   * an asset with no document is not worth filing, and the prompt is the
+   * only thing you actually want at that moment. So the items live here,
+   * in the browser, until step 3 brings back documents that compile - and
+   * the prompt for all of them is on screen in step 2 without anything
+   * having been created.
+   *
+   * It is per-item because the track changes the prompt completely: a
+   * texture is asked for in layers, a structure in cells, a model in
+   * boxes and bones. One track for a mixed batch would make most of the
+   * prompts wrong.
+   * =================================================================== */
+  let bulkStage = 1;
+  let bulkItems = [];
+
+  const TRACK_GUESS = [
+    [/\btileable|\btexture\b|\bpx\b|\bpattern\b|\bsurface\b|\bmaterial sheet\b/i, 'texture'],
+    [/\bbuilding\b|\bhall\b|\btower\b|\broom\b|\bfloors?\b|\bstorey|\bstructure\b|\bhouse\b|\bbunker\b|\bshrine\b/i, 'structure'],
+    [/\bpipe\b|\bvalve\b|\bbarrel\b|\bflange\b|\bbolt\b|\brevolved\b|\blathe\b|\bcylind/i, 'prop'],
+  ];
+  function guessTrack(text) {
+    for (const [re, k] of TRACK_GUESS) if (re.test(text)) return k;
+    return 'model';
+  }
+
+  /** Parse the box into items, keeping any track already chosen by hand. */
+  function parseBulkItems() {
+    const dflt = document.getElementById('bulk-track').value || 'auto';
+    const prev = new Map(bulkItems.map(it => [it.line, it]));
+    bulkItems = bulkLines().slice(0, 40).map(line => {
+      const was = prev.get(line);
+      const m = line.match(/^([A-Za-z0-9 _\-]{1,40}?)\s*[:\u2013\u2014]\s*(.+)$/);
+      const name = m ? m[1].trim().replace(/\s+/g, '_') : '';
+      const brief = m ? m[2].trim() : line;
+      return {
+        line, name, brief,
+        // A hand-picked track survives a re-parse; otherwise read it off
+        // the words, and let an explicit batch track win over the guess.
+        track: (was && was.touched) ? was.track
+             : (dflt !== 'auto' ? dflt : guessTrack(line)),
+        touched: !!(was && was.touched),
+      };
+    });
+    return bulkItems;
+  }
+
+  function renderBulkItems() {
+    const host = document.getElementById('bulk-items');
+    if (!host) return;
+    document.getElementById('bulk-items-count').textContent =
+      `${bulkItems.length} item${bulkItems.length === 1 ? '' : 's'}`;
+    const opt = (v, cur) =>
+      `<option value="${v}"${v === cur ? ' selected' : ''}>${v}</option>`;
+    host.innerHTML = bulkItems.map((it, i) => `
+      <div class="flex items-center gap-2 px-2 py-1.5 rounded-xl bg-white/[0.04] border border-white/[0.07] min-w-0">
+        <span class="font-mono text-[8px] text-zinc-600 w-5 shrink-0">${i + 1}</span>
+        <input class="w-28 shrink-0 bg-black/40 border border-white/[0.1] rounded-lg px-1.5 py-1 font-mono text-[9px] text-zinc-100"
+               value="${escapeHtml(it.name)}" placeholder="auto-named" data-bulk-name="${i}"/>
+        <span class="font-mono text-[8.5px] text-zinc-400 truncate flex-1 min-w-0" title="${escapeHtml(it.brief)}">${escapeHtml(it.brief)}</span>
+        <select class="shrink-0 bg-black/50 border border-white/[0.1] rounded-lg px-1.5 py-1 font-mono text-[8.5px] text-zinc-200" data-bulk-track="${i}">
+          ${['model', 'prop', 'texture', 'structure'].map(k => opt(k, it.track)).join('')}
+        </select>
+      </div>`).join('')
+      || '<div class="font-mono text-[8.5px] text-zinc-600 px-1">Nothing described yet.</div>';
+    host.querySelectorAll('[data-bulk-name]').forEach(el =>
+      el.addEventListener('input', () => {
+        bulkItems[+el.dataset.bulkName].name = el.value.trim().replace(/\s+/g, '_');
+      }));
+    host.querySelectorAll('[data-bulk-track]').forEach(el =>
+      el.addEventListener('change', async () => {
+        const it = bulkItems[+el.dataset.bulkTrack];
+        it.track = el.value; it.touched = true;
+        await buildBulkPrompt();
+      }));
+  }
+
+  /** The prompt for every item, built without creating a thing. */
+  async function buildBulkPrompt() {
+    const body = document.getElementById('bulk-prompt-body');
+    if (!bulkItems.length) { body.textContent = ''; return; }
+    body.textContent = 'building…';
+    try {
+      const parts = [];
+      for (let i = 0; i < bulkItems.length; i++) {
+        const it = bulkItems[i];
+        const r = await apiCall('/api/prompt', {
+          method: 'POST',
+          body: JSON.stringify({
+            name: it.name || '', kind: it.track, instruction: it.brief,
+            mode: 'new_take', style: activeStyle(),
+            styleLock: state.settings.styleLock || '',
+          }),
+        });
+        const txt = r.prompt || r.brief || '';
+        parts.push(`=== ASSET ${i + 1} OF ${bulkItems.length}`
+          + `${it.name ? ` — ${it.name}` : ''} (${it.track}) ===\n\n${txt}`);
+      }
+      const all = parts.join('\n\n' + '-'.repeat(60) + '\n\n');
+      body.textContent = all;
+      document.getElementById('bulk-prompt-meta').textContent =
+        `${bulkItems.length} prompt(s) · ${all.length.toLocaleString()} chars`;
+    } catch (err) {
+      body.textContent = 'Could not build the prompts: ' + err.message;
+    }
+  }
+
+  /** Match what came back against what was asked for. */
+  function renderBulkMatch() {
+    const host = document.getElementById('bulk-match');
+    const note = document.getElementById('bulk-match-note');
+    if (!host) return;
+    const docs = intakeSplit(document.getElementById('bulk-results').value);
+    const names = docs.map(d => (intakeDocName(d) || '').toLowerCase());
+    const rows = bulkItems.map(it => {
+      const want = (it.name || '').toLowerCase();
+      const hit = want ? names.includes(want) : false;
+      return { name: it.name || '(unnamed)', track: it.track, hit };
+    });
+    const extra = docs.length - rows.filter(r => r.hit).length;
+    host.innerHTML = rows.map(r => `
+      <div class="flex items-center gap-2 px-2 py-1 rounded-lg ${r.hit ? 'bg-emerald-400/[0.07] border-emerald-400/25' : 'bg-white/[0.03] border-white/[0.07]'} border min-w-0">
+        <span class="material-symbols-outlined text-[12px] ${r.hit ? 'text-emerald-300' : 'text-zinc-600'}">${r.hit ? 'check_circle' : 'radio_button_unchecked'}</span>
+        <span class="font-mono text-[8.5px] text-zinc-200 truncate flex-1">${escapeHtml(r.name)}</span>
+        <span class="font-mono text-[8px] text-zinc-500 shrink-0">${r.track}</span>
+      </div>`).join('');
+    if (!docs.length) {
+      note.textContent = bulkItems.length
+        ? 'Nothing pasted yet. Documents are matched to items by name; anything extra is filed too.'
+        : '';
+      note.className = 'font-mono text-[8.5px] text-zinc-500 leading-snug';
+    } else {
+      const got = rows.filter(r => r.hit).length;
+      note.textContent = `${docs.length} document(s) found · ${got} of ${rows.length} items matched by name`
+        + (extra > 0 ? ` · ${extra} more will be filed on their own` : '');
+      note.className = `font-mono text-[8.5px] leading-snug ${got === rows.length ? 'text-emerald-300' : 'text-amber-300'}`;
+    }
+  }
+
+  function setBulkStage(n) {
+    bulkStage = n;
+    if (n >= 2) { parseBulkItems(); renderBulkItems(); }
+    renderCreateMode();
+    if (n === 2) buildBulkPrompt();
+    if (n === 3) { renderBulkMatch(); document.getElementById('bulk-results').focus(); }
   }
 
   function bulkLines() {
@@ -7301,9 +8145,26 @@
       return;
     }
     const n = bulkLines().length;
+    if (bulkStage === 2) {
+      t.textContent = `${bulkItems.length} item(s) — nothing created yet`;
+      t.className = 'font-mono text-[9px] text-zinc-500';
+      if (btn) btn.textContent = 'I HAVE THE ANSWER';
+      if (hint) hint.textContent = '';
+      return;
+    }
+    if (bulkStage === 3) {
+      const docs = intakeSplit(document.getElementById('bulk-results').value);
+      t.textContent = docs.length
+        ? `${docs.length} document(s) ready to compile`
+        : `waiting for the answer to ${bulkItems.length} item(s)`;
+      t.className = `font-mono text-[9px] ${docs.length ? 'text-emerald-300' : 'text-zinc-500'}`;
+      if (btn) btn.textContent = docs.length ? `COMPILE & CREATE ${docs.length}` : 'COMPILE & CREATE';
+      if (hint) hint.textContent = '';
+      return;
+    }
     t.textContent = n === 0 ? '0 assets' : `${n} brief${n === 1 ? '' : 's'}${n > 40 ? ' — over the 40 limit' : ''}`;
     t.className = `font-mono text-[9px] ${n > 40 ? 'text-amber-300' : 'text-zinc-500'}`;
-    if (btn) btn.textContent = createMode.batch ? `CREATE ${n || ''}`.trim() : 'CREATE';
+    if (btn) btn.textContent = n ? `NEXT — PROMPTS FOR ${n}` : 'NEXT';
     if (hint) hint.textContent = '';
   }
   function openBulk(opts) {
@@ -7313,6 +8174,8 @@
     toggleBulkFolder();
     if (opts && typeof opts.have === 'boolean') createMode.have = opts.have;
     if (opts && typeof opts.batch === 'boolean') createMode.batch = opts.batch;
+    // A reopened modal starts at the beginning unless it is being resumed.
+    if (!opts || !opts.keepStage) { bulkStage = 1; bulkItems = []; }
     renderCreateMode();
     document.getElementById('bulk-input').focus();
   }
@@ -7387,32 +8250,117 @@
       return;
     }
 
-    const items = bulkLines();
-    if (!items.length) { toast('NOTHING TO CREATE', 'Write one description per line, or paste design documents.', 'warn'); return; }
-    if (!createMode.batch && items.length > 1) {
-      toast('THAT IS SEVERAL', `${items.length} lines — switch to BATCH, or leave one line.`, 'warn');
+    // ---- the staged describe path -------------------------------------
+    if (bulkStage === 1) {
+      const items = parseBulkItems();
+      if (!items.length) {
+        toast('NOTHING TO DESCRIBE', 'One description per line, or paste finished documents.', 'warn');
+        return;
+      }
+      if (!createMode.batch && items.length > 1) {
+        // Several lines is a batch whatever the switch says; say so and
+        // switch, rather than refusing and losing the typing.
+        createMode.batch = true;
+        document.getElementById('bulk-mode-hint').textContent =
+          `${items.length} lines, so I switched to SEVERAL.`;
+      }
+      setBulkStage(2);
       return;
     }
-    btn.disabled = true; btn.textContent = 'COMPILING…';
-    busyOn(`CREATING ${items.length} ASSET${items.length === 1 ? '' : 'S'}…`);
+    if (bulkStage === 2) { setBulkStage(3); return; }
+
+    // Step 3: compile what came back. Nothing has been created until now,
+    // so a reply that compiles produces finished assets in one go.
+    const out = document.getElementById('bulk-results').value;
+    const back = intakeSplit(out);
+    if (!back.length) {
+      toast('NOTHING PASTED', 'Paste the AI\u2019s answer, or use FILE AS BRIEFS to keep the list.', 'warn');
+      return;
+    }
+    btn.disabled = true; btn.textContent = 'COMPILING\u2026';
+    busyOn(`COMPILING ${back.length} DOCUMENT${back.length === 1 ? '' : 'S'}\u2026`);
+    try {
+      const briefs = {};
+      bulkItems.forEach(it => { if (it.name) briefs[it.name] = it.brief; });
+      const boot = await apiCall('/api/intake', {
+        method: 'POST',
+        body: JSON.stringify({ text: out, mode: 'auto', folder, track, style: activeStyle(),
+          briefs,
+          groupBatch: createMode.batch && document.getElementById('bulk-group').checked,
+          batchLabel: '' }),
+      });
+      const rows = boot.intake || [];
+      const pass = rows.filter(r => r.status === 'PASS').length;
+      document.getElementById('bulk-input').value = '';
+      document.getElementById('bulk-results').value = '';
+      bulkItems = [];
+      bulkStage = 1;
+      renderCreateMode();
+      closeBulk();
+      renderIntakeResults(rows);
+      await afterMutation(boot, 'BATCH FILED',
+        `${rows.length} asset${rows.length === 1 ? '' : 's'} \u00b7 ${pass} compiling`
+        + (rows.length - pass ? ` \u00b7 ${rows.length - pass} with errors` : ''),
+        rows.length - pass ? 'warn' : 'ok');
+    } catch (err) { toast('INTAKE FAILED', err.message, 'err'); }
+    finally { busyOff(); btn.disabled = false; renderBulkTally(); }
+  });
+
+  document.getElementById('bulk-back-btn').addEventListener('click', () => {
+    if (bulkStage > 1) setBulkStage(bulkStage - 1);
+  });
+  document.querySelectorAll('[data-bulk-step]').forEach(b =>
+    b.addEventListener('click', () => {
+      const n = +b.dataset.bulkStep;
+      // Forward only once there is something to carry forward.
+      if (n > 1 && !parseBulkItems().length) {
+        toast('DESCRIBE THEM FIRST', 'Step 1 needs at least one line.', 'warn');
+        return;
+      }
+      setBulkStage(n);
+    }));
+  document.getElementById('bulk-prompt-copy').addEventListener('click', async () => {
+    const txt = document.getElementById('bulk-prompt-body').textContent || '';
+    if (!txt.trim()) return;
+    try {
+      await navigator.clipboard.writeText(txt);
+      toast('PROMPTS COPIED', `${bulkItems.length} item(s) in one copy`, 'ok');
+      setBulkStage(3);
+    } catch { toast('COPY FAILED', 'Select the text and copy it by hand.', 'warn'); }
+  });
+  document.getElementById('bulk-results').addEventListener('input', () => {
+    renderBulkMatch(); renderBulkTally();
+  });
+  document.getElementById('bulk-briefs-btn').addEventListener('click', () => fileBulkAsBriefs());
+
+  /** The old behaviour, kept on purpose: file the briefs with no documents.
+   *  Useful for reserving names before the answers exist - just not the
+   *  thing that should happen by default. */
+  async function fileBulkAsBriefs() {
+    if (!requireServer()) return;
+    const items = parseBulkItems();
+    if (!items.length) { toast('NOTHING TO FILE', 'Describe them in step 1 first.', 'warn'); return; }
+    const sel = document.getElementById('bulk-folder-select');
+    const folder = sel.value === '__new__' ? document.getElementById('bulk-folder').value.trim() : sel.value.trim();
+    busyOn(`FILING ${items.length} BRIEF${items.length === 1 ? '' : 'S'}\u2026`);
     try {
       const boot = await apiCall('/api/projects/bulk', {
-        method: 'POST', body: JSON.stringify({ items, track, folder,
+        method: 'POST',
+        body: JSON.stringify({
+          items: items.map(it => (it.name ? `${it.name}: ${it.brief}` : it.brief)),
+          track: document.getElementById('bulk-track').value, folder,
           groupBatch: createMode.batch && document.getElementById('bulk-group').checked,
           batchLabel: '' }),
       });
       const made = boot.created || [];
+      bulkItems = []; bulkStage = 1;
       document.getElementById('bulk-input').value = '';
-      renderBulkTally();
-      closeBulk();
-      await afterMutation(boot, 'BATCH CREATED',
-        `${made.length} asset${made.length === 1 ? '' : 's'}${folder ? ` in ${folder}` : ''} — each on its own main branch`);
-      // The briefs are in; the prompts are what you actually need next, and
-      // fetching them one asset at a time was the slow part.
-      if (made.length > 1) offerBatchPrompts(made);
-    } catch (err) { toast('CREATE FAILED', err.message, 'err'); }
-    finally { busyOff(); btn.disabled = false; renderBulkTally(); }
-  });
+      renderCreateMode(); closeBulk();
+      await afterMutation(boot, 'BRIEFS FILED',
+        `${made.length} asset${made.length === 1 ? '' : 's'} with no document yet`, 'ok');
+    } catch (err) { toast('FILE FAILED', err.message, 'err'); }
+    finally { busyOff(); }
+  }
 
   /* =====================================================================
    * BATCH PROMPTS
@@ -8988,10 +9936,27 @@
   const askModal = document.getElementById('ask-modal');
   let askResolve = null;
   let askField = null;      // the input or the textarea, whichever is showing
+  let askOnInput = null;    // live validation while a JSON reply is pasted
+  let askGeneration = 0;    // discards a preview that answers after the dialog closed
+
+  function setAskPreview(html, label) {
+    const wrap = document.getElementById('ask-preview-wrap');
+    if (!wrap) return;
+    const body = document.getElementById('ask-preview');
+    const cap = document.getElementById('ask-preview-label');
+    if (label) cap.textContent = label;
+    body.innerHTML = html || '';
+    wrap.classList.toggle('hidden', !html);
+  }
+
+  function askPreviewGeneration() { return askGeneration; }
 
   function askClose(value) {
     askModal.classList.add('hidden');
     askModal.classList.remove('flex');
+    askOnInput = null;
+    askGeneration++;
+    setAskPreview('', '');
     const fn = askResolve;
     askResolve = null;
     if (fn) fn(value);
@@ -9022,6 +9987,22 @@
     document.getElementById('ask-ok').textContent = o.confirmLabel || (o.multiline ? 'SAVE' : 'RENAME');
     document.getElementById('ask-ok').className = 'px-5 py-2 rounded-full bg-white hover:bg-zinc-100 '
       + 'text-zinc-950 font-mono text-xs font-bold shadow-glow-white tactile-btn';
+    // A JSON reply can be checked as it is pasted: which asset each colour
+    // belongs to, and whether the asset, colour or texture exists at all.
+    askOnInput = typeof o.onInput === 'function' ? o.onInput : null;
+    askGeneration++;
+    const wrap = document.getElementById('ask-preview-wrap');
+    wrap.classList.toggle('hidden', !askOnInput);
+    if (askOnInput) {
+      document.getElementById('ask-preview-label').textContent = o.previewLabel || 'PREVIEW';
+      document.getElementById('ask-preview').innerHTML = o.previewHint || '';
+      const gen = askGeneration;
+      setTimeout(() => {
+        if (gen === askGeneration && askOnInput) askOnInput(input.value);
+      }, 0);
+    } else {
+      document.getElementById('ask-preview').innerHTML = '';
+    }
     askModal.classList.remove('hidden');
     askModal.classList.add('flex');
     setTimeout(() => { input.focus(); if (!o.multiline) input.select(); }, 20);
@@ -9060,6 +10041,13 @@
     e.stopPropagation();
     if (e.key === 'Escape') { e.preventDefault(); askClose(null); }
     if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); askClose(e.target.value); }
+  });
+  // A live preview is optional and per-dialog; this only forwards the text
+  // while one is open, so the generic dialog stays generic.
+  ['ask-area', 'ask-input'].forEach(id => {
+    document.getElementById(id).addEventListener('input', e => {
+      if (askOnInput) askOnInput(e.target.value);
+    });
   });
   askModal.addEventListener('click', e => { if (e.target === askModal) askClose(null); });
   document.getElementById('ask-input').addEventListener('keydown', e => {
@@ -9641,7 +10629,7 @@
       cards: ['palette-card', 'lock-card', 'style-spec-card', 'shape-card'] },
     { id: 'asset', label: 'THIS ASSET', icon: 'category',
       hint: 'Switchable per asset.',
-      cards: ['track-card', 'texintent-card', 'slots-card', 'forms-card'] },
+      cards: ['track-card', 'blockshape-card', 'texintent-card', 'slots-card', 'forms-card'] },
     { id: 'bulk', label: 'LIBRARY & BULK', icon: 'inventory_2',
       hint: 'Reusable parts, and picking a set by name.',
       cards: ['reuse-card', 'jsonpick-card'] },
@@ -9898,7 +10886,15 @@
       goto: () => openBlockPlan(),
       backLabel: 'PASTE THE PLAN',
       back: () => openBlockPlan() },
-    { id: 'asset', step: 6, kind: 'each', title: 'THE ASSET PROMPT',
+    { id: 'zones', step: 6, kind: 'each', title: 'ADD INTERIOR ZONES',
+      what: 'Names the parts of a building — ground floor, furnace room, outer shell — so the viewer can show one at a time and you can see inside. Annotations only; the geometry is untouched, so an older build can gain an interior without being rebuilt.',
+      when: 'Once a structure compiles and you want to look inside it.',
+      get: () => { const p = getActiveProject();
+        return apiCall('/api/zones/prompt', { method: 'POST',
+          body: JSON.stringify({ projectId: p ? p.id : '' }) }).then(r => r.prompt); },
+      backLabel: 'PASTE THE ZONES',
+      back: () => openZones() },
+    { id: 'asset', step: 7, kind: 'each', title: 'THE ASSET PROMPT',
       what: 'The real one: grammar, palette table, shape budget, worked example, output contract, plus this asset\'s brief and last compiler report.',
       when: 'Every round, for the asset you have open.',
       goto: () => { switchRightTab('workbench'); toast('IN BUILD, STEP 2', 'The big COPY button is the asset prompt', 'ok'); },
@@ -9911,19 +10907,33 @@
         box.classList.add('ring-2', 'ring-emerald-400/60');
         setTimeout(() => box.classList.remove('ring-2', 'ring-emerald-400/60'), 1400);
       } },
-    { id: 'animate', step: 7, kind: 'each', title: 'ANIMATE THIS REVISION',
+    { id: 'animate', step: 8, kind: 'each', title: 'ANIMATE THIS REVISION',
       what: 'Asks for animation clips only, naming the real bones and pivots. The approved geometry is never re-sent.',
       when: 'Once a mesh compiles and you want it to move.',
       goto: () => { switchRightTab('workbench'); document.getElementById('open-animate-btn').click(); },
       backLabel: 'PASTE THE CLIPS',
       back: () => { switchRightTab('workbench'); document.getElementById('open-animate-btn').click(); } },
-    { id: 'jsonpick', step: 8, kind: 'once', title: 'PICK BY JSON',
+    { id: 'jsonpick', step: 9, kind: 'once', title: 'PICK BY JSON',
       what: 'The JSON shape for selecting or downloading a set of assets by name, with your real asset names listed so it cannot invent one.',
       when: 'When you want the AI to choose which assets to export.',
       get: async () => jsonPickPrompt(),
       backLabel: 'PASTE THE JSON',
       back: () => document.getElementById('open-jsonpick-btn').click() },
-    { id: 'rename', step: 9, kind: 'once', title: 'BULK RENAME JSON',
+    { id: 'slotmap', step: 10, kind: 'per-asset', title: 'MAP TEXTURES TO A MODEL',
+      what: 'Colours and the textures that may go on them, answered as JSON. Covers the selected assets, or the open one, or every model and prop in the project \u2014 one copy, one reply, however many assets. A building needs none of this: it names its textures in its own source.',
+      when: 'Once there are textures worth binding. Select several assets first to map a whole batch at once.',
+      get: () => slotmapPromptFor(),
+      backLabel: 'PASTE THE MAPPING',
+      back: () => openSlotMap() },
+    { id: 'blockshapes', step: 11, kind: 'once', title: 'WHICH ASSETS ARE BLOCK SHAPES',
+      what: 'Every model in the project with its measured size, so the AI can say which ones are one-block shapes \u2014 stairs, slabs, rails \u2014 and which are objects that merely look small.',
+      when: 'After a batch of models lands, instead of flipping the switch by hand.',
+      get: () => apiCall('/api/blockshapes/prompt', {
+        method: 'POST', body: JSON.stringify({ workspaceId: (activeWorkspace() || {}).id || '' }),
+      }).then(r => r.prompt),
+      backLabel: 'PASTE THE JSON',
+      back: () => openBlockShapes() },
+    { id: 'rename', step: 12, kind: 'once', title: 'BULK RENAME JSON',
       what: 'The JSON shape for renaming many assets or revisions at once.',
       when: 'Before asking for a batch of new names.',
       get: () => apiCall('/api/rename/prompt', {
@@ -10040,6 +11050,8 @@
   /** Both of these follow the open asset, so they load together. */
   async function loadAssetMeta() {
     await loadLocks();
+    await loadBlockShape();
+    await checkBlockShape();
     await loadTextureIntent();
     await loadSlots();
     await loadBlockPlan();
@@ -10058,7 +11070,33 @@
     } catch { state.texIntent = null; }
   }
 
+  // The texture list is a property of the workspace, not of whatever is
+  // open, so it loads on its own: the library has to be browsable with no
+  // asset selected at all.
+  // Where textures are searched for. '' is the whole workspace; a path is
+  // that folder and everything under it.
+  let texScope = '';
+  let texScopes = [];
+  /** @param target the surface being painted, so `fits` means something.
+   *  Without it every texture comes back marked as fitting, which is how
+   *  "declared for block" stopped being visible at all. */
+  async function loadTextureList(target) {
+    if (!API.LIVE) { state.textureList = []; return; }
+    const p = getActiveProject();
+    const want = target
+      || (texlibAsset && (texlibTargets.find(t => t.id === texlibAsset) || {}).kind)
+      || (p ? resolvedTrack(p) : '');
+    try {
+      const t = await apiCall('/api/textures/usable', {
+        method: 'POST', body: JSON.stringify({ scope: texScope, target: want }),
+      });
+      state.textureList = t.textures || [];
+      texScopes = t.scopes || [];
+    } catch { state.textureList = []; }
+  }
+
   async function loadSlots() {
+    await loadTextureList();
     const p = getActiveProject();
     if (!p || !API.LIVE || !['model', 'prop', 'structure'].includes(resolvedTrack(p))) {
       state.slotInfo = null; return;
@@ -10069,10 +11107,6 @@
       });
       state.slotInfo = r;
     } catch { state.slotInfo = null; }
-    try {
-      const t = await apiCall('/api/textures/usable', { method: 'POST', body: JSON.stringify({}) });
-      state.textureList = t.textures || [];
-    } catch { state.textureList = []; }
   }
 
   function renderTexIntent() {
@@ -10136,36 +11170,383 @@
     }
     // Only textures declared for this kind of surface are offered.
     const want = info.kind === 'structure' ? 'block' : info.kind;
-    const usable = (state.textureList || []).filter(t =>
-      !t.intent || t.intent.target === want);
+    // Every texture is offered, with the ones not drawn for this surface
+    // marked rather than hidden. The default target is "block", so filtering
+    // on it meant a workspace where nobody had set THIS TEXTURE IS FOR
+    // offered nothing at all for a model and looked broken.
+    const pool = (state.textureList || []);
+    const natural = t => !t.intent || t.intent.target === want || t.intent.target === 'any';
+    const usable = pool.slice().sort((a, b) => (natural(b) ? 0 : 1) - (natural(a) ? 0 : 1));
     list.innerHTML = slots.map(sl => {
       const tex = (info.bindings || {})[sl.hex] || '';
       const opts = ['<option value="">— flat colour —</option>'].concat(
-        usable.map(t => `<option value="${escapeHtml(t.name)}"${t.name === tex ? ' selected' : ''}>${escapeHtml(t.name)}</option>`)).join('');
+        usable.map(t => `<option value="${escapeHtml(t.name)}"${t.name === tex ? ' selected' : ''}>`
+          + `${escapeHtml(t.name)}${natural(t) ? '' : ' (for ' + escapeHtml((t.intent && t.intent.target) || 'block') + ')'}</option>`)).join('');
       return `<div class="px-2.5 py-2 rounded-xl border ${tex ? 'border-emerald-400/40 bg-emerald-400/[0.05]' : 'border-white/[0.08] bg-black/30'} flex items-center gap-2 min-w-0">
         <span class="w-4 h-4 rounded border border-white/25 shrink-0" style="background:${escapeHtml(sl.hex)}" title="${escapeHtml(sl.hex)}"></span>
         <div class="min-w-0 flex-1">
           <div class="font-mono text-[9px] text-zinc-200 truncate">${escapeHtml(sl.name || sl.hex)}</div>
           <div class="font-mono text-[7.5px] text-zinc-500 truncate">x${sl.count}${sl.where && sl.where.length ? ' · ' + escapeHtml(sl.where.slice(0, 2).join(', ')) : ''}</div>
         </div>
-        <select class="bg-black/50 border border-white/[0.1] rounded-lg px-1.5 py-1 font-mono text-[8.5px] text-zinc-200 max-w-[128px] shrink-0" data-slot-hex="${escapeHtml(sl.hex)}">${opts}</select>
+        ${tex ? `<img class="w-5 h-5 rounded border border-white/25 shrink-0" style="image-rendering:pixelated" src="${escapeHtml(API.BASE)}${escapeHtml(texUrl(tex))}" alt="${escapeHtml(tex)}" title="${escapeHtml(tex)}"/>` : ''}
+        <select class="bg-black/50 border border-white/[0.1] rounded-lg px-1.5 py-1 font-mono text-[8.5px] text-zinc-200 max-w-[112px] shrink-0" data-slot-hex="${escapeHtml(sl.hex)}">${opts}</select>
       </div>`;
     }).join('')
-      + (usable.length ? '' : `<div class="font-mono text-[8px] text-zinc-500 px-1">No textures declared for ${escapeHtml(want)} yet — open a texture and set THIS TEXTURE IS FOR.</div>`);
+      + (usable.length ? '' : `<div class="font-mono text-[8px] text-zinc-500 px-1">No textures for ${escapeHtml(want)} yet — open LIBRARY to import your own PNG, or author one and set THIS TEXTURE IS FOR.</div>`);
     list.querySelectorAll('[data-slot-hex]').forEach(sel =>
       sel.addEventListener('change', () => bindSlot(sel.dataset.slotHex, sel.value)));
   }
 
-  async function bindSlot(hex, texture) {
-    const p = getActiveProject(); if (!p) return;
+  /* =====================================================================
+   * TEXTURE LIBRARY
+   * Every texture in the studio used to have to be authored in the texture
+   * DSL, which is right when you want a block face that tiles and wrong
+   * when the artist already has the PNG. An imported texture is stored as
+   * bytes and listed beside the authored ones, so it reaches a model's
+   * material slots and a building's `material` line through the binding
+   * paths that already existed - the binding never lived in the document,
+   * which is why no grammar had to change to let a model wear one.
+   * =================================================================== */
+  function texUrl(name) {
+    const t = (state.textureList || []).find(x => x.name === name);
+    if (!t) return '';
+    return t.url || `/api/preview/${t.id}/${t.head || ''}`;
+  }
+
+  function texlibWarn(msg, tone) {
+    const el = document.getElementById('texlib-warn');
+    el.classList.toggle('hidden', !msg);
+    el.textContent = msg || '';
+    el.className = el.className.replace(/text-(amber|red|emerald)-300/, '')
+      + ' text-' + (tone || 'amber') + '-300';
+  }
+
+  async function importTextureFiles(files) {
+    const all = [...files];
+    const pngs = all.filter(f => /\.png$/i.test(f.name) || f.type === 'image/png');
+    if (!pngs.length) { texlibWarn('PNG only — export from your editor as PNG and drop it again.'); return; }
+    // Say what was left out. Dropping a folder's worth of files and having
+    // some vanish without a word is how you end up looking for a texture
+    // that was never imported.
+    const skipped = all.filter(f => !pngs.includes(f)).map(f => f.name);
+    const target = document.getElementById('texlib-target').value || 'any';
+    const notes = [];
+    await withBusy(`IMPORTING ${pngs.length} TEXTURE${pngs.length > 1 ? 'S' : ''}`, async () => {
+      for (const file of pngs) {
+        const b64 = await new Promise((res, rej) => {
+          const fr = new FileReader();
+          fr.onload = () => res(String(fr.result).split(',')[1] || '');
+          fr.onerror = () => rej(new Error('could not read ' + file.name));
+          fr.readAsDataURL(file);
+        });
+        // The file name is the binding name, so it is sanitised the same way
+        // the server validates it rather than being rejected after upload.
+        const name = file.name.replace(/\.png$/i, '').trim()
+          .replace(/[^A-Za-z0-9_\-]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 48);
+        try {
+          const r = await apiCall('/api/textures/import', {
+            method: 'POST',
+            body: JSON.stringify({ name, png: b64, target }),
+          });
+          if (!r.ok) notes.push(`${file.name}: ${r.error}`);
+          else {
+            if (r.warning) notes.push(`${r.name}: ${r.warning}`);
+            if (r.replaced) notes.push(`${r.name}: replaced the bytes everywhere it is already bound.`);
+          }
+        } catch (err) { notes.push(`${file.name}: ${err.message}`); }
+      }
+    });
+    await loadTextureList();
+    renderSlots();
+    await rebuildStage();
+    if (skipped.length) {
+      notes.unshift(`skipped (not PNG): ${skipped.slice(0, 4).join(', ')}`
+        + (skipped.length > 4 ? ` +${skipped.length - 4} more` : ''));
+    }
+    texlibWarn(notes.join('  ·  '), notes.some(n => /error|not a PNG|skipped|already/i.test(n)) ? 'amber' : 'emerald');
+    renderTexLib();
+    toast('TEXTURES IMPORTED', `${pngs.length} file(s) in the library`, 'ok');
+  }
+
+  async function deleteImportedTexture(id, name) {
+    const yes = await askConfirm({
+      title: 'DELETE IMPORTED TEXTURE',
+      body: `${name} goes away. Anything bound to it will report the texture as missing `
+          + `rather than quietly losing its surface, so you will see where it was used.`,
+      ok: 'DELETE',
+    });
+    if (!yes) return;
+    try {
+      const r = await apiCall('/api/textures/imported/delete', {
+        method: 'POST', body: JSON.stringify({ id }),
+      });
+      if (!r.ok) { toast('NOT DELETED', r.error, 'err'); return; }
+      await loadTextureList(); renderSlots(); await rebuildStage(); renderTexLib();
+      toast('TEXTURE DELETED', name, 'ok');
+    } catch (err) { toast('NOT DELETED', err.message, 'err'); }
+  }
+
+  let texlibSlot = '';
+  let texlibAsset = '';          // which asset the tiles paint
+  let texlibTargets = [];        // every model and prop that has colours
+  let texlibInfo = null;         // the chosen asset's slots and bindings
+
+  async function loadTexlibTargets() {
+    try {
+      const r = await apiCall('/api/slotmap/prompt', {
+        method: 'POST', body: JSON.stringify({ batch: true }),
+      });
+      texlibTargets = r.assets || [];
+    } catch { texlibTargets = []; }
+  }
+
+  /** Slots for the asset chosen in the picker, which need not be the open one. */
+  async function loadTexlibInfo() {
+    const p = getActiveProject();
+    if (!texlibAsset && p && ['model', 'prop'].includes(resolvedTrack(p))) texlibAsset = p.id;
+    if (!texlibAsset) { texlibInfo = null; return; }
+    if (p && texlibAsset === p.id && state.slotInfo) { texlibInfo = state.slotInfo; return; }
+    try {
+      texlibInfo = await apiCall('/api/slots', {
+        method: 'POST', body: JSON.stringify({ projectId: texlibAsset }),
+      });
+    } catch { texlibInfo = null; }
+  }
+
+  function renderTexLib() {
+    const body = document.getElementById('texlib-body');
+    if (!body || document.getElementById('texlib-modal').classList.contains('hidden')) return;
+    const all = state.textureList || [];
+    // The painted asset comes from the picker, so a mapping no longer
+    // requires opening the asset first.
+    const info = texlibInfo;
+    const kind = info && info.kind;
+    const slots = (kind === 'model' || kind === 'prop') ? ((info && info.slots) || []) : [];
+    const tgtName = (texlibTargets.find(t => t.id === texlibAsset) || {}).name || '';
+
+    // ---- the two pickers ----
+    const asel = document.getElementById('texlib-asset');
+    if (asel) {
+      asel.innerHTML = ['<option value="">— nothing selected —</option>']
+        .concat(texlibTargets.map(t =>
+          `<option value="${escapeHtml(t.id)}"${t.id === texlibAsset ? ' selected' : ''}>`
+          + `${escapeHtml(t.name)} (${t.kind}, ${t.slots} colour${t.slots === 1 ? '' : 's'})</option>`))
+        .join('');
+      asel.title = texlibTargets.length
+        ? 'Any model or prop in the project, open or not'
+        : 'No models or props with colours yet';
+    }
+    const ssel = document.getElementById('texlib-scope');
+    if (ssel) {
+      ssel.innerHTML = ['<option value="">everywhere in this workspace</option>']
+        // A root-folder entry would carry the same empty value as
+        // "everywhere" and read as a duplicate, and everywhere already
+        // covers it.
+        .concat((texScopes || []).filter(sc => sc.path).map(sc =>
+          `<option value="${escapeHtml(sc.path)}"${sc.path === texScope ? ' selected' : ''}>`
+          + `${escapeHtml(sc.path || '(no folder)')} — ${sc.count}</option>`))
+        .join('');
+      document.getElementById('texlib-scope-hint').textContent =
+        texScope ? `and everything under ${texScope}` : '';
+    }
+    const mine = all.filter(t => t.source === 'imported');
+    const natural = all.filter(t => t.fits !== false).length;
+    document.getElementById('texlib-sub').textContent =
+      `${all.length} texture(s) · ${mine.length} yours · ${natural} drawn for this surface`
+      + (slots.length ? ` · painting ${tgtName} (${slots.length} colour${slots.length === 1 ? '' : 's'})` : '');
+
+    const sect = (title, inner, note) => `
+      <div>
+        <div class="font-mono text-[8.5px] text-zinc-500 uppercase tracking-wider mb-1.5">${title}</div>
+        ${inner || '<div class="font-mono text-[8.5px] text-zinc-600">none</div>'}
+        ${note ? `<div class="font-mono text-[8px] text-zinc-500 mt-1.5">${note}</div>` : ''}
+      </div>`;
+
+    // WHAT IT GOES ON — pick the colour first, then click the picture.
+    let bindBlock = '';
+    if (slots.length) {
+      const rows = slots.map(sl => {
+        const tex = (info.bindings || {})[sl.hex] || '';
+        const on = texlibSlot === sl.hex;
+        return `<div class="px-2.5 py-2 rounded-xl border flex items-center gap-2 min-w-0 cursor-pointer ${on ? 'border-white/50 bg-white/[0.1]' : (tex ? 'border-emerald-400/35 bg-emerald-400/[0.05]' : 'border-white/[0.08] bg-black/30')} hover:bg-white/[0.08]" data-texlib-slot="${escapeHtml(sl.hex)}">
+          <span class="w-4 h-4 rounded border border-white/25 shrink-0" style="background:${escapeHtml(sl.hex)}"></span>
+          <div class="min-w-0 flex-1">
+            <div class="font-mono text-[9px] text-zinc-200 truncate">${escapeHtml(sl.name || sl.hex)}</div>
+            <div class="font-mono text-[7.5px] text-zinc-500 truncate">x${sl.count}${sl.where && sl.where.length ? ' · ' + escapeHtml(sl.where.slice(0, 2).join(', ')) : ''}</div>
+          </div>
+          ${tex ? `<img class="w-6 h-6 rounded border border-white/25 shrink-0" style="image-rendering:pixelated" src="${escapeHtml(API.BASE)}${escapeHtml(texUrl(tex))}" alt=""/>
+                   <span class="font-mono text-[8px] text-emerald-300 truncate max-w-[110px] shrink-0">${escapeHtml(tex)}</span>
+                   <button class="px-1.5 py-0.5 rounded-lg bg-white/[0.07] border border-white/[0.1] font-mono text-[7.5px] text-zinc-300 tactile-btn shrink-0" data-texlib-clear="${escapeHtml(sl.hex)}">CLEAR</button>`
+                : `<span class="font-mono text-[8px] text-zinc-500 shrink-0">flat colour</span>`}
+        </div>`;
+      }).join('');
+      bindBlock = sect(`WHAT IT GOES ON — ${escapeHtml(tgtName || 'this ' + kind)}\u2019s colours`,
+        `<div class="grid grid-cols-2 gap-1.5">${rows}</div>`,
+        texlibSlot
+          ? `<span class="text-white">${escapeHtml(texlibSlot)} selected</span> — now click a texture below to paint it.`
+          : 'Click a colour, then click a texture below. Every part using that colour is textured at once.');
+    } else if (kind === 'structure') {
+      bindBlock = sect('WHAT IT GOES ON',
+        `<div class="font-mono text-[8.5px] text-zinc-400 px-0.5">A building binds textures in its own source, not here: <span class="text-zinc-200">material wall ${escapeHtml((mine[0] || { name: 'your_texture' }).name)} color=#8A8F98</span>. Imported textures can be named there exactly like authored ones.</div>`);
+    } else {
+      bindBlock = sect('WHAT IT GOES ON',
+        `<div class="font-mono text-[8.5px] text-zinc-500 px-0.5">${texlibTargets.length
+          ? 'Pick an asset in PAINT above and its colours appear here.'
+          : 'No model or prop in this project has coloured parts yet.'}</div>`);
+    }
+
+    const tile = t => {
+      const url = API.BASE + (t.url || `/api/preview/${t.id}/${t.head || ''}`);
+      const yours = t.source === 'imported';
+      const tgt = (t.intent && t.intent.target) || 'block';
+      // Declared for another surface is a caution, not a wall. The default
+      // target is "block", so hiding those meant a workspace where nobody
+      // had set THIS TEXTURE IS FOR offered nothing at all for a model.
+      const odd = slots.length > 0 && t.fits === false;
+      return `<div class="p-2 rounded-xl border ${odd ? 'border-amber-400/25 bg-amber-400/[0.04]' : 'border-white/[0.08] bg-white/[0.04]'} flex flex-col gap-1.5 cursor-pointer hover:bg-white/[0.09]" data-texlib-tex="${escapeHtml(t.name)}"${odd ? ` title="Declared for ${escapeHtml(tgt)}. It will still be applied, but it was not drawn to tile on a ${escapeHtml(kind || 'surface')}."` : ''}>
+        <img class="w-full aspect-square rounded-lg border border-white/15 bg-black/40" style="image-rendering:pixelated" src="${escapeHtml(url)}" alt="${escapeHtml(t.name)}"/>
+        <div class="font-mono text-[8.5px] text-zinc-200 truncate" title="${escapeHtml(t.name)}">${escapeHtml(t.name)}</div>
+        <div class="flex items-center gap-1 min-w-0">
+          <span class="font-mono text-[7px] px-1 py-0.5 rounded-full ${yours ? 'bg-sky-400/15 text-sky-200 border-sky-400/25' : 'bg-white/[0.07] text-zinc-400 border-white/10'} border shrink-0">${yours ? 'YOURS' : 'AUTHORED'}</span>
+          <span class="font-mono text-[7px] ${odd ? 'text-amber-300' : 'text-zinc-500'} truncate">${odd ? 'for ' + escapeHtml(tgt) : (t.w ? t.w + '\u00d7' + t.h : escapeHtml(tgt))}</span>
+          ${yours ? `<button class="ml-auto p-0.5 rounded hover:bg-red-400/20 tactile-btn shrink-0" data-texlib-del="${escapeHtml(t.id)}" data-texlib-name="${escapeHtml(t.name)}" title="delete"><span class="material-symbols-outlined text-[11px] text-zinc-500">delete</span></button>` : ''}
+        </div>
+      </div>`;
+    };
+    const grid = list => `<div class="grid grid-cols-6 gap-2">${list.map(tile).join('')}</div>`;
+
+    body.innerHTML = bindBlock
+      + sect('YOUR IMPORTED TEXTURES', mine.length ? grid(mine) : '',
+             mine.length ? '' : 'Drop a PNG above. Re-importing the same name replaces the image everywhere it is bound.')
+      + sect('AUTHORED IN THE TEXTURE DSL', grid(all.filter(t => t.source !== 'imported')),
+             'These are generated, so they stay consistent and can be re-tinted from a palette.');
+
+    body.querySelectorAll('[data-texlib-slot]').forEach(el => el.addEventListener('click', ev => {
+      if (ev.target.closest('[data-texlib-clear]')) return;
+      texlibSlot = (texlibSlot === el.dataset.texlibSlot) ? '' : el.dataset.texlibSlot;
+      renderTexLib();
+    }));
+    body.querySelectorAll('[data-texlib-clear]').forEach(el => el.addEventListener('click', async ev => {
+      ev.stopPropagation();
+      await bindSlot(el.dataset.texlibClear, '', texlibAsset);
+      await loadTexlibInfo();
+      renderTexLib();
+    }));
+    body.querySelectorAll('[data-texlib-del]').forEach(el => el.addEventListener('click', ev => {
+      ev.stopPropagation();
+      deleteImportedTexture(el.dataset.texlibDel, el.dataset.texlibName);
+    }));
+    body.querySelectorAll('[data-texlib-tex]').forEach(el => el.addEventListener('click', async () => {
+      if (!slots.length) {
+        toast('NOTHING TO PAINT', 'Choose an asset in PAINT above first.', 'warn');
+        return;
+      }
+      if (!texlibSlot) {
+        toast('PICK A COLOUR FIRST', 'Choose which colour of the model this texture replaces.', 'warn');
+        return;
+      }
+      await bindSlot(texlibSlot, el.dataset.texlibTex, texlibAsset);
+      await loadTexlibInfo();
+      renderTexLib();
+    }));
+  }
+
+  async function openTexLib() {
+    const modal = document.getElementById('texlib-modal');
+    modal.classList.remove('hidden'); modal.classList.add('flex');
+    texlibSlot = '';
+    texlibWarn('');
+    document.getElementById('texlib-body').innerHTML =
+      '<div class="font-mono text-[9px] text-zinc-500 py-6 text-center">reading the library…</div>';
+    // Read the open asset's colours here rather than trusting whatever the
+    // right rail last rendered: if the sheet is opened while a load is still
+    // in flight, a stale or empty bind section would say this model has
+    // nothing to paint, which is a lie that looks like a missing feature.
+    if (getActiveProject()) await loadSlots(); else await loadTextureList();
+    await loadTexlibTargets();
+    await loadTexlibInfo();
+    await loadTextureList();
+    renderSlots();
+    renderTexLib();
+  }
+
+  (function wireTexLib() {
+    const modal = document.getElementById('texlib-modal');
+    if (!modal) return;
+    const close = () => { modal.classList.add('hidden'); modal.classList.remove('flex'); };
+    document.getElementById('texlib-close').addEventListener('click', close);
+    modal.addEventListener('click', ev => { if (ev.target === modal) close(); });
+    const lib = document.getElementById('slots-library');
+    if (lib) lib.addEventListener('click', openTexLib);
+    // Copy the mapping prompt from here, where the colours and the textures
+    // are both already on screen - that is the moment you want it.
+    const ask = document.getElementById('texlib-askai');
+    ask.addEventListener('click', () => copyShelfPrompt('slotmap', ask));
+    document.getElementById('texlib-asset').addEventListener('change', async (ev) => {
+      texlibAsset = ev.target.value;
+      texlibSlot = '';
+      await loadTexlibInfo();
+      // fits is relative to the surface, so the list is re-read for it.
+      await loadTextureList();
+      renderTexLib();
+    });
+    document.getElementById('texlib-scope').addEventListener('change', async (ev) => {
+      texScope = ev.target.value;
+      await withBusy('READING THE SCOPE\u2026', () => loadTextureList());
+      renderSlots();
+      renderTexLib();
+    });
+    document.getElementById('texlib-paste').addEventListener('click', () => {
+      close();
+      openSlotMap();
+    });
+    const file = document.getElementById('texlib-file');
+    document.getElementById('texlib-pick').addEventListener('click', () => file.click());
+    file.addEventListener('change', () => {
+      if (file.files && file.files.length) importTextureFiles(file.files);
+      file.value = '';
+    });
+    // A file dropped from the desktop is a real HTML5 drop, which is a
+    // different thing from the pointer drag that moves cards about inside
+    // the app - so this listens where that one never looks.
+    const zone = document.getElementById('texlib-drop');
+    ['dragenter', 'dragover'].forEach(n => zone.addEventListener(n, ev => {
+      ev.preventDefault(); ev.stopPropagation();
+      ev.dataTransfer.dropEffect = 'copy';
+      zone.classList.add('border-white/40', 'bg-white/[0.06]');
+    }));
+    ['dragleave', 'drop'].forEach(n => zone.addEventListener(n, ev => {
+      ev.preventDefault(); ev.stopPropagation();
+      zone.classList.remove('border-white/40', 'bg-white/[0.06]');
+    }));
+    zone.addEventListener('drop', ev => {
+      const f = ev.dataTransfer && ev.dataTransfer.files;
+      if (f && f.length) importTextureFiles(f);
+    });
+    window.addEventListener('paste', ev => {
+      if (modal.classList.contains('hidden')) return;
+      const items = [...((ev.clipboardData && ev.clipboardData.files) || [])];
+      if (items.length) { ev.preventDefault(); importTextureFiles(items); }
+    });
+  })();
+
+  async function bindSlot(hex, texture, projectId) {
+    const p = getActiveProject();
+    // An explicit asset wins, so the library can paint something that is not
+    // the asset open in the viewport. Without this the bind silently landed
+    // on whatever happened to be open, under a colour it does not even have.
+    const pid = projectId || (p && p.id);
+    if (!pid) return;
     try {
       const r = await apiCall('/api/slots/bind', {
-        method: 'POST', body: JSON.stringify({ projectId: p.id, hex, texture }),
+        method: 'POST', body: JSON.stringify({ projectId: pid, hex, texture }),
       });
-      state.slotInfo = r;
-      renderSlots();
-      await refreshPromptPreview();
-      await rebuildStage();
+      if (p && pid === p.id) {
+        state.slotInfo = r;
+        renderSlots();
+        await refreshPromptPreview();
+        await rebuildStage();
+      }
       toast(texture ? 'TEXTURE BOUND' : 'BACK TO FLAT COLOUR',
         texture ? `${hex} → ${texture}` : hex, 'ok');
     } catch (err) { toast('BIND FAILED', err.message, 'err'); }
@@ -10333,6 +11714,8 @@
       onPick: () => setActiveWorkspace(''),
     });
     items.push('-');
+    items.push({ label: 'Project palette — blocks, materials, textures…', icon: 'grid_view',
+                 onPick: openProjectPalette });
     items.push({ label: 'New project from a folder…', icon: 'create_new_folder', onPick: newWorkspace });
     if (cur) {
       items.push({ label: 'Project history…', icon: 'history', onPick: () => openProjectHistory(cur) });
@@ -10435,6 +11818,375 @@
         el.addEventListener('click', () => {
           modal.classList.add('hidden'); modal.classList.remove('flex');
           openAsset(el.dataset.histAsset);
+        }));
+    } catch (err) {
+      body.innerHTML = `<div class="font-mono text-[9px] text-red-300 py-6 text-center">${escapeHtml(err.message)}</div>`;
+    }
+  }
+
+  /* =====================================================================
+   * BLOCK SHAPE MODE
+   * Authoring a stair or a thin rail is not authoring a character, but it
+   * is the same geometry: a model in a one-block envelope on the 1/8 m
+   * grid. 16 voxels is a metre, so the envelope is 0..16 and the step is
+   * 2. No new compiler - a different contract in the prompt, a validator,
+   * and an exporter the engine's shape mesher reads.
+   * =================================================================== */
+  async function loadBlockShape() {
+    const p = getActiveProject();
+    if (!p || !API.LIVE || resolvedTrack(p) !== 'model') { state.blockShape = false; return; }
+    try {
+      const r = await apiCall('/api/blockshape/mode', {
+        method: 'POST', body: JSON.stringify({ projectId: p.id }),
+      });
+      state.blockShape = !!r.on;
+    } catch { state.blockShape = false; }
+  }
+
+  function renderBlockShape() {
+    const card = document.getElementById('blockshape-card');
+    if (!card) return;
+    const p = getActiveProject();
+    const show = !!p && resolvedTrack(p) === 'model';
+    card.classList.toggle('hidden', !show);
+    card.classList.toggle('flex', show);
+    if (!show) return;
+    document.getElementById('blockshape-on').checked = !!state.blockShape;
+    document.getElementById('blockshape-state').textContent =
+      state.blockShape ? 'on — one block, 1/8 m grid' : 'off — a normal model';
+    const rep = document.getElementById('blockshape-report');
+    const r = state.blockShapeReport;
+    if (!state.blockShape || !r) { rep.classList.add('hidden'); return; }
+    rep.classList.remove('hidden');
+    if (r.ok) {
+      rep.innerHTML = `<div class="text-emerald-300">Fits one block. ${r.boxes} box(es), ${r.bones} bone.</div>`;
+    } else {
+      rep.innerHTML = `<div class="text-red-300 mb-1">${r.violations.length} problem(s):</div>`
+        + r.violations.map(v => `<div class="text-zinc-300">· ${escapeHtml(v)}</div>`).join('');
+    }
+  }
+
+  async function checkBlockShape() {
+    const p = getActiveProject();
+    if (!p || !state.blockShape) { state.blockShapeReport = null; renderBlockShape(); return; }
+    try {
+      const r = await apiCall('/api/blockshape/check', {
+        method: 'POST', body: JSON.stringify({ projectId: p.id }),
+      });
+      state.blockShapeReport = r.report || null;
+    } catch { state.blockShapeReport = null; }
+    renderBlockShape();
+  }
+
+  /* =====================================================================
+   * PROJECT PALETTE
+   * Blocks, block shapes and textures were each only visible from inside
+   * whichever asset happened to be open, so there was no way to see what
+   * a project is built out of. One sheet, off the project chip.
+   * =================================================================== */
+  /** Paste zones back onto a building that has none. */
+  async function openZones() {
+    const p = getActiveProject();
+    if (!p || resolvedTrack(p) !== 'structure') {
+      toast('STRUCTURES ONLY', 'Zones name the parts of a building.', 'warn');
+      return;
+    }
+    const text = await askText({
+      title: 'PASTE THE ZONES', label: 'zone lines',
+      help: 'Each line starts with zone "name" (x,y,z) (x,y,z). Ctrl+Enter to apply.',
+      value: '', multiline: true, confirmLabel: 'APPLY',
+    });
+    if (text === null || !String(text).trim()) return;
+    try {
+      const boot = await withBusy('MERGING ZONES…', () => apiCall('/api/zones/apply', {
+        method: 'POST',
+        body: JSON.stringify({ projectId: p.id, text, style: activeStyle(),
+                               styleLock: state.settings.styleLock || '' }),
+      }));
+      applyBootstrapState(boot);
+      renderAll(); await rebuildStage(); await refreshPromptPreview();
+      const n = zonesOf().length;
+      toast('ZONES MERGED', `${n} zone(s) — pick one in the bar at the bottom`, 'ok');
+    } catch (err) { toast('ZONES FAILED', err.message, 'err'); }
+  }
+
+  /* The mapping door for a model. A building writes `material wall stone`
+   * into its own source, so its mapping merges as text; a model's colour
+   * bindings live outside the document, so the reply is JSON and lands in
+   * meta instead. Same round trip either way. */
+  /** The mapping prompt, scoped to whatever you are plainly working on.
+   *
+   *  Selected assets win, because selecting them is the clearest statement
+   *  of intent. Otherwise the open asset. With neither, every model and
+   *  prop in the project - which is the case where asking per asset was
+   *  worst, since the same grey would come back as rust on one mob and
+   *  bare metal on the next with nothing holding them side by side.
+   */
+  function slotmapContext() {
+    const sel = (state.selection || []).filter(id => {
+      const q = state.projects[id];
+      return q && ['model', 'prop'].includes(resolvedTrack(q));
+    });
+    const p = getActiveProject();
+    if (sel.length) {
+      const body = { projectIds: sel, batch: true };
+      // One selected asset still has an unambiguous owner for a reply that
+      // forgets to name itself, so keep that fallback explicit.
+      if (sel.length === 1) body.projectId = sel[0];
+      return { body, label: `${sel.length} selected asset${sel.length === 1 ? '' : 's'}` };
+    }
+    if (p && ['model', 'prop'].includes(resolvedTrack(p))) {
+      return { body: { projectId: p.id }, label: p.name };
+    }
+    const w = activeWorkspace();
+    return { body: { batch: true, workspaceId: (w || {}).id || '' },
+             label: w ? w.name : 'the whole workspace' };
+  }
+
+  async function slotmapPromptFor() {
+    const r = await apiCall('/api/slotmap/prompt', {
+      method: 'POST', body: JSON.stringify(slotmapContext().body),
+    });
+    return r.prompt;
+  }
+
+  /* The paste door used to apply blind: the JSON was parsed on the server and
+   * only the toast said what happened. Now the same parser runs as a dry run
+   * while the operator types, so each asset, colour and texture is visible
+   * before APPLY is pressed. */
+  let slotmapPreviewTimer = null;
+  let slotmapPreviewSeq = 0;
+
+  function renderSlotmapPreview(r) {
+    const swatch = hx => /^#[0-9A-F]{6}$/i.test(String(hx || ''))
+      ? `<span class="inline-block w-2.5 h-2.5 rounded-sm border border-white/25 align-middle mr-1 shrink-0" style="background:${escapeHtml(hx)}"></span>`
+      : '';
+    const known = (r.assets || []).filter(a => !a.unknown).length;
+    const head = `<div class="text-zinc-400 mb-1">${known} asset(s) · ${r.textured || 0} colour(s) textured`
+      + ` · ${r.cleared || 0} back to flat`
+      + ((r.skipped || 0) ? ` · <span class="text-red-300">${r.skipped} skipped</span>` : '')
+      + ((r.warnings || 0) ? ` · <span class="text-amber-300">${r.warnings} warning(s)</span>` : '')
+      + '</div>';
+    const rows = (r.assets || []).map(a => {
+      if (a.unknown) {
+        return `<div class="mt-1.5 text-red-300">${escapeHtml(a.name)} — ${escapeHtml(a.reason || 'not applied')}</div>`;
+      }
+      const lines = (a.entries || []).map(en => {
+        const state = en.state === 'bound'
+          ? `<span class="text-emerald-300">${escapeHtml(en.texture)}</span>`
+          : en.state === 'flat'
+            ? '<span class="text-amber-300">flat colour</span>'
+            : `<span class="text-red-300">skipped — ${escapeHtml(en.reason || 'not applied')}</span>`;
+        return `<div class="flex items-center gap-1 min-w-0 pl-2">
+          ${swatch(en.hex)}
+          <span class="text-zinc-300 shrink-0">${escapeHtml(en.hex)}</span>
+          <span class="text-zinc-500 truncate">${escapeHtml(en.name || '')}</span>
+          <span class="text-zinc-600 shrink-0">→</span>
+          <span class="truncate">${state}</span>
+        </div>`;
+      }).join('');
+      return `<div class="mt-1.5">
+        <div class="text-zinc-100 font-semibold">${escapeHtml(a.name)} <span class="text-zinc-500 font-normal">(${escapeHtml(a.kind || 'asset')})</span></div>
+        ${lines || '<div class="pl-2 text-zinc-500">no changes</div>'}
+      </div>`;
+    }).join('');
+    return head + rows;
+  }
+
+  async function previewSlotmap(text, ctx) {
+    const gen = askPreviewGeneration();
+    const seq = ++slotmapPreviewSeq;
+    clearTimeout(slotmapPreviewTimer);
+    const raw = String(text || '').trim();
+    if (!raw) {
+      setAskPreview('<span class="text-zinc-500">Paste the JSON reply. It is checked against the real assets, colours and textures before anything is applied.</span>'
+        + '<div class="mt-2 text-zinc-500">Multi-asset format — one bind per asset</div>'
+        + '<pre class="mt-1 text-[8px] text-zinc-400 whitespace-pre-wrap">'
+        + '{"format":"strata.slotmap.v2","assets":[\n'
+        + '  {"asset":"asset_a","bind":{"#3A3F45":"rusted_iron"}},\n'
+        + '  {"asset":"asset_b","bind":{"#22252A":null}}\n'
+        + ']}</pre>');
+      return;
+    }
+    setAskPreview('<span class="text-zinc-500">reading the mapping…</span>', 'WHAT WILL BE APPLIED');
+    slotmapPreviewTimer = setTimeout(async () => {
+      try {
+        const r = await apiCall('/api/slotmap/preview', {
+          method: 'POST', body: JSON.stringify({ ...(ctx || {}).body, text: raw }),
+        });
+        if (seq !== slotmapPreviewSeq || gen !== askPreviewGeneration()) return;
+        if (!r.ok) {
+          setAskPreview(`<span class="text-red-300">${escapeHtml(r.error || 'Could not read that JSON.')}</span>`,
+                        'WHAT WILL BE APPLIED');
+          return;
+        }
+        setAskPreview(renderSlotmapPreview(r), 'WHAT WILL BE APPLIED');
+      } catch (err) {
+        if (seq !== slotmapPreviewSeq || gen !== askPreviewGeneration()) return;
+        setAskPreview(`<span class="text-red-300">${escapeHtml(err.message)}</span>`,
+                      'WHAT WILL BE APPLIED');
+      }
+    }, 220);
+  }
+
+  async function openSlotMap() {
+    // No asset need be open: a batch mapping names its own assets, so the
+    // door takes either shape and works from anywhere.
+    const ctx = slotmapContext();
+    const text = await askText({
+      title: 'PASTE THE MAPPING', label: 'the JSON reply',
+      help: 'One asset or many. Each asset gets its own bind: '
+          + '{"assets":[{"asset":"name_a","bind":{...}},{"asset":"name_b","bind":{...}}]}. '
+          + 'The whole reply is fine; the JSON is found inside it. Ctrl+Enter to apply.',
+      value: '', multiline: true, confirmLabel: 'APPLY',
+      previewLabel: 'WHAT WILL BE APPLIED',
+      previewHint: '<span class="text-zinc-500">Paste the JSON reply. It is checked against the real assets, colours and textures before anything is applied.</span>',
+      onInput: (txt) => previewSlotmap(txt, ctx),
+    });
+    if (text === null || !String(text).trim()) return;
+    try {
+      const r = await withBusy('APPLYING THE MAPPING\u2026', () => apiCall('/api/slotmap/apply', {
+        method: 'POST', body: JSON.stringify({ ...ctx.body, text }),
+      }));
+      if (r.slots) state.slotInfo = r;
+      await loadTextureList();
+      renderSlots(); renderTexLib();
+      await rebuildStage();
+      const hit = (r.assets || []).filter(a =>
+        Object.keys(a.bound || {}).length || (a.cleared || []).length);
+      toast('MAPPING APPLIED',
+        `${r.textured || 0} colour(s) textured across ${hit.length} asset(s)`
+        + (r.cleared ? `, ${r.cleared} back to flat` : '')
+        + ((r.skipped || 0) ? ` \u00b7 ${r.skipped} skipped` : '')
+        + ((r.warnings || 0) ? ` \u00b7 ${r.warnings} warning(s)` : ''), 'ok');
+      if ((r.notes || []).length) texlibWarn(r.notes.join('  \u00b7  '), 'amber');
+      // A batch touches assets that are not on screen, so say what changed
+      // rather than leaving it to be discovered one asset at a time.
+      if ((r.assets || []).length > 1 || (r.notes || []).length) {
+        const detail = (r.assets || []).map(a => {
+          if (a.unknown) return `${a.name}: SKIPPED — ${a.reason || 'not applied'}`;
+          const lines = (a.entries || []).map(en => {
+            const state = en.state === 'bound'
+              ? en.texture
+              : en.state === 'flat' ? 'flat colour'
+                : `skipped — ${en.reason || 'not applied'}`;
+            return `  ${en.hex}${en.name ? ' ' + en.name : ''} → ${state}`;
+          }).join('\n');
+          return `${a.name}:\n${lines || '  no changes'}`;
+        }).join('\n');
+        await askConfirm({
+          title: 'MAPPING APPLIED',
+          body: detail || 'Nothing changed.',
+          confirmLabel: 'DONE',
+        });
+      }
+    } catch (err) { toast('MAPPING FAILED', err.message, 'err'); }
+  }
+
+  /* Block shape mode is a per-asset switch, and deciding which of thirty
+   * models deserve it is exactly the judgement nobody wants to make by
+   * hand. The sizes are measured, so the answer is checkable. */
+  async function openBlockShapes() {
+    const text = await askText({
+      title: 'PASTE THE BLOCK SHAPE JSON', label: 'the JSON reply',
+      help: 'The whole reply is fine. Anything too big for one block is refused with a reason.',
+      value: '', multiline: true, confirmLabel: 'APPLY',
+    });
+    if (text === null || !String(text).trim()) return;
+    try {
+      const r = await withBusy('SETTING BLOCK SHAPES\u2026', () => apiCall('/api/blockshapes/apply', {
+        method: 'POST', body: JSON.stringify({ text }),
+      }));
+      const on = (r.changed || []).filter(c => c.on).length;
+      const off = (r.changed || []).filter(c => !c.on).length;
+      await loadBlockShape();
+      renderAll();
+      toast('BLOCK SHAPES SET',
+        `${on} turned on, ${off} turned off`
+        + ((r.notes || []).length ? ` \u00b7 ${r.notes.length} refused` : ''),
+        (r.notes || []).length ? 'warn' : 'ok');
+      if ((r.changed || []).length || (r.notes || []).length) {
+        await askConfirm({
+          title: 'BLOCK SHAPES',
+          body: [
+            (r.changed || []).map(c => `${c.on ? 'ON ' : 'OFF'}  ${c.name}`
+              + (c.reason ? ` \u2014 ${c.reason}` : '')).join('\n'),
+            (r.notes || []).length ? '\nREFUSED\n' + r.notes.join('\n') : '',
+          ].filter(Boolean).join('\n') || 'Nothing changed.',
+          confirmLabel: 'DONE',
+        });
+      }
+    } catch (err) { toast('BLOCK SHAPES FAILED', err.message, 'err'); }
+  }
+
+  async function openProjectPalette() {
+    const modal = document.getElementById('palsheet-modal');
+    const body = document.getElementById('palsheet-body');
+    modal.classList.remove('hidden'); modal.classList.add('flex');
+    body.innerHTML = '<div class="font-mono text-[9px] text-zinc-500 py-6 text-center">reading the project…</div>';
+    const w = activeWorkspace();
+    document.getElementById('palsheet-title').textContent =
+      (w ? w.name + ' — ' : '') + 'PROJECT PALETTE';
+    try {
+      const r = await apiCall('/api/palette/project', {
+        method: 'POST', body: JSON.stringify({ workspaceId: w ? w.id : '' }),
+      });
+      document.getElementById('palsheet-sub').textContent =
+        `${r.forms.length} block type(s) · ${r.materials.length} material(s) · `
+        + `${r.textures.length} texture(s) · ${r.shapes.length} custom shape(s)`
+        + (r.root ? ` · under ${r.root}` : ' · whole workspace');
+      const sect = (title, inner, note) => `
+        <div>
+          <div class="font-mono text-[8.5px] text-zinc-500 uppercase tracking-wider mb-1.5">${title}</div>
+          ${inner || `<div class="font-mono text-[8.5px] text-zinc-600">none</div>`}
+          ${note ? `<div class="font-mono text-[8px] text-amber-300 mt-1.5">${note}</div>` : ''}
+        </div>`;
+
+      const forms = r.forms.map(f => `
+        <span class="px-2 py-1 rounded-lg bg-white/[0.06] border border-white/[0.08] font-mono text-[8.5px] text-zinc-200">
+          ${escapeHtml(f.form)} <span class="text-zinc-500">${f.cells}</span>
+          <span class="text-zinc-600">· ${escapeHtml(f.assets.slice(0, 2).join(', '))}${f.assets.length > 2 ? ` +${f.assets.length - 2}` : ''}</span>
+        </span>`).join('');
+
+      const mats = r.materials.map(m => `
+        <div class="px-2.5 py-1.5 rounded-lg bg-white/[0.04] border border-white/[0.07] flex items-center gap-2 min-w-0">
+          <span class="w-3.5 h-3.5 rounded border border-white/25 shrink-0" style="background:${escapeHtml(m.color || '#888')}"></span>
+          <span class="font-mono text-[9px] text-zinc-200 w-20 shrink-0 truncate">${escapeHtml(m.alias)}</span>
+          <span class="font-mono text-[8.5px] ${m.texture ? 'text-emerald-300' : 'text-amber-300'} truncate flex-1">${escapeHtml(m.texture || 'colour only')}</span>
+          ${m.light ? `<span class="font-mono text-[7.5px] text-amber-200 shrink-0">light ${m.light}</span>` : ''}
+          <span class="font-mono text-[7.5px] text-zinc-600 shrink-0 truncate max-w-[140px]">${escapeHtml(m.assets.join(', '))}</span>
+        </div>`).join('');
+
+      const texs = r.textures.map(t => `
+        <div class="px-2.5 py-1.5 rounded-lg bg-white/[0.04] border border-white/[0.07] flex items-center gap-2 min-w-0 cursor-pointer hover:bg-white/[0.08]" data-pal-tex="${escapeHtml(t.id)}">
+          <img class="w-8 h-8 rounded border border-white/20 shrink-0" style="image-rendering:pixelated"
+               src="${escapeHtml(API.BASE)}${escapeHtml(t.url || ('/api/preview/' + t.id + '/' + (t.head || '')))}"
+               alt="${escapeHtml(t.name)}" title="${escapeHtml(t.name)}"/>
+          <span class="font-mono text-[9px] text-zinc-200 truncate flex-1">${escapeHtml(t.name)}</span>
+          ${t.source === 'imported' ? '<span class="font-mono text-[7px] px-1 py-0.5 rounded-full bg-sky-400/15 text-sky-200 border border-sky-400/25 shrink-0">YOURS</span>' : ''}
+          <span class="font-mono text-[7.5px] px-1.5 py-0.5 rounded-full bg-white/[0.07] text-zinc-300 border border-white/10 shrink-0">${escapeHtml(t.target)}</span>
+          <span class="font-mono text-[7.5px] ${t.usedBy.length ? 'text-zinc-500' : 'text-zinc-600'} shrink-0">${t.usedBy.length ? 'on ' + escapeHtml(t.usedBy.slice(0, 3).join(', ')) : 'unused'}</span>
+        </div>`).join('');
+
+      const shapes = r.shapes.map(sh => `
+        <div class="px-2.5 py-1.5 rounded-lg bg-white/[0.04] border border-white/[0.07] flex items-center gap-2 cursor-pointer hover:bg-white/[0.08]" data-pal-asset="${escapeHtml(sh.id)}">
+          <span class="material-symbols-outlined text-[13px] ${sh.valid ? 'text-emerald-300' : 'text-red-300'}">deployed_code</span>
+          <span class="font-mono text-[9px] text-zinc-200 truncate flex-1">${escapeHtml(sh.name)}</span>
+          <span class="font-mono text-[8px] text-zinc-500">${sh.boxes} box(es)</span>
+          ${sh.valid ? '' : `<span class="font-mono text-[8px] text-red-300">${sh.violations} problem(s)</span>`}
+        </div>`).join('');
+
+      body.innerHTML =
+        sect('Block types in use', `<div class="flex flex-wrap gap-1">${forms}</div>`)
+        + sect('Materials', `<div class="flex flex-col gap-1">${mats}</div>`,
+               r.missingTextures.length ? `These materials name a texture that does not exist: ${r.missingTextures.map(escapeHtml).join(', ')}` : '')
+        + sect('Textures', `<div class="flex flex-col gap-1">${texs}</div>`)
+        + sect('Custom block shapes', `<div class="flex flex-col gap-1">${shapes}</div>`);
+
+      body.querySelectorAll('[data-pal-tex],[data-pal-asset]').forEach(el =>
+        el.addEventListener('click', () => {
+          modal.classList.add('hidden'); modal.classList.remove('flex');
+          openAsset(el.dataset.palTex || el.dataset.palAsset);
         }));
     } catch (err) {
       body.innerHTML = `<div class="font-mono text-[9px] text-red-300 py-6 text-center">${escapeHtml(err.message)}</div>`;

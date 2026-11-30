@@ -1,0 +1,875 @@
+"""StudioStorage: textures, colour slots, slotmaps
+
+Split from the original single-file studio_server.py; the code is unchanged,
+only reorganised. See studio/README_STUDIO.md for the module map.
+"""
+
+import argparse
+import base64
+import datetime
+import io
+import json
+import os
+import re
+import shutil
+import sqlite3
+import struct
+import sys
+import urllib.error
+import urllib.request
+import uuid
+import zipfile
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import unquote, urlparse
+
+from studio.blockshape import BLOCK_ENVELOPE, blockshape_report
+from studio.compile_bridge import compile_source
+from studio.dsl import TRACK_ICONS, TRACK_KINDS, detect_kind_from_source
+from studio.extract import _looks_like_slotmap, extract_json_block
+from studio.palette import named_palette, palette_of
+from studio.prompts_batch import apply_slotmap, _norm_hex
+from studio.util import now_iso, png_dims
+
+
+class TextureMixin:
+    """Textures, colour slots, slotmaps, block shapes."""
+
+
+
+
+    def list_textures(self) -> list:
+        """Texture assets a structure's materials can bind to.
+
+        Only the ones whose head revision compiles: offering a broken texture
+        as a binding target wastes a round when the building references it.
+        """
+        out = []
+        with self._connect() as conn:
+            rows = conn.execute("SELECT * FROM projects ORDER BY name").fetchall()
+            for p in rows:
+                c = conn.execute(
+                    "SELECT dsl, status FROM commits WHERE id=?", (p["head_commit_id"],)
+                ).fetchone()
+                if not c or c["status"] != "PASS":
+                    continue
+                # What the document says it is beats what the project is
+                # filed as: a model sitting under track=texture is a model,
+                # and offering it as a binding target would be a lie.
+                kind = detect_kind_from_source(c["dsl"] or "") or p["track"]
+                if kind != "texture":
+                    continue
+                hexes = palette_of(c["dsl"] or "")
+                out.append({"name": p["name"],
+                            "folder": (p["folder"] if "folder" in p.keys() else "") or "",
+                            # id and head let a caller read this texture's
+                            # intent and fetch its PNG for the viewport.
+                            "id": p["id"],
+                            "head": p["head_commit_id"],
+                            "colors": hexes[:4],
+                            "source": "authored",
+                            "target": self.texture_intent(p["id"]).get("target", "block"),
+                            "url": f"/api/preview/{p['id']}/{p['head_commit_id']}"})
+        for it in self.list_imported_textures():
+            out.append({"name": it["name"], "folder": "", "id": it["id"],
+                        "head": "", "colors": [], "source": "imported",
+                        "target": it.get("target") or "any",
+                        "w": it["w"], "h": it["h"],
+                        "url": f"/api/imported/{it['id']}.png"})
+        out.sort(key=lambda t: t["name"].lower())
+        return out
+
+
+
+    def retarget_texture(self, old_name: str, new_name: str) -> list:
+        """Follow a renamed texture into every building that binds to it.
+
+        A structure's materials name textures by the asset name they live
+        under, so renaming a texture breaks every building that referenced it
+        - silently, because the document still compiles. The reference is
+        rewritten and committed as its own revision, which is auditable and
+        reversible, rather than edited in place behind the operator's back.
+        """
+        if not old_name or not new_name or old_name == new_name:
+            return []
+        pat = re.compile(r"^(\s*material\s+\S+\s+)" + re.escape(old_name) + r"\b",
+                         re.M)
+        touched = []
+        with self._connect() as conn:
+            rows = conn.execute("SELECT id, name, head_commit_id FROM projects").fetchall()
+            heads = {r["id"]: conn.execute(
+                "SELECT id, dsl FROM commits WHERE id=?", (r["head_commit_id"],)).fetchone()
+                for r in rows}
+        for r in rows:
+            c = heads.get(r["id"])
+            if not c or not c["dsl"]:
+                continue
+            if detect_kind_from_source(c["dsl"]) != "structure":
+                continue
+            if not pat.search(c["dsl"]):
+                continue
+            fixed = pat.sub(lambda m: m.group(1) + new_name, c["dsl"])
+            try:
+                self.compile_and_save({
+                    "projectId": r["id"], "rawAiResponse": fixed, "mode": "edit",
+                    "note": f"Texture {old_name} renamed to {new_name}",
+                    "userPrompt": f"Reference update: {old_name} -> {new_name}",
+                })
+                touched.append(r["name"])
+            except Exception:
+                pass
+        return touched
+
+
+
+    def set_project_track(self, payload: dict) -> dict:
+        """Change an asset's track after the fact, AUTO included.
+
+        A project is not a commitment to one kind of asset for life: a prop
+        that turns out to need bones becomes a model without being rebuilt,
+        and AUTO lets one project hold all three.
+        """
+        pid = (payload.get("projectId") or payload.get("project_id") or "").strip()
+        track = (payload.get("track") or "").lower()
+        if track not in TRACK_KINDS and track != "auto":
+            raise ValueError(f"Unknown track {track!r}")
+        with self._connect() as conn:
+            row = conn.execute("SELECT id FROM projects WHERE id=?", (pid,)).fetchone()
+            if not row:
+                raise ValueError(f"No such asset {pid!r}")
+            conn.execute(
+                "UPDATE projects SET track=?, icon=?, updated_at=? WHERE id=?",
+                (track, TRACK_ICONS.get(track, "view_in_ar"), now_iso(), pid),
+            )
+        return self.get_bootstrap_state(full_ids=[pid])
+
+
+
+    def materials_sidecar(self, project_id: str) -> str:
+        """The slot bindings, as a file that ships beside the geometry.
+
+        The binding cannot live in the document - the model and prop
+        grammars have no texture syntax - and it cannot live in the GLB,
+        which carries no UVs. So it travels as its own small file and the
+        engine applies it.
+        """
+        # Scoped bindings (folder / project defaults) layer under the
+        # asset's own, so an engine consuming the sidecar sees the same
+        # textured result the viewport does.
+        binds = self.resolved_slot_bindings(project_id)
+        if not binds:
+            return ""
+        by_name = {t["name"]: t for t in self.list_textures()}
+        slots = []
+        for hx, name in sorted(binds.items()):
+            t = by_name.get(name) or {}
+            slots.append({
+                "color": hx,
+                "texture": name,
+                "textureAsset": t.get("id", ""),
+                "target": (self.texture_intent(t["id"]) if t.get("id") else {}).get("target", ""),
+            })
+        proj = self.get_bootstrap_state()["projects"].get(project_id) or {}
+        return json.dumps({
+            "format": "strata.materials.v1",
+            "asset": proj.get("name", project_id),
+            "note": "Bind by vertex colour: every face of this colour uses that texture. "
+                    "One tile per block (16 voxels on a model, one cell on a structure).",
+            "tileVoxels": 16,
+            "slots": slots,
+        }, indent=2)
+
+
+
+    # ---- per-project art-style variants ---------------------------------
+    #
+    # One project holds several regions, and each has its own palette off the
+    # same locked art style - Overgrown Shelf is not Ashen Foundry Basin.
+    # A variant is a named style text; the active one is appended to the
+    # project-wide lock, so a region overrides without restating everything.
+
+    # ---- per-asset metadata ---------------------------------------------
+    #
+    # Two things live here, and they are the same shape: what a texture is
+    # FOR, and which texture fills a model or prop's material slots. Neither
+    # can go in the document, because the model and prop grammars have no
+    # texture binding and designbridge.py is not ours to change.
+
+    TEXTURE_TARGETS = ("block", "prop", "model")
+
+
+
+    def texture_intent(self, project_id: str) -> dict:
+        """What a texture is for, and therefore how it must be built.
+
+        A block face has to tile in both axes; a wrap round a revolved prop
+        only has to tile around it; a panel on one box face of a model need
+        not tile at all. That changes which layers are even legal, so it is
+        not a label - it is a constraint.
+        """
+        got = self.get_meta(project_id, "texture_intent") or {}
+        return {"target": got.get("target", "block"),
+                "wrap": got.get("wrap", "around"),
+                "note": got.get("note", "")}
+
+
+
+    # ---------------------------------------------------------------
+    # IMPORTED TEXTURES
+    #
+    # Every other texture in the studio is authored in the texture DSL,
+    # which is right for block faces you want to stay consistent - but it
+    # is the wrong tool when the artist already has the PNG. These are
+    # stored as bytes and surfaced through list_textures() alongside the
+    # authored ones, so they reach a model's material slots and a
+    # building's `material` line through the paths that already exist.
+    # No grammar change, because the binding never lived in the document.
+    # ---------------------------------------------------------------
+    def import_texture(self, name: str, data: bytes, target: str = "any",
+                       note: str = "") -> dict:
+        name = (name or "").strip().strip('"\'')
+        if not name:
+            return {"ok": False, "error": "A texture needs a name to be bound by."}
+        if not re.fullmatch(r"[A-Za-z0-9_\-]{1,48}", name):
+            return {"ok": False, "error":
+                    "Use letters, digits, _ or - only: the name is typed into "
+                    "`material <alias> " + name + "` and must survive that."}
+        dims = png_dims(data)
+        if not dims:
+            return {"ok": False, "error": "That is not a PNG. Export as PNG and retry."}
+        w, h = dims
+        if w > 1024 or h > 1024:
+            return {"ok": False, "error": f"{w}x{h} is too large; 1024 is the cap."}
+        with self._connect() as conn:
+            clash = conn.execute(
+                "SELECT 1 FROM projects WHERE lower(name)=? LIMIT 1", (name.lower(),)
+            ).fetchone()
+            if clash:
+                return {"ok": False, "error":
+                        f"'{name}' is already an asset name - a binding would be ambiguous."}
+            row = conn.execute(
+                "SELECT id FROM imported_textures WHERE lower(name)=?", (name.lower(),)
+            ).fetchone()
+            now = now_iso()
+            if row:
+                # Re-importing the same name replaces the bytes, so a fixed
+                # export lands everywhere it is already bound.
+                conn.execute(
+                    "UPDATE imported_textures SET png=?,w=?,h=?,target=?,note=?,created_at=? WHERE id=?",
+                    (sqlite3.Binary(data), w, h, target, note, now, row["id"]))
+                tid = row["id"]
+                replaced = True
+            else:
+                tid = "itex_" + uuid.uuid4().hex[:10]
+                conn.execute(
+                    "INSERT INTO imported_textures (id,name,png,w,h,target,note,created_at)"
+                    " VALUES (?,?,?,?,?,?,?,?)",
+                    (tid, name, sqlite3.Binary(data), w, h, target, note, now))
+                replaced = False
+            conn.commit()
+        tiles = (w == h and w in (16, 32, 64, 128, 256))
+        return {"ok": True, "id": tid, "name": name, "w": w, "h": h,
+                "replaced": replaced, "target": target,
+                "warning": "" if tiles else
+                (f"{w}x{h} is not a square power of two, so it will not tile "
+                 "cleanly on a block face. Fine for a model panel.")}
+
+
+
+    def list_imported_textures(self) -> list:
+        with self._connect() as conn:
+            try:
+                rows = conn.execute(
+                    "SELECT id,name,w,h,target,note,created_at FROM imported_textures"
+                    " ORDER BY name").fetchall()
+            except Exception:
+                return []
+        return [dict(r) for r in rows]
+
+
+
+    def imported_png(self, tid: str) -> bytes | None:
+        with self._connect() as conn:
+            try:
+                row = conn.execute(
+                    "SELECT png FROM imported_textures WHERE id=?", (tid,)).fetchone()
+            except Exception:
+                return None
+        return bytes(row["png"]) if row else None
+
+
+
+    def delete_imported_texture(self, tid: str) -> dict:
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT name FROM imported_textures WHERE id=?", (tid,)).fetchone()
+            if not row:
+                return {"ok": False, "error": "No such imported texture."}
+            conn.execute("DELETE FROM imported_textures WHERE id=?", (tid,))
+            conn.commit()
+        # Anything still bound to it will now report `missing`, which is the
+        # honest answer rather than a silently untextured surface.
+        return {"ok": True, "name": row["name"]}
+
+
+
+    def slotmap_targets(self, project_ids=None, workspace_id: str = "") -> list:
+        """The assets a colour mapping can be written to, with their slots.
+
+        Models and props only: a structure binds its textures in its own
+        source, so it has no slot to write and including it would invite an
+        answer that cannot be applied.
+        """
+        projects = self._project_index()
+        root = ""
+        if workspace_id:
+            for w in self.list_workspaces():
+                if w["id"] == workspace_id:
+                    root = w.get("root") or ""
+                    break
+        wanted = [str(x) for x in (project_ids or []) if str(x).strip()]
+        out = []
+        for pid, p in projects.items():
+            if wanted and pid not in wanted:
+                continue
+            if not wanted:
+                folder = p.get("folder") or ""
+                if root and not (folder == root or folder.startswith(root.rstrip("/") + "/")):
+                    continue
+            try:
+                info = self.asset_slots(pid, p.get("headCommitId") or "")
+            except Exception:
+                continue
+            if info.get("kind") not in ("model", "prop"):
+                continue
+            if not (info.get("slots") or []):
+                continue
+            out.append({"id": pid, "name": p.get("name") or pid,
+                        "kind": info.get("kind"),
+                        "slots": info.get("slots") or [],
+                        "bindings": info.get("bindings") or {}})
+        out.sort(key=lambda d: d["name"].lower())
+        return out
+
+
+
+    @staticmethod
+    def _slotmap_rows(got: dict, targets: list) -> list:
+        """Normalise every reply shape we accept into [{asset, bind}].
+
+        The documented shape is `{"assets": [{"asset", "bind"}]}`. Models
+        also send `{"assets": {"name": {"#hex": "texture"}}}` and a bare
+        `{"asset_name": {"#hex": "texture"}}`, and an operator may paste any
+        of them. Refusing a shape that carries the same information helps
+        nobody, so all of them become the same list here.
+        """
+        rows = got.get("assets")
+        out = []
+        if isinstance(rows, dict):
+            for key, val in rows.items():
+                if not isinstance(val, dict):
+                    continue
+                inner = val.get("bind")
+                if isinstance(inner, dict):
+                    out.append({"asset": val.get("asset") or val.get("name") or key,
+                                "bind": inner})
+                else:
+                    out.append({"asset": key, "bind": val})
+        elif isinstance(rows, list):
+            out = [r for r in rows if isinstance(r, dict)]
+        elif isinstance(got.get("bind"), dict):
+            out = [{"asset": got.get("asset") or got.get("name") or "",
+                    "bind": got.get("bind")}]
+        else:
+            known = {str(t.get("name", "")).lower() for t in targets}
+            matched = [(key, val) for key, val in got.items()
+                       if isinstance(val, dict) and str(key).lower() in known]
+            # If nothing matches, keep the dict-valued entries anyway: they
+            # are almost certainly misspelled asset names, and the preview
+            # can say which one instead of failing with a generic shape error.
+            for key, val in (matched or [(k, v) for k, v in got.items()
+                                         if isinstance(v, dict)]):
+                inner = val.get("bind")
+                out.append({"asset": key,
+                            "bind": inner if isinstance(inner, dict) else val})
+        norm = []
+        for row in out:
+            binds = row.get("bind")
+            if not isinstance(binds, dict):
+                for alt in ("bindings", "mapping", "slots"):
+                    if isinstance(row.get(alt), dict):
+                        binds = row.get(alt)
+                        break
+            norm.append({
+                "asset": str(row.get("asset") or row.get("name")
+                             or row.get("id") or "").strip(),
+                "bind": binds if isinstance(binds, dict) else None,
+            })
+        return norm
+
+
+
+    def plan_slotmap_batch(self, payload: dict, text: str, apply: bool = False) -> dict:
+        """Parse one JSON reply and plan every asset's bindings.
+
+        With apply=False nothing is written; the same per-asset plan is
+        returned for the paste dialog to show before the operator commits.
+        The parse, validation and preview therefore cannot drift apart.
+        """
+        got = extract_json_block(text or "", "strata.slotmap",
+                                 accept=_looks_like_slotmap)
+        if not got:
+            return {"ok": False, "error":
+                    "No JSON object in that text. Paste the whole reply, including "
+                    'the {"bind": ...} or {"assets": [...]} block.'}
+        targets = self.slotmap_targets()
+        by_name = {t["name"].lower(): t for t in targets}
+        by_id = {t["id"]: t for t in targets}
+        rows = self._slotmap_rows(got, targets)
+        if not rows:
+            return {"ok": False, "error":
+                    'That JSON has neither "bind" nor "assets". Expected '
+                    '{"assets": [{"asset": "name", "bind": {"#RRGGBB": "texture"}}]}.'}
+        # Scope mode: instead of writing bindings on each asset, set them as
+        # the default for a folder (dir:<path>), a project (prj:<id>) or the
+        # whole studio (""), and every model and prop under it inherits them.
+        # An asset that binds a colour itself still wins for that colour.
+        # "global" and "*" are accepted spellings of the whole-studio scope,
+        # because an empty string already means "no scope - write per asset".
+        scope = str(payload.get("scope") or "").strip()
+        if scope in ("global", "*"):
+            scope = ""
+        if scope or payload.get("scope") in ("global", "*"):
+            return self._plan_scoped_slotmap(scope, rows, payload, apply)
+
+        textures = self.usable_textures()
+        every = {x["name"]: ((x.get("intent") or {}).get("target") or "block")
+                 for x in textures}
+        open_pid = (payload.get("projectId") or "").strip()
+        planned, notes = [], []
+        skipped = warnings = 0
+        for row in rows:
+            nm = row["asset"]
+            t = by_name.get(nm.lower()) or by_id.get(nm)
+            # A single-asset reply may omit the name; the open asset is then
+            # the only sensible target, exactly as the v1 prompt describes.
+            if not t and not nm and open_pid:
+                t = by_id.get(open_pid)
+            if not t:
+                reason = ("not a model or prop with colour slots here"
+                          if nm else "does not say which asset it is for")
+                planned.append({
+                    "id": "", "name": nm or "(unnamed asset)", "kind": "",
+                    "unknown": True, "bound": {}, "cleared": [], "entries": [],
+                    "notes": [], "reason": reason,
+                })
+                notes.append(f"{nm or '(unnamed)'}: {reason}.")
+                skipped += 1
+                continue
+            binds = row["bind"]
+            if not isinstance(binds, dict):
+                planned.append({
+                    "id": t["id"], "name": t["name"], "kind": t.get("kind") or "",
+                    "unknown": True, "bound": {}, "cleared": [], "entries": [],
+                    "notes": [], "reason": 'no "bind" object',
+                })
+                notes.append(f'{t["name"]}: no "bind" object - skipped.')
+                skipped += 1
+                continue
+            plan = apply_slotmap({"bind": binds}, t["slots"], textures, every, t["kind"])
+            if not plan.get("ok"):
+                planned.append({
+                    "id": t["id"], "name": t["name"], "kind": t.get("kind") or "",
+                    "unknown": True, "bound": {}, "cleared": [], "entries": [],
+                    "notes": [], "reason": plan.get("error") or "invalid mapping",
+                })
+                notes.append(f'{t["name"]}: {plan.get("error")}')
+                skipped += 1
+                continue
+            cur = self.get_meta(t["id"], "slot_bindings") or {}
+            if apply:
+                for hx, tex in plan["bind"].items():
+                    cur[hx] = tex
+                for hx in plan["clear"]:
+                    cur.pop(hx, None)
+                self.set_meta(t["id"], "slot_bindings", cur)
+            entries = plan.get("entries") or []
+            skipped += sum(1 for e in entries if e.get("state") == "skipped")
+            warnings += sum(1 for e in entries
+                            if e.get("state") == "bound" and e.get("reason"))
+            planned.append({
+                "id": t["id"], "name": t["name"], "kind": t.get("kind") or "",
+                "bound": plan["bind"], "cleared": plan["clear"],
+                "entries": entries,
+                "notes": plan.get("notes") or [],
+                "bindings": cur,
+            })
+            notes.extend(f'{t["name"]}: {m}' for m in plan.get("notes") or [])
+        return {
+            "ok": True,
+            "dryRun": not apply,
+            "assets": planned,
+            "notes": notes,
+            "textured": sum(len(a.get("bound") or {}) for a in planned),
+            "cleared": sum(len(a.get("cleared") or []) for a in planned),
+            "skipped": skipped,
+            "warnings": warnings,
+        }
+
+
+
+    def _plan_scoped_slotmap(self, scope: str, rows: list, payload: dict, apply: bool) -> dict:
+        """Plan (and optionally write) a folder/project level binding set.
+
+        A scoped binding says "in this part of the library, this colour means
+        this texture". It is validated against the union of the colour slots
+        actually present under the scope - a colour no asset there carries is
+        a problem, not a default - and against the textures that exist. The
+        write lands in scope_settings, never in asset meta, so an asset that
+        binds the colour itself keeps its own choice.
+        """
+        label = self.lock_label(scope)
+        # Which assets live under this scope, and the union of their slots.
+        boot = self.get_bootstrap_state()
+        assets = []
+        for pid, p in boot["projects"].items():
+            folder = p.get("folder") or ""
+            in_scope = True
+            if scope.startswith("dir:"):
+                root = scope[4:].rstrip("/")
+                in_scope = folder == root or folder.startswith(root + "/")
+            elif scope.startswith("prj:"):
+                w = next((x for x in self.list_workspaces() if x["id"] == scope[4:]), None)
+                in_scope = bool(w) and (folder == w["root"] or folder.startswith(w["root"].rstrip("/") + "/"))
+            if not in_scope:
+                continue
+            kind = (p.get("track") or "").lower()
+            if kind in ("texture", "structure"):
+                continue
+            assets.append({"id": pid, "name": p.get("name") or pid, "kind": kind})
+        if not assets:
+            return {"ok": False, "error":
+                    f"Nothing lives under {label}, so a scoped binding there would "
+                    "apply to nothing. Check the folder path."}
+
+        # Merge every row's bind into one dict; a colour named twice with
+        # different textures is a conflict the operator should hear about.
+        merged, conflicts, named = {}, [], set()
+        for row in rows:
+            binds = row.get("bind")
+            if not isinstance(binds, dict):
+                continue
+            for raw_hx, tex in binds.items():
+                hx = _norm_hex(raw_hx)
+                if not hx:
+                    continue
+                if tex in (None, "", False):
+                    merged.pop(hx, None)
+                    continue
+                name = str(tex).strip()
+                if hx in merged and merged[hx] != name:
+                    conflicts.append(f"{hx} is bound to both {merged[hx]} and {name}")
+                merged[hx] = name
+                named.add(row.get("asset") or "")
+        if not merged and not conflicts:
+            return {"ok": False, "error":
+                    "That reply has no bindings in it. A scoped mapping is "
+                    '{"bind": {"#RRGGBB": "texture"}}.'}
+
+        # Validate: the texture must exist; the colour must occur somewhere
+        # under the scope (or be explicitly aimed at a named asset there).
+        textures = self.usable_textures()
+        known = {x["name"] for x in textures}
+        union_slots = set()
+        for a in assets:
+            try:
+                for sl in self.asset_slots(a["id"]).get("slots") or []:
+                    union_slots.add(str(sl.get("hex") or "").upper())
+            except Exception:
+                pass
+        problems = list(conflicts)
+        for hx, name in merged.items():
+            if name not in known:
+                problems.append(f"there is no texture called {name!r}")
+            if hx not in union_slots:
+                problems.append(f"no model or prop under {label} uses the colour {hx}")
+        if problems and not apply:
+            return {"ok": True, "dryRun": True, "scope": scope, "scopeLabel": label,
+                    "bind": merged, "assets": assets, "problems": problems,
+                    "notes": [], "textured": 0, "cleared": 0,
+                    "skipped": len(problems), "warnings": 0}
+        if apply and problems:
+            return {"ok": False, "error":
+                    "Nothing was written. " + "; ".join(problems[:4])}
+
+        if apply:
+            self.set_scope_setting(scope, "slot_bindings", merged)
+        return {
+            "ok": True, "dryRun": not apply, "scope": scope, "scopeLabel": label,
+            "bind": merged, "assets": assets, "problems": [],
+            "notes": ([f"{len(assets)} asset(s) under {label} inherit these bindings"]
+                      if apply else []),
+            "textured": len(merged), "cleared": 0,
+            "skipped": 0, "warnings": len(conflicts),
+        }
+
+    def apply_slotmap_batch(self, payload: dict, text: str) -> dict:
+        """Apply one JSON reply that may cover many assets.
+
+        Both shapes are accepted: the single-asset {"bind": ...} that the
+        per-asset prompt asks for, and the {"assets":[{"asset","bind"}]} of
+        the batch prompt. An operator pasting the wrong one into the other
+        door is not an error worth refusing.
+        """
+        return self.plan_slotmap_batch(payload, text, apply=True)
+
+
+
+    def blockshape_candidates(self, workspace_id: str = "") -> list:
+        """Every model or prop that could be a block shape, with its size.
+
+        Measured from the compiled geometry rather than guessed from the
+        name, because the whole question is whether the thing fits inside
+        one block and a name is no evidence of that.
+        """
+        boot = self.get_bootstrap_state()
+        root = ""
+        if workspace_id:
+            for w in self.list_workspaces():
+                if w["id"] == workspace_id:
+                    root = w.get("root") or ""
+                    break
+        out, skipped = [], []
+        for pid, p in boot["projects"].items():
+            folder = p.get("folder") or ""
+            if root and not (folder == root or folder.startswith(root.rstrip("/") + "/")):
+                continue
+            cm = self._commit_row(pid, p.get("headCommitId") or "")
+            dsl = (cm["dsl"] if cm else "") or ""
+            if not dsl.strip():
+                continue
+            # Block shape mode is a model switch: a prop is a swept solid
+            # and a structure is a volume of cells, so neither can be the
+            # shape of one block however small it is.
+            kind = detect_kind_from_source(dsl) or p.get("track") or ""
+            if kind != "model":
+                continue
+            rep = blockshape_report(dsl)
+            spans = rep.get("spans") or []
+            if not spans:
+                # A model with no boxes has no shape to judge.
+                skipped.append(p.get("name") or pid)
+                continue
+            los = [min(sp[0][i] for sp in spans) for i in range(3)]
+            his = [max(sp[1][i] for sp in spans) for i in range(3)]
+            size = [his[i] - los[i] for i in range(3)]
+            # Two different facts, and conflating them made almost every
+            # asset read as "too big". Whether the SHAPE fits one block is
+            # about its extent. Whether it is already authored inside the
+            # 0..16 envelope is about where it was placed - a model built
+            # centred on the origin fails that and is fixed with an offset,
+            # so it is a correction, not a disqualification.
+            fits = all(size[i] <= BLOCK_ENVELOPE + 1e-6 for i in range(3))
+            in_env = all(-1e-6 <= los[i] and his[i] <= BLOCK_ENVELOPE + 1e-6
+                         for i in range(3))
+            out.append({
+                "id": pid, "name": p.get("name") or pid, "kind": kind,
+                "folder": folder,
+                "size": [round(float(x), 2) for x in size],
+                "at": [round(float(x), 2) for x in los],
+                "fits": bool(fits),
+                "inEnvelope": bool(in_env),
+                "boxes": rep.get("boxes", 0),
+                "valid": bool(rep.get("ok")),
+                "on": bool((self.get_meta(pid, "block_shape") or {}).get("on")),
+            })
+        out.sort(key=lambda d: d["name"].lower())
+        self._blockshape_skipped = skipped
+        return out
+
+
+
+    def apply_blockshapes(self, shapes: list) -> dict:
+        """Turn block shape mode on or off per asset, from an AI's JSON."""
+        cands = {c["name"].lower(): c for c in self.blockshape_candidates()}
+        changed, kept, notes = [], [], []
+        for row in (shapes or []):
+            if not isinstance(row, dict):
+                continue
+            nm = str(row.get("asset") or row.get("name") or "").strip()
+            want = bool(row.get("blockShape", row.get("block_shape")))
+            c = cands.get(nm.lower())
+            if not c:
+                notes.append(f"{nm or '(unnamed)'}: not a model or prop here - skipped.")
+                continue
+            if want and not c["fits"]:
+                # Too big to ever be one block: the validator would reject it
+                # anyway, and refusing here says why rather than leaving the
+                # operator to find a red panel later.
+                sz = c["size"]
+                notes.append(f'{c["name"]}: {sz[0]}x{sz[1]}x{sz[2]} voxels is bigger '
+                             "than one block, so block shape mode stays off.")
+                continue
+            if want and not c.get("inEnvelope"):
+                notes.append(f'{c["name"]}: fits one block but is authored at '
+                             f'{c["at"]} - offset it into 0..{BLOCK_ENVELOPE} and the '
+                             "validator will pass.")
+            if want == c["on"]:
+                kept.append({"name": c["name"], "on": c["on"]})
+                continue
+            self.set_meta(c["id"], "block_shape", {"on": want})
+            changed.append({"name": c["name"], "on": want,
+                            "reason": str(row.get("reason") or "")[:90]})
+        return {"ok": True, "changed": changed, "unchanged": kept, "notes": notes}
+
+
+
+    def asset_slots(self, project_id: str, head: str = "") -> dict:
+        """The material slots of a model or prop, keyed on colour.
+
+        A box or a swept solid already carries `color=#hex`, and the region
+        palette already names those colours - so the colour IS the slot. A
+        model has many boxes but few distinct colours, which is why binding
+        per colour answers "which part of the model" without needing a new
+        grammar or a slot per box.
+        """
+        if not head:
+            boot = self.get_bootstrap_state()
+            proj = boot["projects"].get(project_id)
+            if not proj:
+                raise ValueError("Project not found")
+            head = proj.get("headCommitId") or ""
+        cache = getattr(self, "_asset_slots_cache", None)
+        if cache is None:
+            cache = self._asset_slots_cache = {}
+        key = (project_id, head)
+        hit = cache.get(key)
+        if hit is None:
+            commit = self._commit_row(project_id, head)
+            dsl = (commit["dsl"] or "").strip()
+            if not dsl:
+                hit = {"kind": "", "slots": [], "error": ""}
+            else:
+                result = compile_source(dsl)
+                if not result.ok:
+                    hit = {"kind": result.kind or "", "slots": [],
+                           "error": "This revision does not compile, so it has no slots yet."}
+                else:
+                    doc, kind = result.doc, result.kind
+                    counts = {}
+
+                    def bump(col, where):
+                        if not col:
+                            return
+                        hx = col if isinstance(col, str) else None
+                        if hx is None:
+                            try:
+                                hx = "#%02X%02X%02X" % tuple(int(c) for c in col[:3])
+                            except Exception:
+                                return
+                        hx = hx.upper()
+                        if not hx.startswith("#"):
+                            hx = "#" + hx
+                        e = counts.setdefault(hx, {"hex": hx, "count": 0, "where": []})
+                        e["count"] += 1
+                        if where and where not in e["where"]:
+                            e["where"].append(where)
+
+                    if kind == "model":
+                        for name, bone in (doc.bones or {}).items():
+                            for bx in (getattr(bone, "boxes", None) or []):
+                                bump(getattr(bx, "colorspec", None) or getattr(bx, "color", None), name)
+                    elif kind == "prop":
+                        for sol in (getattr(doc, "solids", None) or {}).values() if isinstance(
+                                getattr(doc, "solids", None), dict) else (getattr(doc, "solids", None) or []):
+                            bump(getattr(sol, "colorspec", None) or getattr(sol, "color", None),
+                                 getattr(sol, "name", ""))
+                    elif kind == "structure":
+                        for alias, m in (getattr(doc, "materials", None) or {}).items():
+                            bump(m.get("color"), alias)
+
+                    hit = {"kind": kind,
+                           "slots": sorted(counts.values(), key=lambda d: -d["count"]),
+                           "error": ""}
+            if len(cache) > 256:
+                cache.clear()
+            cache[key] = hit
+        # Palette names are cheap and follow the style lock, so they are
+        # applied fresh rather than baked into the cached geometry counts.
+        names = {c["hex"]: c["name"] for c in
+                 [{"hex": h, "name": n} for n, h in named_palette(
+                     self.effective_lock("", self.get_settings().get("styleLock", "")))]}
+        slots = [dict(sl) for sl in hit["slots"]]
+        for sl in slots:
+            sl["name"] = names.get(sl["hex"], "")
+        own = self.get_meta(project_id, "slot_bindings") or {}
+        out = {"ok": True, "kind": hit["kind"], "slots": slots,
+               "bindings": own,
+               "effectiveBindings": self.resolved_slot_bindings(project_id),
+               "scope": self.resolved_settings(project_id).get("slot_bindings", {})}
+        if hit.get("error"):
+            out["error"] = hit["error"]
+        return out
+
+
+
+    def usable_textures(self, target: str = "", scope: str = "",
+                        strict: bool = False) -> list:
+        """Every texture that could be bound, marked with whether it fits.
+
+        The target used to be a hard filter, and the default target is
+        "block" - so in a workspace where nobody had ever set THIS TEXTURE
+        IS FOR, mapping a model was offered nothing at all and looked
+        broken. "block" is a guess the studio made, not a declaration the
+        operator made, so it cannot be grounds for hiding the texture.
+
+        Every texture is returned with `fits` saying whether its declared
+        target matches what is asking. The caller shows the mismatched ones
+        differently rather than pretending they do not exist; pass
+        strict=True where only fitting ones are wanted.
+
+        `scope` limits the search by folder: "" or "all" is everything, a
+        path is that folder and everything under it.
+        """
+        want = (scope or "").strip().strip("/")
+        if want.lower() in ("", "all", "*"):
+            want = ""
+        out = []
+        for t in self.list_textures():
+            pid = t.get("id") or t.get("projectId") or ""
+            own = t.get("target") or ""
+            if t.get("source") == "imported":
+                # An imported PNG was not authored against a target, so it is
+                # offered everywhere unless the importer narrowed it.
+                intent = {"target": own or "any", "wrap": "around", "note": t.get("note", "")}
+            else:
+                intent = self.texture_intent(pid) if pid else {"target": "block"}
+            have = intent.get("target") or "block"
+            fits = (not target) or have == target or have == "any"
+            if strict and not fits:
+                continue
+            folder = t.get("folder") or ""
+            if want and not (folder == want or folder.startswith(want + "/")):
+                # An imported texture has no folder, so it belongs to every
+                # scope: it was added to the workspace, not filed in it.
+                if t.get("source") != "imported":
+                    continue
+            row = dict(t)
+            row["intent"] = intent
+            row["fits"] = bool(fits)
+            out.append(row)
+        return out
+
+
+
+    def texture_scopes(self) -> list:
+        """The folders textures actually live in, for the scope picker."""
+        seen = {}
+        for t in self.list_textures():
+            f = t.get("folder") or ""
+            if t.get("source") == "imported":
+                continue
+            seen[f] = seen.get(f, 0) + 1
+        out = [{"path": k, "count": v} for k, v in seen.items()]
+        out.sort(key=lambda d: (d["path"] == "", d["path"].lower()))
+        return out

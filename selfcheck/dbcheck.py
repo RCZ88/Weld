@@ -293,11 +293,291 @@ def contact_sheet(kind, doc, path, w=230):
         return None
 
 
+# The flow ops (stage / ask_human / note / open) and scope are part of the
+# v2 plan format: a plan is a runbook with pages and stops for the operator.
+RUNBOOK_OPS = ("stage", "ask_human", "note", "open", "scope",
+               "folder", "create", "compile", "slotmap", "texture_intent",
+               "animate", "rename", "move", "track", "blockshape")
+
+
+def check_runbook(text, rep, complexity, palette):
+    """Validate a strata.runbook.v1 plan offline, before it is pasted.
+
+    The Studio validates a runbook again on arrival - against the real
+    library, with folders and textures that actually exist. This catches what
+    a model can catch on its own machine first: broken JSON, unknown ops,
+    steps out of order, sources that do not compile, colours bound that the
+    asset does not have, and animation keys that name bones that do not
+    exist. Every FAIL here is a FAIL there.
+    """
+    import json as _json
+    import re as _re
+    try:
+        body = _json.loads(text)
+    except ValueError as exc:
+        rep.fail("json", f"the file is not valid JSON: {exc}")
+        return
+    if not isinstance(body, dict) or not isinstance(body.get("steps"), list) \
+            or not body["steps"]:
+        rep.fail("shape", 'a plan is {"format": "strata.plan.v2", "steps": [...]}',
+                 "one object, one steps array, one op per step")
+        return
+
+    known = {}       # asset name -> {"kind":..., "colors": set, "bones": set}
+    folders = set()
+    hexes = lambda doc: {_hex_of(c) for c in doc.colors} if hasattr(doc, "colors") else set()
+
+    for i, step in enumerate(body["steps"], 1):
+        where = f"step {i}"
+        if not isinstance(step, dict):
+            rep.fail(where, "not a JSON object")
+            continue
+        op = str(step.get("op") or "").strip()
+        if op not in RUNBOOK_OPS:
+            rep.fail(f"{where} ({op or 'no op'})",
+                     "unknown op - valid: " + ", ".join(RUNBOOK_OPS))
+            continue
+        where = f"step {i} ({op})"
+
+        if op in ("stage", "note"):
+            txt = str(step.get("name") if op == "stage" else step.get("text") or "").strip()
+            if not txt:
+                rep.fail(where, f"{'a stage' if op == 'stage' else 'a note'} needs "
+                         + ("name" if op == "stage" else "text"))
+            else:
+                rep.ok(where, txt[:80])
+            continue
+
+        if op == "ask_human":
+            msg = str(step.get("message") or "").strip()
+            expect = str(step.get("expect") or "confirm").lower()
+            if not msg:
+                rep.fail(where, 'an ask_human step needs "message"')
+                continue
+            if expect not in ("confirm", "checklist", "choice", "text"):
+                rep.fail(where, f"expect {expect!r} must be confirm, checklist, choice or text")
+                continue
+            if expect == "checklist" and not isinstance(step.get("checklist"), list):
+                rep.fail(where, 'expect:"checklist" needs "checklist": ["...", "..."]')
+                continue
+            if expect == "choice" and not isinstance(step.get("choices"), list):
+                rep.fail(where, 'expect:"choice" needs "choices": ["a", "b"]')
+                continue
+            rep.ok(where, f"stop for the operator ({expect})")
+            continue
+
+        if op == "open":
+            names = step.get("assets") or []
+            if isinstance(names, str):
+                names = [names]
+            if not names:
+                rep.fail(where, 'an open step needs "assets"')
+            else:
+                missing = [n for n in names if n not in known]
+                for n in missing:
+                    rep.warn(where, f"{n!r} is not created in this plan",
+                             "the Studio checks it against the real library")
+                rep.ok(where, "puts " + ", ".join(map(str, names)) + " on the stage")
+            continue
+
+        if op == "scope":
+            key = str(step.get("key") or "").strip()
+            level = str(step.get("level") or "").lower()
+            if key not in ("slot_bindings", "blockshape", "target_size"):
+                rep.fail(where, f"key {key!r} must be slot_bindings, blockshape or target_size")
+            elif level not in ("global", "project", "folder"):
+                rep.fail(where, f"level {level!r} must be global, project or folder")
+            elif key == "slot_bindings" and not isinstance(step.get("value"), dict):
+                rep.fail(where, 'slot_bindings needs "value": {"#RRGGBB": "texture"}')
+            else:
+                rep.ok(where, f"{key} default at {level} level")
+            continue
+
+        if op == "folder":
+            path = str(step.get("path") or "").strip().strip("/")
+            if not path:
+                rep.fail(where, "no path")
+            elif path.count("/") >= 5:
+                rep.fail(where, f"{path} is more than 5 levels deep")
+            else:
+                folders.add(path)
+                rep.ok(where, f"folder {path}")
+
+        elif op == "create":
+            name = str(step.get("name") or "").strip()
+            track = str(step.get("track") or "auto").lower()
+            folder = str(step.get("folder") or "").strip().strip("/")
+            if not name:
+                rep.fail(where, "no name")
+            elif name in known:
+                rep.fail(where, f"{name} is created twice in this runbook")
+            elif track not in ("model", "prop", "texture", "structure", "auto"):
+                rep.fail(where, f"track {track!r} is not model/prop/texture/structure/auto")
+            else:
+                if folder and folder not in folders:
+                    rep.warn(where, f"folder {folder!r} has no earlier folder step",
+                             "the Studio refuses to file into a folder that does not exist; add one first")
+                known[name] = {"kind": "" if track == "auto" else track,
+                               "colors": set(), "bones": set()}
+                rep.ok(where, f"create {track} {name}")
+
+        elif op == "compile":
+            asset = str(step.get("asset") or "").strip()
+            source = str(step.get("source") or step.get("text") or "")
+            if not asset:
+                rep.fail(where, "no asset")
+                continue
+            if asset not in known:
+                rep.warn(where, f"{asset!r} is not created in this runbook",
+                         "fine if it already exists in the library; the Studio checks that")
+            if not source.strip():
+                rep.fail(where, "no source")
+                continue
+            if _re.search(r"^[ \t]*structure\b", source, _re.M):
+                if sb is None:
+                    rep.warn(where, "structure source, but structurebridge.py is not here to compile it")
+                    continue
+                try:
+                    doc = sb.parse(source)
+                except Exception as exc:
+                    rep.fail(where, f"{asset}'s structure source does not parse: {exc}")
+                    continue
+                errs = len(doc.errors) + len([c for c in sb.validate(doc) if c[0] == "error"])
+                if errs:
+                    rep.fail(where, f"the structure document has {errs} error(s)",
+                             "compile it: python3 structurebridge.py check <file>")
+                else:
+                    rep.ok(where, f"{asset}: structure compiles")
+                    known[asset] = {"kind": "structure", "colors": set(), "bones": set()}
+                continue
+            try:
+                kind, doc = db.compile_any(source)
+            except Exception as exc:
+                rep.fail(where, f"{asset}'s source does not parse: {exc}",
+                         "write the source to a file and run dbcheck on it directly")
+                continue
+            errors = [d for d in doc.diags if d[0] == "error"]
+            if errors:
+                first = errors[0][2] if len(errors[0]) > 2 else errors[0][1]
+                rep.fail(where, f"{len(errors)} error(s) in {asset}'s source: {first}",
+                         "write the source to a file and run dbcheck on it directly")
+                continue
+            colors = set()
+            bones = set()
+            if kind == "model":
+                for b in doc.bones.values():
+                    bones.add(b.name)
+                    for bx in b.boxes:
+                        if bx.color:
+                            colors.add(_hex_of(bx.color))
+            if palette:
+                off = sorted(c for c in colors if c.upper() not in
+                             {p.upper() for p in palette})
+                if off:
+                    rep.fail(where, f"{asset} uses colours outside the locked palette: "
+                             + ", ".join(off), "use the palette the brief locked, or say why in a note")
+            prev = known.setdefault(asset, {"kind": kind, "colors": set(), "bones": set()})
+            prev.update({"kind": kind, "colors": colors, "bones": bones})
+            rep.ok(where, f"{asset}: {kind} compiles"
+                   + (f", {len(colors)} colour(s)" if colors else ""))
+
+        elif op == "slotmap":
+            pairs = []
+            if isinstance(step.get("map"), dict):
+                pairs = [(a, b) for a, b in step["map"].items() if isinstance(b, dict)]
+            else:
+                names = step.get("assets") or []
+                if isinstance(names, str):
+                    names = [names]
+                pairs = [(a, step.get("bind")) for a in names]
+            if not pairs:
+                rep.fail(where, 'needs "assets" + "bind", or "map"')
+                continue
+            for asset, bind in pairs:
+                if not isinstance(bind, dict) or not bind:
+                    rep.fail(where, f"{asset}: no bind object")
+                    continue
+                info = known.get(str(asset).strip())
+                for hx, tex in bind.items():
+                    h = str(hx).upper().lstrip("#")
+                    h = "#" + h
+                    if tex in (None, "", False):
+                        continue
+                    if info is not None and info["colors"] and h not in info["colors"]:
+                        rep.fail(where + f" {asset}",
+                                 f"{h} is not a colour {asset} uses"
+                                 + (" (from this runbook's compile)" if info else ""),
+                                 "bind only colours the document actually declares")
+                    elif info is None:
+                        rep.warn(where + f" {asset}",
+                                 f"cannot verify {h} - {asset} is not in this runbook; the Studio checks it")
+            rep.ok(where, f"{len(pairs)} asset(s) to bind")
+
+        elif op == "animate":
+            asset = str(step.get("asset") or "").strip()
+            clips = str(step.get("clips") or step.get("text") or "")
+            blocks = _re.findall(r'(?m)^\s*animation\s+"?([^"\s(]+)', clips)
+            if not blocks:
+                rep.fail(where, 'no animation blocks in "clips"',
+                         'each clip starts with animation "name"')
+                continue
+            info = known.get(asset)
+            named = set(_re.findall(r"(?m)^\s*key\s+(\S+)", clips))
+            if info is not None and info["bones"] and named - info["bones"]:
+                rep.fail(where, "keys name bones that do not exist: "
+                         + ", ".join(sorted(named - info["bones"])),
+                         "every key names a bone the compiled document declares")
+            else:
+                rep.ok(where, f"{len(blocks)} clip(s): " + ", ".join(blocks))
+
+        elif op == "rename":
+            mapping = step.get("map")
+            if not isinstance(mapping, dict) or not mapping:
+                rep.fail(where, 'needs "map": {"old": "new"}')
+            else:
+                rep.ok(where, f"{len(mapping)} rename(s)")
+
+        elif op == "move":
+            names = step.get("assets") or []
+            if isinstance(names, str):
+                names = [names]
+            folder = str(step.get("folder") or "").strip().strip("/")
+            if not names:
+                rep.fail(where, "no assets")
+            elif folder and folder not in folders:
+                rep.warn(where, f"folder {folder!r} has no earlier folder step",
+                         "add a folder step before the move")
+            else:
+                rep.ok(where, f"move {len(names)} asset(s) to {folder or '(root)'}")
+
+        elif op == "texture_intent":
+            target = str(step.get("target") or "").lower()
+            if target not in ("block", "model", "prop", "any"):
+                rep.fail(where, f"target {target!r} must be block, model, prop or any")
+            else:
+                rep.ok(where, f"texture for {target}")
+
+        elif op == "track":
+            track = str(step.get("track") or "").lower()
+            if track not in ("model", "prop", "texture", "structure", "auto"):
+                rep.fail(where, f"track {track!r} is not a real track")
+            else:
+                rep.ok(where, f"track {track}")
+
+        elif op == "blockshape":
+            rep.ok(where, "the Studio measures this against the one-block envelope")
+
+    rep.ok("runbook", f"{len(body['steps'])} step(s) checked")
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(
         prog="dbcheck",
         description="Compile a design document and report everything that is wrong with it.")
-    ap.add_argument("file", help="the design document to check")
+    ap.add_argument("file", nargs="?", default="", help="the design document to check")
+    ap.add_argument("--runbook", action="store_true",
+                    help="the FILE is a strata.plan.v2 (or runbook.v1) JSON plan: validate every step offline "
+                         "before pasting it into the Studio's RUNBOOK door")
     ap.add_argument("--complexity", type=int, default=3, choices=[1, 2, 3, 4, 5],
                     help="the complexity level the brief asked for (default 3)")
     ap.add_argument("--palette", default="",
@@ -312,10 +592,24 @@ def main(argv=None):
                     help="skip designbridge's own report and views")
     a = ap.parse_args(argv)
 
+    if not a.file:
+        sys.exit("dbcheck: a document (or a runbook JSON with --runbook) is required")
     try:
         text = open(a.file, encoding="utf-8").read()
     except OSError as exc:
         sys.exit(f"dbcheck: cannot read {a.file}: {exc}")
+
+    if a.runbook:
+        rep = Report()
+        check_runbook(text, rep, a.complexity,
+                      [p.strip() for p in a.palette.split(",") if p.strip()])
+        rep.show()
+        print()
+        if rep.fails:
+            print("NOT READY. Fix the failures above, then run dbcheck again.")
+            return 1
+        print("READY. Nothing failed. Paste the runbook into the Studio's RUNBOOK door.")
+        return 0
 
     # A structure document is compiled by structurebridge, which keeps its own
     # report and its own checks; the rest of this script is about the three

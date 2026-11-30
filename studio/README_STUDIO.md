@@ -1,0 +1,92 @@
+# The Studio package — module map
+
+The server used to be one 7,600-line `studio_server.py` and the UI one
+12,000-line `index.html`. Both are now split so an agent (or a human) can
+find and edit the piece it means to touch without loading everything else.
+The code itself is unchanged in behaviour; only its location moved.
+
+```
+studio_server.py          thin entry: argparse + main() (~180 lines)
+studio/
+  __init__.py             package doc + bundle-root path bootstrap
+  config.py               DEFAULT_SETTINGS (UI + engine defaults)
+  util.py                 png_dims, now_iso, now_hhmm, safe_slug
+  seeds.py                seed assets for a fresh workspace
+  dsl.py                  reading design text: sentinel extraction, document
+                          splitting, track/kind detection, folder paths
+  extract.py              pulling JSON and zone blocks out of AI replies
+  palette.py              hex parsing, palettes, nearest-colour matching
+  compile_bridge.py       bridge to designbridge.py / structurebridge.py
+  payload.py              viewport payloads: mesh, slots, structure lights
+  styles.py               style locks, budgets, constraint text
+  blockshape.py           one-block-shape envelope measurement
+  guides.py               long prompt text constants (pure text, no logic)
+  prompts.py              the master asset-build prompt + folders/jsonpick
+  prompts_batch.py        batch JSON round trips: slotmap, block shapes
+  runbook.py              the runbook: one AI plan, executed step by step
+  storage/                StudioStorage, one mixin per concern
+    base.py               SQLite schema, settings, bootstrap state
+    compile.py            compile + commit pipeline, artifacts, selfcheck
+    intake.py             intake, rename rounds, bulk actions, batches
+    projects.py           assets, folders, branches, workspaces
+    textures.py           textures, colour slots, slotmap planning, shapes
+    artdir.py             palettes and scoped style locks
+    meta.py               per-asset meta, block plan, animation merges
+    exports.py            exports, zips, mesh json, LLM relay
+  http_api.py             every /api route + static file serving
+```
+
+`designbridge.py` and `structurebridge.py` stay single files on purpose:
+they paste straight into an AI code sandbox, so they are never split.
+
+## The UI
+
+```
+ui/index.html             layout only: head, panels, modals, script order
+ui/css/studio.css         design tokens, pods, form overrides, keyframes
+ui/js/01-api.js … 45-boot.js
+                          the app, as ordered classic scripts sharing one
+                          global scope (the load order in index.html IS the
+                          dependency order; do not reorder)
+```
+
+Number prefixes carry the load order: `01-api` (backend adapter) loads
+first, `45-boot` last. Everything in between is grouped by feature —
+stage (`05`–`09`), library views (`15`, `38`–`44`), the runbook door
+(`46-runbook.js`), the scene/vfx engines (`50`, `51`, `52`).
+
+`52-vfx.js` is the motion & vfx engine: one pooled additive particle
+system with a recipe per fx kind, camera shake for `camera` events,
+synthesized cue blips for `sfx` events, and the fired-event log. It speaks
+through the global `VFX`; the playback engine in `05-stage-core.js` fires
+events as the playhead crosses them and renders the scrubber markers.
+
+## Endpoints worth knowing
+
+Everything the UI calls is in `http_api.py`. The newer ones:
+
+| Route | What it does |
+|---|---|
+| `POST /api/runbook/prompt` | the prompt that teaches the runbook format, with real assets/folders/textures listed |
+| `POST /api/runbook/preview` | dry-run a whole plan, step by step, nothing written |
+| `POST /api/runbook/apply` | execute the plan in order; one failure does not stop the rest |
+| `POST /api/slotmap/prompt` | the colour→texture prompt — always the multi-asset v2 shape, scoped by the ask |
+| `POST /api/slotmap/preview` / `apply` | validate (or write) colour bindings, one asset or many |
+| `POST /api/jsonpick/prompt` | which-assets-to-export JSON prompt (built server-side now) |
+| `POST /api/animate/prompt` | the clips-only prompt: real bones, existing clips and fx, the combat syntax (events, eases, fx kinds) |
+| `POST /api/animate/apply` | merge clips (+ events + fx lines) into the head revision, geometry untouched |
+| `GET /api/export/<pid>/<cid>/cues` | the event cue sheet (`_cues.json`) for audio banks and gameplay code |
+
+## Regeneration checks
+
+After touching the server:
+
+```
+python3 studio_server.py --port 8765 --workspace /tmp/ws   # boots?
+```
+
+Then walk the endpoint families in `http_api.py` the UI depends on: compile,
+intake, the slotmap round trip (multi-asset, unknown asset, unknown
+texture), the runbook round trip (a good plan and a broken one), and the
+export/zip routes. `python3 studio_server.py --audit` re-verifies every
+stored revision against the compiler.

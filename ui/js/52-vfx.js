@@ -1,0 +1,586 @@
+/* =====================================================================
+ * DesignBridge Studio - 52-vfx.js
+ * THE FX ENGINE - particles, camera shake, cue blips, the event log.
+ *
+ * Part of the ordered ui/js/*.js chain: these files share one global
+ * scope, so anything defined in an earlier file is visible here.
+ * Load order is defined by ui/index.html and must not be changed.
+ * ===================================================================== */
+
+'use strict';
+
+  /* =====================================================================
+   * THE FX ENGINE
+   *
+   * The DSL describes effects by intent - "a ring of dust, sandy, half a
+   * second" - and the compiler only validates and stores it. This module
+   * is where that intent becomes motion on the stage: one pooled particle
+   * system (a single draw call), a recipe per fx kind, a shake for camera
+   * events, a synthesized blip for sfx cues, and a log chip per event so
+   * the operator can see WHAT fired and WHEN without reading the source.
+   *
+   * Nothing here ships to the engine - the exports carry the events and
+   * fx definitions, and the game builds its own version from the same
+   * recipe. The viewport is the reference render.
+   * ===================================================================== */
+  const VFX = (() => {
+    const MAX = 900;              // pool cap; events beyond it drop particles
+    let inited = false;
+    let points = null, geo = null, mat = null, tex = null;
+    let fxOn = true, sfxOn = true;
+    let shakeAmt = 0, camBase = null;
+    const parts = [];             // live particles
+    const emitters = [];          // continuous emitters (trails, auras)
+    const shots = [];             // projectiles in flight
+    let actx = null;              // lazy AudioContext for cue blips
+    let logHost = null;
+
+    /* ---- the soft dot every particle is drawn with ------------------- */
+    function dotTexture() {
+      const c = document.createElement('canvas');
+      c.width = c.height = 64;
+      const g = c.getContext('2d');
+      const grad = g.createRadialGradient(32, 32, 2, 32, 32, 30);
+      grad.addColorStop(0.0, 'rgba(255,255,255,1)');
+      grad.addColorStop(0.35, 'rgba(255,255,255,0.85)');
+      grad.addColorStop(1.0, 'rgba(255,255,255,0)');
+      g.fillStyle = grad;
+      g.fillRect(0, 0, 64, 64);
+      const t = new THREE.CanvasTexture(c);
+      t.needsUpdate = true;
+      return t;
+    }
+
+    /* ---- one pooled THREE.Points with a tiny shader ------------------
+     * Per-particle size and alpha are the whole point of the custom
+     * material: a fade-out IS a death, and a grow IS a smoke puff. */
+    function init() {
+      if (inited || typeof THREE === 'undefined' || !scene) return;
+      inited = true;
+      geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(MAX * 3), 3));
+      geo.setAttribute('aColor', new THREE.BufferAttribute(new Float32Array(MAX * 4), 4));
+      geo.setAttribute('aSize', new THREE.BufferAttribute(new Float32Array(MAX), 1));
+      tex = dotTexture();
+      mat = new THREE.ShaderMaterial({
+        // Point size is a perspective projection of a world-space size:
+        // devicePx = worldSize * (canvasHeight/2) / (tan(fov/2) * depth).
+        // Missing the tan factor made every particle ~5x too small on
+        // screen - technically present, visually nothing.
+        uniforms: {
+          uTex: { value: tex },
+          uScale: { value: _scaleUniform() },
+          uTan: { value: _tanUniform() },
+        },
+        vertexShader: `
+          attribute float aSize;
+          attribute vec4 aColor;
+          varying vec4 vColor;
+          uniform float uScale;
+          uniform float uTan;
+          void main() {
+            vColor = aColor;
+            vec4 mv = modelViewMatrix * vec4(position, 1.0);
+            // FX_SCALE: glows read bigger than the geometry they come
+            // from - a hit spark nobody can see is a hit spark that
+            // never happened.
+            gl_PointSize = max(1.0, aSize * 2.0 * uScale / (uTan * max(1.0, -mv.z)));
+            gl_Position = projectionMatrix * mv;
+          }`,
+        fragmentShader: `
+          uniform sampler2D uTex;
+          varying vec4 vColor;
+          void main() {
+            float a = texture2D(uTex, gl_PointCoord).a;
+            if (a < 0.02) discard;
+            gl_FragColor = vec4(vColor.rgb, vColor.a * a);
+          }`,
+        transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
+      });
+      points = new THREE.Points(geo, mat);
+      points.frustumCulled = false;
+      points.renderOrder = 5;
+      points.visible = false;
+      scene.add(points);
+      window.addEventListener('resize', () => {
+        if (!mat) return;
+        mat.uniforms.uScale.value = _scaleUniform();
+        mat.uniforms.uTan.value = _tanUniform();
+      });
+    }
+
+    function _scaleUniform() {
+      // Device pixels, not CSS pixels: the renderer runs at a pixel ratio
+      // and gl_PointSize speaks device pixels.
+      const dev = (typeof renderer !== 'undefined' && renderer && renderer.domElement)
+        ? renderer.domElement.height : window.innerHeight;
+      return Math.max(1, dev) * 0.5;
+    }
+
+    function _tanUniform() {
+      const fov = (typeof camera !== 'undefined' && camera && camera.fov) ? camera.fov : 40;
+      return Math.tan((fov * Math.PI / 180) * 0.5) || 0.364;
+    }
+
+    /* ---- colours ------------------------------------------------------ */
+    function hexToRgb(h) {
+      if (Array.isArray(h)) return [h[0] / 255, h[1] / 255, h[2] / 255];
+      const m = /^#?([0-9a-f]{6})$/i.exec(String(h || ''));
+      if (!m) return [1, 1, 1];
+      const n = parseInt(m[1], 16);
+      return [(n >> 16 & 255) / 255, (n >> 8 & 255) / 255, (n & 255) / 255];
+    }
+
+    /* ---- particle primitives ------------------------------------------ */
+    function add(p) {
+      if (parts.length >= MAX) return;      // a crowded stage drops, not dies
+      parts.push(p);
+    }
+
+    function randCone(base, spreadDeg) {
+      // A direction within `spreadDeg` of `base` - the cone a spark or a
+      // muzzle flash throws its streaks into.
+      const sp = Math.max(0, Math.min(90, spreadDeg || 0)) * Math.PI / 180;
+      const z = 1 - Math.random() * (1 - Math.cos(sp));
+      const t = Math.random() * Math.PI * 2;
+      const r = Math.sqrt(Math.max(0, 1 - z * z));
+      const d = new THREE.Vector3(r * Math.cos(t), r * Math.sin(t), z);
+      const up = new THREE.Vector3(0, 1, 0);
+      const q = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 0, 1), base.clone().normalize());
+      return d.applyQuaternion(q);
+    }
+
+    function randSphere() {
+      return new THREE.Vector3(Math.random() * 2 - 1, Math.random() * 2 - 1, Math.random() * 2 - 1)
+        .normalize();
+    }
+
+    function baseParticle(def, pos, colorMix) {
+      const c1 = hexToRgb(def.color), c2 = hexToRgb(def.color2 || def.color);
+      const m = colorMix == null ? Math.random() : colorMix;
+      return {
+        x: pos.x, y: pos.y, z: pos.z,
+        vx: 0, vy: 0, vz: 0,
+        r: c1[0] + (c2[0] - c1[0]) * m,
+        g: c1[1] + (c2[1] - c1[1]) * m,
+        b: c1[2] + (c2[2] - c1[2]) * m,
+        a: 1, aBase: 1, size: (def.size || 2) * (0.6 + Math.random() * 0.8),
+        grow: 0, grav: 0, drag: 0,
+        life: (def.life || 0.35) * (0.75 + Math.random() * 0.5),
+        age: 0, orbit: null,
+      };
+    }
+
+    /* ---- one recipe per fx kind ---------------------------------------
+     * The compiler validated the numbers; these turn them into motion.
+     * Sizes are in stage units (~voxels), speeds in units/second. */
+    function spawnFx(def, pos, dirOverride) {
+      if (!fxOn) return;
+      init();
+      if (!inited) return;
+      const dirRaw = dirOverride || def.dir || [0, 1, 0];
+      const dir = new THREE.Vector3(dirRaw[0] || 0, dirRaw[1] || 0, dirRaw[2] || 0);
+      if (dir.lengthSq() < 1e-6) dir.set(0, 1, 0);
+      const n = Math.max(1, Math.min(64, Math.round(def.count || 1)));
+      const speed = def.speed || 0;
+      switch (def.kind) {
+        case 'spark': {
+          for (let i = 0; i < n; i++) {
+            const p = baseParticle(def, pos);
+            const v = randCone(dir, def.spread || 20).multiplyScalar(speed * (0.5 + Math.random() * 0.9));
+            p.vx = v.x; p.vy = v.y; p.vz = v.z;
+            p.grav = def.gravity || 0; p.drag = 2.2;
+            add(p);
+          }
+          break;
+        }
+        case 'burst': {
+          for (let i = 0; i < n; i++) {
+            const p = baseParticle(def, pos);
+            const v = randSphere().multiplyScalar(speed * (0.35 + Math.random() * 0.95));
+            p.vx = v.x; p.vy = v.y; p.vz = v.z;
+            p.grav = def.gravity || 0; p.drag = 1.6;
+            add(p);
+          }
+          const core = baseParticle(def, pos, 0);
+          core.size = (def.size || 2) * 3.2; core.life = 0.12; core.grow = 6;
+          add(core);
+          break;
+        }
+        case 'ring': {
+          // The shockwave: streaks thrown outward on the ground plane,
+          // which is where a slam's ring actually reads.
+          for (let i = 0; i < n; i++) {
+            const p = baseParticle(def, pos);
+            const a = (i / n) * Math.PI * 2 + Math.random() * 0.2;
+            p.vx = Math.cos(a) * speed; p.vz = Math.sin(a) * speed;
+            p.vy = (def.up || 1.5) * Math.random();
+            p.drag = 1.1; p.grow = -0.55;
+            add(p);
+          }
+          break;
+        }
+        case 'flash': {
+          const p = baseParticle(def, pos, 0);
+          p.size = (def.size || 4) * 2.6; p.life = def.life || 0.14;
+          p.grow = 5.5; p.a = 1;
+          add(p);
+          break;
+        }
+        case 'smoke': {
+          for (let i = 0; i < n; i++) {
+            const p = baseParticle(def, pos);
+            p.vx = (Math.random() - 0.5) * (speed || 6);
+            p.vz = (Math.random() - 0.5) * (speed || 6);
+            p.vy = (def.up || 9) * (0.7 + Math.random() * 0.6);
+            p.a = 0.38; p.aBase = 0.38; p.grow = 1.8; p.drag = 0.8;
+            add(p);
+          }
+          break;
+        }
+        case 'trail': {
+          // Slash arcs: an emitter that follows the bone for the effect's
+          // life, dropping bright motes along the path it takes.
+          emitters.push({
+            def, getPos: null, fixed: pos.clone(),
+            rate: Math.max(8, (def.count || 3) * 9),
+            ttl: def.life || 0.25, elapsed: 0, spread: def.spread || 0,
+          });
+          break;
+        }
+        case 'muzzle': {
+          for (let i = 0; i < n; i++) {
+            const p = baseParticle(def, pos);
+            const v = randCone(dir, def.spread || 12).multiplyScalar(speed * (0.6 + Math.random() * 0.8));
+            p.vx = v.x; p.vy = v.y; p.vz = v.z;
+            p.grav = def.gravity || 0; p.drag = 3.5;
+            add(p);
+          }
+          const core = baseParticle(def, pos, 0);
+          core.size = (def.size || 1.6) * 2.8; core.life = 0.09; core.grow = 4;
+          add(core);
+          break;
+        }
+        case 'beam': {
+          // A line of static motes along the direction - reads as a bolt
+          // without building a mesh the engine would have to throw away.
+          const len = Math.max(8, (def.size || 1.2) * 10);
+          const steps = Math.max(6, Math.min(28, Math.round(len / 1.5)));
+          for (let i = 0; i <= steps; i++) {
+            const f = i / steps;
+            const p = baseParticle(def, {
+              x: pos.x + dir.x * len * f,
+              y: pos.y + dir.y * len * f,
+              z: pos.z + dir.z * len * f,
+            }, f);
+            p.size = (def.size || 1.2) * (1.4 - f * 0.6);
+            p.life = (def.life || 0.25) * (1 - f * 0.55);
+            p.a = 0.9 - f * 0.35; p.aBase = p.a;
+            add(p);
+          }
+          break;
+        }
+        case 'projectile': {
+          shots.push({
+            def,
+            x: pos.x, y: pos.y, z: pos.z,
+            vx: dir.x * speed, vy: dir.y * speed, vz: dir.z * speed,
+            ttl: def.life || 0.9, age: 0,
+          });
+          break;
+        }
+        case 'aura': {
+          // Orbiting motes: spawn on a ring around the point and pull
+          // toward the centre each frame, so they circle rather than fly.
+          const r = Math.max(3, (def.size || 1.6) * 2.2);
+          for (let i = 0; i < n; i++) {
+            const a = (i / n) * Math.PI * 2;
+            const p = baseParticle(def, {
+              x: pos.x + Math.cos(a) * r,
+              y: pos.y + (Math.random() - 0.3) * r,
+              z: pos.z + Math.sin(a) * r,
+            });
+            const tan = new THREE.Vector3(-Math.sin(a), 0, Math.cos(a))
+              .multiplyScalar(speed || 8);
+            p.vx = tan.x; p.vz = tan.z;
+            p.orbit = { cx: pos.x, cz: pos.z, k: 6 };
+            p.a = 0.75; p.aBase = 0.75; p.drag = 0.4;
+            add(p);
+          }
+          break;
+        }
+        case 'debris': {
+          for (let i = 0; i < n; i++) {
+            const p = baseParticle(def, pos);
+            const v = randSphere().multiplyScalar(speed * (0.5 + Math.random() * 0.8));
+            v.y = Math.abs(v.y) * 0.8 + speed * 0.25;
+            p.vx = v.x; p.vy = v.y; p.vz = v.z;
+            p.grav = def.gravity || 140; p.drag = 0.25; p.a = 0.95; p.aBase = 0.95;
+            add(p);
+          }
+          break;
+        }
+        default: {
+          // Unknown kind (older payload): fall back to a modest burst so
+          // the event still shows up instead of silently doing nothing.
+          for (let i = 0; i < Math.min(n, 10); i++) {
+            const p = baseParticle(def, pos);
+            const v = randSphere().multiplyScalar(speed * 0.6 || 30);
+            p.vx = v.x; p.vy = v.y; p.vz = v.z;
+            add(p);
+          }
+        }
+      }
+    }
+
+    /* ---- simulation ---------------------------------------------------- */
+    function updateParticles(dt) {
+      for (let i = parts.length - 1; i >= 0; i--) {
+        const p = parts[i];
+        p.age += dt;
+        if (p.age >= p.life) { parts.splice(i, 1); continue; }
+        p.vy -= p.grav * dt;
+        if (p.drag) { const d = Math.max(0, 1 - p.drag * dt); p.vx *= d; p.vy *= d; p.vz *= d; }
+        if (p.orbit) {
+          p.vx += (p.orbit.cx - p.x) * p.orbit.k * dt;
+          p.vz += (p.orbit.cz - p.z) * p.orbit.k * dt;
+        }
+        p.x += p.vx * dt; p.y += p.vy * dt; p.z += p.vz * dt;
+        const f = p.age / p.life;
+        p.a = Math.pow(1 - f, 1.4) * (p.aBase == null ? 1 : p.aBase);
+      }
+    }
+
+    function updateEmitters(dt) {
+      for (let i = emitters.length - 1; i >= 0; i--) {
+        const e = emitters[i];
+        e.elapsed += dt;
+        if (e.elapsed >= e.ttl) { emitters.splice(i, 1); continue; }
+        e.acc = (e.acc || 0) + dt * e.rate;
+        while (e.acc >= 1) {
+          e.acc -= 1;
+          const pos = e.getPos ? e.getPos() : e.fixed;
+          if (!pos) break;
+          const p = baseParticle(e.def, pos);
+          p.vx = (Math.random() - 0.5) * 4;
+          p.vy = (Math.random() - 0.5) * 4;
+          p.vz = (Math.random() - 0.5) * 4;
+          p.a = 0.85; p.aBase = 0.85; p.drag = 0.5;
+          add(p);
+        }
+      }
+    }
+
+    function updateShots(dt) {
+      for (let i = shots.length - 1; i >= 0; i--) {
+        const s = shots[i];
+        s.age += dt;
+        if (s.age >= s.ttl) { shots.splice(i, 1); continue; }
+        s.x += s.vx * dt; s.y += s.vy * dt; s.z += s.vz * dt;
+        // The bolt itself: a bright core that lives exactly one frame and
+        // is re-added each tick, plus a fading wake behind it.
+        const core = baseParticle(s.def, { x: s.x, y: s.y, z: s.z }, 0);
+        core.size = (s.def.size || 2.2) * 1.6; core.life = 0.06; core.age = 0; core.a = 1;
+        add(core);
+        const wake = baseParticle(s.def, { x: s.x, y: s.y, z: s.z }, 0.8);
+        wake.size *= 0.7; wake.life = 0.22; wake.a = 0.6; wake.aBase = 0.6;
+        add(wake);
+      }
+    }
+
+    function writeBuffers() {
+      if (!inited) return;
+      const pos = geo.attributes.position.array;
+      const col = geo.attributes.aColor.array;
+      const siz = geo.attributes.aSize.array;
+      const n = Math.min(parts.length, MAX);
+      for (let i = 0; i < n; i++) {
+        const p = parts[i];
+        pos[i * 3] = p.x; pos[i * 3 + 1] = p.y; pos[i * 3 + 2] = p.z;
+        col[i * 4] = p.r; col[i * 4 + 1] = p.g; col[i * 4 + 2] = p.b; col[i * 4 + 3] = p.a;
+        siz[i] = p.size * (1 + p.grow * (p.age / Math.max(0.0001, p.life)));
+      }
+      geo.setDrawRange(0, n);
+      geo.attributes.position.needsUpdate = true;
+      geo.attributes.aColor.needsUpdate = true;
+      geo.attributes.aSize.needsUpdate = true;
+      points.visible = n > 0 && fxOn;
+    }
+
+    /* ---- camera shake ---------------------------------------------------
+     * Applied by offsetting the camera after the orbit has had its say,
+     * then restored right after the render so nothing accumulates. */
+    function shake(strength) {
+      if (!fxOn) return;
+      shakeAmt = Math.min(1.4, shakeAmt + Math.max(0.05, Math.min(1, strength || 0.35)));
+    }
+
+    /* ---- synthesized cue blips ------------------------------------------
+     * No audio files, no licensing, no loading: an oscillator per event
+     * type so TIMING is audible. The real sound is wired in the engine
+     * from the cue sheet; this just makes the moment checkable by ear. */
+    const BLIP = {
+      hit: [196, 'square', 0.11, 0.10], sfx: [740, 'sine', 0.06, 0.055],
+      camera: [98, 'sawtooth', 0.12, 0.07], telegraph: [392, 'triangle', 0.10, 0.06],
+      projectile: [932, 'sine', 0.14, 0.05], footstep: [147, 'triangle', 0.05, 0.05],
+      window: [523, 'sine', 0.08, 0.05], fx: [622, 'triangle', 0.07, 0.045],
+      message: [330, 'sine', 0.05, 0.04],
+    };
+    function blip(type) {
+      if (!sfxOn) return;
+      try {
+        actx = actx || new (window.AudioContext || window.webkitAudioContext)();
+        if (actx.state === 'suspended') actx.resume();
+        const cfg = BLIP[type] || [500, 'sine', 0.06, 0.045];
+        const o = actx.createOscillator(), g = actx.createGain();
+        const t0 = actx.currentTime;
+        o.type = cfg[1];
+        o.frequency.setValueAtTime(cfg[0], t0);
+        if (type === 'projectile') {
+          o.frequency.exponentialRampToValueAtTime(Math.max(60, cfg[0] * 0.45), t0 + cfg[2]);
+        }
+        g.gain.setValueAtTime(0.0001, t0);
+        g.gain.exponentialRampToValueAtTime(cfg[3], t0 + 0.012);
+        g.gain.exponentialRampToValueAtTime(0.0001, t0 + cfg[2]);
+        o.connect(g); g.connect(actx.destination);
+        o.start(t0); o.stop(t0 + cfg[2] + 0.03);
+      } catch { /* audio blocked or unavailable - timing is still visible */ }
+    }
+
+    /* ---- the event log ---------------------------------------------------
+     * A chip per fired event, top centre of the viewport. The operator
+     * should never have to wonder whether the hit frame actually fired. */
+    const TYPE_COLOR = {
+      hit: '#f87171', window: '#34d399', telegraph: '#fbbf24', fx: '#a78bfa',
+      sfx: '#38bdf8', camera: '#60a5fa', footstep: '#a1a1aa',
+      projectile: '#fb923c', message: '#a1a1aa',
+    };
+    function ensureLog() {
+      if (logHost && document.body.contains(logHost)) return logHost;
+      const vp = document.getElementById('three-viewport');
+      if (!vp) return null;
+      logHost = document.createElement('div');
+      logHost.id = 'vfx-event-log';
+      logHost.style.cssText = 'position:absolute;top:14px;left:50%;transform:translateX(-50%);'
+        + 'display:flex;flex-direction:column;align-items:center;gap:4px;z-index:30;'
+        + 'pointer-events:none;';
+      vp.appendChild(logHost);
+      return logHost;
+    }
+    function logEvent(ev) {
+      const host = ensureLog();
+      if (!host) return;
+      const chip = document.createElement('div');
+      const c = TYPE_COLOR[ev.type] || '#a1a1aa';
+      chip.style.cssText = `display:flex;align-items:center;gap:6px;padding:3px 10px;`
+        + `border-radius:9999px;background:rgba(8,9,12,0.82);border:1px solid ${c}55;`
+        + `font-family:ui-monospace,monospace;font-size:10px;color:${c};`
+        + `opacity:0;transition:opacity .12s;`;
+      chip.innerHTML = `<span style="width:6px;height:6px;border-radius:9999px;background:${c}"></span>`
+        + `<span>${ev.t != null ? 't=' + Number(ev.t).toFixed(2) + ' ' : ''}${String(ev.type).toUpperCase()}</span>`
+        + `<span style="color:#d4d4d8">"${String(ev.name || '').replace(/</g, '&lt;')}"</span>`;
+      host.appendChild(chip);
+      while (host.children.length > 6) host.removeChild(host.firstChild);
+      requestAnimationFrame(() => { chip.style.opacity = '1'; });
+      setTimeout(() => {
+        chip.style.opacity = '0';
+        setTimeout(() => { if (chip.parentNode) chip.parentNode.removeChild(chip); }, 250);
+      }, 2200);
+    }
+
+    /* ---- what a fired event does ---------------------------------------- */
+    function fireEvent(ev, ctx) {
+      ctx = ctx || {};
+      logEvent(ev);
+      const params = ev.params || {};
+      const fxDefs = (typeof state !== 'undefined' && state.mesh && state.mesh.fx) || {};
+      const def = params.fx ? fxDefs[params.fx] : null;
+      const pos = (ctx.bonePos && ctx.bonePos.clone ? ctx.bonePos.clone()
+        : new THREE.Vector3(0, (ctx.radius || 20) * 0.35, 0));
+      switch (ev.type) {
+        case 'fx':
+          if (def) spawnFx(def, pos, params.dir);
+          break;
+        case 'projectile': {
+          const pdef = def || { kind: 'projectile', color: '#fca5a5', color2: '#fef08a',
+                                size: 2.2, count: 1, life: 0.9, speed: 90 };
+          spawnFx(Object.assign({}, pdef, {
+            speed: params.speed != null ? params.speed : (pdef.speed || 90),
+            life: params.life != null ? params.life : (pdef.life || 0.9),
+          }), pos, params.dir);
+          break;
+        }
+        case 'camera':
+          shake(params.strength != null ? params.strength : 0.35);
+          break;
+        default:
+          break;
+      }
+      if (ev.type !== 'message' || def) blip(ev.type);
+    }
+
+    /* ---- frame lifecycle ------------------------------------------------ */
+    function tick(dt) {
+      if (!inited) return;
+      updateParticles(dt);
+      updateEmitters(dt);
+      updateShots(dt);
+      writeBuffers();
+      if (shakeAmt > 0 && typeof camera !== 'undefined' && camera) {
+        camBase = camera.position.clone();
+        const s = shakeAmt * shakeAmt * 0.9;
+        camera.position.x += (Math.random() * 2 - 1) * s;
+        camera.position.y += (Math.random() * 2 - 1) * s * 0.6;
+        camera.position.z += (Math.random() * 2 - 1) * s;
+        shakeAmt = Math.max(0, shakeAmt - dt * 2.4);
+      }
+    }
+
+    function endFrame() {
+      if (camBase && typeof camera !== 'undefined' && camera) {
+        camera.position.copy(camBase);
+        camBase = null;
+      }
+    }
+
+    function clear() {
+      parts.length = 0; emitters.length = 0; shots.length = 0;
+      shakeAmt = 0;
+      if (inited) { geo.setDrawRange(0, 0); points.visible = false; }
+      if (logHost) logHost.innerHTML = '';
+    }
+
+    function setFx(on) { fxOn = !!on; if (!on) clear(); if (points) points.visible = false; }
+    function setSfx(on) { sfxOn = !!on; }
+
+    return {
+      tick, endFrame, clear, fireEvent, spawnFx, shake, blip,
+      setFx, setSfx,
+      get fxOn() { return fxOn; },
+      get sfxOn() { return sfxOn; },
+      get liveParticles() { return parts.length; },
+    };
+  })();
+  window.VFX = VFX;
+
+  /* The dock toggles: FX on/off and cue blips on/off. Persisted through
+   * the same settings channel as every other viewport toggle. */
+  (function wireVfxToggles() {
+    const fxBtn = document.getElementById('vfx-fx-btn');
+    const sfxBtn = document.getElementById('vfx-sfx-btn');
+    if (fxBtn) fxBtn.addEventListener('click', () => {
+      VFX.setFx(!VFX.fxOn);
+      markToggle('vfx-fx-btn', VFX.fxOn);
+      syncSettings({ vfxOn: VFX.fxOn });
+      toast(VFX.fxOn ? 'FX ON' : 'FX OFF',
+            VFX.fxOn ? 'Particles, shake and event markers play' : 'Events still fire - only the visuals pause', 'ok');
+    });
+    if (sfxBtn) sfxBtn.addEventListener('click', () => {
+      VFX.setSfx(!VFX.sfxOn);
+      markToggle('vfx-sfx-btn', VFX.sfxOn);
+      syncSettings({ vfxSfxOn: VFX.sfxOn });
+      toast(VFX.sfxOn ? 'CUE BLIPS ON' : 'CUE BLIPS OFF',
+            VFX.sfxOn ? 'Synthesized timing cues for every event' : 'Silent - events stay visible', 'ok');
+    });
+  })();
+

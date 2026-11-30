@@ -1,0 +1,896 @@
+"""HTTP routing and static file serving
+
+Split from the original single-file studio_server.py; the code is unchanged,
+only reorganised. See studio/README_STUDIO.md for the module map.
+"""
+
+import argparse
+import base64
+import datetime
+import gzip
+import hashlib
+import io
+import json
+import os
+import re
+import shutil
+import sqlite3
+import struct
+import sys
+import urllib.error
+import urllib.request
+import uuid
+import zipfile
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import unquote, urlparse
+
+from studio.blockshape import blockshape_report
+from studio.compile_bridge import HAS_DESIGNBRIDGE, compile_source
+from studio.extract import extract_json, extract_json_block, extract_zone_lines, merge_zones
+from studio.guides import BRIEF_GUIDE, LIGHTING_GUIDE, STYLE_SPEC_PROMPT, SYSTEM_CONTEXT
+from studio.prompts import (blockplan_prompt, build_engineered_prompt,
+                          folders_block, jsonpick_prompt, style_spec_to_lock,
+                          zones_prompt)
+from studio.prompts_batch import blockshapes_prompt, slotmap_prompt_batch
+from studio.roles import role_prompt, roles_list
+from studio.runbook import plan_runbook, runbook_prompt
+from studio.storage import StudioStorage
+
+
+
+# The bundle root: the directory that holds studio_server.py,
+# designbridge.py and the ui/ folder. http_api.py lives one level
+# down inside studio/, so its own parent is the root.
+SCRIPT_DIR = Path(__file__).resolve().parent.parent
+
+# One identity for the whole bundle. Bumped on every delivery; the UI
+# shows it in the header (#build-stamp) and /api/health reports it, so
+# "which build is running?" always has a one-glance answer. Keep it in
+# sync with the stamp in ui/index.html when you bump it.
+BUILD_ID = "2026.11.30-3"
+
+
+
+# Studio HTML filenames to try, in order. The first two are the layouts this
+# repository has shipped with; the last two are legacy names.
+UI_CANDIDATES = (
+    # The split UI: layout in ui/index.html, styles in ui/css/, app code in
+    # the ordered ui/js/*.js chain. The older single-file layouts still work
+    # so an operator's custom build keeps loading.
+    "ui/index.html",
+    "index.html",
+    "static/index.html",
+    "designbridge_studio-v2.html",
+    "designbridge_studio.html",
+)
+
+
+
+def resolve_ui_path(value=None, required=True):
+    """Locate the Studio HTML file.
+
+    Relative paths are checked against the current directory first and then
+    against the directory holding studio_server.py, so the server starts the
+    same way from the repository root, from elsewhere, or from an IDE. When no
+    path is given, the usual filenames are searched in both places.
+    """
+    roots = list(dict.fromkeys((Path.cwd().resolve(), SCRIPT_DIR)))
+
+    if value:
+        candidate = Path(value).expanduser()
+        search = [candidate] if candidate.is_absolute() else [root / candidate for root in roots]
+        for path in search:
+            if path.is_file():
+                return path.resolve()
+        if required:
+            looked = "\n  ".join(str(p) for p in search)
+            raise FileNotFoundError(f"Studio HTML file not found. Looked at:\n  {looked}\nPass --ui <path> to point at it.")
+        return search[0]
+
+    for name in UI_CANDIDATES:
+        for root in roots:
+            path = root / name
+            if path.is_file():
+                return path.resolve()
+    if required:
+        looked = "\n  ".join(str(root / name) for name in UI_CANDIDATES for root in roots)
+        raise FileNotFoundError(
+            "Studio HTML file not found next to studio_server.py.\nLooked at:\n  "
+            + looked
+            + "\nPass --ui <path> to point at it."
+        )
+    return SCRIPT_DIR / UI_CANDIDATES[0]
+
+
+
+def make_handler(storage: StudioStorage, html_path: Path):
+    class StudioHandler(BaseHTTPRequestHandler):
+        # Content types that are worth gzipping. Mesh payloads, bootstrap
+        # JSON and the UI files are all text; on a localhost link the win is
+        # not bandwidth but parse-and-copy time on big libraries, where the
+        # uncompressed bootstrap ran past a megabyte.
+        _COMPRESSIBLE = ("application/json", "text/", "application/javascript",
+                         "image/svg+xml")
+
+        def _send_bytes(self, body: bytes, ctype: str, code: int = 200, extra_headers: dict = None):
+            head_only = getattr(self, "_head_only", False)
+            # ETag: same bytes, same tag. Static files and mesh payloads are
+            # stable, so a reload revalidates with If-None-Match and gets a
+            # 304 instead of the whole body again.
+            etag = '"' + hashlib.sha1(body).hexdigest()[:20] + '"'
+            if (code == 200 and extra_headers and extra_headers.get("ETag-able", True)
+                    and self.headers.get("If-None-Match") == etag):
+                self.send_response(304)
+                self.send_header("ETag", etag)
+                self.send_header("Access-Control-Allow-Origin", "*")
+                self.end_headers()
+                return
+            self.send_response(code)
+            self.send_header("Content-Type", ctype)
+            self.send_header("Access-Control-Allow-Origin", "*")
+            self.send_header("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS")
+            self.send_header("Access-Control-Allow-Headers", "Content-Type")
+            self.send_header("ETag", etag)
+            if extra_headers:
+                for k, v in extra_headers.items():
+                    if k != "ETag-able":
+                        self.send_header(k, v)
+            # Gzip anything textual over 1 KB when the client accepts it.
+            payload = body
+            if (len(body) > 1024 and code not in (204, 304)
+                    and any(ctype.startswith(t) or ctype == t for t in self._COMPRESSIBLE)
+                    and "gzip" in (self.headers.get("Accept-Encoding") or "")):
+                try:
+                    zipped = gzip.compress(body, compresslevel=6)
+                    if len(zipped) < len(body):
+                        payload = zipped
+                        self.send_header("Content-Encoding", "gzip")
+                        self.send_header("Vary", "Accept-Encoding")
+                except Exception:
+                    payload = body
+            self.send_header("Content-Length", str(len(payload)))
+            self.end_headers()
+            if not head_only and payload:
+                self.wfile.write(payload)
+
+        def _send_json(self, obj: dict, code: int = 200, extra_headers: dict = None):
+            self._send_bytes(json.dumps(obj).encode("utf-8"), "application/json; charset=utf-8",
+                             code, extra_headers)
+
+        def _read_json(self) -> dict:
+            length = int(self.headers.get("Content-Length") or 0)
+            if length <= 0:
+                return {}
+            raw = self.rfile.read(length).decode("utf-8", errors="replace")
+            return json.loads(raw or "{}")
+
+        def _send_ui_file(self, f: Path):
+            """Serve one static Studio UI file (css/js) with a sane MIME type."""
+            ctype = {
+                ".css": "text/css; charset=utf-8",
+                ".js": "application/javascript; charset=utf-8",
+                ".html": "text/html; charset=utf-8",
+                ".png": "image/png",
+                ".svg": "image/svg+xml",
+                ".woff2": "font/woff2",
+            }.get(f.suffix.lower(), "application/octet-stream")
+            return self._send_bytes(f.read_bytes(), ctype, 200,
+                                    {"Cache-Control": "no-cache"})
+
+        def do_OPTIONS(self):
+            self._send_bytes(b"", "text/plain", 204)
+
+        def do_HEAD(self):
+            # Some tooling (and the fetch API's HEAD use) probes with HEAD;
+            # answer with the same headers and no body.
+            self._head_only = True
+            try:
+                self.do_GET()
+            finally:
+                self._head_only = False
+
+        def do_GET(self):
+            parsed = urlparse(self.path)
+            path = parsed.path
+
+            try:
+
+                if path in ("/", "/index.html", "./index.html"):
+                    target = html_path
+                    if not target.is_file():
+                        target = resolve_ui_path(required=False)
+                    if not target.is_file():
+                        message = (
+                            "Studio HTML file not found next to studio_server.py. Looked for:\n  "
+                            + "\n  ".join(UI_CANDIDATES)
+                            + "\nPass --ui <path> to point at it."
+                        )
+                        return self._send_bytes(message.encode("utf-8"), "text/plain; charset=utf-8", 404)
+                    html = target.read_text(encoding="utf-8")
+                    # The single biggest load-time win: when a precompiled
+                    # Tailwind sheet ships beside the UI (ui/css/
+                    # studio.tailwind.css), swap the ~400 KB runtime CDN
+                    # compiler for it. The runtime JIT re-scanned every class
+                    # on every load; the compiled sheet is static bytes. The
+                    # inline tailwind.config block must go with it - with no
+                    # `tailwind` global it would throw and take down every
+                    # later script tag.
+                    css_candidates = [
+                        (root / "ui" / "css" / "studio.tailwind.css")
+                        for root in (target.parent.parent, Path.cwd(), SCRIPT_DIR)
+                    ]
+                    if any(p.is_file() for p in css_candidates):
+                        html = re.sub(
+                            r'<script src="https://cdn\.tailwindcss\.com[^"]*"></script>'
+                            r'<!--DB_TAILWIND-->',
+                            '<link rel="stylesheet" href="ui/css/studio.tailwind.css">',
+                            html, count=1)
+                        html = re.sub(
+                            r'<script id="tailwind-config">[\s\S]*?</script>',
+                            '<!-- tailwind config is baked into ui/css/studio.tailwind.css -->',
+                            html, count=1)
+                    # Point the two library tags at vendor/ when the operator
+                    # has put copies there, so the Studio needs no internet.
+                    for marker, local in (("<!--DB_TAILWIND-->", "tailwind.js"),
+                                          ("<!--DB_THREE-->", "three.min.js")):
+                        if marker not in html:
+                            continue
+                        if not any((root / "vendor" / local).is_file()
+                                   for root in (Path.cwd(), SCRIPT_DIR, target.parent)):
+                            continue
+                        html = re.sub(
+                            r'<script src="https://[^"]+"></script>(?=' + re.escape(marker) + ')',
+                            f'<script src="/vendor/{local}"></script>',
+                            html, count=1)
+                    return self._send_bytes(
+                        html.encode("utf-8"),
+                        "text/html; charset=utf-8",
+                        200,
+                        {"Cache-Control": "no-store"},
+                    )
+
+                if path == "/api/health":
+                    return self._send_json({
+                        "ok": True,
+                        "engine": "DESIGNBRIDGE_CORE" if HAS_DESIGNBRIDGE else "SQLITE_DISK_ENGINE",
+                        "build": BUILD_ID,
+                        "dbPath": str(storage.db_path),
+                    })
+
+
+                if path == "/api/bootstrap":
+                    return self._send_json(storage.get_bootstrap_state())
+
+                if path.startswith("/api/asset/"):
+                    # The lazy twin of the slim bootstrap: one asset with its
+                    # whole revision and chat history, fetched when the deep
+                    # views open (revision rail, DAG map, chat panel).
+                    aid = unquote(path.rsplit("/", 1)[-1])
+                    proj = storage.get_full_project(aid)
+                    if not proj:
+                        return self._send_json({"ok": False, "error": f"No asset {aid!r}"}, 404)
+                    return self._send_json({"ok": True, "project": proj})
+
+                if path == "/api/settings":
+                    return self._send_json({"ok": True, "settings": storage.get_settings()})
+
+                if path == "/api/style-prompt":
+                    brief = (urlparse(self.path).query or "")
+                    from urllib.parse import parse_qs
+                    b = (parse_qs(brief).get("brief", [""])[0] or
+                         "(none given - ask the operator what look they want, "
+                         "or propose a sensible default and say so in notes)")
+                    txt = STYLE_SPEC_PROMPT.format(brief=b)
+                    return self._send_json({"ok": True, "prompt": txt, "length": len(txt)})
+
+                if path == "/api/lightguide":
+                    return self._send_json({"ok": True, "prompt": LIGHTING_GUIDE,
+                                             "length": len(LIGHTING_GUIDE)})
+
+                if path == "/api/briefguide":
+                    return self._send_json({"ok": True, "prompt": BRIEF_GUIDE,
+                                             "length": len(BRIEF_GUIDE)})
+
+                if path == "/api/context":
+                    return self._send_json({"ok": True, "context": SYSTEM_CONTEXT,
+                                             "length": len(SYSTEM_CONTEXT)})
+
+                if path.startswith("/ui/"):
+                    # The Studio UI now lives as real files under ui/ (index.html
+                    # + css/ + js/). Served straight from disk next to the
+                    # server, with the same marker swap as the entry page so a
+                    # vendored three.js/tailwind works offline here too.
+                    rel = unquote(path[len("/ui/"):])
+                    rel = os.path.normpath(rel)
+                    if not rel.startswith(("..", "/")) and re.fullmatch(r"[A-Za-z0-9_./-]+", rel):
+                        for root in (html_path.parent.parent, Path.cwd(), SCRIPT_DIR):
+                            f = root / "ui" / rel
+                            if f.is_file():
+                                return self._send_ui_file(f)
+                    return self._send_bytes(b"not found", "text/plain; charset=utf-8", 404)
+
+                if path.startswith("/vendor/"):
+                    # Optional offline libraries. If the operator has dropped
+                    # three.min.js / tailwind.js into vendor/ they are served
+                    # from here; otherwise an empty 200 keeps the console clean
+                    # and index.html falls through to its CDN <script>.
+                    name = os.path.basename(unquote(path))
+                    if name and re.fullmatch(r"[A-Za-z0-9._-]+", name):
+                        for root in (Path.cwd(), SCRIPT_DIR, html_path.parent):
+                            f = root / "vendor" / name
+                            if f.is_file():
+                                ctype = "application/javascript" if name.endswith(".js") else "text/css"
+                                return self._send_bytes(f.read_bytes(), ctype, 200,
+                                                        {"Cache-Control": "max-age=86400"})
+                    return self._send_bytes(
+                        b"/* no vendored copy present - falling back to the CDN */",
+                        "application/javascript", 200)
+
+                if path.startswith("/api/mesh/"):
+                    parts = [unquote(x) for x in path.split("/") if x]
+                    if len(parts) == 4:
+                        _, _, pid, cid = parts
+                        # The geometry of a revision is immutable, but the
+                        # slot bindings riding on the same URL are not - a
+                        # mapping can be applied long after the commit. So
+                        # the mesh is revalidated every time (ETag + 304 when
+                        # truly unchanged) instead of cached blind.
+                        return self._send_json(storage.mesh_json(pid, cid), 200,
+                                                {"Cache-Control": "no-cache"})
+                    return self._send_json({"ok": False, "error": "Invalid mesh route"}, 400)
+
+                if path.startswith("/api/preview/"):
+                    parts = [unquote(x) for x in path.split("/") if x]
+                    if len(parts) == 4:
+                        _, _, pid, cid = parts
+                        raw = storage.preview_png(pid, cid)
+                        if raw:
+                            return self._send_bytes(raw, "image/png", 200, {"Cache-Control": "no-store"})
+                    return self._send_bytes(b"", "image/png", 404)
+
+                if path.startswith("/api/imported/"):
+                    tid = unquote(path.rsplit("/", 1)[-1])
+                    if tid.endswith(".png"):
+                        tid = tid[:-4]
+                    raw = storage.imported_png(tid)
+                    if raw:
+                        return self._send_bytes(raw, "image/png", 200,
+                                                {"Cache-Control": "no-store"})
+                    return self._send_bytes(b"", "image/png", 404)
+
+                if path.startswith("/api/thumb/"):
+                    parts = [unquote(x) for x in path.split("/") if x]
+                    if len(parts) == 4:
+                        _, _, pid, cid = parts
+                        # Lazy: renders on first ask (once), cached on disk
+                        # after, so the tree's faces cost nothing on reload.
+                        raw = storage.thumbnail_bytes(pid, cid)
+                        if raw:
+                            return self._send_bytes(raw, "image/png", 200,
+                                                    {"Cache-Control": "max-age=86400"})
+                    return self._send_bytes(b"", "image/png", 404)
+
+                if path == "/api/export/bulk.zip":
+                    from urllib.parse import parse_qs as _pq
+                    q = _pq(parsed.query)
+                    ids = [x for x in (q.get("ids", [""])[0] or "").split(",") if x]
+                    fmt = (q.get("fmt", ["obj"])[0] or "obj")
+                    scope = (q.get("versions", ["head"])[0] or "head")
+                    cids = [x for x in (q.get("commits", [""])[0] or "").split(",") if x]
+                    if not ids:
+                        return self._send_json({"ok": False, "error": "No assets selected"}, 400)
+                    data, ctype, fname = storage.build_bulk_zip(
+                        ids, fmt, scope, cids, (q.get("name", [""])[0] or "").strip())
+                    return self._send_bytes(data, ctype, 200,
+                                            {"Content-Disposition": f'attachment; filename="{fname}"'})
+
+                if path.startswith("/api/export/"):
+                    parts = [unquote(x) for x in path.split("/") if x]
+                    # /api/export/<project_id>/repo.zip
+                    if len(parts) == 4 and parts[3] == "repo.zip":
+                        data, ctype, fname = storage.build_repo_zip(parts[2])
+                        return self._send_bytes(data, ctype, 200, {"Content-Disposition": f'attachment; filename="{fname}"'})
+                    # /api/export/<project_id>/<commit_id>/<fmt>
+                    if len(parts) == 5:
+                        _, _, pid, cid, fmt = parts
+                        data, ctype, fname = storage.build_export_bytes(pid, cid, fmt)
+                        return self._send_bytes(data, ctype, 200, {"Content-Disposition": f'attachment; filename="{fname}"'})
+                    return self._send_json({"ok": False, "error": "Invalid export route"}, 400)
+
+                return self._send_json({"ok": False, "error": f"Unknown route {path}"}, 404)
+            except Exception as exc:
+                return self._send_json({"ok": False, "error": str(exc)}, 500)
+
+        def do_PUT(self):
+            parsed = urlparse(self.path)
+            try:
+                if parsed.path == "/api/settings":
+                    patch = self._read_json()
+                    saved = storage.update_settings(patch)
+                    return self._send_json({"ok": True, "settings": saved})
+                return self._send_json({"ok": False, "error": "Not found"}, 404)
+            except Exception as exc:
+                return self._send_json({"ok": False, "error": str(exc)}, 500)
+
+        def do_PATCH(self):
+            parsed = urlparse(self.path)
+            parts = [unquote(x) for x in parsed.path.split("/") if x]
+            try:
+                if len(parts) == 3 and parts[0] == "api" and parts[1] == "projects":
+                    body = self._read_json()
+                    return self._send_json(storage.rename_project(
+                        parts[2], body.get("name", ""), body.get("folder")))
+                return self._send_json({"ok": False, "error": "Not found"}, 404)
+            except Exception as exc:
+                return self._send_json({"ok": False, "error": str(exc)}, 400)
+
+        def do_DELETE(self):
+            parsed = urlparse(self.path)
+            parts = [unquote(x) for x in parsed.path.split("/") if x]
+            try:
+                if len(parts) == 3 and parts[0] == "api" and parts[1] == "projects":
+                    return self._send_json(storage.delete_project(parts[2]))
+                return self._send_json({"ok": False, "error": "Not found"}, 404)
+            except Exception as exc:
+                return self._send_json({"ok": False, "error": str(exc)}, 400)
+
+        def do_POST(self):
+            parsed = urlparse(self.path)
+            path = parsed.path
+            parts = [unquote(x) for x in path.split("/") if x]
+            try:
+                body = self._read_json()
+
+                # ---- BACKUPS ------------------------------------------
+                # The database is the index, the projects/ tree is the
+                # truth. These routes keep both safe: list what snapshots
+                # exist, take one now, put one back. The SETUP card and
+                # curl both land here.
+                if path == "/api/backups":
+                    # {"action":"create"} snapshots now; anything else
+                    # (or nothing) lists. One route, one verb.
+                    if str(body.get("action") or "").strip() == "create":
+                        return self._send_json(storage.backup_workspace(
+                            str(body.get("reason") or "manual")))
+                    return self._send_json(storage.list_backups())
+                if path == "/api/backups/restore":
+                    name = str(body.get("name") or "").strip()
+                    if not name:
+                        return self._send_json(
+                            {"ok": False, "error": "Which backup? POST {\"name\": ...}"},
+                            400)
+                    return self._send_json(storage.restore_backup(name))
+                if path == "/api/rebuild":
+                    # Re-scan projects/ for manifests the database does not
+                    # know and import them. The boot already does this; the
+                    # route exists for after a manual copy into the tree.
+                    n = storage.sync_disk_projects(verbose=False)
+                    return self._send_json({"ok": True, "reimported": n})
+
+                if path == "/api/commits/label":
+                    return self._send_json(storage.set_commit_label(body))
+
+                if path == "/api/commits/promote":
+                    return self._send_json(storage.promote_commits(body))
+
+                if path == "/api/commits/delete":
+                    return self._send_json(storage.delete_commits(body))
+
+                if path == "/api/selfcheck/prompt":
+                    return self._send_json(storage.selfcheck_brief(body))
+
+                if path == "/api/folders/create":
+                    return self._send_json(storage.create_folder(body))
+
+                if path == "/api/folders/delete":
+                    return self._send_json(storage.delete_folder(body))
+
+                if path == "/api/rename/prompt":
+                    return self._send_json(storage.rename_brief(body))
+
+                if path == "/api/rename/apply":
+                    return self._send_json(storage.apply_rename(body))
+
+                if path == "/api/projects/action":
+                    return self._send_json(storage.bulk_project_action(body))
+
+                if path == "/api/intake":
+                    return self._send_json(storage.intake_documents(body))
+
+                if path == "/api/projects/bulk":
+                    return self._send_json(storage.create_projects_bulk(body))
+
+                if path == "/api/projects/track":
+                    return self._send_json(storage.set_project_track(body))
+
+                if path == "/api/blocks":
+                    return self._send_json(storage.save_block(body))
+
+                if path == "/api/blocks/delete":
+                    return self._send_json(storage.delete_block(body))
+
+                if path == "/api/projects":
+                    return self._send_json(storage.create_project(body))
+                if len(parts) == 4 and parts[0] == "api" and parts[1] == "projects" and parts[3] == "duplicate":
+                    return self._send_json(storage.duplicate_project(parts[2]))
+                if path == "/api/checkout":
+                    return self._send_json(storage.checkout_commit(body["projectId"], body["commitId"]))
+                if path == "/api/branches/fork":
+                    return self._send_json(storage.fork_branch(body["projectId"], body["sourceCommitId"], body["branchName"]))
+                if path == "/api/branches/merge":
+                    return self._send_json(storage.merge_branch(body["projectId"], body["sourceCommitId"]))
+                if path == "/api/locks":
+                    return self._send_json({"ok": True, "locks": storage.list_locks(),
+                                             "scopes": storage.scopes_for_asset(
+                                                 (body.get("projectId") or "").strip()),
+                                             "resolved": storage.resolved_lock(
+                                                 (body.get("projectId") or "").strip(),
+                                                 body.get("fallback") or "")})
+                if path == "/api/roles":
+                    return self._send_json({"ok": True, "roles": roles_list()})
+
+                if path == "/api/role/prompt":
+                    rid = (body.get("id") or "artist").strip()
+                    txt = role_prompt(storage, rid, body)
+                    if not txt:
+                        return self._send_json(
+                            {"ok": False, "error": f"No role {rid!r} - the roles are: "
+                             + ", ".join(r["id"] for r in roles_list())}, 404)
+                    return self._send_json({"ok": True, "id": rid, "prompt": txt,
+                                            "length": len(txt)})
+
+                if path == "/api/scenes":
+                    return self._send_json({"ok": True, "scenes": storage.list_scenes()})
+                if path == "/api/scenes/save":
+                    return self._send_json(storage.save_scene(body))
+                if path == "/api/scenes/delete":
+                    return self._send_json(storage.delete_scene(body))
+
+                if path == "/api/scopes":
+                    # Scoped configuration: every project/folder level default
+                    # in one list, plus - when an asset is named - exactly what
+                    # resolves onto it and from where.
+                    aid = (body.get("projectId") or
+                           (urlparse(self.path).query or "").replace("asset=", "")).strip()
+                    out = {"ok": True, "settings": storage.list_scope_settings()}
+                    if aid:
+                        out["resolved"] = storage.resolved_settings(aid)
+                        out["bindings"] = storage.resolved_slot_bindings(aid)
+                    return self._send_json(out)
+                if path == "/api/scopes/set":
+                    return self._send_json(storage.set_scope_setting(
+                        body.get("scope") or "", body.get("key") or "",
+                        body.get("value")))
+                if path == "/api/scopes/clear":
+                    return self._send_json(storage.clear_scope_setting(
+                        body.get("scope") or "", body.get("key") or ""))
+                if path == "/api/locks/set":
+                    return self._send_json(storage.set_lock(
+                        body.get("scope") or "", body.get("body") or ""))
+
+                if path == "/api/workspaces":
+                    return self._send_json({"ok": True, "workspaces": storage.list_workspaces()})
+                if path == "/api/workspaces/save":
+                    return self._send_json(storage.save_workspace(body))
+                if path == "/api/workspaces/delete":
+                    return self._send_json(storage.delete_workspace(body))
+                if path == "/api/workspaces/history":
+                    return self._send_json(storage.workspace_history(
+                        (body.get("id") or "").strip(), int(body.get("limit") or 120)))
+
+                if path == "/api/zones/prompt":
+                    pid = (body.get("projectId") or "").strip()
+                    st = storage.get_bootstrap_state()
+                    pr = st["projects"].get(pid) or {}
+                    cm = storage._commit_row(pid, pr.get("headCommitId") or "")
+                    res = compile_source((cm["dsl"] if cm else "") or "")
+                    if not res.ok or res.kind != "structure":
+                        raise ValueError("Zones are for a structure that compiles.")
+                    d = res.doc
+                    ys = sorted({y for (_x, y, _z) in d.cells})
+                    return self._send_json({"ok": True, "prompt": zones_prompt(
+                        d.name, d.size, [dict(z) for z in (getattr(d, "zones", None) or [])], ys)})
+
+                if path == "/api/zones/apply":
+                    pid = (body.get("projectId") or "").strip()
+                    st = storage.get_bootstrap_state()
+                    pr = st["projects"].get(pid) or {}
+                    cm = storage._commit_row(pid, pr.get("headCommitId") or "")
+                    lines = extract_zone_lines(body.get("text") or "")
+                    if not lines:
+                        raise ValueError('No zone lines in that text. Each starts with '
+                                         'zone "name" (x,y,z) (x,y,z).')
+                    merged = merge_zones((cm["dsl"] if cm else "") or "", lines)
+                    out = dict(body)
+                    out["rawAiResponse"] = merged
+                    out["note"] = f"Zones: {len(lines)} declared"
+                    return self._send_json(storage.compile_and_save(out))
+
+                if path == "/api/palette/project":
+                    return self._send_json(storage.project_palette(
+                        (body.get("workspaceId") or "").strip()))
+
+                if path == "/api/blockshape/check":
+                    pid = (body.get("projectId") or "").strip()
+                    st = storage.get_bootstrap_state()
+                    pr = st["projects"].get(pid) or {}
+                    cm = storage._commit_row(pid, pr.get("headCommitId") or "")
+                    return self._send_json({"ok": True, "report": blockshape_report(
+                        (cm["dsl"] if cm else "") or "")})
+
+                if path == "/api/blockshape/mode":
+                    pid = (body.get("projectId") or "").strip()
+                    if "on" in body:
+                        storage.set_meta(pid, "block_shape", {"on": bool(body.get("on"))})
+                    # What applies: the asset's own switch when it has one,
+                    # else the scoped default (folder -> project -> studio).
+                    own = storage.get_meta(pid, "block_shape") or {}
+                    has_own = "on" in own
+                    return self._send_json({
+                        "ok": True,
+                        "on": bool(own.get("on")) if has_own else storage.resolved_blockshape(pid),
+                        "own": bool(own.get("on")) if has_own else None,
+                        "scope": None if has_own else storage.resolved_settings(pid).get("blockshape", {}),
+                    })
+
+                if path == "/api/blockplan/prompt":
+                    pid = (body.get("projectId") or "").strip()
+                    return self._send_json({"ok": True, "prompt": blockplan_prompt(
+                        body.get("instruction") or "",
+                        storage.list_textures(),
+                        storage.effective_lock("", (body.get("styleLock") or "")),
+                        (body.get("style") or {}).get("forms") or [])})
+
+                if path == "/api/blockplan/apply":
+                    return self._send_json(storage.apply_blockplan(body))
+
+                if path == "/api/blockplan":
+                    return self._send_json({"ok": True, "plan": storage.block_plan(
+                        (body.get("projectId") or "").strip())})
+
+                if path == "/api/texture/intent":
+                    pid = (body.get("projectId") or "").strip()
+                    if "target" in body:
+                        tgt = str(body.get("target") or "block").lower()
+                        if tgt not in storage.TEXTURE_TARGETS:
+                            raise ValueError(f"target must be one of {', '.join(storage.TEXTURE_TARGETS)}")
+                        storage.set_meta(pid, "texture_intent", {
+                            "target": tgt,
+                            "wrap": str(body.get("wrap") or "around"),
+                            "note": str(body.get("note") or ""),
+                        })
+                    return self._send_json({"ok": True, "intent": storage.texture_intent(pid)})
+
+                if path == "/api/slots":
+                    return self._send_json(storage.asset_slots(
+                        (body.get("projectId") or "").strip()))
+
+                if path == "/api/slotmap/prompt":
+                    # Every door asks in the SAME multi-asset shape, whether
+                    # the scope is one asset, a selection, or the whole
+                    # workspace: one format taught once, one door to paste
+                    # the answer back into. A single asset is just a batch
+                    # of one, and the reply still names its asset so it can
+                    # be pasted anywhere.
+                    ids = [str(x) for x in (body.get("projectIds") or []) if str(x).strip()]
+                    open_pid = (body.get("projectId") or "").strip()
+                    tg = storage.slotmap_targets(ids or None,
+                                                 (body.get("workspaceId") or "").strip())
+                    if not tg:
+                        return self._send_json({"ok": False, "error":
+                            "No models or props with colour slots to map. A "
+                            "building binds its textures in its own source."}, 400)
+                    if open_pid:
+                        for t in tg:
+                            if t["id"] == open_pid:
+                                t["open"] = True
+                        # The open asset is listed even when a selection
+                        # narrowed the scope, so the ask line stays true.
+                        if ids and not any(t.get("open") for t in tg):
+                            extra = storage.slotmap_targets([open_pid])
+                            for t in extra:
+                                t["open"] = True
+                            tg = sorted(tg + extra, key=lambda d: d["name"].lower())
+                    if ids:
+                        idset = {i for i in ids}
+                        for t in tg:
+                            if t["id"] in idset:
+                                t["selected"] = True
+                    if ids:
+                        names = ", ".join(t["name"] for t in tg if t.get("selected")) or "(none)"
+                        ask = f"these {len(ids)} selected asset(s): {names}"
+                    elif open_pid and any(t.get("open") for t in tg):
+                        nm = next(t["name"] for t in tg if t.get("open"))
+                        if len(tg) > 1:
+                            ask = (f"the open asset {nm}. The others are listed for context - "
+                                   "bind them only if the plan clearly calls for it, and say so")
+                        else:
+                            ask = f"the open asset {nm}"
+                    else:
+                        ask = "every asset listed below"
+                    return self._send_json({"ok": True, "count": len(tg),
+                        "assets": [{"id": t["id"], "name": t["name"],
+                                    "kind": t["kind"],
+                                    "slots": len(t["slots"])} for t in tg],
+                        "prompt": slotmap_prompt_batch(
+                            tg, storage.usable_textures("", body.get("scope") or ""),
+                            ask=ask)})
+
+                if path == "/api/slotmap/preview":
+                    # Same parser and validator as apply, with nothing written.
+                    # The paste dialog can then show exactly which asset each
+                    # colour is going to before the operator commits.
+                    return self._send_json(storage.plan_slotmap_batch(
+                        body, body.get("text") or "", apply=False))
+
+                if path == "/api/slotmap/apply":
+                    # One door for both shapes: a single-asset mapping and a
+                    # batch covering many are the same job at two sizes, and
+                    # refusing the wrong one helps nobody.
+                    res = storage.apply_slotmap_batch(body, body.get("text") or "")
+                    if not res.get("ok"):
+                        return self._send_json(res, 400)
+                    pid = (body.get("projectId") or "").strip()
+                    if pid:
+                        try:
+                            out = storage.asset_slots(pid)
+                        except Exception:
+                            out = {"ok": True}
+                        out.update({k: v for k, v in res.items() if k != "ok"})
+                        mine = next((a for a in res["assets"] if a["id"] == pid), None)
+                        out["applied"] = (mine or {}).get("bound", {})
+                        out["clearedHexes"] = (mine or {}).get("cleared", [])
+                        return self._send_json(out)
+                    return self._send_json(res)
+
+                if path == "/api/jsonpick/prompt":
+                    # Which assets to export, as one JSON block. Built here so
+                    # the prompt text lives with every other prompt on the
+                    # server and the UI holds none of it.
+                    boot = storage.get_bootstrap_state()
+                    rows = [{"name": p.get("name") or pid, "id": pid,
+                             "folder": p.get("folder") or "",
+                             "kind": (p.get("track") or "").lower()}
+                            for pid, p in (boot.get("projects") or {}).items()]
+                    txt = jsonpick_prompt(rows)
+                    return self._send_json({"ok": True, "prompt": txt, "length": len(txt)})
+
+                if path == "/api/runbook/prompt":
+                    # The one prompt that turns an AI loose on the whole
+                    # studio: a numbered plan of operations, pasted back once.
+                    return self._send_json({"ok": True,
+                        "prompt": runbook_prompt(storage, body),
+                        "length": len(runbook_prompt(storage, body))})
+
+                if path == "/api/runbook/preview":
+                    # Dry-run the whole sequence: every step validated against
+                    # real state, nothing written. from/to slice the plan the
+                    # same way an apply can, so the runner previews exactly
+                    # the page it is about to run.
+                    return self._send_json(plan_runbook(
+                        storage, body, body.get("text") or "", apply=False,
+                        from_step=body.get("from"), to_step=body.get("to")))
+
+                if path == "/api/runbook/apply":
+                    # from/to execute a slice of the plan - the plan runner's
+                    # page-at-a-time drive. ask_human steps are never executed
+                    # here; they come back flagged for the runner to stop on.
+                    res = plan_runbook(storage, body, body.get("text") or "", apply=True,
+                                       from_step=body.get("from"), to_step=body.get("to"))
+                    if not res.get("ok"):
+                        return self._send_json(res, 400)
+                    return self._send_json(res)
+
+                if path == "/api/blockshapes/prompt":
+                    cands = storage.blockshape_candidates(
+                        (body.get("workspaceId") or "").strip())
+                    return self._send_json({"ok": True, "count": len(cands),
+                                            "candidates": cands,
+                                            "prompt": blockshapes_prompt(cands)})
+
+                if path == "/api/blockshapes/apply":
+                    got = extract_json_block(body.get("text") or "", "strata.blockshapes")
+                    rows = got.get("shapes") if isinstance(got, dict) else None
+                    if not isinstance(rows, list) or not rows:
+                        return self._send_json({"ok": False, "error":
+                            'No "shapes" array in that text. Paste the whole reply, '
+                            'including the {"shapes": [...]} block.'}, 400)
+                    return self._send_json(storage.apply_blockshapes(rows))
+
+                if path == "/api/slots/bind":
+                    pid = (body.get("projectId") or "").strip()
+                    binds = storage.get_meta(pid, "slot_bindings") or {}
+                    hx = str(body.get("hex") or "").upper()
+                    tex = str(body.get("texture") or "")
+                    if tex:
+                        binds[hx] = tex
+                    else:
+                        binds.pop(hx, None)
+                    storage.set_meta(pid, "slot_bindings", binds)
+                    return self._send_json(storage.asset_slots(pid))
+
+                if path == "/api/textures/imported":
+                    return self._send_json({"ok": True,
+                                            "textures": storage.list_imported_textures()})
+
+                if path == "/api/textures/import":
+                    # The PNG arrives base64 so it rides the same JSON POST
+                    # path as everything else - no multipart parser needed.
+                    b64 = body.get("png") or ""
+                    if "," in b64[:64] and b64.lstrip().startswith("data:"):
+                        b64 = b64.split(",", 1)[1]
+                    try:
+                        raw = base64.b64decode(b64, validate=False)
+                    except Exception:
+                        return self._send_json({"ok": False,
+                                                "error": "Could not decode that file."}, 400)
+                    return self._send_json(storage.import_texture(
+                        body.get("name") or "", raw,
+                        (body.get("target") or "any").strip(),
+                        body.get("note") or ""))
+
+                if path == "/api/textures/imported/delete":
+                    return self._send_json(storage.delete_imported_texture(
+                        (body.get("id") or "").strip()))
+
+                if path == "/api/textures/usable":
+                    return self._send_json({"ok": True,
+                        "textures": storage.usable_textures(
+                            (body.get("target") or "").strip(),
+                            (body.get("scope") or "").strip(),
+                            bool(body.get("strict"))),
+                        "scopes": storage.texture_scopes()})
+
+                if path == "/api/palettes":
+                    return self._send_json({"ok": True, "palettes": storage.list_palettes(
+                        (body.get("projectId") or "").strip())})
+                if path == "/api/palettes/save":
+                    return self._send_json(storage.save_palette(body))
+                if path == "/api/palettes/activate":
+                    return self._send_json(storage.activate_palette(body))
+                if path == "/api/palettes/delete":
+                    return self._send_json(storage.delete_palette(body))
+
+                if path == "/api/animate/prompt":
+                    return self._send_json(storage.animation_brief(
+                        (body.get("projectId") or "").strip(), body.get("clips") or ""))
+
+                if path == "/api/animate/apply":
+                    return self._send_json(storage.apply_animation(body))
+
+                if path == "/api/compile":
+                    return self._send_json(storage.compile_and_save(body))
+                if path == "/api/llm/run":
+                    return self._send_json(storage.run_direct_llm(body.get("prompt", "")))
+                if path == "/api/prompt":
+                    # A building binds its materials to textures that exist.
+                    # The model cannot know their names unless it is told, so
+                    # the workspace's own texture assets ride along.
+                    if "textures" not in body:
+                        body["textures"] = storage.list_textures()
+                    # The prompt states the real folder tree and where this
+                    # asset lives, so replies can file things somewhere that
+                    # exists instead of inventing paths.
+                    body["_folders"] = storage.list_folders()
+                    pid = (body.get("projectId") or "").strip()
+                    body["_openFolder"] = ""
+                    if pid:
+                        boot = storage.get_bootstrap_state()
+                        body["_openFolder"] = ((boot.get("projects") or {}).get(pid) or {}).get("folder") or ""
+                    return self._send_json(build_engineered_prompt(body))
+                if path == "/api/style-parse":
+                    spec, err = extract_json(body.get("text", ""))
+                    if spec is None:
+                        return self._send_json(
+                            {"ok": False,
+                             "error": f"Could not read a JSON style spec: {err}"}, 400)
+                    return self._send_json(style_spec_to_lock(spec))
+                return self._send_json({"ok": False, "error": f"Unknown POST route {path}"}, 404)
+            except Exception as exc:
+                return self._send_json({"ok": False, "error": str(exc)}, 400)
+
+        def log_message(self, fmt, *args):
+            pass
+
+    return StudioHandler

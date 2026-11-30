@@ -38,9 +38,37 @@ problem disappears entirely.** `dbcheck.py` warns when it does not.
 
 - Two keys for the same bone at the same `t` are **not merged**. Write one key
   carrying both `rot=` and `pos=`.
-- Keys interpolate linearly between the times given; there is no easing.
+- Keys interpolate linearly between the times given — **unless a key carries
+  `ease=`**, which shapes the segment it starts. The viewport evaluates the
+  curve directly; the GLB export bakes eased segments into dense linear
+  sub-keys (~30/s, capped at 24 per segment) because LINEAR is all glTF
+  guarantees. Curves: `linear smooth in out in_out in_back out_back bounce`.
+- `scale=(sx,sy,sz)` is a **multiplier** (1 = rest), not a size. Short tuples
+  pad with 1: `scale=(0.8)` squashes every axis. It applies about the bone's
+  pivot and carries children with it, and exports as a real glTF `scale`
+  channel.
 - A bone with no keys does not move — but it still follows its parent, which
   is the whole reason to parent limbs.
+- A rotation segment over 200° in one axis warns: it reads as a spin. Split
+  it with an extra key, or mean it and keep it.
+
+## Events and fx (the combat layer)
+
+- `event <type> "<name>" t=<sec> [bone=<bone>] [params...]` lives inside an
+  `animation` block and fires when the playhead crosses `t`. Types: `hit
+  window telegraph fx sfx camera footstep projectile message`. An event with
+  no `t=` warns and defaults to 0; an unknown type or bone is an error with a
+  suggestion.
+- `fx <name> <kind> [params...]` is a doc-level statement (it may sit anywhere,
+  including inside an animation block — it registers at document level either
+  way). Kinds: `spark burst ring flash smoke trail muzzle beam projectile
+  aura debris`, each with built-in defaults for colour/count/size/life/speed.
+- An `event` referencing an `fx=` that is not defined is an **error**; an `fx`
+  no event ever fires is a **warning**. A resent `fx` line replaces the old
+  definition of the same name — the same rule clips follow.
+- Events ride in the GLB under `animations[].extras.designbridge`, and export
+  standalone as `<slug>_cues.json` (format `designbridge.cues.v1`) for audio
+  banks and gameplay code.
 
 ## Texture layers — which ones tile, and which do not
 

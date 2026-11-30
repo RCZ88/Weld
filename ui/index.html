@@ -1,0 +1,2507 @@
+<!DOCTYPE html>
+<html class="dark" lang="en">
+<head>
+<meta charset="utf-8"/>
+<meta content="width=device-width, initial-scale=1.0" name="viewport"/>
+<title>DesignBridge Studio — Spatial CAD IDE</title>
+<link href="https://fonts.googleapis.com" rel="preconnect"/>
+<link crossorigin="" href="https://fonts.gstatic.com" rel="preconnect"/>
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet"/>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&display=swap" rel="stylesheet"/>
+
+<!-- Libraries. Drop tailwind.js and three.min.js into a vendor/ folder next to
+     this file and studio_server.py rewrites these two tags to point there, so
+     the Studio runs with no internet at all — matching the backend, which has
+     no dependencies either. Without that folder these load from the CDN.
+     (Deliberately plain script tags: document.write-injected cross-origin
+     scripts get blocked by Chrome on slow connections.) -->
+<script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script><!--DB_TAILWIND-->
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script><!--DB_THREE-->
+<script id="tailwind-config">
+  tailwind.config = {
+    darkMode: "class",
+    theme: {
+      extend: {
+        colors: {
+          matte: {
+            950: "#090a0d", 900: "#0d0e12", 850: "#111216",
+            800: "#15171d", 750: "#1a1d24", 700: "#22252e", 600: "#2e3340",
+          }
+        },
+        fontFamily: {
+          sans: ['"Geist"', '-apple-system', 'BlinkMacSystemFont', 'sans-serif'],
+          mono: ['"JetBrains Mono"', '"SF Mono"', 'monospace'],
+        },
+        boxShadow: {
+          'glass-pod': '0 24px 50px -12px rgba(0, 0, 0, 0.75), inset 0 1px 0 rgba(255, 255, 255, 0.16), 0 0 0 1px rgba(255, 255, 255, 0.08)',
+          'glass-card': 'inset 0 1px 0 rgba(255, 255, 255, 0.1), 0 4px 16px rgba(0, 0, 0, 0.35)',
+          'glass-well': 'inset 0 2px 4px rgba(0, 0, 0, 0.6), inset 0 0 0 1px rgba(255, 255, 255, 0.06)',
+          'glow-white': '0 0 20px -3px rgba(255, 255, 255, 0.35)',
+          'glow-emerald': '0 0 14px -2px rgba(16, 185, 129, 0.55)',
+          'glow-amber': '0 0 14px -2px rgba(245, 158, 11, 0.55)',
+        }
+      }
+    }
+  };
+</script>
+<link rel="stylesheet" href="ui/css/studio.css">
+</head>
+<body class="h-screen w-screen relative overflow-hidden bg-[#08090c] cad-technical-workbench font-sans antialiased">
+
+<!-- ===================================================================
+     BUSY — anything that takes real time says so. Compiling a structure
+     and zipping a selection both run for seconds; with no indicator the
+     app looked frozen and people clicked again.
+     =================================================================== -->
+<div id="busy-bar" class="hidden fixed inset-x-0 top-0 z-[300] pointer-events-none">
+  <div class="h-[3px] w-full bg-white/[0.08] overflow-hidden">
+    <div class="h-full w-1/3 rounded-full bg-emerald-400/85" id="busy-sweep"></div>
+  </div>
+  <div class="mx-auto mt-2 w-fit px-3 py-1.5 rounded-full bg-zinc-900/95 border border-white/15 shadow-xl flex items-center gap-2">
+    <span class="material-symbols-outlined text-[13px] text-emerald-300" id="busy-spin">progress_activity</span>
+    <span class="font-mono text-[11px] font-semibold text-zinc-100 tracking-wide" id="busy-label">WORKING…</span>
+    <span class="font-mono text-[10.5px] text-zinc-400" id="busy-sub"></span>
+  </div>
+</div>
+
+<!-- ======================================================================= -->
+<!-- 1. FULLSCREEN SPATIAL 3D VIEWPORT                                        -->
+<!-- ======================================================================= -->
+<div class="absolute inset-0 w-full h-full cursor-grab active:cursor-grabbing z-0" id="three-viewport"></div>
+
+<!-- Radial studio vignette -->
+<div class="absolute inset-0 pointer-events-none z-[1] bg-[radial-gradient(circle_at_center,transparent_30%,rgba(8,9,12,0.85)_100%)]"></div>
+
+<!-- Technical sub-axes crosshair & scale dimension marks -->
+<div class="absolute inset-x-0 top-1/2 -translate-y-1/2 h-[1px] bg-white/[0.08] pointer-events-none z-[1] flex justify-between px-20">
+  <span class="font-mono text-[9.5px] text-zinc-600 -translate-y-3.5 select-none" id="axis-xneg">-X 1280.0</span>
+  <span class="font-mono text-[9.5px] text-zinc-600 -translate-y-3.5 select-none" id="axis-xpos">+X 1280.0</span>
+</div>
+<div class="absolute inset-y-0 left-1/2 -translate-x-1/2 w-[1px] bg-white/[0.08] pointer-events-none z-[1] flex flex-col justify-between py-20 items-center">
+  <span class="font-mono text-[9.5px] text-zinc-600 translate-x-4 select-none" id="axis-ypos">+Y 720.0</span>
+  <span class="font-mono text-[9.5px] text-zinc-600 translate-x-4 select-none" id="axis-yneg">-Y 720.0</span>
+</div>
+
+<!-- Micro studio corner calibration marks -->
+<div class="absolute top-4 left-4 font-mono text-[10.5px] text-zinc-500 pointer-events-none z-10 flex items-center gap-2">
+  <span class="w-2 h-2 border-l border-t border-zinc-500 inline-block"></span>
+  <span class="tracking-widest">SPATIAL_GRID // 0.0.1_M</span>
+  <span class="text-zinc-600">| AXIS_SNAP [10mm/50mm]</span>
+</div>
+<div class="absolute top-4 right-4 font-mono text-[10.5px] text-zinc-500 pointer-events-none z-10 flex items-center gap-2">
+  <span class="text-zinc-600">RENDER_PIPE: WEBGL_HARDWARE_ACCEL</span>
+  <span class="tracking-widest">COORD // NORMAL_Z_UP</span>
+  <span class="w-2 h-2 border-r border-t border-zinc-500 inline-block"></span>
+</div>
+
+<!-- ======================================================================= -->
+<!-- 2. TOP ANCHORED HUD: COMMAND BAR & STUDIO STRIP                          -->
+<!-- ======================================================================= -->
+<header class="absolute top-5 inset-x-0 flex items-center justify-between px-7 z-30 pointer-events-none gap-4">
+  <!-- Studio branding & engine pill (side clusters are pinned: they never
+       shrink, the middle one absorbs a cramped window instead) -->
+  <div class="pointer-events-auto flex items-center gap-2.5 glass-pod-panel px-3.5 py-1.5 rounded-full shrink-0">
+    <div class="w-7 h-7 rounded-full bg-gradient-to-b from-white/25 to-white/5 border border-white/20 flex items-center justify-center text-zinc-100 shadow-md tactile-btn cursor-pointer" id="brand-home-btn" title="DesignBridge Studio">
+      <span class="material-symbols-outlined text-[15px]">deployed_code</span>
+    </div>
+    <div class="flex items-center gap-2 pr-1 border-r border-white/10">
+      <span class="font-semibold text-xs tracking-tight text-white font-mono">DESIGNBRIDGE</span>
+      <span class="font-mono text-[10.5px] font-semibold px-2 py-0.5 rounded-full bg-white/[0.08] text-zinc-300 border border-white/15 hidden min-[1800px]:inline">CAD·OS</span>
+      <span class="font-mono text-[10px] font-semibold px-2 py-0.5 rounded-full bg-white/[0.06] text-zinc-400 border border-white/10 cursor-pointer hover:text-white transition-colors hidden min-[1600px]:inline" id="engine-status-pill" title="Storage engine status — click for Studio settings">CONNECTING…</span>
+      <span class="font-mono text-[10px] font-semibold px-2 py-0.5 rounded-full bg-white/[0.06] text-zinc-400 border border-white/10" id="build-stamp" title="UI build: 2026.11.30-3. If this is older than the bundle you just unzipped, the page is stale — hard-refresh with Ctrl+Shift+R (Cmd+Shift+R on Mac).">BUILD 11.30-3</span>
+    </div>
+    <button class="flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-white/[0.07] hover:bg-white/[0.14] border border-white/10 font-mono text-[11px] font-medium text-zinc-200 hover:text-white tactile-btn min-w-0 max-w-[300px] shrink-0" id="top-project-btn" title="Which project you are in — switch, create, or see its history">
+      <span class="material-symbols-outlined text-[13px] text-zinc-400">folder_special</span>
+      <span id="top-project-label" class="truncate">All projects</span>
+      <span class="text-zinc-500 shrink-0" id="top-project-count"></span>
+    </button>
+    <button class="hidden min-[1800px]:flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-white/[0.05] hover:bg-white/[0.1] border border-white/10 font-mono text-[11px] font-medium text-zinc-300 hover:text-white tactile-btn shrink-0" id="top-branch-map-btn" title="Open branch map (B)">
+      <span class="material-symbols-outlined text-[13px] text-zinc-400">account_tree</span>
+      <span id="top-branch-label">main</span>
+      <span class="text-zinc-500" id="top-commit-label">@v1</span>
+    </button>
+  </div>
+
+  <!-- Universal action & rig strip — the flexible cluster. On a window too
+       narrow for everything it centres in the space the pinned clusters
+       leave and clips at its own edge, so NEW_ASSET can never be pushed off
+       screen. Labels drop out in tiers first (see the min-[...] variants). -->
+  <div class="pointer-events-auto flex items-center gap-3 glass-pod-panel px-4 py-1.5 rounded-full min-w-0 flex-1 justify-center overflow-hidden">
+    <div class="flex items-center gap-2 pl-1 pr-3 border-r border-white/10">
+      <span class="relative flex h-2 w-2">
+        <span class="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-60" id="header-led-ping"></span>
+        <span class="relative inline-flex rounded-full h-2 w-2 bg-emerald-400 shadow-[0_0_8px_rgba(16,185,129,0.7)]" id="header-led-dot"></span>
+      </span>
+      <span class="font-mono text-xs font-semibold text-white truncate max-w-[220px]" id="header-project-name">—</span>
+      <span class="font-mono text-[10.5px] font-semibold px-2 py-0.5 rounded-full bg-white/[0.08] text-zinc-300 border border-white/15 uppercase hidden min-[1800px]:inline-flex" id="header-track-pill">MODEL</span>
+      <span class="font-mono text-[10.5px] font-semibold px-2 py-0.5 rounded-full bg-emerald-950/70 text-emerald-300 border border-emerald-500/30 hidden min-[1800px]:flex items-center gap-1 shadow-glow-emerald" id="header-status-pill">
+        <span class="w-1 h-1 rounded-full bg-emerald-400"></span><span id="header-status-text">WATERTIGHT</span>
+      </span>
+    </div>
+
+    <button class="flex items-center gap-2 px-3 py-1 rounded-full bg-white/[0.05] hover:bg-white/[0.1] border border-white/10 font-mono text-[11px] text-zinc-400 hover:text-zinc-200 tactile-btn shrink-0" id="cmd-k-btn">
+      <span class="material-symbols-outlined text-[13px]">search</span>
+      <span class="hidden min-[1600px]:inline">Search actions...</span>
+      <kbd class="px-1.5 py-0.5 rounded bg-white/10 text-[10.5px] text-zinc-300 border border-white/10 font-mono hidden min-[1600px]:inline">⌘K</kbd>
+    </button>
+
+    <div class="hidden min-[2000px]:flex items-center gap-2 pl-2 pr-1 border-l border-white/10" title="Compiled prompt context size">
+      <span class="font-mono text-[10.5px] font-medium text-zinc-400 uppercase tracking-wider">CTX</span>
+      <div class="flex items-center gap-0.5" id="token-bars">
+        <div class="w-1.5 h-2.5 rounded-sm bg-zinc-200"></div>
+        <div class="w-1.5 h-2.5 rounded-sm bg-zinc-200"></div>
+        <div class="w-1.5 h-2.5 rounded-sm bg-zinc-200"></div>
+        <div class="w-1.5 h-2.5 rounded-sm bg-zinc-400"></div>
+        <div class="w-1.5 h-2.5 rounded-sm bg-white/15"></div>
+      </div>
+      <span class="font-mono text-[11px] font-medium text-zinc-200" id="header-token-count">—</span>
+    </div>
+  </div>
+
+  <!-- Viewport mode & blueprint toggle -->
+  <div class="pointer-events-auto flex items-center gap-3 shrink-0">
+    <button class="flex items-center gap-2 px-3.5 py-1.5 rounded-full glass-pod-panel text-zinc-300 hover:text-white border border-white/15 tactile-btn shrink-0" id="toggle-2d-ortho-btn" title="Toggle 2D orthographic blueprints">
+      <span class="material-symbols-outlined text-[15px] text-zinc-300">square_foot</span>
+      <span class="font-mono text-[11px] font-semibold tracking-wide hidden min-[1600px]:inline">2D_ORTHO_VIEWS</span>
+      <span class="w-1.5 h-1.5 rounded-full bg-emerald-400 shadow-[0_0_6px_#10b981]" id="ortho-status-dot"></span>
+    </button>
+
+    <div class="hidden min-[2000px]:flex items-center glass-pod-panel p-1 rounded-full shrink-0">
+      <button class="flex items-center gap-1.5 px-3 py-1 rounded-full font-mono text-[11px] font-medium text-zinc-400 hover:text-zinc-200 tactile-btn" id="open-branch-graph-btn" title="Visual commit & branch map (B)">
+        <span class="material-symbols-outlined text-[13px]">hub</span>
+        <span class="hidden xl:inline">BRANCHES</span>
+      </button>
+      <button class="flex items-center gap-1.5 px-3 py-1 rounded-full font-mono text-[11px] font-medium text-zinc-400 hover:text-zinc-200 tactile-btn" id="open-settings-btn" title="Studio storage & LLM relay settings (,)">
+        <span class="material-symbols-outlined text-[13px]">tune</span>
+        <span class="hidden 2xl:inline">SETTINGS</span>
+      </button>
+    </div>
+
+    <button class="flex items-center gap-2 px-4 py-2 rounded-full bg-white hover:bg-zinc-100 active:bg-zinc-200 text-zinc-950 font-mono text-xs font-semibold shadow-glow-white tactile-btn" id="new-design-btn" title="Start a new asset (N)">
+      <span class="material-symbols-outlined text-[15px] font-bold">add</span>
+      <span>NEW_ASSET</span>
+    </button>
+  </div>
+</header>
+
+<!-- ======================================================================= -->
+<!-- 3. LEFT SATELLITE POD: CARTRIDGES, REVISIONS & HARDWARE BUFFER           -->
+<!--    Runs the full height of the screen (clear of the header above, a
+        hand's margin below) so the asset library and the revision rail
+        get every vertical pixel the window has.                           -->
+<!-- ======================================================================= -->
+<aside class="absolute left-6 top-[86px] bottom-5 flex flex-col z-20 pointer-events-none" id="left-satellite-pod">
+  <div class="pointer-events-auto h-full flex flex-col p-4 rounded-[26px] glass-pod-panel relative overflow-hidden" id="left-pod-content">
+    <div class="absolute inset-x-0 top-0 h-[1px] bg-gradient-to-r from-transparent via-white/35 to-transparent"></div>
+    <div class="pod-resizer pod-resizer-left" data-resize="left" title="Drag to resize · double-click to reset">
+      <div class="pod-resizer-rail"></div><div class="pod-resizer-pill"></div>
+    </div>
+
+    <!-- A. SCENE CARTRIDGES -->
+    <div class="flex items-center justify-between pb-3 border-b border-white/[0.08]">
+      <div class="flex items-center gap-2">
+        <span class="w-1.5 h-1.5 rounded-full bg-zinc-300"></span>
+        <span class="font-mono text-[11px] font-semibold text-zinc-200 tracking-wider uppercase">SCENE CARTRIDGES</span>
+        <span class="font-mono text-[10.5px] font-medium px-2 py-0.5 rounded-full bg-white/[0.06] text-zinc-300 border border-white/10" id="project-count-pill">00</span>
+      </div>
+      <div class="flex items-center gap-1.5">
+        <button class="flex items-center gap-1 pl-2 pr-1.5 h-6 rounded-full bg-white/[0.08] hover:bg-white/[0.18] border border-white/15 font-mono text-[10.5px] font-semibold text-zinc-200 hover:text-white tactile-btn" id="left-new-menu-btn" title="Add assets — one, a batch, or a pasted AI reply (N)">
+          <span class="material-symbols-outlined text-[13px]">add</span><span>NEW</span>
+          <span class="material-symbols-outlined text-[13px] text-zinc-400">expand_more</span>
+        </button>
+        <!-- LIST / GRID: the same library, as a dense tree or as preview
+             cards. ANIM decides whether hovering plays the asset's first
+             animation clip or shows its still, spinning form. -->
+        <div class="flex items-center rounded-full bg-white/[0.06] border border-white/10 overflow-hidden tactile-btn" id="lib-view-toggle">
+          <button class="w-6 h-6 flex items-center justify-center text-zinc-400 hover:text-white" id="lib-view-list" title="List view — compact rows with inline revisions">
+            <span class="material-symbols-outlined text-[14px]">view_list</span>
+          </button>
+          <button class="w-6 h-6 flex items-center justify-center text-zinc-400 hover:text-white" id="lib-view-grid" title="Grid view — every asset as a preview card">
+            <span class="material-symbols-outlined text-[14px]">grid_view</span>
+          </button>
+        </div>
+        <button class="w-6 h-6 rounded-full bg-white/[0.06] hover:bg-white/[0.15] border border-white/10 flex items-center justify-center text-zinc-400 hover:text-white tactile-btn" id="lib-anim-btn" title="Hover previews: play the asset's first animation clip (ANIM) or show its still form (STILL)">
+          <span class="material-symbols-outlined text-[14px]">animation</span>
+        </button>
+        <button class="w-6 h-6 rounded-full bg-white/[0.06] hover:bg-white/[0.15] border border-white/10 flex items-center justify-center text-zinc-400 hover:text-white tactile-btn" id="left-sort-btn" title="Sort the asset list">
+          <span class="material-symbols-outlined text-[14px]">sort</span>
+        </button>
+        <button class="w-6 h-6 rounded-full bg-white/[0.06] hover:bg-white/[0.15] border border-white/10 flex items-center justify-center text-zinc-400 hover:text-white tactile-btn" id="left-find-btn" title="Find a model, version, folder or line of source (⌘F)">
+          <span class="material-symbols-outlined text-[14px]">search</span>
+        </button>
+        <button class="w-6 h-6 rounded-full bg-white/[0.06] hover:bg-white/[0.15] border border-white/10 flex items-center justify-center text-zinc-400 hover:text-white tactile-btn" id="left-select-btn" title="Select assets to act on together — or just ctrl-click a card, and shift-click for a range">
+          <span class="material-symbols-outlined text-[14px]">checklist</span>
+        </button>
+        <button class="w-6 h-6 rounded-full bg-white/[0.06] hover:bg-white/[0.15] border border-white/10 flex items-center justify-center text-zinc-400 hover:text-white tactile-btn" id="min-left-pod" title="Collapse panel ([)">
+          <span class="material-symbols-outlined text-[14px]">remove</span>
+        </button>
+      </div>
+    </div>
+    <div class="hidden flex-col gap-1.5 px-2 py-2 mt-1 rounded-xl bg-white/[0.06] border border-white/[0.1]" id="select-bar"></div>
+    <div class="py-3 flex flex-col gap-1.5 overflow-y-auto pr-0.5 shrink-0" id="project-list-slot" style="height:190px"></div>
+    <div class="opacity-0 transition-opacity shrink-0 -mt-1 mb-0.5 py-1.5 rounded-lg border border-dashed border-white/25 bg-white/[0.04] text-center font-mono text-[10px] font-semibold text-zinc-300" id="unfiled-drop">DROP TO UNFILE</div>
+    <div class="pane-split" id="left-split" title="Drag to resize · double-click to reset">
+      <div class="pane-split-rail"></div><div class="pane-split-pill"></div>
+    </div>
+
+    <!-- B. RELAY REVISIONS -->
+    <div class="flex-1 flex flex-col min-h-0 pt-2.5 border-t border-white/[0.08]" id="revision-panel">
+      <div class="flex items-center justify-between mb-2 gap-1.5">
+        <div class="flex items-center gap-1.5 min-w-0">
+          <span class="font-mono text-[10.5px] font-semibold text-zinc-300 uppercase tracking-wider">RELAY REVISIONS</span>
+        </div>
+        <div class="flex items-center gap-1 shrink-0">
+          <button class="flex items-center gap-1 px-2 py-0.5 rounded-full bg-white/[0.07] hover:bg-white/[0.15] border border-white/12 font-mono text-[10.5px] font-semibold text-zinc-200 tactile-btn" id="quick-fork-btn" title="Fork a branch from the active revision">
+            <span class="material-symbols-outlined text-[11px]">call_split</span><span>FORK</span>
+          </button>
+          <button class="flex items-center gap-1 px-2 py-0.5 rounded-full bg-white/[0.07] hover:bg-white/[0.15] border border-white/12 font-mono text-[10.5px] font-semibold text-zinc-200 tactile-btn" id="left-open-map-btn" title="Expand branch map (B)">
+            <span class="material-symbols-outlined text-[11px]">hub</span><span>MAP</span>
+          </button>
+        </div>
+      </div>
+      <div class="flex items-center gap-1 overflow-x-auto pb-2 mb-1.5" id="branch-pills-slot"></div>
+
+      <!-- Version selection — ctrl-click to pick, shift-click for a range -->
+      <div class="hidden flex-col gap-1.5 px-2 py-2 mb-1.5 rounded-xl bg-white/[0.06] border border-white/[0.1]" id="ver-bar"></div>
+
+      <div class="flex-1 overflow-y-auto space-y-2 pr-1 min-h-0 relative" id="commit-rail-slot"></div>
+
+      <!-- Drop target — dragging a revision out of the rail promotes it -->
+      <div class="hidden items-center justify-center gap-2 mt-1.5 px-3 py-3 rounded-xl border border-dashed border-white/25 bg-white/[0.04]" id="ver-drop">
+        <span class="material-symbols-outlined text-[16px] text-zinc-300">move_up</span>
+        <span class="font-mono text-[10.5px] font-semibold text-zinc-200" id="ver-drop-label">DROP TO MAKE IT ITS OWN ASSET</span>
+      </div>
+    </div>
+
+    <!-- C. VIEW — what you are looking at and how it is lit.
+         It lived along the bottom of the stage, where it covered the 2D
+         blueprints and the block counts. It is a per-asset control, so it
+         belongs beside the asset. The sun is here for every kind of asset
+         because a moving light is just shading; the interior controls are
+         structures only, because only a building has an inside. -->
+    <div class="mt-3 p-3 rounded-2xl bg-black/60 border border-white/[0.1] shadow-glass-well flex-col gap-2 relative overflow-hidden hidden" id="view-pod">
+      <div class="flex items-center gap-1.5 font-mono text-[10.5px]">
+        <span class="material-symbols-outlined text-[13px] text-zinc-300">visibility</span>
+        <span class="text-zinc-300 uppercase font-semibold tracking-wide">VIEW</span>
+        <span class="text-zinc-500 text-[9.5px] truncate" id="view-kind"></span>
+        <button class="ml-auto w-5 h-5 rounded-md hover:bg-white/10 flex items-center justify-center tactile-btn" id="view-collapse" title="Collapse">
+          <span class="material-symbols-outlined text-[13px] text-zinc-400" id="view-chevron">expand_less</span>
+        </button>
+      </div>
+
+      <div class="flex flex-col gap-2.5" id="view-body">
+        <!-- SUN — every kind -->
+        <div class="flex flex-col gap-1.5">
+          <div class="flex items-center gap-1.5">
+            <button class="px-2 py-1 rounded-full font-mono text-[10px] font-semibold border tactile-btn" id="sb-sun" title="A directional sun you can move">SUN</button>
+            <button class="px-2 py-1 rounded-full font-mono text-[10px] font-semibold border tactile-btn" id="sb-gizmo" title="Show a marker where the light is coming from">SOURCE</button>
+            <button class="px-2 py-1 rounded-full font-mono text-[10px] font-semibold border tactile-btn" id="sb-edges" title="Outline every block or box. Off reads as solid form; on reads as construction.">BORDERS</button>
+          </div>
+          <div class="hidden flex-col gap-1" id="sb-sun-row">
+            <div class="flex items-center gap-1.5">
+              <span class="font-mono text-[9px] text-zinc-500 uppercase tracking-wider w-10 shrink-0">Dir</span>
+              <input class="flex-1 min-w-0 accent-amber-300" id="sb-azi" type="range" min="0" max="359" step="5" value="45"/>
+              <span class="font-mono text-[9px] text-zinc-400 w-7 text-right shrink-0" id="sb-azi-label">45&deg;</span>
+            </div>
+            <div class="flex items-center gap-1.5">
+              <span class="font-mono text-[9px] text-zinc-500 uppercase tracking-wider w-10 shrink-0">Height</span>
+              <input class="flex-1 min-w-0 accent-amber-300" id="sb-ele" type="range" min="-10" max="90" step="5" value="55"/>
+              <span class="font-mono text-[9px] text-zinc-400 w-7 text-right shrink-0" id="sb-ele-label">55&deg;</span>
+            </div>
+            <div class="flex items-center gap-1.5">
+              <span class="font-mono text-[9px] text-zinc-500 uppercase tracking-wider w-10 shrink-0">Sky</span>
+              <input class="flex-1 min-w-0 accent-amber-300" id="sb-sky" type="range" min="0" max="100" step="5" value="100"/>
+              <span class="font-mono text-[9px] text-zinc-400 w-7 text-right shrink-0" id="sb-sky-label">day</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- INSIDE — structures only -->
+        <div class="hidden flex-col gap-1.5 pt-2 border-t border-white/[0.08]" id="view-interior">
+          <div class="font-mono text-[9px] text-zinc-500 uppercase tracking-wider">Inside the building</div>
+          <select class="w-full bg-black/60 border border-white/[0.1] rounded-lg px-1.5 py-1 font-mono text-[10px] text-zinc-200" id="sb-zone"></select>
+          <div class="flex items-center gap-1.5">
+            <span class="font-mono text-[9px] text-zinc-500 uppercase tracking-wider w-10 shrink-0">Cut</span>
+            <input class="flex-1 min-w-0 accent-white" id="sb-cut" type="range" min="0" max="1" step="1" value="1"/>
+            <span class="font-mono text-[9px] text-zinc-400 w-7 text-right shrink-0" id="sb-cut-label">all</span>
+          </div>
+          <div class="flex items-center gap-1.5">
+            <button class="px-2 py-1 rounded-full font-mono text-[10px] font-semibold border tactile-btn" id="sb-lit" title="The game's own light levels, not the renderer's">LIGHT</button>
+            <button class="px-2 py-1 rounded-full font-mono text-[10px] font-semibold border tactile-btn" id="sb-heat" title="Colour every cell by how dark it is">LEVELS</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- C. HARDWARE BUFFER ENGINE — collapsible: the numbers are useful
+         when something feels slow and pure furniture the rest of the
+         time, so the whole engine folds to its title bar. -->
+    <div class="mt-3 p-3 rounded-2xl bg-black/60 border border-white/[0.1] shadow-glass-well flex flex-col gap-2 relative overflow-hidden shrink-0" id="hw-buffer-card">
+      <div class="absolute top-0 left-0 right-0 h-[1.5px] bg-white/[0.06] overflow-hidden">
+        <div class="w-20 h-full bg-gradient-to-r from-transparent via-emerald-400 to-transparent animate-bus"></div>
+      </div>
+      <div class="flex items-center justify-between font-mono text-[10.5px]">
+        <div class="flex items-center gap-1.5 cursor-pointer select-none tactile-btn" id="hw-toggle" title="Fold the hardware buffer to its title bar (H)">
+          <span class="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-tech-pulse text-emerald-400"></span>
+          <span class="text-zinc-300 uppercase font-semibold">HARDWARE BUFFER</span>
+          <span class="material-symbols-outlined text-[13px] text-zinc-500" id="hw-chevron">expand_less</span>
+        </div>
+        <span class="text-zinc-400 font-mono text-[9.5px] bg-white/[0.05] px-1.5 py-0.5 rounded border border-white/10" id="hw-bus">— MB/s BUS</span>
+      </div>
+      <div class="flex flex-col gap-1.5 font-mono" id="hw-body">
+        <div class="flex items-center justify-between text-[9.5px]">
+          <span class="text-zinc-400">VRAM // MESH_BUFFER</span>
+          <span class="text-zinc-200 font-semibold" id="hw-vram">— / 128 MB</span>
+        </div>
+        <div class="grid grid-cols-12 gap-1 w-full" id="hw-segments"></div>
+        <div class="grid grid-cols-3 gap-1.5 pt-1 text-[9.5px]">
+          <div class="p-1 rounded bg-white/[0.04] border border-white/[0.06] flex flex-col">
+            <span class="text-zinc-500">TRIANGLES</span>
+            <span class="text-zinc-200 font-semibold" id="hw-tris">—</span>
+          </div>
+          <div class="p-1 rounded bg-white/[0.04] border border-white/[0.06] flex flex-col">
+            <span class="text-zinc-500">REVISIONS</span>
+            <span class="text-zinc-200 font-semibold" id="hw-queue">—</span>
+          </div>
+          <div class="p-1 rounded bg-white/[0.04] border border-white/[0.06] flex flex-col">
+            <span class="text-zinc-500">FRAME TIME</span>
+            <span class="text-emerald-400 font-semibold" id="hw-latency">— ms</span>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="pointer-events-auto hidden items-center gap-2 p-2 px-3 rounded-full glass-pod-panel cursor-pointer tactile-btn text-zinc-300 hover:text-white self-start mt-1" id="left-pod-collapsed">
+    <span class="material-symbols-outlined text-[16px] text-zinc-300">view_in_ar</span>
+    <span class="font-mono text-[11px] font-semibold" id="left-collapsed-label">SCENE</span>
+    <span class="w-1.5 h-1.5 rounded-full bg-emerald-400"></span>
+    <span class="material-symbols-outlined text-[14px] text-zinc-400 ml-1">unfold_more</span>
+  </div>
+</aside>
+
+<!-- ======================================================================= -->
+<!-- 4. RIGHT CONTROL SLAB: CAD PROMPT ENGINE & COMPILER MODULE               -->
+<!-- ======================================================================= -->
+<aside class="absolute right-6 top-24 bottom-24 flex flex-col z-20 pointer-events-none" id="right-prompt-slab">
+  <div class="pointer-events-auto h-full flex flex-col p-4 rounded-[26px] glass-pod-panel relative overflow-hidden" id="right-slab-content">
+    <div class="absolute inset-x-0 top-0 h-[1px] bg-gradient-to-r from-transparent via-white/35 to-transparent"></div>
+    <div class="pod-resizer pod-resizer-right" data-resize="right" title="Drag to resize · double-click to reset">
+      <div class="pod-resizer-rail"></div><div class="pod-resizer-pill"></div>
+    </div>
+
+    <!-- Slab header -->
+    <div class="flex items-center justify-between pb-3 border-b border-white/[0.08]" id="slab-header">
+      <div class="flex items-center gap-2.5 min-w-0">
+        <div class="w-7 h-7 rounded-lg bg-white/10 border border-white/20 text-zinc-100 flex items-center justify-center shadow-inner shrink-0">
+          <span class="material-symbols-outlined text-[15px]">terminal</span>
+        </div>
+        <div class="min-w-0">
+          <h2 class="font-mono text-xs font-semibold text-white tracking-wide uppercase" id="slab-title">CAD PROMPT ENGINE</h2>
+          <p class="font-mono text-[9.5px] text-zinc-400 tracking-wider" id="slab-sub">SYNTHETIC TOPOLOGY LOOP</p>
+        </div>
+      </div>
+      <div class="flex items-center gap-2 shrink-0">
+        <!-- CAD ⇄ AUTOMATE — one sidebar, two surfaces. The toggle lives
+             here, in the header, so switching never depends on anything
+             else on screen; the whole pod keeps its width, position and
+             aspect ratio through the switch. -->
+        <div class="flex items-center rounded-full recessed-well border border-white/10 overflow-hidden tactile-btn shrink-0" id="slab-mode-toggle" title="Switch this sidebar between the CAD workbench and the AI round trip (A)">
+          <button class="px-2.5 py-0.5 font-mono text-[10px] font-bold text-zinc-950 bg-white tactile-btn" id="slab-mode-cad">CAD</button>
+          <button class="px-2.5 py-0.5 font-mono text-[10px] font-bold text-zinc-400 hover:text-white tactile-btn" id="slab-mode-auto">AUTOMATE</button>
+        </div>
+        <span class="font-mono text-[10.5px] text-emerald-300 font-semibold px-2 py-0.5 rounded-full bg-emerald-950/70 border border-emerald-500/30" id="pipeline-pill">PIPELINE READY</span>
+        <button class="w-6 h-6 rounded-full bg-white/[0.06] hover:bg-white/[0.15] border border-white/10 flex items-center justify-center text-zinc-400 hover:text-white tactile-btn" id="min-right-slab" title="Collapse panel (])">
+          <span class="material-symbols-outlined text-[14px]">remove</span>
+        </button>
+      </div>
+    </div>
+
+    <!-- Tab rail -->
+    <div class="flex items-center gap-1 p-0.5 rounded-full recessed-well mt-3">
+      <button class="right-tab-btn flex-1 py-1 px-1.5 rounded-full font-mono text-[10.5px] font-semibold bg-white/15 text-white border border-white/20 tactile-btn" data-tab="workbench">BUILD</button>
+      <button class="right-tab-btn flex-1 py-1 px-1.5 rounded-full font-mono text-[10.5px] font-medium text-zinc-400 hover:text-zinc-200 tactile-btn" data-tab="prompts">PROMPTS</button>
+      <button class="right-tab-btn flex-1 py-1 px-1.5 rounded-full font-mono text-[10.5px] font-medium text-zinc-400 hover:text-zinc-200 tactile-btn" data-tab="setup">SETUP</button>
+      <button class="right-tab-btn flex-1 py-1 px-1.5 rounded-full font-mono text-[10.5px] font-medium text-zinc-400 hover:text-zinc-200 tactile-btn" data-tab="dsl">SOURCE</button>
+      <button class="right-tab-btn flex-1 py-1 px-1.5 rounded-full font-mono text-[10.5px] font-medium text-zinc-400 hover:text-zinc-200 tactile-btn" data-tab="report">REPORT</button>
+      <button class="right-tab-btn flex-1 py-1 px-1.5 rounded-full font-mono text-[10.5px] font-medium text-zinc-400 hover:text-zinc-200 tactile-btn" data-tab="diff">DIFF</button>
+      <button class="right-tab-btn flex-1 py-1 px-1.5 rounded-full font-mono text-[10.5px] font-medium text-zinc-400 hover:text-zinc-200 tactile-btn" data-tab="history">HIST</button>
+    </div>
+
+    <!-- TAB 1: WORKBENCH LOOP -->
+    <!-- =================================================================
+         BUILD — the loop, as three numbered steps.
+         Everything that is configuration rather than per-round work moved
+         to SETUP, and everything that is a read-out of the current state
+         moved to SOURCE / REPORT. What is left is the thing you actually do.
+         ================================================================= -->
+    <div class="right-tab-panel flex-1 flex flex-col min-h-0" data-panel="workbench">
+
+      <!-- Where you are, so a new version announces itself -->
+      <div class="pt-3 pb-2.5 border-b border-white/[0.08] flex items-center justify-between gap-2">
+        <div class="flex items-center gap-2 min-w-0">
+          <span class="material-symbols-outlined text-[15px] shrink-0" id="build-icon">edit_note</span>
+          <div class="flex flex-col min-w-0">
+            <span class="font-mono text-[11px] font-bold text-white truncate" id="build-head">—</span>
+            <span class="font-mono text-[10px] text-zinc-400 truncate" id="build-sub">—</span>
+          </div>
+        </div>
+        <button class="flex items-center gap-1 px-2.5 py-1 rounded-full bg-white/[0.08] hover:bg-white/[0.18] border border-white/15 font-mono text-[10.5px] font-semibold text-zinc-100 tactile-btn shrink-0" id="build-fresh" title="Start a fresh version from the current design — clears the canvas and takes you to step 1">
+          <span class="material-symbols-outlined text-[12px]">add</span><span>NEW VERSION</span>
+        </button>
+      </div>
+
+      <!-- STYLE LOCK WARNING - why the AI keeps returning the same look.
+           A lock is invisible by nature: it lives in SETUP, it is restated on
+           every prompt, and nothing in the round mentions it. So the one place
+           it has to be visible is here, above the request box, where someone
+           wondering "why does it keep making the same thing" is looking. -->
+      <div class="hidden mt-2.5 px-3 py-2 rounded-xl border border-amber-400/25 bg-amber-400/[0.07] flex items-start gap-2" id="lock-warn">
+        <span class="material-symbols-outlined text-[13px] text-amber-300/90 shrink-0 mt-px">lock</span>
+        <div class="flex-1 min-w-0">
+          <div class="font-mono text-[10.5px] font-bold text-amber-200/95 uppercase tracking-wide">Style lock is on</div>
+          <p class="font-mono text-[10px] text-amber-100/70 leading-snug mt-0.5" id="lock-warn-body">—</p>
+          <p class="font-mono text-[9.5px] text-amber-100/45 leading-snug mt-1">
+            Every prompt restates this, so replies stay on-style even when your request
+            says nothing about it. For a deliberately different look, turn it off or edit it.
+          </p>
+        </div>
+        <div class="flex flex-col gap-1 shrink-0">
+          <button class="px-2 py-0.5 rounded-lg bg-white/[0.08] hover:bg-white/[0.18] border border-white/15 font-mono text-[9.5px] font-semibold text-zinc-100 tactile-btn" id="lock-warn-edit">EDIT</button>
+          <button class="px-2 py-0.5 rounded-lg bg-white/[0.08] hover:bg-white/[0.18] border border-white/15 font-mono text-[9.5px] font-semibold text-zinc-100 tactile-btn" id="lock-warn-off" title="Stop sending the standing art direction. Your lock text is kept.">TURN OFF</button>
+        </div>
+      </div>
+
+      <!-- The same strip, inverted: the lock exists but is switched off, so a
+           reply drifting off-style has a visible cause too. -->
+      <div class="hidden mt-2.5 px-3 py-1.5 rounded-xl border border-white/10 bg-white/[0.03] flex items-center gap-2" id="lock-off-note">
+        <span class="material-symbols-outlined text-[12px] text-zinc-500 shrink-0">lock_open</span>
+        <span class="font-mono text-[10px] text-zinc-400 flex-1 min-w-0 truncate">Style lock written but switched off — prompts carry no art direction.</span>
+        <button class="px-2 py-0.5 rounded-lg bg-white/[0.07] hover:bg-white/[0.15] border border-white/10 font-mono text-[9.5px] font-semibold text-zinc-200 tactile-btn shrink-0" id="lock-warn-on">TURN ON</button>
+      </div>
+
+      <!-- Nothing open at all. Without this the three numbered steps render
+           as live controls over a project that does not exist. -->
+      <div class="hidden flex-1 flex-col items-center justify-center gap-2.5 px-6 text-center" id="build-empty">
+        <span class="material-symbols-outlined text-[26px] text-zinc-600">deployed_code</span>
+        <span class="font-mono text-[10.5px] font-semibold text-zinc-300">No asset open</span>
+        <p class="font-mono text-[10px] text-zinc-500 leading-snug max-w-[34ch]">
+          Pick one from the list on the left, or start a new one — you choose model,
+          prop or texture and see an example of each.
+        </p>
+        <button class="mt-1 px-3 py-1.5 rounded-full bg-white hover:bg-zinc-100 text-zinc-950 font-mono text-[10.5px] font-bold tactile-btn" id="build-empty-new">NEW ASSET</button>
+      </div>
+
+      <div class="flex-1 overflow-y-auto space-y-4 py-3 pr-1 min-h-0" id="workbench-scroll">
+
+        <!-- ===== STEP 1 ===== -->
+        <section class="flex flex-col gap-2">
+          <div class="flex items-center gap-2">
+            <span class="w-5 h-5 rounded-full bg-white text-zinc-950 font-mono text-[11px] font-bold flex items-center justify-center shrink-0">1</span>
+            <span class="font-mono text-[10.5px] font-bold text-white uppercase tracking-wide">Say what you want</span>
+            <div class="flex-1 h-[1px] bg-white/[0.08]"></div>
+          </div>
+
+                <!-- Mode switcher -->
+      <div class="pt-3 pb-2 border-b border-white/[0.07] flex flex-col gap-2">
+        <div class="flex items-center justify-between">
+          <span class="font-mono text-[10.5px] uppercase tracking-wider text-zinc-400 font-semibold">OPERATION MODE ON <span class="text-zinc-200" id="mode-target-commit">—</span></span>
+          <label class="flex items-center gap-1.5 cursor-pointer font-mono text-[10.5px] text-zinc-400 hover:text-zinc-200" title="Branch automatically on every compile">
+            <input class="rounded bg-black/60 border-white/20 text-zinc-300 focus:ring-0 w-3 h-3" id="toggle-autofork" type="checkbox"/>
+            <span>AUTO-FORK</span>
+          </label>
+        </div>
+        <div class="grid grid-cols-3 gap-1 p-1 rounded-2xl recessed-well">
+          <button class="mode-switch-btn flex items-center justify-center gap-1 py-1.5 px-2 rounded-xl font-mono text-[11px] font-bold tactile-btn" data-mode="edit">
+            <span class="material-symbols-outlined text-[13px]">edit_note</span><span>EDIT</span>
+          </button>
+          <button class="mode-switch-btn flex items-center justify-center gap-1 py-1.5 px-2 rounded-xl font-mono text-[11px] font-semibold tactile-btn" data-mode="new_take">
+            <span class="material-symbols-outlined text-[13px]">auto_awesome</span><span>NEW TAKE</span>
+          </button>
+          <button class="mode-switch-btn flex items-center justify-center gap-1 py-1.5 px-2 rounded-xl font-mono text-[11px] font-semibold tactile-btn" data-mode="fix">
+            <span class="material-symbols-outlined text-[13px]">build</span><span>FIX ERR</span>
+          </button>
+        </div>
+        <!-- What the selected mode does — stated plainly, with a real example -->
+        <div class="p-2.5 rounded-xl bg-white/[0.04] border border-white/[0.1] flex flex-col gap-2">
+          <div class="flex items-start justify-between gap-2">
+            <div class="flex items-start gap-2 min-w-0">
+              <span class="material-symbols-outlined text-[16px] text-white shrink-0 mt-px" id="mode-icon">edit_note</span>
+              <div class="flex flex-col gap-0.5 min-w-0">
+                <span class="font-mono text-[11px] text-white font-bold leading-tight" id="mode-title">—</span>
+                <span class="font-mono text-[11px] text-zinc-300 leading-relaxed" id="mode-helper-text">—</span>
+              </div>
+            </div>
+          </div>
+
+          <!-- keeps / produces, so the difference between modes is unmissable -->
+          <div class="grid grid-cols-2 gap-1.5">
+            <div class="px-2 py-1.5 rounded-lg bg-black/40 border border-white/[0.06] flex flex-col gap-0.5">
+              <span class="font-mono text-[9.5px] text-zinc-500 uppercase tracking-wider">Your current design</span>
+              <span class="font-mono text-[11px] font-semibold" id="mode-keeps">—</span>
+            </div>
+            <div class="px-2 py-1.5 rounded-lg bg-black/40 border border-white/[0.06] flex flex-col gap-0.5">
+              <span class="font-mono text-[9.5px] text-zinc-500 uppercase tracking-wider">You get back</span>
+              <span class="font-mono text-[11px] font-semibold text-zinc-200" id="mode-gives">—</span>
+            </div>
+          </div>
+
+          <div class="px-2.5 py-2 rounded-lg bg-black/50 border border-white/[0.08] flex flex-col gap-1.5">
+            <div class="flex items-center justify-between">
+              <span class="font-mono text-[9.5px] text-zinc-400 uppercase tracking-wider">Example request for this mode</span>
+              <button class="font-mono text-[10px] font-bold text-white px-2 py-0.5 rounded bg-white/15 hover:bg-white/25 border border-white/20 tactile-btn" id="mode-example-use" title="Put this example into your request box">USE THIS</button>
+            </div>
+            <span class="font-mono text-[11px] text-zinc-200 italic leading-relaxed" id="mode-example">—</span>
+          </div>
+        </div>
+      </div>
+
+          <!-- YOUR REQUEST — editable at any time, never locked.
+             This textarea is the single source of truth for the instruction:
+             editing it recompiles the prompt, and it is saved per asset. -->
+        <div class="p-3 bg-black/40 border border-white/[0.1] shadow-glass-well flex flex-col gap-2 rounded-2xl">
+          <div class="flex items-center justify-between gap-2">
+            <span class="font-mono text-[10.5px] font-semibold text-zinc-200 uppercase tracking-wider flex items-center gap-1.5">
+              <span class="w-1.5 h-1.5 rounded-full bg-zinc-200"></span>YOUR REQUEST
+              <span class="text-zinc-500 font-normal normal-case tracking-normal">— edit freely</span>
+            </span>
+            <div class="flex items-center gap-1 shrink-0">
+              <span class="font-mono text-[9.5px] text-zinc-400 bg-white/[0.06] px-1.5 py-0.5 rounded border border-white/10" id="operator-scope">—</span>
+              <button class="font-mono text-[9.5px] text-zinc-400 hover:text-white px-1.5 py-0.5 rounded hover:bg-white/10 tactile-btn" id="instruction-clear" title="Clear the request">CLEAR</button>
+            </div>
+          </div>
+
+          <textarea id="operator-instruction" rows="3" spellcheck="false"
+            class="w-full p-2.5 rounded-xl recessed-well font-mono text-xs leading-relaxed resize-y min-h-[58px]"
+            placeholder="Describe what you want changed — e.g. make the arms reach past the knees and add a glowing red visor. Edit this as much as you like; the prompt rebuilds as you type."></textarea>
+
+          <!-- Scope chip: an edit can be aimed at one component -->
+          <div class="hidden items-center gap-1.5 px-2 py-1 rounded-lg bg-white/[0.05] border border-white/10" id="scope-row">
+            <span class="material-symbols-outlined text-[12px] text-zinc-300">center_focus_strong</span>
+            <span class="font-mono text-[10.5px] text-zinc-300">scoped to</span>
+            <span class="font-mono text-[10.5px] font-bold text-white" id="scope-name">—</span>
+            <button class="ml-auto font-mono text-[9.5px] text-zinc-400 hover:text-white underline" id="scope-clear">CLEAR SCOPE</button>
+          </div>
+
+          <div class="flex items-center gap-2">
+            <button class="flex-1 flex items-center justify-center gap-1.5 py-1.5 rounded-full bg-white/15 hover:bg-white/25 border border-white/20 text-white font-mono text-[11px] font-semibold tactile-btn" id="instruction-apply">
+              <span class="material-symbols-outlined text-[13px]">autorenew</span><span>REBUILD PROMPT</span>
+            </button>
+            <span class="font-mono text-[9.5px] text-zinc-500 shrink-0" id="instruction-state">saved</span>
+          </div>
+        </div>
+
+          <!-- Scoping an edit to one component is secondary: kept behind a disclosure -->
+          <details class="group rounded-xl bg-white/[0.03] border border-white/[0.07]" id="comps-wrap">
+            <summary class="flex items-center justify-between gap-2 px-2.5 py-2 cursor-pointer list-none tactile-btn">
+              <div class="flex items-center gap-1.5 min-w-0">
+                <span class="material-symbols-outlined text-[12px] text-zinc-400">center_focus_strong</span>
+                <span class="font-mono text-[10.5px] font-semibold text-zinc-300 uppercase tracking-wider">Aim at one part</span>
+                <span class="font-mono text-[9.5px] text-zinc-500 truncate" id="comps-summary">optional</span>
+              </div>
+              <span class="material-symbols-outlined text-[13px] text-zinc-500 group-open:rotate-180 transition-transform">expand_more</span>
+            </summary>
+            <div class="px-2.5 pb-2.5">
+              <!-- COMPONENTS — click one to aim the next edit at it -->
+        <div class="p-3 glass-card-item rounded-2xl flex flex-col gap-2" id="components-card">
+          <div class="flex items-center justify-between">
+            <span class="font-mono text-[10.5px] font-semibold text-zinc-300 uppercase tracking-wider">COMPONENTS</span>
+            <span class="font-mono text-[9.5px] text-zinc-500" id="components-count">—</span>
+          </div>
+          <div class="flex flex-col gap-1 max-h-40 overflow-y-auto pr-0.5" id="components-list"></div>
+          <!-- Empty state. Parts only exist after a compile, so saying that
+               beats an empty box that looks broken. -->
+          <div class="hidden flex-col items-start gap-1 px-1 py-2" id="components-empty">
+            <span class="font-mono text-[10px] text-zinc-400">No parts to aim at yet.</span>
+            <span class="font-mono text-[9.5px] text-zinc-500 leading-snug">Parts appear once a version compiles. Paste a reply into step 3 first.</span>
+          </div>
+          <p class="font-mono text-[9.5px] text-zinc-500 leading-snug">Click a component here or in the viewport to isolate it and scope your request to it.</p>
+        </div>
+            </div>
+          </details>
+        </section>
+
+        <!-- ===== STEP 2 ===== -->
+        <section class="flex flex-col gap-2">
+          <div class="flex items-center gap-2">
+            <span class="w-5 h-5 rounded-full bg-white text-zinc-950 font-mono text-[11px] font-bold flex items-center justify-center shrink-0">2</span>
+            <span class="font-mono text-[10.5px] font-bold text-white uppercase tracking-wide">Hand it to your AI</span>
+            <div class="flex-1 h-[1px] bg-white/[0.08]"></div>
+          </div>
+          <!-- Step 1: compiled prompt -->
+        <div class="p-3.5 glass-card-item rounded-2xl flex flex-col gap-2.5">
+          <div class="flex items-center justify-between">
+            <div class="flex items-center gap-2">
+              <div class="w-5 h-5 rounded-full bg-white/15 text-white font-mono text-[11px] font-bold flex items-center justify-center border border-white/20">1</div>
+              <span class="font-mono text-[11px] font-semibold text-white uppercase tracking-wide" id="step1-title">EDIT PROMPT COMPILED</span>
+            </div>
+            <span class="font-mono text-[10.5px] font-semibold px-2 py-0.5 rounded-full bg-white/[0.08] text-zinc-300 border border-white/10" id="prompt-token-badge">— TOK</span>
+          </div>
+          <div class="flex items-center gap-2">
+            <button class="flex-1 flex items-center justify-center gap-1.5 py-1.5 px-3 rounded-full bg-white/[0.06] hover:bg-white/[0.12] border border-white/10 font-mono text-[11px] font-medium text-zinc-300 hover:text-white tactile-btn" id="toggle-dsl-btn">
+              <span class="material-symbols-outlined text-[13px] text-zinc-400">code</span>
+              <span id="dsl-toggle-label">PEEK PROMPT</span>
+            </button>
+            <button class="flex items-center justify-center gap-1.5 py-1.5 px-4 rounded-full bg-white/15 hover:bg-white/25 border border-white/20 text-white font-mono text-[11px] font-semibold shadow-sm tactile-btn" id="copy-dsl-btn" title="Copy the complete prompt — briefing, grammar, shape budget, example and output contract. This is the one to paste.">
+              <span class="material-symbols-outlined text-[13px]">content_copy</span><span>COPY FULL</span>
+            </button>
+            <button class="flex items-center justify-center gap-1 py-1.5 px-3 rounded-full bg-white/[0.06] hover:bg-white/[0.14] border border-white/10 text-zinc-300 hover:text-white font-mono text-[11px] font-semibold tactile-btn" id="run-llm-btn" title="Send the prompt straight to your configured model">
+              <span class="material-symbols-outlined text-[13px]">bolt</span><span id="run-llm-label">RUN AI</span>
+            </button>
+          </div>
+          <!-- Length, not setup: these three decide what this prompt leaves
+               out because the AI already has it. -->
+          <div class="flex items-center justify-between gap-2 px-2 py-1.5 rounded-xl bg-black/30 border border-white/[0.06]">
+            <span class="font-mono text-[10px] text-zinc-500 uppercase tracking-wider shrink-0">Leave out what it has</span>
+            <div class="flex items-center gap-2 shrink-0 font-mono text-[10.5px]">
+              <label class="flex items-center gap-1 cursor-pointer text-zinc-400 hover:text-white" title="The system briefing — what the pipeline is and what comes out of it. Untick once you have pasted it into this chat from SETUP.">
+                <input checked="" class="rounded focus:ring-0 w-3 h-3" id="ctx-system" type="checkbox"/><span>BRIEF</span>
+              </label>
+              <label class="flex items-center gap-1 cursor-pointer text-zinc-400 hover:text-white" id="ctx-clips-wrap" title="Ask for keyframe clips in the same answer as the geometry. For an approved mesh, use ANIMATE THIS REVISION instead — it does not re-send the boxes.">
+                <input class="rounded focus:ring-0 w-3 h-3" id="ctx-clips" type="checkbox"/><span>ANIM</span>
+              </label>
+              <label class="flex items-center gap-1 cursor-pointer text-zinc-400 hover:text-white" title="The compiler report for the current revision — untick when the AI already saw it">
+                <input checked="" class="rounded focus:ring-0 w-3 h-3" id="ctx-include-report" type="checkbox"/><span>RPT</span>
+              </label>
+              <label class="flex items-center gap-1 cursor-pointer text-zinc-400 hover:text-white" title="The full grammar reference — untick in a long chat where it is already in context">
+                <input class="rounded focus:ring-0 w-3 h-3" id="ctx-full-dsl" type="checkbox"/><span>SPEC</span>
+              </label>
+            </div>
+          </div>
+          <!-- VERIFIER — what is actually in the prompt you're about to copy -->
+          <div class="px-2 py-1.5 rounded-xl bg-black/40 border border-white/[0.07] flex flex-col gap-1.5" id="verify-box">
+            <button class="w-full flex items-center justify-between gap-2 tactile-btn" id="verify-toggle">
+              <div class="flex items-center gap-1.5 min-w-0">
+                <span class="material-symbols-outlined text-[12px]" id="verify-icon">checklist</span>
+                <span class="font-mono text-[10.5px] font-semibold uppercase tracking-wider" id="verify-head">—</span>
+              </div>
+              <span class="material-symbols-outlined text-[13px] text-zinc-500" id="verify-chev">expand_more</span>
+            </button>
+            <div class="hidden flex-col gap-0.5" id="verify-list"></div>
+          </div>
+
+          <pre class="hidden p-2.5 rounded-xl recessed-well font-mono text-[11px] leading-relaxed overflow-x-auto text-zinc-300 whitespace-pre-wrap max-h-48 overflow-y-auto" id="prompt-peek-well"></pre>
+        </div>
+        </section>
+
+        <!-- ===== STEP 3 ===== -->
+        <section class="flex flex-col gap-2">
+          <div class="flex items-center gap-2">
+            <span class="w-5 h-5 rounded-full bg-white text-zinc-950 font-mono text-[11px] font-bold flex items-center justify-center shrink-0">3</span>
+            <span class="font-mono text-[10.5px] font-bold text-white uppercase tracking-wide">Paste the reply back</span>
+            <div class="flex-1 h-[1px] bg-white/[0.08]"></div>
+          </div>
+          <!-- Step 2: response cassette -->
+        <div class="p-3.5 glass-card-item rounded-2xl flex flex-col gap-2.5">
+          <div class="flex items-center justify-between">
+            <div class="flex items-center gap-2">
+              <div class="w-5 h-5 rounded-full bg-white/15 text-white font-mono text-[11px] font-bold flex items-center justify-center border border-white/20">2</div>
+              <span class="font-mono text-[11px] font-semibold text-white uppercase tracking-wide">RESPONSE CASSETTE</span>
+            </div>
+            <div class="flex items-center gap-1">
+              <button class="flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-white/[0.08] hover:bg-white/[0.14] border border-white/10 font-mono text-[10.5px] font-medium text-zinc-300 tactile-btn" id="paste-clipboard-btn" title="Paste from clipboard">
+                <span class="material-symbols-outlined text-[12px] text-zinc-400">content_paste</span><span>PASTE</span>
+              </button>
+              <button class="flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-white/[0.08] hover:bg-white/[0.14] border border-white/10 font-mono text-[10.5px] font-medium text-zinc-300 tactile-btn" id="paste-sample-btn" title="Insert a valid sample revision">
+                <span>SAMPLE</span>
+              </button>
+            </div>
+          </div>
+          <textarea class="w-full p-2.5 rounded-xl recessed-well font-mono text-[10.5px] text-zinc-200 placeholder-zinc-500 focus:outline-none focus:border-white/30 resize-none h-20 transition-colors" id="ai-cassette-input" placeholder="// Paste the model's whole reply — the document is extracted automatically"></textarea>
+          <input class="w-full px-3 py-1.5 rounded-xl recessed-well font-mono text-[11px] text-zinc-200 placeholder-zinc-500 focus:outline-none focus:border-white/30" id="commit-note-input" placeholder="Revision note (e.g. wider shoulders + gold visor)" type="text"/>
+          <button class="w-full relative overflow-hidden flex items-center justify-center gap-2 py-2.5 rounded-full bg-white hover:bg-zinc-100 text-zinc-950 font-mono text-xs font-semibold shadow-glow-white tactile-btn" id="compile-btn">
+            <span class="material-symbols-outlined text-[16px]">play_circle</span>
+            <span>COMPILE &amp; REGEN VOXEL</span>
+          </button>
+          <!-- Animation rides on an approved mesh rather than being asked for
+               alongside it, so the geometry is never re-emitted. -->
+          <button class="w-full flex items-center justify-center gap-1.5 py-1.5 rounded-full bg-white/[0.07] hover:bg-white/[0.16] border border-white/[0.08] font-mono text-[10.5px] font-semibold text-zinc-200 hover:text-white tactile-btn" id="open-animate-btn" title="Ask for clips only — the approved geometry is reused as-is">
+            <span class="material-symbols-outlined text-[12px]">animation</span>
+            <span>ANIMATE THIS REVISION</span>
+          </button>
+        </div>
+        </section>
+
+        <!-- WHAT NEXT — appears after a compile so the loop never dead-ends -->
+        <div class="hidden p-3.5 rounded-2xl bg-black/45 border border-white/[0.12] flex-col gap-2.5" id="next-card">
+          <div class="flex items-center justify-between gap-2">
+            <div class="flex items-center gap-2 min-w-0">
+              <span class="material-symbols-outlined text-[15px]" id="next-icon">check_circle</span>
+              <span class="font-mono text-[10.5px] font-bold text-white truncate" id="next-head">—</span>
+            </div>
+            <button class="font-mono text-[9.5px] text-zinc-500 hover:text-white shrink-0" id="next-dismiss" title="Hide this">DISMISS</button>
+          </div>
+          <span class="font-mono text-[10.5px] text-zinc-400 leading-snug" id="next-sub">—</span>
+          <div class="flex flex-col gap-1.5" id="next-actions"></div>
+        </div>
+      </div>
+
+      <!-- Direct prompt injection bar -->
+      <div class="pt-2 border-t border-white/[0.08] flex flex-col gap-2">
+        <div class="flex items-center gap-1.5 overflow-x-auto pb-0.5" id="quick-chips-row"></div>
+        <div class="flex items-center gap-2">
+          <input class="flex-1 px-3.5 py-1.5 rounded-full recessed-well font-mono text-xs transition-colors" id="prompt-input" placeholder="Quick add to your request…" type="text"/>
+          <button class="px-3.5 py-1.5 rounded-full bg-white/15 hover:bg-white/25 border border-white/20 text-white font-mono text-xs font-semibold tactile-btn" id="build-prompt-btn" title="Append this line to your request above">ADD</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- =================================================================
+         SETUP — the things you set once and leave alone. They were sitting
+         on top of the loop, which is why the panel read as a wall.
+         ================================================================= -->
+    <!-- =================================================================
+         PROMPTS — every prompt in one place.
+         They used to be scattered: the briefing and self-check in SETUP,
+         JSON-PICK in another group, bulk rename inside the rename modal,
+         the asset prompt in BUILD step 2 and the clips prompt inside the
+         animate modal. Five places, so the honest reaction was "where is
+         the prompt?". This panel lists all of them, says which are set
+         once and which are rebuilt per asset, and points at the ones that
+         live elsewhere because they depend on what is open.
+         ================================================================= -->
+    <div class="right-tab-panel hidden flex-1 flex-col min-h-0" data-panel="prompts">
+      <div class="pt-3 pb-2.5 border-b border-white/[0.08]">
+        <div class="flex items-center gap-2">
+          <span class="material-symbols-outlined text-[15px] text-zinc-300">forum</span>
+          <span class="font-mono text-[11px] font-bold text-white">PROMPTS</span>
+        </div>
+        <p class="font-mono text-[10px] text-zinc-400 leading-snug mt-1">
+          Everything you paste into an AI. Start at the top: the first two set it up
+          for this whole chat, then the per-asset prompt is the one you send each round.
+        </p>
+        <div class="flex items-center gap-1.5 flex-wrap mt-2" id="prompt-shelf-roles"></div>
+        <div class="relative mt-2">
+          <span class="material-symbols-outlined absolute left-2.5 top-1/2 -translate-y-1/2 text-[14px] text-zinc-500 pointer-events-none">search</span>
+          <input id="prompt-shelf-search" type="text" placeholder="Filter the prompts — try: texture, plan, rename…"
+                 class="ds-input w-full !pl-8 !py-1.5 font-mono !text-[11px] bg-black/40 border border-white/[0.1] rounded-xl !text-zinc-200 placeholder:text-zinc-600 focus:outline-none focus:border-white/25" />
+        </div>
+        <!-- SINGLE ⇄ BATCH — the same shelf read two ways. Single is one
+             asset at a time (the traditional loop); batch is everything
+             that acts on many assets at once, with its own prompt shapes
+             and its own paste doors. -->
+        <div class="flex items-center gap-1.5 mt-2" id="prompt-mode-row">
+          <div class="flex items-center rounded-full recessed-well border border-white/10 overflow-hidden tactile-btn">
+            <button class="px-3 py-0.5 font-mono text-[10px] font-bold text-zinc-950 bg-white tactile-btn" id="prompt-mode-single" title="One asset at a time — the traditional round trip">SINGLE</button>
+            <button class="px-3 py-0.5 font-mono text-[10px] font-bold text-zinc-400 hover:text-white tactile-btn" id="prompt-mode-batch" title="Many assets at once — batch briefs, batch prompts, batch mapping, plans">BATCH</button>
+          </div>
+          <span class="font-mono text-[9px] text-zinc-600" id="prompt-mode-note">one asset at a time</span>
+        </div>
+      </div>
+      <div class="flex-1 overflow-y-auto py-3 pr-1 min-h-0 space-y-3" id="prompt-single-view">
+        <div class="p-3 rounded-2xl bg-emerald-400/[0.07] border border-emerald-400/25 flex flex-col gap-2">
+          <div class="font-mono text-[11px] font-bold text-emerald-200 uppercase tracking-wide">START HERE — ONCE PER CHAT</div>
+          <p class="font-mono text-[10px] text-zinc-300 leading-snug">
+            Paste these two at the top of a new AI chat, in this order. After that the AI
+            knows what the pipeline is and how to write a brief, and every later prompt
+            can be shorter.
+          </p>
+          <button class="w-full flex items-center justify-center gap-1.5 py-2 rounded-full bg-emerald-400/90 hover:bg-emerald-300 font-mono text-[11px] font-bold text-black tactile-btn" id="copy-setup-pair-btn">
+            <span class="material-symbols-outlined text-[13px]">content_copy</span>
+            <span>COPY BOTH SETUP PROMPTS</span>
+          </button>
+        </div>
+        <div class="p-3 rounded-2xl bg-sky-400/[0.07] border border-sky-400/25 flex flex-col gap-2">
+          <div class="font-mono text-[11px] font-bold text-sky-200 uppercase tracking-wide">WHEN THERE IS MORE THAN ONE THING TO DO</div>
+          <p class="font-mono text-[10px] text-zinc-300 leading-snug">
+            The runbook prompt lists your real assets, folders, colours and textures, and asks
+            for a numbered plan instead of one asset at a time. Paste its reply into the
+            RUNBOOK door and the whole sequence executes at once - checked step by step first.
+          </p>
+          <div class="flex gap-2">
+            <button class="flex-1 flex items-center justify-center gap-1.5 py-2 rounded-full bg-sky-400/90 hover:bg-sky-300 font-mono text-[11px] font-bold text-black tactile-btn" id="runbook-copy-btn">
+              <span class="material-symbols-outlined text-[13px]">content_copy</span>
+              <span>COPY RUNBOOK PROMPT</span>
+            </button>
+            <button class="flex-1 flex items-center justify-center gap-1.5 py-2 rounded-full bg-white/[0.08] hover:bg-white/[0.16] border border-white/[0.12] font-mono text-[11px] font-bold text-zinc-100 tactile-btn" id="runbook-paste-btn">
+              <span class="material-symbols-outlined text-[13px]">playlist_play</span>
+              <span>RUN A PLAN</span>
+            </button>
+          </div>
+        </div>
+        <div class="flex flex-col gap-2" id="prompt-shelf"></div>
+      </div>
+      <!-- BATCH VIEW — every round trip that acts on many assets at
+           once. Each has its own prompt shape and its own paste door;
+           the buttons open the door that accepts the reply. -->
+      <div class="hidden flex-1 overflow-y-auto py-3 pr-1 min-h-0 space-y-3" id="prompt-batch-view">
+        <div class="p-3 rounded-2xl bg-sky-400/[0.07] border border-sky-400/25 flex flex-col gap-2">
+          <div class="font-mono text-[11px] font-bold text-sky-200 uppercase tracking-wide">BATCH ASSET PROMPTS</div>
+          <p class="font-mono text-[10px] text-zinc-300 leading-snug">
+            Select assets in the library (or none, for all of them), then copy every
+            per-asset prompt in one go — each under a header naming its asset.
+          </p>
+          <button class="w-full flex items-center justify-center gap-1.5 py-2 rounded-full bg-sky-400/90 hover:bg-sky-300 font-mono text-[11px] font-bold text-black tactile-btn" id="batch-copy-prompts-btn">
+            <span class="material-symbols-outlined text-[13px]">content_copy</span>
+            <span>COPY ALL ASSET PROMPTS</span>
+          </button>
+        </div>
+        <div class="p-3 rounded-2xl bg-white/[0.04] border border-white/[0.1] flex flex-col gap-2">
+          <div class="font-mono text-[11px] font-bold text-zinc-100 uppercase tracking-wide">BATCH BRIEFS IN</div>
+          <p class="font-mono text-[10px] text-zinc-400 leading-snug">
+            Paste many briefs at once — one asset per brief, created together.
+          </p>
+          <button class="w-full flex items-center justify-center gap-1.5 py-2 rounded-full bg-white/[0.08] hover:bg-white/[0.16] border border-white/[0.12] font-mono text-[10.5px] font-bold text-zinc-100 tactile-btn" id="batch-briefs-btn">
+            <span class="material-symbols-outlined text-[13px]">playlist_add</span>
+            <span>PASTE A BATCH OF BRIEFS</span>
+          </button>
+        </div>
+        <div class="p-3 rounded-2xl bg-white/[0.04] border border-white/[0.1] flex flex-col gap-2">
+          <div class="font-mono text-[11px] font-bold text-zinc-100 uppercase tracking-wide">BATCH TEXTURE MAPPING</div>
+          <p class="font-mono text-[10px] text-zinc-400 leading-snug">
+            Each asset in the batch can carry a DIFFERENT mapping: its own picked
+            textures, or a config from its folder, its project, or the studio.
+          </p>
+          <div class="flex gap-2">
+            <button class="flex-1 flex items-center justify-center gap-1.5 py-2 rounded-full bg-emerald-400/90 hover:bg-emerald-300 font-mono text-[10.5px] font-bold text-black tactile-btn" id="batch-map-build-btn">
+              <span class="material-symbols-outlined text-[13px]">texture</span>
+              <span>BUILD A MAPPING</span>
+            </button>
+            <button class="flex-1 flex items-center justify-center gap-1.5 py-2 rounded-full bg-white/[0.08] hover:bg-white/[0.16] border border-white/[0.12] font-mono text-[10.5px] font-bold text-zinc-100 tactile-btn" id="batch-map-prompt-btn" title="Copy the prompt that asks an AI for per-asset mappings">
+              <span class="material-symbols-outlined text-[13px]">content_copy</span>
+              <span>COPY THE ASK</span>
+            </button>
+          </div>
+        </div>
+        <div class="p-3 rounded-2xl bg-white/[0.04] border border-white/[0.1] flex flex-col gap-2">
+          <div class="font-mono text-[11px] font-bold text-zinc-100 uppercase tracking-wide">THE WHOLE LIBRARY</div>
+          <div class="grid grid-cols-2 gap-1.5">
+            <button class="flex items-center justify-center gap-1.5 py-2 rounded-full bg-white/[0.08] hover:bg-white/[0.16] border border-white/[0.12] font-mono text-[10px] font-bold text-zinc-100 tactile-btn" id="batch-runbook-btn" title="One plan that does everything — folders, assets, compiles, bindings">
+              <span class="material-symbols-outlined text-[13px]">route</span><span>RUN A PLAN</span>
+            </button>
+            <button class="flex items-center justify-center gap-1.5 py-2 rounded-full bg-white/[0.08] hover:bg-white/[0.16] border border-white/[0.12] font-mono text-[10px] font-bold text-zinc-100 tactile-btn" id="batch-blockshapes-btn" title="Which assets are one-block shapes">
+              <span class="material-symbols-outlined text-[13px]">deployed_code</span><span>BLOCK SHAPES</span>
+            </button>
+            <button class="flex items-center justify-center gap-1.5 py-2 rounded-full bg-white/[0.08] hover:bg-white/[0.16] border border-white/[0.12] font-mono text-[10px] font-bold text-zinc-100 tactile-btn" id="batch-rename-btn" title="Rename many assets at once">
+              <span class="material-symbols-outlined text-[13px]">drive_file_rename_outline</span><span>BULK RENAME</span>
+            </button>
+            <button class="flex items-center justify-center gap-1.5 py-2 rounded-full bg-white/[0.08] hover:bg-white/[0.16] border border-white/[0.12] font-mono text-[10px] font-bold text-zinc-100 tactile-btn" id="batch-jsonpick-btn" title="Export a chosen set of assets">
+              <span class="material-symbols-outlined text-[13px]">data_object</span><span>PICK BY JSON</span>
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="right-tab-panel hidden flex-1 flex-col min-h-0" data-panel="setup">
+      <div class="pt-3 pb-2.5 border-b border-white/[0.08]">
+        <div class="flex items-center gap-2">
+          <span class="material-symbols-outlined text-[15px] text-zinc-300">tune</span>
+          <span class="font-mono text-[11px] font-bold text-white">PROJECT SETUP</span>
+        </div>
+        <p class="font-mono text-[10px] text-zinc-400 leading-snug mt-1">
+          Set these once. They ride along with every prompt, for every asset, so you
+          don't repeat yourself each round.
+        </p>
+      </div>
+      <div class="flex-1 overflow-y-auto space-y-2 py-3 pr-1 min-h-0" id="setup-scroll">
+        <!-- BACKUPS — the database is the index, the files are the truth,
+             and both are snapshotted automatically. This card says so,
+             takes one on demand, and puts one back. -->
+        <div class="p-3.5 glass-card-item rounded-2xl flex flex-col gap-2.5" id="backup-card">
+          <div class="flex items-center gap-2 min-w-0">
+            <span class="material-symbols-outlined text-[14px] text-zinc-300">cloud_done</span>
+            <span class="font-mono text-[11px] font-semibold text-white uppercase tracking-wide">BACKUPS</span>
+            <span class="font-mono text-[9.5px] text-zinc-500 truncate">automatic · rotating · in workspace/backups/</span>
+          </div>
+          <p class="font-mono text-[10px] text-zinc-400 leading-snug">
+            A snapshot of the whole workspace — database and every project file — is
+            taken on boot and every few hours while the studio runs. Take one before
+            anything big; restore one if anything goes wrong. The projects on disk are
+            also re-imported on every boot, so a lost database rebuilds itself.
+          </p>
+          <div class="flex gap-2">
+            <button class="flex-1 flex items-center justify-center gap-1.5 py-1.5 rounded-full bg-white/[0.07] hover:bg-white/[0.16] border border-white/[0.08] font-mono text-[10.5px] font-semibold text-zinc-200 hover:text-white tactile-btn" id="backup-now-btn">
+              <span class="material-symbols-outlined text-[12px]">save</span>
+              <span>BACK UP NOW</span>
+            </button>
+            <button class="flex-1 flex items-center justify-center gap-1.5 py-1.5 rounded-full bg-white/[0.07] hover:bg-white/[0.16] border border-white/[0.08] font-mono text-[10.5px] font-semibold text-zinc-200 hover:text-white tactile-btn" id="backup-refresh-btn">
+              <span class="material-symbols-outlined text-[12px]">refresh</span>
+              <span>LIST BACKUPS</span>
+            </button>
+          </div>
+          <div class="hidden flex-col gap-1 max-h-44 overflow-y-auto" id="backup-list"></div>
+        </div>
+        <!-- SET UP THE AI — paste-once prompts, nothing to do with this asset -->
+        <div class="p-3.5 glass-card-item rounded-2xl flex flex-col gap-2.5" id="agent-card">
+          <div class="flex items-center gap-2 min-w-0">
+            <span class="material-symbols-outlined text-[14px] text-zinc-300">smart_toy</span>
+            <span class="font-mono text-[11px] font-semibold text-white uppercase tracking-wide">SET UP THE AI</span>
+            <span class="font-mono text-[9.5px] text-zinc-500 truncate">once per chat</span>
+          </div>
+          <p class="font-mono text-[10px] text-zinc-400 leading-snug">
+            These two configure whichever AI you are using. They are the same whatever
+            asset you have open, so they live here rather than beside the prompt for
+            this one. Paste the briefing once, then untick BRIEF in step 1 and every
+            later prompt gets shorter.
+          </p>
+          <button class="w-full flex items-center justify-center gap-1.5 py-1.5 rounded-full bg-white/[0.07] hover:bg-white/[0.16] border border-white/[0.08] font-mono text-[10.5px] font-semibold text-zinc-200 hover:text-white tactile-btn" id="copy-context-btn" title="The system briefing on its own — what the pipeline is, why the AI writes a document instead of geometry, what files come out">
+            <span class="material-symbols-outlined text-[12px]">menu_book</span>
+            <span>COPY BRIEFING (paste at the top of the chat)</span>
+          </button>
+          <button class="w-full flex items-center justify-center gap-1.5 py-1.5 rounded-full bg-white/[0.07] hover:bg-white/[0.16] border border-white/[0.08] font-mono text-[10.5px] font-semibold text-zinc-200 hover:text-white tactile-btn" id="copy-selfcheck-btn" title="For a model with a sandbox: hand it the compiler so it can check its own work before answering">
+            <span class="material-symbols-outlined text-[12px]">rule</span>
+            <span>COPY SELF-CHECK SETUP</span>
+          </button>
+          <p class="font-mono text-[9.5px] text-zinc-500 leading-snug">
+            The self-check setup goes with the files in <span class="text-zinc-300">selfcheck/</span> —
+            upload those to the AI first. Skip it for a model with no sandbox.
+          </p>
+        </div>
+
+        <!-- PICK BY JSON — selection and export driven by a pasted list -->
+        <div class="p-3.5 glass-card-item rounded-2xl flex flex-col gap-2.5" id="jsonpick-card">
+          <div class="flex items-center gap-2 min-w-0">
+            <span class="material-symbols-outlined text-[14px] text-zinc-300">data_object</span>
+            <span class="font-mono text-[11px] font-semibold text-white uppercase tracking-wide">PICK BY JSON</span>
+            <span class="font-mono text-[9.5px] text-zinc-500 truncate">select or download a set</span>
+          </div>
+          <p class="font-mono text-[10px] text-zinc-400 leading-snug">
+            Paste a list of names and get that exact set selected — or zipped and
+            downloaded in one go. Useful when the AI has just told you which assets
+            belong together and ticking them by hand is the slow part.
+          </p>
+          <button class="w-full flex items-center justify-center gap-1.5 py-1.5 rounded-full bg-white/[0.07] hover:bg-white/[0.16] border border-white/[0.08] font-mono text-[10.5px] font-semibold text-zinc-200 hover:text-white tactile-btn" id="copy-jsonpick-btn" title="Teaches the AI the JSON shape, and lists the names it can pick from">
+            <span class="material-symbols-outlined text-[12px]">content_copy</span>
+            <span>COPY JSON-PICK PROMPT</span>
+          </button>
+          <button class="w-full flex items-center justify-center gap-1.5 py-1.5 rounded-full bg-white/[0.07] hover:bg-white/[0.16] border border-white/[0.08] font-mono text-[10.5px] font-semibold text-zinc-200 hover:text-white tactile-btn" id="open-jsonpick-btn">
+            <span class="material-symbols-outlined text-[12px]">playlist_add_check</span>
+            <span>PASTE JSON &amp; PICK</span>
+          </button>
+        </div>
+
+        <!-- TRACK — switchable per asset, AUTO included -->
+        <div class="p-3.5 glass-card-item rounded-2xl flex flex-col gap-2.5" id="track-card">
+          <div class="flex items-center justify-between gap-2">
+            <div class="flex items-center gap-2 min-w-0">
+              <span class="material-symbols-outlined text-[14px] text-zinc-300" id="track-card-icon">category</span>
+              <span class="font-mono text-[11px] font-semibold text-white uppercase tracking-wide">TRACK</span>
+              <span class="font-mono text-[9.5px] text-zinc-500 truncate" id="track-resolved">&mdash;</span>
+            </div>
+            <span class="font-mono text-[9.5px] text-zinc-500 shrink-0">switch any time</span>
+          </div>
+          <div class="grid grid-cols-5 gap-1 p-1 rounded-2xl recessed-well">
+            <button class="track-btn py-1.5 rounded-xl font-mono text-[9.5px] font-semibold tactile-btn" data-track="auto">AUTO</button>
+            <button class="track-btn py-1.5 rounded-xl font-mono text-[9.5px] font-semibold tactile-btn" data-track="model">MODEL</button>
+            <button class="track-btn py-1.5 rounded-xl font-mono text-[9.5px] font-semibold tactile-btn" data-track="prop">PROP</button>
+            <button class="track-btn py-1.5 rounded-xl font-mono text-[9.5px] font-semibold tactile-btn" data-track="texture">TEX</button>
+            <button class="track-btn py-1.5 rounded-xl font-mono text-[9.5px] font-semibold tactile-btn" data-track="structure">BUILD</button>
+          </div>
+          <p class="font-mono text-[10px] text-zinc-400 leading-snug" id="track-note">&mdash;</p>
+        </div>
+
+        <!-- BLOCKS ALLOWED — the subset of the Core 12 a building may use -->
+        <div class="hidden p-3.5 glass-card-item rounded-2xl flex-col gap-2.5" id="forms-card">
+          <div class="flex items-center justify-between gap-2">
+            <div class="flex items-center gap-2 min-w-0">
+              <span class="material-symbols-outlined text-[14px] text-zinc-300">category</span>
+              <span class="font-mono text-[11px] font-semibold text-white uppercase tracking-wide">BLOCKS ALLOWED</span>
+              <span class="font-mono text-[9.5px] text-zinc-500 truncate" id="forms-count">all 12</span>
+            </div>
+            <div class="flex items-center gap-1 shrink-0">
+              <button class="px-1.5 py-0.5 rounded-lg bg-white/[0.07] hover:bg-white/[0.18] font-mono text-[9.5px] font-semibold text-zinc-200 tactile-btn" id="forms-all">ALL</button>
+              <button class="px-1.5 py-0.5 rounded-lg bg-white/[0.07] hover:bg-white/[0.18] font-mono text-[9.5px] font-semibold text-zinc-200 tactile-btn" id="forms-basic">BASIC</button>
+            </div>
+          </div>
+          <div class="flex flex-wrap gap-1" id="forms-chips"></div>
+          <p class="font-mono text-[10px] text-zinc-400 leading-snug">
+            The prompt lists only what is ticked, and a document using anything else is
+            rejected rather than corrected. Untick what the era has not unlocked.
+          </p>
+        </div>
+
+        <!-- REUSE LIBRARY — parts already built, offered to every prompt -->
+        <div class="p-3.5 glass-card-item rounded-2xl flex flex-col gap-2.5" id="reuse-card">
+          <div class="flex items-center justify-between gap-2">
+            <div class="flex items-center gap-2 min-w-0">
+              <span class="material-symbols-outlined text-[14px] text-zinc-300">library_add</span>
+              <span class="font-mono text-[11px] font-semibold text-white uppercase tracking-wide">REUSE LIBRARY</span>
+              <span class="font-mono text-[9.5px] text-zinc-500 truncate" id="reuse-count">0 blocks</span>
+            </div>
+            <label class="flex items-center gap-1 cursor-pointer font-mono text-[9.5px] text-zinc-400 hover:text-white shrink-0" title="Offer these blocks to the AI in every prompt">
+              <input class="rounded focus:ring-0 w-3 h-3" id="reuse-on" type="checkbox" checked=""/><span>ON</span>
+            </label>
+          </div>
+          <p class="font-mono text-[10px] text-zinc-400 leading-snug">
+            Save a part you already got right, then let the next prompt copy it instead of
+            redesigning it. Blocks of the current track ride along with the prompt.
+          </p>
+          <div class="flex items-center gap-1.5">
+            <button class="flex-1 py-1.5 rounded-xl bg-white/[0.07] hover:bg-white/[0.16] font-mono text-[10px] font-semibold text-zinc-200 tactile-btn flex items-center justify-center gap-1" id="reuse-save-part">
+              <span class="material-symbols-outlined text-[11px]">bookmark_add</span><span id="reuse-save-label">SAVE SELECTED PART</span>
+            </button>
+            <button class="py-1.5 px-2.5 rounded-xl bg-white/[0.07] hover:bg-white/[0.16] font-mono text-[10px] font-semibold text-zinc-200 tactile-btn flex items-center justify-center gap-1" id="reuse-save-all" title="Save the whole document as one block">
+              <span class="material-symbols-outlined text-[11px]">content_paste</span>WHOLE
+            </button>
+          </div>
+          <div class="flex flex-col gap-1.5" id="reuse-list"></div>
+        </div>
+
+        <!-- STYLE LOCK — standing art direction, sent with every prompt -->
+        <!-- BLOCK SHAPE MODE — a model constrained to one block -->
+        <div class="p-3.5 glass-card-item rounded-2xl flex-col gap-2.5 hidden" id="blockshape-card">
+          <div class="flex items-center gap-2 min-w-0">
+            <span class="material-symbols-outlined text-[14px] text-zinc-300">deployed_code</span>
+            <span class="font-mono text-[11px] font-semibold text-white uppercase tracking-wide">BLOCK SHAPE</span>
+            <span class="font-mono text-[9.5px] text-zinc-500 truncate" id="blockshape-state"></span>
+          </div>
+          <p class="font-mono text-[10px] text-zinc-400 leading-snug">
+            A stair, a thin rail, a pipe with flanges — a block, not a character.
+            Everything must sit inside one block (0–16) on the 1/8 m grid (multiples
+            of 2), one bone, no animation. Exports as <span class="text-zinc-300">shape.json</span>
+            with 1/8 steps for the shape mesher.
+          </p>
+          <label class="flex items-center gap-2 cursor-pointer">
+            <input class="rounded focus:ring-0 w-3 h-3" id="blockshape-on" type="checkbox"/>
+            <span class="font-mono text-[10.5px] text-zinc-300">Author this asset as a block shape</span>
+          </label>
+          <div class="hidden rounded-xl border border-white/[0.09] bg-black/40 p-2 font-mono text-[9.5px] leading-relaxed" id="blockshape-report"></div>
+        </div>
+
+        <!-- PALETTE / REGION VARIANTS — branches off the project's locked style -->
+        <!-- TEXTURE IS FOR — a texture is not always a cube -->
+        <div class="p-3.5 glass-card-item rounded-2xl flex-col gap-2.5 hidden" id="texintent-card">
+          <div class="flex items-center gap-2 min-w-0">
+            <span class="material-symbols-outlined text-[14px] text-zinc-300">texture</span>
+            <span class="font-mono text-[11px] font-semibold text-white uppercase tracking-wide">THIS TEXTURE IS FOR</span>
+          </div>
+          <p class="font-mono text-[10px] text-zinc-400 leading-snug">
+            A cube face must tile in both axes. A prop wrap only tiles around the body.
+            A model panel never repeats, so a border or a motif is fine. The target
+            changes which layers are even legal, so it goes in the prompt.
+          </p>
+          <div class="flex items-center gap-1.5" id="texintent-row"></div>
+          <div class="hidden flex items-center gap-1.5" id="texintent-wrap-row">
+            <span class="font-mono text-[10px] text-zinc-500 uppercase">Repeats</span>
+            <button class="px-2 py-1 rounded-full font-mono text-[10px] font-semibold tactile-btn border" data-texwrap="around">AROUND THE AXIS</button>
+            <button class="px-2 py-1 rounded-full font-mono text-[10px] font-semibold tactile-btn border" data-texwrap="along">ALONG THE SWEEP</button>
+          </div>
+        </div>
+
+        <!-- MATERIAL SLOTS — the colour is the slot -->
+        <div class="p-3.5 glass-card-item rounded-2xl flex-col gap-2.5 hidden" id="slots-card">
+          <div class="flex items-center gap-2 min-w-0">
+            <span class="material-symbols-outlined text-[14px] text-zinc-300">layers</span>
+            <span class="font-mono text-[11px] font-semibold text-white uppercase tracking-wide">MATERIAL SLOTS</span>
+            <span class="font-mono text-[9.5px] text-zinc-500 truncate" id="slots-count"></span>
+            <button class="ml-auto px-2 py-1 rounded-lg bg-white/[0.07] border border-white/[0.1] font-mono text-[9.5px] text-zinc-200 tactile-btn shrink-0" id="slots-library">LIBRARY</button>
+          </div>
+          <p class="font-mono text-[10px] text-zinc-400 leading-snug">
+            Every box and solid already carries a colour, and the region palette names it —
+            so the colour <span class="text-zinc-300">is</span> the material slot. Bind a
+            texture to a colour and every part using it is textured, which is how
+            &ldquo;which part of the model&rdquo; gets an answer without a slot per box.
+          </p>
+          <div class="flex flex-col gap-1.5" id="slots-list"></div>
+        </div>
+
+        <div class="p-3.5 glass-card-item rounded-2xl flex flex-col gap-2.5" id="palette-card">
+          <div class="flex items-center gap-2 min-w-0">
+            <span class="material-symbols-outlined text-[14px] text-zinc-300">format_paint</span>
+            <span class="font-mono text-[11px] font-semibold text-white uppercase tracking-wide">REGION PALETTES</span>
+            <span class="font-mono text-[9.5px] text-zinc-500 truncate" id="palette-count">none</span>
+          </div>
+          <p class="font-mono text-[10px] text-zinc-400 leading-snug">
+            One project, several regions, each with its own palette off the same locked
+            style. The active one is layered onto the Style Lock, and every named colour
+            in it goes into the prompt as a <span class="text-zinc-300">name → hex</span>
+            table so the AI writes the right value instead of carrying it in prose.
+          </p>
+          <div class="flex flex-col gap-1.5" id="palette-list"></div>
+          <div class="flex items-center gap-1.5">
+            <button class="flex-1 flex items-center justify-center gap-1.5 py-1.5 rounded-full bg-white/[0.07] hover:bg-white/[0.16] border border-white/[0.08] font-mono text-[10.5px] font-semibold text-zinc-200 hover:text-white tactile-btn" id="palette-new-btn">
+              <span class="material-symbols-outlined text-[12px]">add</span><span>NEW REGION</span>
+            </button>
+            <button class="flex items-center justify-center gap-1 px-2.5 py-1.5 rounded-full bg-white/[0.07] hover:bg-white/[0.16] border border-white/[0.08] font-mono text-[10.5px] font-semibold text-zinc-200 tactile-btn" id="palette-off-btn" title="Use the project lock on its own">
+              PROJECT ONLY
+            </button>
+          </div>
+        </div>
+
+        <div class="p-3.5 glass-card-item rounded-2xl flex flex-col gap-2.5" id="lock-card">
+          <div class="flex items-center justify-between gap-2">
+            <div class="flex items-center gap-2 min-w-0">
+              <span class="material-symbols-outlined text-[14px] text-zinc-300" id="lock-icon">lock</span>
+              <span class="font-mono text-[11px] font-semibold text-white uppercase tracking-wide">STYLE LOCK</span>
+              <span class="font-mono text-[9.5px] text-zinc-500 truncate">every asset, every round</span>
+            </div>
+            <label class="flex items-center gap-1 cursor-pointer font-mono text-[9.5px] text-zinc-400 hover:text-white shrink-0" title="Send the standing art direction with every prompt">
+              <input class="rounded focus:ring-0 w-3 h-3" id="lock-on" type="checkbox" checked=""/><span>ON</span>
+            </label>
+          </div>
+
+          <!-- Where this lock applies. One global string meant a workspace
+               with two art directions could only ever have one of them. -->
+          <div class="flex items-center gap-1 mb-1.5" id="lock-scope-row"></div>
+          <div class="font-mono text-[9px] text-zinc-500 mb-1 leading-snug" id="lock-applied"></div>
+          <textarea id="lock-text" rows="3" spellcheck="false"
+            class="w-full p-2.5 rounded-xl recessed-well font-mono text-[10.5px] leading-relaxed resize-y min-h-[52px]"
+            placeholder="Art direction that must hold across the whole project. e.g.&#10;Palette: #2d323f base, #1e222b shadow, #ef4444 accent only.&#10;All mobs 16 wide max, flat-topped shoulders, no curves.&#10;Eyes always emissive and 2px tall."></textarea>
+
+          <!-- Let an AI draft the art direction, then ingest its JSON -->
+          <div class="flex items-center gap-1.5">
+            <button class="flex-1 flex items-center justify-center gap-1 px-2 py-1 rounded-lg bg-white/15 hover:bg-white/25 border border-white/20 font-mono text-[10px] font-semibold text-white tactile-btn" id="lock-gen" title="Copy a prompt that asks the AI to turn a loose description into a structured style spec">
+              <span class="material-symbols-outlined text-[11px]">auto_awesome</span><span>DRAFT WITH AI</span>
+            </button>
+            <button class="flex-1 flex items-center justify-center gap-1 px-2 py-1 rounded-lg bg-white/[0.07] hover:bg-white/[0.15] border border-white/10 font-mono text-[10px] font-semibold text-zinc-200 tactile-btn" id="lock-apply" title="Paste the AI's JSON spec back in — it fills this lock and sets the Shape Controls">
+              <span class="material-symbols-outlined text-[11px]">input</span><span>APPLY JSON</span>
+            </button>
+          </div>
+          <div class="hidden flex-col gap-1.5" id="lock-json-row">
+            <textarea id="lock-json" rows="3" spellcheck="false"
+              class="w-full p-2 rounded-lg recessed-well font-mono text-[10.5px] leading-relaxed resize-y"
+              placeholder="Paste the AI's whole reply — the JSON is extracted automatically"></textarea>
+            <div class="flex items-center gap-1.5">
+              <button class="flex-1 px-2 py-1 rounded-lg bg-white hover:bg-zinc-100 text-zinc-950 font-mono text-[10px] font-bold tactile-btn" id="lock-json-ok">PARSE &amp; APPLY</button>
+              <button class="px-2 py-1 rounded-lg bg-white/[0.07] hover:bg-white/[0.15] border border-white/10 font-mono text-[10px] text-zinc-300 tactile-btn" id="lock-json-cancel">CANCEL</button>
+            </div>
+            <div class="hidden font-mono text-[9.5px] leading-snug" id="lock-json-msg"></div>
+          </div>
+
+          <div class="flex items-center gap-1.5">
+            <select id="lock-preset" class="flex-1 px-2 py-1 rounded-lg recessed-well font-mono text-[10.5px] border border-white/10 focus:outline-none">
+              <option value="">— presets —</option>
+            </select>
+            <button class="px-2 py-1 rounded-lg bg-white/[0.07] hover:bg-white/[0.15] border border-white/10 font-mono text-[10px] text-zinc-200 tactile-btn" id="lock-save" title="Save the current text as a named preset">SAVE</button>
+            <button class="px-2 py-1 rounded-lg bg-white/[0.07] hover:bg-white/[0.15] border border-white/10 font-mono text-[10px] text-zinc-200 tactile-btn" id="lock-del" title="Delete the selected preset">DEL</button>
+          </div>
+
+          <div class="flex items-center justify-between font-mono text-[9.5px]">
+            <span class="text-zinc-500" id="lock-state">empty</span>
+            <button class="text-zinc-400 hover:text-white underline" id="lock-clear">CLEAR</button>
+          </div>
+        </div>
+        <!-- STYLE SPEC — the parsed JSON rendered as palette, settings and rules -->
+        <div class="p-3.5 glass-card-item rounded-2xl flex flex-col gap-3" id="style-spec-card">
+          <div class="flex items-center justify-between gap-2">
+            <div class="flex items-center gap-2 min-w-0">
+              <span class="material-symbols-outlined text-[14px] text-zinc-300">palette</span>
+              <span class="font-mono text-[11px] font-semibold text-white uppercase tracking-wide">STYLE SPEC</span>
+              <span class="font-mono text-[9.5px] text-zinc-500 truncate" id="style-spec-name">—</span>
+            </div>
+            <button class="font-mono text-[9.5px] text-zinc-400 hover:text-white underline shrink-0 hidden" id="style-spec-clear" title="Forget the parsed spec — the style lock text is kept">CLEAR</button>
+          </div>
+          <div class="hidden flex-col items-start gap-1 px-1 py-2" id="style-spec-empty">
+            <span class="font-mono text-[10px] text-zinc-400">No parsed spec yet.</span>
+            <span class="font-mono text-[9.5px] text-zinc-500 leading-snug">Apply a JSON reply above and the palette, settings and rules render here.</span>
+          </div>
+          <div class="flex flex-col gap-3" id="style-spec-body">
+            <div class="hidden flex-col gap-2" id="style-spec-palette-wrap">
+              <span class="font-mono text-[9.5px] text-zinc-500 uppercase tracking-wider">PALETTE</span>
+              <div class="grid grid-cols-2 gap-1.5" id="style-spec-palette"></div>
+            </div>
+            <div class="hidden flex-wrap gap-1" id="style-spec-settings"></div>
+            <div class="flex flex-col gap-2.5" id="style-spec-prose"></div>
+            <div class="hidden flex-col gap-1.5" id="style-spec-rules-wrap">
+              <span class="font-mono text-[9.5px] text-zinc-500 uppercase tracking-wider">RULES</span>
+              <div class="flex flex-col gap-1" id="style-spec-rules"></div>
+            </div>
+            <div class="hidden flex-col gap-1.5" id="style-spec-forbid-wrap">
+              <span class="font-mono text-[9.5px] text-red-300/80 uppercase tracking-wider">NEVER</span>
+              <div class="flex flex-col gap-1" id="style-spec-forbid"></div>
+            </div>
+            <div class="hidden flex-col gap-1.5" id="style-spec-extra-wrap">
+              <span class="font-mono text-[9.5px] text-zinc-500 uppercase tracking-wider">ADDITIONAL</span>
+              <div class="flex flex-col gap-1" id="style-spec-extra"></div>
+            </div>
+          </div>
+        </div>
+        <!-- SHAPE CONTROLS — a declared budget, enforced after every compile -->
+        <div class="p-3.5 glass-card-item rounded-2xl flex flex-col gap-3" id="shape-card">
+          <div class="flex items-center justify-between">
+            <div class="flex items-center gap-2">
+              <span class="material-symbols-outlined text-[14px] text-zinc-300">tune</span>
+              <span class="font-mono text-[11px] font-semibold text-white uppercase tracking-wide">SHAPE CONTROLS</span>
+            </div>
+            <div class="flex items-center gap-2">
+              <label class="flex items-center gap-1 cursor-pointer font-mono text-[9.5px] text-zinc-400 hover:text-white" title="Check the compiled design against this budget">
+                <input class="rounded focus:ring-0 w-3 h-3" id="style-enforce" type="checkbox" checked=""/><span>ENFORCE</span>
+              </label>
+              <button class="font-mono text-[9.5px] text-zinc-400 hover:text-white underline" id="style-reset" title="Back to defaults">RESET</button>
+            </div>
+          </div>
+
+          <!-- Complexity budget -->
+          <div class="flex flex-col gap-1">
+            <div class="flex items-center justify-between">
+              <span class="font-mono text-[10.5px] text-zinc-300 uppercase">Complexity</span>
+              <span class="font-mono text-[10.5px] font-bold text-white" id="style-complexity-label">3 / 5</span>
+            </div>
+            <input type="range" min="1" max="5" step="1" value="3" id="style-complexity"
+                   class="w-full h-1.5 rounded-full appearance-none cursor-pointer bg-white/10 accent-white"/>
+            <span class="font-mono text-[9.5px] text-zinc-500 leading-snug" id="style-complexity-hint">—</span>
+          </div>
+
+          <!-- Proportions: how far shapes may stray from plain cubes -->
+          <div class="flex flex-col gap-1">
+            <span class="font-mono text-[10.5px] text-zinc-300 uppercase">Proportions — how far from plain cubes</span>
+            <div class="grid grid-cols-3 gap-1 p-0.5 rounded-xl recessed-well">
+              <button class="style-prop py-1 rounded-lg font-mono text-[10.5px] tactile-btn" data-prop="cubic">CUBIC</button>
+              <button class="style-prop py-1 rounded-lg font-mono text-[10.5px] tactile-btn" data-prop="mixed">MIXED</button>
+              <button class="style-prop py-1 rounded-lg font-mono text-[10.5px] tactile-btn" data-prop="elongated">FREE</button>
+            </div>
+            <span class="font-mono text-[9.5px] text-zinc-500 leading-snug" id="style-prop-hint">—</span>
+          </div>
+
+          <!-- Symmetry -->
+          <div class="flex flex-col gap-1">
+            <span class="font-mono text-[10.5px] text-zinc-300 uppercase">Symmetry</span>
+            <div class="grid grid-cols-4 gap-1 p-0.5 rounded-xl recessed-well">
+              <button class="style-sym py-1 rounded-lg font-mono text-[10px] tactile-btn" data-sym="none">NONE</button>
+              <button class="style-sym py-1 rounded-lg font-mono text-[10px] tactile-btn" data-sym="mirror-x">MIRROR X</button>
+              <button class="style-sym py-1 rounded-lg font-mono text-[10px] tactile-btn" data-sym="mirror-z">MIRROR Z</button>
+              <button class="style-sym py-1 rounded-lg font-mono text-[10px] tactile-btn" data-sym="radial">RADIAL</button>
+            </div>
+          </div>
+
+          <!-- Detail (guidance only — say so plainly) -->
+          <div class="flex flex-col gap-1">
+            <div class="flex items-center justify-between">
+              <span class="font-mono text-[10.5px] text-zinc-300 uppercase">Detail</span>
+              <span class="font-mono text-[9.5px] text-zinc-500">guidance only</span>
+            </div>
+            <div class="grid grid-cols-3 gap-1 p-0.5 rounded-xl recessed-well">
+              <button class="style-detail py-1 rounded-lg font-mono text-[10.5px] tactile-btn" data-detail="low">LOW</button>
+              <button class="style-detail py-1 rounded-lg font-mono text-[10.5px] tactile-btn" data-detail="medium">MEDIUM</button>
+              <button class="style-detail py-1 rounded-lg font-mono text-[10.5px] tactile-btn" data-detail="high">HIGH</button>
+            </div>
+          </div>
+
+          <div class="px-2 py-1.5 rounded-lg bg-black/40 border border-white/[0.05] font-mono text-[9.5px] text-zinc-400 leading-relaxed" id="style-summary">—</div>
+        </div>
+      </div>
+    </div>
+
+    <!-- TAB 2: SOURCE EDITOR -->
+    <div class="right-tab-panel hidden flex-1 flex-col min-h-0 pt-3 gap-2.5" data-panel="dsl">
+      <div class="flex items-center justify-between">
+        <div class="flex items-baseline gap-2 min-w-0">
+          <span class="font-mono text-[11px] text-zinc-400 uppercase" id="dsl-tab-header">SOURCE</span>
+          <span class="font-mono text-[9.5px] text-zinc-500 truncate" id="well-kind-tag">—</span>
+        </div>
+        <div class="flex items-center gap-1.5">
+          <button class="px-2.5 py-1 rounded-full bg-white/[0.07] hover:bg-white/[0.15] border border-white/10 font-mono text-[11px] text-zinc-200 tactile-btn" id="copy-raw-dsl-btn">COPY</button>
+          <button class="px-2.5 py-1 rounded-full bg-white/15 hover:bg-white/25 border border-white/20 font-mono text-[11px] font-semibold text-white tactile-btn" id="recompile-direct-dsl-btn">COMMIT EDIT</button>
+        </div>
+      </div>
+      <div class="p-3 rounded-2xl recessed-well font-mono text-[10.5px] leading-relaxed overflow-x-auto text-zinc-300 max-h-44 overflow-y-auto shrink-0" id="dsl-well"></div>
+      <span class="font-mono text-[9.5px] text-zinc-500 shrink-0">Edit below and press COMMIT EDIT to compile it as a new version.</span>
+      <textarea class="flex-1 w-full p-3 rounded-2xl recessed-well font-mono text-[10.5px] leading-relaxed text-zinc-200 focus:outline-none focus:border-white/30 resize-none" id="direct-dsl-editor" spellcheck="false"></textarea>
+    </div>
+
+    <!-- TAB 3: COMPILER REPORT -->
+    <div class="right-tab-panel hidden flex-1 flex-col min-h-0 pt-3 gap-2.5" data-panel="report">
+<!-- Diagnostics puck grid -->
+        <div class="grid grid-cols-4 gap-1.5" id="diagnostics-grid">
+          <div class="p-2 glass-card-item rounded-xl text-center">
+            <div class="font-mono text-[9.5px] uppercase text-zinc-400 font-medium">BOUNDS</div>
+            <div class="font-mono text-[11px] font-semibold text-zinc-100" id="diag-bounds">—</div>
+          </div>
+          <div class="p-2 glass-card-item rounded-xl text-center">
+            <div class="font-mono text-[9.5px] uppercase text-zinc-400 font-medium">STRUCT</div>
+            <div class="font-mono text-[11px] font-semibold text-zinc-100" id="diag-struct">—</div>
+          </div>
+          <div class="p-2 glass-card-item rounded-xl text-center">
+            <div class="font-mono text-[9.5px] uppercase text-zinc-400 font-medium">TRACK</div>
+            <div class="font-mono text-[11px] font-semibold text-zinc-100" id="diag-track">—</div>
+          </div>
+          <div class="p-2 glass-card-item rounded-xl text-center">
+            <div class="font-mono text-[9.5px] uppercase text-zinc-400 font-medium">CHECK</div>
+            <div class="font-mono text-[11px] font-semibold text-emerald-400" id="diag-status">—</div>
+          </div>
+        </div>
+      <div class="flex-1 overflow-y-auto p-3 rounded-2xl recessed-well font-mono text-[10.5px] leading-relaxed text-zinc-300" id="compiler-report-slot"></div>
+      <button class="w-full py-2 rounded-full bg-white/[0.08] hover:bg-white/[0.16] border border-white/15 font-mono text-[11px] font-semibold text-zinc-200 hover:text-white tactile-btn" id="send-report-to-fix-btn">
+        SWITCH TO FIX MODE WITH THIS REPORT
+      </button>
+    </div>
+
+    <!-- TAB 4: DIFF -->
+    <div class="right-tab-panel hidden flex-1 flex-col min-h-0 pt-3 gap-2.5" data-panel="diff">
+      <div class="flex items-center gap-2 font-mono text-[11px]">
+        <select class="flex-1 px-2.5 py-1.5 rounded-xl recessed-well text-zinc-200 border border-white/10 focus:outline-none text-[11px]" id="diff-base-select"></select>
+        <span class="material-symbols-outlined text-[14px] text-zinc-500">arrow_forward</span>
+        <select class="flex-1 px-2.5 py-1.5 rounded-xl recessed-well text-zinc-200 border border-white/10 focus:outline-none text-[11px]" id="diff-head-select"></select>
+      </div>
+      <div class="flex-1 overflow-y-auto p-3 rounded-2xl recessed-well font-mono text-[11px] leading-relaxed space-y-0.5" id="diff-output-slot"></div>
+    </div>
+
+    <!-- TAB 5: PROMPT HISTORY -->
+    <div class="right-tab-panel hidden flex-1 flex-col min-h-0 pt-3 gap-2" data-panel="history">
+      <div class="flex items-center justify-between">
+        <span class="font-mono text-[11px] text-zinc-400 uppercase" id="history-tab-header">SAVED PROMPT LOG</span>
+        <span class="font-mono text-[10.5px] text-zinc-500" id="history-count-pill">0 ENTRIES</span>
+      </div>
+      <div class="flex-1 overflow-y-auto space-y-2 pr-0.5 min-h-0" id="chat-history-slot"></div>
+    </div>
+  </div>
+
+  <div class="pointer-events-auto hidden items-center justify-between p-2 px-3.5 rounded-full glass-pod-panel cursor-pointer tactile-btn text-zinc-300 hover:text-white self-end mt-1" id="right-slab-collapsed">
+    <div class="flex items-center gap-2">
+      <span class="material-symbols-outlined text-[16px] text-zinc-300">terminal</span>
+      <span class="font-mono text-[11px] font-semibold">CAD ENGINE</span>
+      <span class="font-mono text-[9.5px] bg-emerald-950/80 text-emerald-300 border border-emerald-500/30 px-1.5 py-0.5 rounded">READY</span>
+    </div>
+    <span class="material-symbols-outlined text-[14px] text-zinc-400 ml-2">unfold_more</span>
+  </div>
+</aside>
+
+<!-- ======================================================================= -->
+<!-- 5. FLOATING HUD TELEMETRY CAPSULE                                        -->
+<!-- ======================================================================= -->
+<div class="absolute top-24 z-10 pointer-events-none flex items-center gap-3 glass-pod-panel px-4 py-1.5 rounded-full font-mono text-[11px] text-zinc-300 overflow-hidden" id="telemetry-capsule">
+  <div class="flex items-center gap-1.5">
+    <span class="text-zinc-400">ROT_X:</span><span class="text-white font-semibold" id="hud-rot-x">0.0°</span>
+  </div>
+  <div class="w-[1px] h-3 bg-white/20"></div>
+  <div class="flex items-center gap-1.5">
+    <span class="text-zinc-400">ROT_Y:</span><span class="text-white font-semibold" id="hud-rot-y">0.0°</span>
+  </div>
+  <div class="w-[1px] h-3 bg-white/20"></div>
+  <div class="flex items-center gap-1.5">
+    <span class="relative flex h-1.5 w-1.5">
+      <span class="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
+      <span class="relative inline-flex rounded-full h-1.5 w-1.5 bg-emerald-400"></span>
+    </span>
+    <span class="text-zinc-400">FPS:</span><span class="text-emerald-400 font-semibold" id="hud-fps">60.0</span>
+  </div>
+  <div class="w-[1px] h-3 bg-white/20 hidden min-[1800px]:block"></div>
+  <div class="flex items-center gap-1.5 hidden min-[1800px]:flex">
+    <span class="text-zinc-400">LOD:</span><span class="text-zinc-200 font-semibold">0 // SUB_D</span>
+  </div>
+  <div class="w-[1px] h-3 bg-white/20 hidden min-[1800px]:block"></div>
+  <div class="flex items-center gap-1.5 hidden min-[1800px]:flex">
+    <span class="text-zinc-400">HEAD:</span><span class="text-zinc-200 font-semibold" id="hud-head-tag">—</span>
+  </div>
+</div>
+
+<!-- ======================================================================= -->
+<!-- 6. 2D ORTHOGRAPHIC BLUEPRINT PROJECTIONS                                 -->
+<!-- ======================================================================= -->
+<div class="absolute bottom-24 left-1/2 -translate-x-1/2 z-20 pointer-events-auto" id="ortho-blueprint-container">
+  <div class="glass-pod-panel p-3.5 rounded-[22px] flex flex-col gap-2.5 shadow-2xl relative" id="ortho-blueprint-content">
+    <div class="flex items-center justify-between px-1">
+      <div class="flex items-center gap-2">
+        <span class="material-symbols-outlined text-[14px] text-zinc-400">architecture</span>
+        <span class="font-mono text-[11px] font-semibold text-zinc-200 tracking-wider uppercase">2D ORTHOGRAPHIC BLUEPRINT PROJECTIONS</span>
+        <span class="font-mono text-[9.5px] bg-white/10 text-zinc-300 border border-white/15 px-2 py-0.5 rounded-full">CAD SCALE 1:1</span>
+      </div>
+      <div class="flex items-center gap-2">
+        <span class="font-mono text-[10.5px] text-zinc-400">TOLERANCE ±0.02mm</span>
+        <button class="w-5 h-5 rounded-full bg-white/[0.08] hover:bg-white/[0.15] text-zinc-400 hover:text-white flex items-center justify-center tactile-btn" id="min-ortho-btn" title="Minimize blueprint strip">
+          <span class="material-symbols-outlined text-[13px]">remove</span>
+        </button>
+      </div>
+    </div>
+    <div class="flex items-center gap-3" id="ortho-svg-strip"></div>
+  </div>
+  <div class="hidden items-center gap-2.5 px-4 py-1.5 rounded-full glass-pod-panel cursor-pointer tactile-btn shadow-lg" id="ortho-blueprint-collapsed">
+    <span class="material-symbols-outlined text-[15px] text-zinc-300">square_foot</span>
+    <span class="font-mono text-[11px] font-semibold text-zinc-200">2D ORTHO VIEWS (FRONT / SIDE / TOP)</span>
+    <span class="material-symbols-outlined text-[14px] text-zinc-400">unfold_more</span>
+  </div>
+</div>
+
+<!-- ======================================================================= -->
+<!-- 6b. VIEWPORT HUD LAYER                                                   -->
+<!--      Read-outs that belong to the stage, not to a panel. Both of these  -->
+<!--      used to be absolutely-positioned children of the bottom dock — a   -->
+<!--      rounded, overflow-hidden pill about 44px tall — so both were       -->
+<!--      clipped to nothing and never showed at all. They now live in      -->
+<!--      their own layer over the stage: above the dock, below the pods,   -->
+<!--      clear of both side panels.                                         -->
+<!-- ======================================================================= -->
+<div class="absolute inset-0 z-[15] pointer-events-none" id="viewport-hud-layer">
+  <!-- Light survey capsule: emitter count and how many standable cells are
+       dark. One line, centred just above the camera dock and just below the
+       ortho strip, so it can never be covered by either. -->
+  <div class="hidden absolute px-3.5 py-1 rounded-full glass-pod-panel font-mono text-[10.5px] shadow-xl" id="lit-hud"></div>
+
+  <!-- BUILD inspector: a structure's own blocks/materials/texture truth.
+       Anchored to the free stage area beside the left pod, growing up from
+       just above the dock, capped so it can never reach the header. -->
+  <div class="hidden absolute w-[276px] max-h-[44%] flex flex-col rounded-2xl glass-pod-panel shadow-2xl overflow-hidden pointer-events-auto" id="build-hud">
+    <button class="w-full flex items-center gap-2 px-3 py-2 hover:bg-white/[0.05] tactile-btn shrink-0" id="build-hud-toggle">
+      <span class="material-symbols-outlined text-[14px] text-zinc-300">domain</span>
+      <span class="font-mono text-[11px] font-bold text-white uppercase tracking-wider">BUILD</span>
+      <span class="font-mono text-[9.5px] text-zinc-500 truncate" id="build-hud-sum"></span>
+      <div class="flex-1"></div>
+      <span class="material-symbols-outlined text-[15px] text-zinc-500 transition-transform" id="build-hud-caret">expand_more</span>
+    </button>
+    <div class="px-3 pb-3 overflow-y-auto space-y-2.5" id="build-hud-body">
+
+      <div>
+        <div class="font-mono text-[9.5px] text-zinc-500 uppercase tracking-wider mb-1">Blocks used</div>
+        <div class="flex flex-wrap gap-1" id="build-forms"></div>
+      </div>
+
+      <div>
+        <div class="font-mono text-[9.5px] text-zinc-500 uppercase tracking-wider mb-1">Materials</div>
+        <div class="flex flex-col gap-1" id="build-mats"></div>
+      </div>
+
+    </div>
+  </div>
+</div>
+
+<!-- ======================================================================= -->
+<!-- 7. BOTTOM HARDWARE DOCK                                                  -->
+<!-- ======================================================================= -->
+<footer class="absolute bottom-5 inset-x-0 flex items-center justify-center px-7 z-30 pointer-events-none" id="bottom-dock-container">
+  <div class="pointer-events-auto flex items-center gap-4 glass-pod-panel px-4 py-2 rounded-full max-w-5xl w-full justify-between relative overflow-hidden" id="bottom-dock-content">
+    <div class="absolute inset-x-0 top-0 h-[1px] bg-gradient-to-r from-transparent via-white/35 to-transparent"></div>
+
+    <!-- Machined camera view discs -->
+    <div class="flex items-center gap-1 bg-black/50 p-1 rounded-full border border-white/[0.08] shadow-glass-well">
+      <button class="cam-btn px-3 py-1 rounded-full font-mono text-[11px] font-semibold tactile-btn" data-cam="iso">ISO</button>
+      <button class="cam-btn px-3 py-1 rounded-full font-mono text-[11px] font-medium tactile-btn" data-cam="front">FRONT</button>
+      <button class="cam-btn px-3 py-1 rounded-full font-mono text-[11px] font-medium tactile-btn" data-cam="side">SIDE</button>
+      <button class="cam-btn px-3 py-1 rounded-full font-mono text-[11px] font-medium tactile-btn" data-cam="top">TOP</button>
+      <div class="w-[1px] h-3.5 bg-white/15 mx-0.5"></div>
+      <button class="w-7 h-7 rounded-full bg-white/[0.06] hover:bg-white/[0.14] border border-white/10 flex items-center justify-center text-zinc-400 hover:text-white tactile-btn" id="cam-lit" title="LIT — show the game's own light model instead of studio lighting (L)">
+        <span class="material-symbols-outlined text-[15px]">wb_incandescent</span>
+      </button>
+      <button class="w-7 h-7 rounded-full bg-white/[0.06] hover:bg-white/[0.14] border border-white/10 flex items-center justify-center text-zinc-400 hover:text-white tactile-btn" id="cam-wireframe" title="Toggle wireframe (W)">
+        <span class="material-symbols-outlined text-[15px]">grid_4x4</span>
+      </button>
+      <button class="w-7 h-7 rounded-full bg-white/[0.06] hover:bg-white/[0.14] border border-white/10 flex items-center justify-center text-zinc-400 hover:text-white tactile-btn" id="cam-autorotate" title="Auto rotate (R)">
+        <span class="material-symbols-outlined text-[15px]">360</span>
+      </button>
+      <button class="w-7 h-7 rounded-full bg-white/[0.06] hover:bg-white/[0.14] border border-white/10 flex items-center justify-center text-zinc-400 hover:text-white tactile-btn" id="cam-floor" title="Toggle the floor grid (G)">
+        <span class="material-symbols-outlined text-[15px]">grid_on</span>
+      </button>
+      <button class="w-7 h-7 rounded-full bg-white/[0.06] hover:bg-white/[0.14] border border-white/10 flex items-center justify-center text-zinc-400 hover:text-white tactile-btn" id="cam-reset" title="Reset the view (F)">
+        <span class="material-symbols-outlined text-[15px]">recenter</span>
+      </button>
+    </div>
+
+    <!-- Rotary scrubber & playback -->
+    <div class="flex items-center gap-3 flex-1 max-w-sm mx-2" id="dock-anim-cluster">
+      <button class="w-8 h-8 rounded-full bg-white/15 hover:bg-white/25 active:bg-white/30 border border-white/20 flex items-center justify-center text-white shadow-sm tactile-btn shrink-0" id="play-pause-btn" title="Play / pause (Space)">
+        <span class="material-symbols-outlined text-[17px]">pause</span>
+      </button>
+      <div class="flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-black/50 border border-white/[0.08] font-mono text-[11px] font-medium text-zinc-300 shadow-glass-well shrink-0">
+        <span class="w-1.5 h-1.5 rounded-full bg-emerald-400" id="anim-dot"></span>
+        <span id="anim-name-label">static</span>
+        <select class="hidden bg-transparent font-mono text-[11px] text-zinc-200 focus:outline-none cursor-pointer" id="anim-clip-select" title="Which clip to play"></select>
+      </div>
+      <button class="w-7 h-7 rounded-full bg-white/[0.08] hover:bg-white/[0.16] border border-white/15 flex items-center justify-center text-zinc-400 hover:text-white tactile-btn" id="vfx-fx-btn" title="Toggle particle FX (events still fire and export)">
+        <span class="material-symbols-outlined text-[14px]">blur_on</span>
+      </button>
+      <button class="w-7 h-7 rounded-full bg-white/[0.08] hover:bg-white/[0.16] border border-white/15 flex items-center justify-center text-zinc-400 hover:text-white tactile-btn" id="vfx-sfx-btn" title="Toggle synthesized cue blips (timing preview, not the real sound)">
+        <span class="material-symbols-outlined text-[14px]">graphic_eq</span>
+      </button>
+      <div class="flex-1 flex items-center gap-2">
+        <span class="font-mono text-[11px] font-medium text-zinc-300 shrink-0 w-10" id="scrubber-time">0.00s</span>
+        <div class="flex-1 h-2 rounded-full bg-black/60 border border-white/[0.08] shadow-glass-well relative flex items-center cursor-pointer group" id="timeline-scrubber">
+          <div class="h-full bg-gradient-to-r from-zinc-300 to-white rounded-full shadow-[0_0_8px_rgba(255,255,255,0.4)]" id="scrubber-fill" style="width:0%"></div>
+          <div class="w-3.5 h-3.5 rounded-full bg-white border border-zinc-400 shadow-md -ml-1.5 transition-transform group-hover:scale-125" id="scrubber-knob"></div>
+        </div>
+        <span class="font-mono text-[11px] text-zinc-500 shrink-0" id="scrubber-total">0.50s</span>
+      </div>
+    </div>
+
+    <!-- Machined export keys -->
+    <div class="flex items-center gap-2">
+      <div class="flex items-center gap-1 bg-black/50 p-1 rounded-full border border-white/[0.08] shadow-glass-well" id="export-key-row">
+        <button class="export-btn flex items-center gap-1.5 px-3 py-1 rounded-full bg-white/[0.06] hover:bg-white/[0.14] border border-white/10 text-zinc-300 hover:text-white font-mono text-[11px] font-medium tactile-btn" data-format="glb" title="Export binary glTF">
+          <span class="w-1.5 h-1.5 rounded-full bg-emerald-400"></span><span>GLB</span>
+        </button>
+        <button class="export-btn flex items-center gap-1.5 px-3 py-1 rounded-full bg-white/[0.06] hover:bg-white/[0.14] border border-white/10 text-zinc-300 hover:text-white font-mono text-[11px] font-medium tactile-btn" data-format="obj" title="Export Wavefront OBJ">
+          <span class="w-1.5 h-1.5 rounded-full bg-zinc-300"></span><span>OBJ</span>
+        </button>
+        <button class="export-btn flex items-center gap-1.5 px-3 py-1 rounded-full bg-white/[0.06] hover:bg-white/[0.14] border border-white/10 text-zinc-300 hover:text-white font-mono text-[11px] font-medium tactile-btn" data-format="json" title="Export engine-native JSON">
+          <span class="w-1.5 h-1.5 rounded-full bg-zinc-400"></span><span>JSON</span>
+        </button>
+        <button class="export-btn flex items-center gap-1.5 px-3 py-1 rounded-full bg-white/[0.06] hover:bg-white/[0.14] border border-white/10 text-zinc-300 hover:text-white font-mono text-[11px] font-medium tactile-btn" data-format="cues" title="Export the event cue sheet (what fires, when — for audio and gameplay)">
+          <span class="w-1.5 h-1.5 rounded-full bg-amber-300"></span><span>CUES</span>
+        </button>
+      </div>
+      <button class="export-btn flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-white hover:bg-zinc-100 text-zinc-950 font-mono text-xs font-semibold shadow-glow-white tactile-btn" data-format="zip" title="Download the full revision bundle">
+        <span class="material-symbols-outlined text-[15px]">archive</span><span>ZIP</span>
+      </button>
+      <button class="export-btn w-7 h-7 rounded-full bg-white/[0.08] hover:bg-white/[0.16] border border-white/15 flex items-center justify-center text-zinc-400 hover:text-white tactile-btn" data-format="repo" title="Download the whole project repository">
+        <span class="material-symbols-outlined text-[14px]">folder_zip</span>
+      </button>
+      <button class="w-7 h-7 rounded-full bg-white/[0.08] hover:bg-white/[0.16] border border-white/15 flex items-center justify-center text-zinc-400 hover:text-white tactile-btn" id="min-bottom-dock" title="Collapse dock">
+        <span class="material-symbols-outlined text-[14px]">expand_more</span>
+      </button>
+    </div>
+  </div>
+
+  <div class="pointer-events-auto hidden items-center gap-3 px-4 py-1.5 rounded-full glass-pod-panel cursor-pointer tactile-btn shadow-lg" id="bottom-dock-collapsed">
+    <div class="flex items-center gap-2">
+      <span class="material-symbols-outlined text-[15px] text-zinc-300">videocam</span>
+      <span class="font-mono text-[11px] font-semibold text-zinc-200">CAMERA &amp; TIMELINE</span>
+    </div>
+    <div class="w-[1px] h-3 bg-white/20"></div>
+    <span class="font-mono text-[10.5px] text-emerald-400 font-semibold" id="dock-collapsed-status">READY</span>
+    <span class="material-symbols-outlined text-[14px] text-zinc-400">expand_less</span>
+  </div>
+</footer>
+
+<!-- ======================================================================= -->
+<!-- 8. MODAL: VISUAL COMMIT & BRANCH MAP                                     -->
+<!-- ======================================================================= -->
+<div class="fixed inset-0 z-50 hidden items-center justify-center bg-black/70 backdrop-blur-md p-6" id="branch-map-modal">
+  <div class="glass-pod-panel w-full max-w-5xl h-[80vh] rounded-[28px] flex flex-col overflow-hidden animate-modal-in relative">
+    <div class="absolute inset-x-0 top-0 h-[1px] bg-gradient-to-r from-transparent via-white/40 to-transparent"></div>
+    <div class="flex items-center justify-between px-6 py-4 border-b border-white/[0.08]">
+      <div class="flex items-center gap-3">
+        <div class="w-8 h-8 rounded-xl bg-white/10 border border-white/20 flex items-center justify-center text-zinc-100">
+          <span class="material-symbols-outlined text-[18px]">hub</span>
+        </div>
+        <div>
+          <h2 class="font-mono text-sm font-bold text-white tracking-wide flex items-center gap-2">
+            VISUAL DESIGN BRANCH MAP
+            <span class="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-white/[0.08] text-zinc-300 border border-white/10" id="dag-project-badge">—</span>
+          </h2>
+          <p class="font-mono text-[11px] text-zinc-400">Click a revision to inspect · double-click to check it out to the 3D stage</p>
+        </div>
+      </div>
+      <div class="flex items-center gap-2">
+        <button class="flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white/15 hover:bg-white/25 border border-white/20 font-mono text-[11px] font-bold text-white tactile-btn" id="dag-new-branch-btn">
+          <span class="material-symbols-outlined text-[14px]">call_split</span><span>FORK FROM SELECTED</span>
+        </button>
+        <button class="w-8 h-8 rounded-full bg-white/[0.07] hover:bg-white/[0.15] border border-white/10 flex items-center justify-center text-zinc-400 hover:text-white tactile-btn" id="close-branch-map-btn">
+          <span class="material-symbols-outlined text-[16px]">close</span>
+        </button>
+      </div>
+    </div>
+    <div class="flex-1 flex min-h-0">
+      <div class="flex-1 relative overflow-auto cad-technical-workbench p-6" id="dag-canvas-wrap">
+        <svg class="w-full h-full min-h-[420px]" id="dag-svg"></svg>
+      </div>
+      <div class="w-80 border-l border-white/[0.08] bg-black/40 p-5 flex flex-col gap-3 overflow-y-auto" id="dag-inspector">
+        <div class="flex items-center justify-between">
+          <span class="font-mono text-[11px] text-zinc-400 uppercase tracking-wider">SELECTED REVISION</span>
+          <span class="font-mono text-[11px] font-bold px-2 py-0.5 rounded-full bg-emerald-950/80 text-emerald-300 border border-emerald-500/40" id="dag-insp-status">—</span>
+        </div>
+        <div>
+          <div class="flex items-center gap-2">
+            <span class="font-mono text-base font-bold text-white" id="dag-insp-id">—</span>
+            <span class="font-mono text-[11px] px-2 py-0.5 rounded-full bg-white/10 text-zinc-300 border border-white/20" id="dag-insp-branch">—</span>
+          </div>
+          <p class="font-mono text-xs text-zinc-200 mt-1.5" id="dag-insp-note"></p>
+          <p class="font-mono text-[11px] text-zinc-500 mt-1" id="dag-insp-meta"></p>
+        </div>
+        <div class="hidden rounded-xl overflow-hidden border border-white/10 bg-black/60" id="dag-insp-thumb-wrap">
+          <img class="w-full h-28 object-cover" id="dag-insp-thumb" alt="Revision thumbnail"/>
+        </div>
+        <pre class="p-3 rounded-xl recessed-well font-mono text-[11px] text-zinc-300 overflow-x-auto max-h-44 overflow-y-auto whitespace-pre-wrap" id="dag-insp-dsl"></pre>
+        <div class="mt-auto flex flex-col gap-2 pt-3 border-t border-white/[0.08]">
+          <button class="w-full py-2 rounded-full bg-white hover:bg-zinc-100 text-zinc-950 font-mono text-[10.5px] font-bold tactile-btn flex items-center justify-center gap-1.5" id="dag-checkout-btn">
+            <span class="material-symbols-outlined text-[15px]">deployed_code</span><span>CHECKOUT TO 3D STAGE</span>
+          </button>
+          <div class="grid grid-cols-2 gap-2">
+            <button class="py-1.5 rounded-full bg-white/[0.08] hover:bg-white/[0.16] border border-white/15 text-zinc-200 font-mono text-[11px] font-semibold tactile-btn" id="dag-edit-from-btn">EDIT FROM HERE</button>
+            <button class="py-1.5 rounded-full bg-white/[0.08] hover:bg-white/[0.16] border border-white/15 text-zinc-200 font-mono text-[11px] font-semibold tactile-btn" id="dag-diff-btn">DIFF VS HEAD</button>
+          </div>
+          <button class="w-full py-1.5 rounded-full bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-400/35 text-emerald-300 font-mono text-[11px] font-semibold tactile-btn hidden" id="dag-merge-btn">
+            MERGE BRANCH INTO MAIN
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ======================================================================= -->
+<!-- 9. MODAL: NEW ASSET                                                      -->
+<!-- ======================================================================= -->
+<div class="fixed inset-0 z-50 hidden items-center justify-center bg-black/70 backdrop-blur-md p-6" id="new-design-modal">
+  <div class="glass-pod-panel w-full max-w-xl rounded-[28px] p-6 flex flex-col gap-4 animate-modal-in relative">
+    <div class="absolute inset-x-0 top-0 h-[1px] bg-gradient-to-r from-transparent via-white/40 to-transparent"></div>
+    <div class="flex items-center justify-between">
+      <div class="flex items-center gap-2.5">
+        <div class="w-8 h-8 rounded-xl bg-white/10 border border-white/20 flex items-center justify-center text-zinc-100">
+          <span class="material-symbols-outlined text-[18px]">add_box</span>
+        </div>
+        <div>
+          <h2 class="font-mono text-sm font-bold text-white">START NEW ASSET</h2>
+          <p class="font-mono text-[11px] text-zinc-400">Creates a persistent repository with a <span class="text-zinc-300">main</span> branch and a compiling starter document</p>
+        </div>
+      </div>
+      <button class="w-7 h-7 rounded-full bg-white/[0.07] hover:bg-white/[0.15] text-zinc-400 hover:text-white flex items-center justify-center tactile-btn" id="close-new-design-btn">
+        <span class="material-symbols-outlined text-[15px]">close</span>
+      </button>
+    </div>
+    <div class="grid grid-cols-3 gap-2.5">
+      <button class="new-track-card p-3 rounded-2xl glass-card-item text-left flex flex-col gap-2" data-track="model">
+        <div class="flex items-center gap-2">
+          <span class="material-symbols-outlined text-[18px] text-zinc-200">view_in_ar</span>
+          <span class="font-mono text-[11px] font-bold text-white">VOXEL MODEL</span>
+        </div>
+        <span class="font-mono text-[10.5px] text-zinc-400 leading-snug">Coloured boxes grouped into bones, with keyframe animation.</span>
+        <div class="px-2 py-1.5 rounded-lg bg-black/45 border border-white/[0.06] flex flex-col gap-1">
+          <span class="font-mono text-[9px] text-zinc-500 uppercase tracking-wider">Use it for</span>
+          <span class="font-mono text-[10px] text-zinc-300 leading-snug">Mobs, bosses, machines, anything that moves</span>
+          <span class="font-mono text-[9px] text-zinc-500 uppercase tracking-wider mt-0.5">Example</span>
+          <span class="font-mono text-[10px] text-zinc-200 italic leading-snug">"A squat four-legged beetle drone with two amber sensor eyes"</span>
+          <span class="font-mono text-[9px] text-zinc-500 uppercase tracking-wider mt-0.5">You get</span>
+          <span class="font-mono text-[9.5px] text-emerald-400/90 leading-snug">.glb · .obj · .boxmodel.json</span>
+        </div>
+      </button>
+      <button class="new-track-card p-3 rounded-2xl glass-card-item text-left flex flex-col gap-2" data-track="prop">
+        <div class="flex items-center gap-2">
+          <span class="material-symbols-outlined text-[18px] text-zinc-200">precision_manufacturing</span>
+          <span class="font-mono text-[11px] font-bold text-white">CAD PROP</span>
+        </div>
+        <span class="font-mono text-[10.5px] text-zinc-400 leading-snug">A watertight solid swept from a 2D profile.</span>
+        <div class="px-2 py-1.5 rounded-lg bg-black/45 border border-white/[0.06] flex flex-col gap-1">
+          <span class="font-mono text-[9px] text-zinc-500 uppercase tracking-wider">Use it for</span>
+          <span class="font-mono text-[10px] text-zinc-300 leading-snug">Vessels, tools, furniture — turned or extruded</span>
+          <span class="font-mono text-[9px] text-zinc-500 uppercase tracking-wider mt-0.5">Example</span>
+          <span class="font-mono text-[10px] text-zinc-200 italic leading-snug">"A wide shallow bowl, 140mm across, 40mm tall, 3mm wall"</span>
+          <span class="font-mono text-[9px] text-zinc-500 uppercase tracking-wider mt-0.5">You get</span>
+          <span class="font-mono text-[9.5px] text-emerald-400/90 leading-snug">.glb · .obj · .stl · .svg</span>
+        </div>
+      </button>
+      <button class="new-track-card p-3 rounded-2xl glass-card-item text-left flex flex-col gap-2" data-track="texture">
+        <div class="flex items-center gap-2">
+          <span class="material-symbols-outlined text-[18px] text-zinc-200">texture</span>
+          <span class="font-mono text-[11px] font-bold text-white">PBR TEXTURE</span>
+        </div>
+        <span class="font-mono text-[10.5px] text-zinc-400 leading-snug">A stack of procedural layers plus a material map.</span>
+        <div class="px-2 py-1.5 rounded-lg bg-black/45 border border-white/[0.06] flex flex-col gap-1">
+          <span class="font-mono text-[9px] text-zinc-500 uppercase tracking-wider">Use it for</span>
+          <span class="font-mono text-[10px] text-zinc-300 leading-snug">Block faces, surfaces, tiles</span>
+          <span class="font-mono text-[9px] text-zinc-500 uppercase tracking-wider mt-0.5">Example</span>
+          <span class="font-mono text-[10px] text-zinc-200 italic leading-snug">"Mossy cobblestone: grey stone with green moss in the cracks"</span>
+          <span class="font-mono text-[9px] text-zinc-500 uppercase tracking-wider mt-0.5">You get</span>
+          <span class="font-mono text-[9.5px] text-emerald-400/90 leading-snug">.png · _material.png · .recipe.json</span>
+        </div>
+      </button>
+    </div>
+    <button class="new-track-card p-3 rounded-2xl glass-card-item text-left flex items-center gap-3" data-track="structure">
+      <div class="w-8 h-8 rounded-lg bg-white/[0.07] border border-white/[0.1] flex items-center justify-center text-zinc-200 shrink-0">
+        <span class="material-symbols-outlined text-[17px]">domain</span>
+      </div>
+      <div class="flex flex-col gap-0.5 min-w-0">
+        <span class="font-mono text-[11px] font-bold text-white">STRUCTURE &mdash; A BUILDING MADE OF BLOCKS</span>
+        <span class="font-mono text-[10.5px] text-zinc-400 leading-snug">
+          Rooms, colonnades, stairs and collapse, written as volumes rather than cells.
+          Compiles to the engine's Core 12 forms and its 64-bit cell record.
+        </span>
+      </div>
+    </button>
+    <button class="new-track-card p-3 rounded-2xl glass-card-item text-left flex items-center gap-3" data-track="auto">
+      <div class="w-8 h-8 rounded-lg bg-white/[0.07] border border-white/[0.1] flex items-center justify-center text-zinc-200 shrink-0">
+        <span class="material-symbols-outlined text-[17px]">auto_awesome</span>
+      </div>
+      <div class="flex flex-col gap-0.5 min-w-0">
+        <span class="font-mono text-[11px] font-bold text-white">AUTO &mdash; LET THE DOCUMENT DECIDE</span>
+        <span class="font-mono text-[10.5px] text-zinc-400 leading-snug">
+          The track is read off the source's own first line, so one asset can be a model
+          today and a prop next round. Pick this when you don't want to choose up front.
+        </span>
+      </div>
+    </button>
+    <div class="space-y-3">
+      <div class="grid grid-cols-2 gap-2.5">
+        <div>
+          <label class="font-mono text-[11px] text-zinc-400 uppercase block mb-1">
+            Name <span class="text-zinc-500 normal-case">— optional</span>
+          </label>
+          <input class="w-full px-3.5 py-2 rounded-xl recessed-well font-mono text-xs placeholder-zinc-500" id="new-design-name" placeholder="leave blank to take it from the AI" type="text"/>
+        </div>
+        <div>
+          <label class="font-mono text-[11px] text-zinc-400 uppercase block mb-1">
+            Folder <span class="text-zinc-500 normal-case">— optional</span>
+          </label>
+          <select class="ds-select w-full px-3.5 py-2 rounded-xl font-mono text-xs focus:outline-none" id="new-design-folder-select"></select>
+          <div class="hidden relative mt-1.5" id="new-design-folder-new-wrap">
+            <span class="material-symbols-outlined ds-field-icon text-[13px]">create_new_folder</span>
+            <input class="w-full pl-8 pr-3.5 py-2 rounded-xl recessed-well font-mono text-xs placeholder-zinc-500" id="new-design-folder" placeholder="New folder, e.g. STRATA / mobs" type="text"/>
+          </div>
+        </div>
+      </div>
+      <p class="font-mono text-[10px] text-zinc-500 leading-snug">
+        Leave the name blank and the asset is called <span class="text-zinc-400">untitled</span> until it first
+        compiles — then it takes the name out of the document the AI wrote, so you never have to invent one up front.
+      </p>
+      <div>
+        <label class="font-mono text-[11px] text-zinc-400 uppercase block mb-1">Initial concept brief</label>
+        <textarea class="w-full px-3.5 py-2.5 rounded-xl recessed-well font-mono text-xs placeholder-zinc-500 h-20 resize-none" id="new-design-prompt" placeholder="Describe silhouette, proportions, materials, or animation..."></textarea>
+      </div>
+    </div>
+    <div class="flex items-center justify-end gap-2 pt-2 border-t border-white/[0.08]">
+      <button class="px-4 py-2 rounded-full bg-white/[0.07] hover:bg-white/[0.15] font-mono text-xs text-zinc-300 tactile-btn" id="cancel-new-design-btn">CANCEL</button>
+      <button class="px-4 py-2 rounded-full bg-white/[0.07] hover:bg-white/[0.15] font-mono text-xs text-zinc-300 tactile-btn flex items-center gap-1.5" id="new-paste-btn" title="You already have the source — skip the brief and paste it straight in">
+        <span class="material-symbols-outlined text-[13px]">content_paste_go</span>I HAVE THE SOURCE
+      </button>
+      <button class="px-5 py-2 rounded-full bg-white hover:bg-zinc-100 text-zinc-950 font-mono text-xs font-bold shadow-glow-white tactile-btn" id="confirm-new-design-btn">CREATE &amp; COMPILE PROMPT</button>
+    </div>
+  </div>
+</div>
+
+<!-- ======================================================================= -->
+<!-- 9b. MODAL: MOVE ASSET TO FOLDER                                          -->
+<!-- ======================================================================= -->
+<div class="fixed inset-0 z-50 hidden items-center justify-center bg-black/70 backdrop-blur-md p-6" id="folder-picker-modal">
+  <div class="glass-pod-panel w-full max-w-sm rounded-[24px] p-5 flex flex-col gap-3 animate-modal-in relative">
+    <div class="absolute inset-x-0 top-0 h-[1px] bg-gradient-to-r from-transparent via-white/40 to-transparent"></div>
+    <div class="flex items-center justify-between">
+      <div class="flex items-center gap-2.5 min-w-0">
+        <div class="w-7 h-7 rounded-lg bg-white/10 border border-white/20 flex items-center justify-center text-zinc-100 shrink-0">
+          <span class="material-symbols-outlined text-[15px]">drive_file_move</span>
+        </div>
+        <div class="min-w-0">
+          <h2 class="font-mono text-xs font-bold text-white">MOVE ASSET</h2>
+          <p class="font-mono text-[10.5px] text-zinc-400 truncate" id="folder-picker-sub">—</p>
+        </div>
+      </div>
+      <button class="w-7 h-7 rounded-full bg-white/[0.07] hover:bg-white/[0.15] text-zinc-400 hover:text-white flex items-center justify-center tactile-btn shrink-0" id="close-folder-picker-btn">
+        <span class="material-symbols-outlined text-[15px]">close</span>
+      </button>
+    </div>
+    <div>
+      <label class="font-mono text-[11px] text-zinc-400 uppercase block mb-1">Folder</label>
+      <select class="ds-select w-full px-3.5 py-2 rounded-xl font-mono text-xs focus:outline-none" id="folder-picker-select"></select>
+      <div class="hidden relative mt-1.5" id="folder-picker-new-wrap">
+        <span class="material-symbols-outlined ds-field-icon text-[13px]">create_new_folder</span>
+        <input class="w-full pl-8 pr-3.5 py-2 rounded-xl recessed-well font-mono text-xs placeholder-zinc-500" id="folder-picker-new" placeholder="New folder, e.g. STRATA / mobs" type="text"/>
+      </div>
+    </div>
+    <div class="flex items-center justify-end gap-2 pt-2 border-t border-white/[0.08]">
+      <button class="px-4 py-2 rounded-full bg-white/[0.07] hover:bg-white/[0.15] font-mono text-xs text-zinc-300 tactile-btn" id="cancel-folder-picker-btn">CANCEL</button>
+      <button class="px-5 py-2 rounded-full bg-white hover:bg-zinc-100 text-zinc-950 font-mono text-xs font-bold shadow-glow-white tactile-btn" id="confirm-folder-picker-btn">MOVE</button>
+    </div>
+  </div>
+</div>
+
+<!-- ======================================================================= -->
+<!-- MODAL: FIND — one search across models, versions, folders and source     -->
+<!-- ======================================================================= -->
+<div class="fixed inset-0 z-[55] hidden items-start justify-center pt-[12vh] bg-black/65 backdrop-blur-sm p-4" id="find-modal">
+  <div class="glass-pod-panel w-full max-w-xl rounded-[20px] overflow-hidden flex flex-col animate-modal-in">
+    <div class="flex items-center gap-2.5 px-4 py-3 border-b border-white/[0.08]">
+      <span class="material-symbols-outlined text-[16px] text-zinc-400">search</span>
+      <input class="flex-1 bg-transparent border-0 focus:ring-0 font-mono text-xs text-white placeholder-zinc-500 p-0" id="find-input" placeholder="Find a model, a version, a folder, or a line of source…" type="text" spellcheck="false" autocomplete="off"/>
+      <span class="font-mono text-[10.5px] text-zinc-500 shrink-0" id="find-count">—</span>
+      <button class="w-6 h-6 rounded-full bg-white/[0.07] hover:bg-white/[0.16] text-zinc-400 hover:text-white flex items-center justify-center tactile-btn shrink-0" id="find-close">
+        <span class="material-symbols-outlined text-[14px]">close</span>
+      </button>
+    </div>
+    <div class="flex items-center gap-1 px-3 py-2 border-b border-white/[0.06]" id="find-scopes"></div>
+    <div class="max-h-[46vh] overflow-y-auto p-2 space-y-1" id="find-list"></div>
+    <div class="flex items-center gap-3 px-4 py-2 border-t border-white/[0.08] font-mono text-[9.5px] text-zinc-500">
+      <span><span class="text-zinc-300">↑↓</span> move</span>
+      <span><span class="text-zinc-300">⏎</span> open</span>
+      <span><span class="text-zinc-300">⇥</span> next filter</span>
+      <span><span class="text-zinc-300">esc</span> close</span>
+      <div class="flex-1"></div>
+      <span id="find-hint">Searching everything</span>
+    </div>
+  </div>
+</div>
+
+<!-- ======================================================================= -->
+<!-- DIALOG — one modal for every question the app asks                       -->
+<!-- ======================================================================= -->
+<div class="fixed inset-0 z-[75] hidden items-center justify-center bg-black/70 backdrop-blur-md p-6" id="ask-modal">
+  <div class="glass-pod-panel w-full max-w-md max-h-[92vh] overflow-y-auto rounded-[22px] p-5 flex flex-col gap-3 animate-modal-in relative">
+    <div class="absolute inset-x-0 top-0 h-[1px] bg-gradient-to-r from-transparent via-white/40 to-transparent"></div>
+    <div class="flex items-start gap-2.5">
+      <div class="w-7 h-7 rounded-lg bg-white/10 border border-white/20 flex items-center justify-center text-zinc-100 shrink-0" id="ask-icon-wrap">
+        <span class="material-symbols-outlined text-[15px]" id="ask-icon">edit</span>
+      </div>
+      <div class="min-w-0 flex-1">
+        <h2 class="font-mono text-xs font-bold text-white" id="ask-title">—</h2>
+        <p class="font-mono text-[10.5px] text-zinc-400 leading-snug mt-0.5 whitespace-pre-line" id="ask-body"></p>
+      </div>
+    </div>
+    <div class="hidden" id="ask-field">
+      <label class="font-mono text-[11px] text-zinc-400 uppercase block mb-1" id="ask-label">Name</label>
+      <div class="flex items-stretch rounded-xl recessed-well overflow-hidden focus-within:ring-1 focus-within:ring-white/30">
+        <span class="hidden items-center pl-3 pr-0.5 font-mono text-xs text-zinc-500 shrink-0 select-none" id="ask-prefix"></span>
+        <input class="flex-1 bg-transparent border-0 focus:ring-0 px-3 py-2.5 font-mono text-xs text-white placeholder-zinc-500 min-w-0" id="ask-input" type="text" spellcheck="false" autocomplete="off"/>
+      </div>
+      <textarea class="hidden w-full mt-0 px-3 py-2.5 rounded-xl recessed-well font-mono text-[11px] leading-relaxed text-white placeholder-zinc-500 resize-y" id="ask-area" rows="9" spellcheck="false"></textarea>
+      <p class="font-mono text-[10px] text-zinc-500 leading-snug mt-1" id="ask-help"></p>
+      <div class="hidden items-center gap-1.5 flex-wrap mt-1.5" id="ask-scope-row"></div>
+      <div class="hidden mt-2 rounded-xl bg-black/30 border border-white/[0.08] overflow-hidden" id="ask-preview-wrap">
+        <div class="px-2.5 py-1.5 border-b border-white/[0.07] font-mono text-[9.5px] uppercase tracking-wider text-zinc-500" id="ask-preview-label">preview</div>
+        <div class="px-2.5 py-2 max-h-56 overflow-y-auto font-mono text-[10px] leading-relaxed text-zinc-300" id="ask-preview"></div>
+      </div>
+    </div>
+    <div class="flex items-center justify-end gap-2 pt-1">
+      <button class="px-4 py-2 rounded-full bg-white/[0.07] hover:bg-white/[0.15] font-mono text-xs text-zinc-300 tactile-btn" id="ask-cancel">CANCEL</button>
+      <button class="px-5 py-2 rounded-full bg-white hover:bg-zinc-100 text-zinc-950 font-mono text-xs font-bold shadow-glow-white tactile-btn" id="ask-ok">OK</button>
+    </div>
+  </div>
+</div>
+
+<!-- Context menu — one component, different action sets per target -->
+<!-- ANIMATE THIS REVISION -->
+<div class="fixed inset-0 z-[120] hidden items-center justify-center bg-black/70 backdrop-blur-sm" id="animate-modal">
+  <div class="w-[680px] max-w-[94vw] max-h-[90vh] flex flex-col rounded-3xl bg-[#0d0f14] border border-white/[0.1] shadow-2xl overflow-hidden" style="animation:modalIn .16s ease-out">
+    <div class="px-5 pt-4 pb-3 border-b border-white/[0.08] flex items-center gap-2">
+      <span class="material-symbols-outlined text-[16px] text-zinc-300">animation</span>
+      <div class="min-w-0">
+        <div class="font-mono text-[11px] font-bold text-white">ANIMATE THIS REVISION</div>
+        <div class="font-mono text-[10px] text-zinc-400 truncate" id="animate-rig">&mdash;</div>
+      </div>
+      <button class="ml-auto p-1 rounded-lg hover:bg-white/10 tactile-btn" id="animate-close">
+        <span class="material-symbols-outlined text-[16px] text-zinc-400">close</span>
+      </button>
+    </div>
+    <div class="flex-1 overflow-y-auto px-5 py-4 space-y-3 min-h-0">
+      <p class="font-mono text-[10px] text-zinc-400 leading-snug">
+        The clips arrive on their own and are merged into the geometry you already approved,
+        so the model never re-sends the boxes. A clip name you send again replaces that clip;
+        the ones you leave out are kept. Events (hit, telegraph, sfx, camera…) and fx
+        definitions ride along — they fire on the stage and export with the asset.
+      </p>
+      <div>
+        <label class="font-mono text-[11px] text-zinc-400 uppercase block mb-1">Clips wanted</label>
+        <div class="flex flex-wrap gap-1.5 mb-1.5" id="animate-chips"></div>
+        <input class="w-full px-3 py-2 rounded-xl recessed-well font-mono text-[10.5px] text-zinc-100 placeholder-zinc-500 focus:outline-none focus:border-white/30" id="animate-clips" type="text" placeholder="idle, run, lunge_attack, hit, death"/>
+        <p class="font-mono text-[9.5px] text-zinc-500 mt-1" id="animate-clip-hint"></p>
+      </div>
+      <button class="w-full flex items-center justify-center gap-1.5 py-1.5 rounded-full bg-white/[0.07] hover:bg-white/[0.16] border border-white/[0.08] font-mono text-[10.5px] font-semibold text-zinc-200 hover:text-white tactile-btn" id="animate-copy">
+        <span class="material-symbols-outlined text-[12px]">content_copy</span>
+        <span>COPY THE CLIPS-ONLY PROMPT</span>
+      </button>
+      <div>
+        <label class="font-mono text-[11px] text-zinc-400 uppercase block mb-1">Paste the clips back</label>
+        <textarea id="animate-input" spellcheck="false" rows="9"
+          class="w-full px-3 py-2.5 rounded-xl bg-black/50 border border-white/[0.1] font-mono text-[11px] text-zinc-100 resize-y focus:outline-none focus:border-white/30"
+          placeholder='fx hit_spark spark color=#ffd34d count=16&#10;animation "lunge_attack" loop=false&#10;  key arm_r t=0 rot=(0,0,0)&#10;  key arm_r t=0.25 rot=(-110,0,0) ease=out_back&#10;  key arm_r t=0.6 rot=(0,0,0)&#10;  event hit "impact" t=0.25 bone=arm_r&#10;  event fx "sparks" t=0.25 bone=arm_r fx=hit_spark'></textarea>
+      </div>
+      <div id="animate-report" class="hidden rounded-xl border border-white/[0.09] bg-black/40 p-3 font-mono text-[10.5px] leading-relaxed"></div>
+    </div>
+    <div class="px-5 py-3 border-t border-white/[0.08] flex items-center gap-2">
+      <span class="font-mono text-[10.5px] text-zinc-500" id="animate-tally">no clips pasted</span>
+      <div class="flex-1"></div>
+      <button class="px-3 py-1.5 rounded-full bg-white/[0.07] hover:bg-white/[0.16] border border-white/[0.08] font-mono text-[10.5px] font-semibold text-zinc-200 tactile-btn" id="animate-cancel">CANCEL</button>
+      <button class="px-3.5 py-1.5 rounded-full bg-emerald-400/90 hover:bg-emerald-300 font-mono text-[10.5px] font-bold text-black tactile-btn" id="animate-apply">MERGE &amp; COMPILE</button>
+    </div>
+  </div>
+</div>
+
+<!-- PROJECT PALETTE — what this world is built out of -->
+<!-- ===================================================================
+     TEXTURE LIBRARY — your own PNGs, and what they are painted on.
+     Binding used to be a dropdown on the right rail, which meant picking
+     a texture by name without seeing it. This is a sheet because a
+     texture is a picture: you pick a colour, then you click the picture.
+     =================================================================== -->
+<div class="fixed inset-0 z-[122] hidden items-center justify-center bg-black/70 backdrop-blur-sm" id="texlib-modal">
+  <div class="w-[900px] max-w-[96vw] max-h-[90vh] flex flex-col rounded-3xl bg-[#0d0f14] border border-white/[0.1] shadow-2xl overflow-hidden">
+    <div class="px-5 pt-4 pb-3 border-b border-white/[0.08] flex items-center gap-2">
+      <span class="material-symbols-outlined text-[16px] text-zinc-300">texture</span>
+      <div class="min-w-0">
+        <div class="font-mono text-[11px] font-bold text-white">TEXTURE LIBRARY</div>
+        <div class="font-mono text-[10px] text-zinc-400 truncate" id="texlib-sub">Authored textures and your own imported PNGs</div>
+      </div>
+      <div class="ml-auto flex items-center gap-1.5 shrink-0">
+        <button class="px-2.5 py-1 rounded-xl bg-white/[0.08] border border-white/[0.12] font-mono text-[10px] font-semibold text-zinc-100 tactile-btn" id="texlib-askai" title="Copy the prompt that asks an AI which texture goes on which colour. It always uses the multi-asset JSON shape: the open asset is marked, and every model and prop rides along so a whole batch can be mapped in one reply.">ASK AI TO MAP</button>
+        <button class="px-2.5 py-1 rounded-xl bg-white/[0.08] border border-white/[0.12] font-mono text-[10px] font-semibold text-zinc-100 tactile-btn" id="texlib-paste" title="Paste the JSON mapping back - one asset or a whole batch">PASTE MAPPING</button>
+      </div>
+      <button class="p-1 rounded-lg hover:bg-white/10 tactile-btn shrink-0" id="texlib-close">
+        <span class="material-symbols-outlined text-[16px] text-zinc-400">close</span>
+      </button>
+    </div>
+
+    <!-- IMPORT: its own strip, full width, so it is not competing for room -->
+    <div class="px-5 py-3 border-b border-white/[0.08] shrink-0">
+      <div class="rounded-2xl border border-dashed border-white/[0.14] bg-black/30 px-4 py-3 flex items-center gap-3 flex-wrap" id="texlib-drop">
+        <span class="material-symbols-outlined text-[20px] text-zinc-400">upload_file</span>
+        <div class="min-w-0 flex-1">
+          <div class="font-mono text-[11px] text-zinc-200">Drop PNG files here, or paste an image</div>
+          <div class="font-mono text-[9.5px] text-zinc-500">The file name becomes the texture name, so <span class="text-zinc-300">rust_plate.png</span> is bound as <span class="text-zinc-300">rust_plate</span>. 16, 32, 64, 128 or 256 square tiles on a block face; any size works on a model panel.</div>
+        </div>
+        <select class="bg-black/50 border border-white/[0.1] rounded-lg px-2 py-1.5 font-mono text-[10px] text-zinc-200 shrink-0" id="texlib-target" title="Where this texture is allowed to be used">
+          <option value="any">usable anywhere</option>
+          <option value="block">block faces only</option>
+          <option value="model">model panels only</option>
+          <option value="prop">prop wraps only</option>
+        </select>
+        <button class="px-3 py-1.5 rounded-xl bg-white text-black font-mono text-[10.5px] font-bold tactile-btn shrink-0" id="texlib-pick">CHOOSE PNG</button>
+        <input class="hidden" id="texlib-file" type="file" accept="image/png" multiple/>
+      </div>
+      <div class="hidden mt-2 font-mono text-[10px] text-amber-300" id="texlib-warn"></div>
+      <!-- Which asset is being painted, and which folders the textures come
+           from. Both used to be implicit - the open asset and the whole
+           workspace - which meant you could not map an asset without first
+           opening it, and a workspace with textures in several folders
+           offered them all at once with no way to narrow. -->
+      <div class="flex items-center gap-2 mt-2.5 flex-wrap">
+        <span class="font-mono text-[9px] text-zinc-500 uppercase tracking-wider">Paint</span>
+        <select class="bg-black/50 border border-white/[0.1] rounded-lg px-1.5 py-1 font-mono text-[10px] text-zinc-200 max-w-[210px]" id="texlib-asset"></select>
+        <span class="w-px h-5 bg-white/10"></span>
+        <span class="font-mono text-[9px] text-zinc-500 uppercase tracking-wider">Textures from</span>
+        <select class="bg-black/50 border border-white/[0.1] rounded-lg px-1.5 py-1 font-mono text-[10px] text-zinc-200 max-w-[210px]" id="texlib-scope"></select>
+        <span class="font-mono text-[9.5px] text-zinc-500" id="texlib-scope-hint"></span>
+      </div>
+    </div>
+
+    <div class="flex-1 overflow-y-auto px-5 py-3 min-h-0 space-y-4" id="texlib-body"></div>
+  </div>
+</div>
+
+<div class="fixed inset-0 z-[120] hidden items-center justify-center bg-black/70 backdrop-blur-sm" id="palsheet-modal">
+  <div class="w-[800px] max-w-[95vw] max-h-[88vh] flex flex-col rounded-3xl bg-[#0d0f14] border border-white/[0.1] shadow-2xl overflow-hidden" style="animation:modalIn .16s ease-out">
+    <div class="px-5 pt-4 pb-3 border-b border-white/[0.08] flex items-center gap-2">
+      <span class="material-symbols-outlined text-[16px] text-zinc-300">grid_view</span>
+      <div class="min-w-0">
+        <div class="font-mono text-[11px] font-bold text-white" id="palsheet-title">PROJECT PALETTE</div>
+        <div class="font-mono text-[10px] text-zinc-400 truncate" id="palsheet-sub">Every block, material and texture this project uses</div>
+      </div>
+      <button class="ml-auto p-1 rounded-lg hover:bg-white/10 tactile-btn" id="palsheet-close">
+        <span class="material-symbols-outlined text-[16px] text-zinc-400">close</span>
+      </button>
+    </div>
+    <div class="flex-1 overflow-y-auto px-5 py-3 min-h-0 space-y-4" id="palsheet-body"></div>
+  </div>
+</div>
+
+<!-- PROJECT HISTORY — the whole repository, not one asset -->
+<div class="fixed inset-0 z-[120] hidden items-center justify-center bg-black/70 backdrop-blur-sm" id="prjhist-modal">
+  <div class="w-[760px] max-w-[95vw] max-h-[88vh] flex flex-col rounded-3xl bg-[#0d0f14] border border-white/[0.1] shadow-2xl overflow-hidden" style="animation:modalIn .16s ease-out">
+    <div class="px-5 pt-4 pb-3 border-b border-white/[0.08] flex items-center gap-2">
+      <span class="material-symbols-outlined text-[16px] text-zinc-300">history</span>
+      <div class="min-w-0">
+        <div class="font-mono text-[11px] font-bold text-white" id="prjhist-title">PROJECT HISTORY</div>
+        <div class="font-mono text-[10px] text-zinc-400 truncate" id="prjhist-sub">Every revision across the whole project</div>
+      </div>
+      <button class="ml-auto p-1 rounded-lg hover:bg-white/10 tactile-btn" id="prjhist-close">
+        <span class="material-symbols-outlined text-[16px] text-zinc-400">close</span>
+      </button>
+    </div>
+    <div class="flex-1 overflow-y-auto px-5 py-3 min-h-0" id="prjhist-body"></div>
+  </div>
+</div>
+
+<!-- PLAN THE BLOCKS -->
+<div class="fixed inset-0 z-[120] hidden items-center justify-center bg-black/70 backdrop-blur-sm" id="blockplan-modal">
+  <div class="w-[660px] max-w-[94vw] max-h-[90vh] flex flex-col rounded-3xl bg-[#0d0f14] border border-white/[0.1] shadow-2xl overflow-hidden" style="animation:modalIn .16s ease-out">
+    <div class="px-5 pt-4 pb-3 border-b border-white/[0.08] flex items-center gap-2">
+      <span class="material-symbols-outlined text-[16px] text-zinc-300">view_in_ar</span>
+      <div class="min-w-0">
+        <div class="font-mono text-[11px] font-bold text-white">THE BLOCK PLAN</div>
+        <div class="font-mono text-[10px] text-zinc-400 truncate">What it will build with, agreed before it builds</div>
+      </div>
+      <button class="ml-auto p-1 rounded-lg hover:bg-white/10 tactile-btn" id="blockplan-close">
+        <span class="material-symbols-outlined text-[16px] text-zinc-400">close</span>
+      </button>
+    </div>
+    <div class="flex-1 overflow-y-auto px-5 py-4 space-y-3 min-h-0">
+      <p class="font-mono text-[10px] text-zinc-400 leading-snug">
+        Copy the ask, send it, paste the json back. The forms become this project's
+        allow-list and the materials are stated back in every build prompt, so the
+        model is held to the palette it chose instead of inventing one.
+      </p>
+      <button class="w-full flex items-center justify-center gap-1.5 py-1.5 rounded-full bg-white/[0.07] hover:bg-white/[0.16] border border-white/[0.08] font-mono text-[10.5px] font-semibold text-zinc-200 hover:text-white tactile-btn" id="blockplan-copy">
+        <span class="material-symbols-outlined text-[12px]">content_copy</span>
+        <span>COPY THE ASK</span>
+      </button>
+      <div>
+        <label class="font-mono text-[11px] text-zinc-400 uppercase block mb-1">Paste the plan</label>
+        <textarea id="blockplan-input" spellcheck="false" rows="9"
+          class="w-full px-3 py-2.5 rounded-xl bg-black/50 border border-white/[0.1] font-mono text-[11px] text-zinc-100 resize-y focus:outline-none focus:border-white/30"
+          placeholder='{&#10;  "forms": ["cube", "slab_half", "stair"],&#10;  "materials": [&#10;    {"alias": "wall", "texture": "soot_iron_plate", "color": "#3A3F45"}&#10;  ]&#10;}'></textarea>
+      </div>
+      <div id="blockplan-report" class="hidden rounded-xl border border-white/[0.09] bg-black/40 p-3 font-mono text-[10.5px] leading-relaxed"></div>
+    </div>
+    <div class="px-5 py-3 border-t border-white/[0.08] flex items-center gap-2">
+      <span class="font-mono text-[10.5px] text-zinc-500" id="blockplan-current"></span>
+      <div class="flex-1"></div>
+      <button class="px-3 py-1.5 rounded-full bg-white/[0.07] hover:bg-white/[0.16] border border-white/[0.08] font-mono text-[10.5px] font-semibold text-zinc-200 tactile-btn" id="blockplan-cancel">CANCEL</button>
+      <button class="px-3.5 py-1.5 rounded-full bg-emerald-400/90 hover:bg-emerald-300 font-mono text-[10.5px] font-bold text-black tactile-btn" id="blockplan-apply">LOCK THE PLAN IN</button>
+    </div>
+  </div>
+</div>
+
+<!-- JSON PICK -->
+<div class="fixed inset-0 z-[120] hidden items-center justify-center bg-black/70 backdrop-blur-sm" id="jsonpick-modal">
+  <div class="w-[640px] max-w-[94vw] max-h-[88vh] flex flex-col rounded-3xl bg-[#0d0f14] border border-white/[0.1] shadow-2xl overflow-hidden" style="animation:modalIn .16s ease-out">
+    <div class="px-5 pt-4 pb-3 border-b border-white/[0.08] flex items-center gap-2">
+      <span class="material-symbols-outlined text-[16px] text-zinc-300">data_object</span>
+      <span class="font-mono text-[11px] font-bold text-white">PICK BY JSON</span>
+      <button class="ml-auto p-1 rounded-lg hover:bg-white/10 tactile-btn" id="jsonpick-close">
+        <span class="material-symbols-outlined text-[16px] text-zinc-400">close</span>
+      </button>
+    </div>
+    <div class="flex-1 overflow-y-auto px-5 py-4 space-y-3 min-h-0">
+      <p class="font-mono text-[10px] text-zinc-400 leading-snug">
+        Names match the asset name or its id, case-insensitively.
+        <span class="text-zinc-300">*</span> is a wildcard,
+        <span class="text-zinc-300">folder:PATH</span> takes a whole folder (sub-folders included) and
+        <span class="text-zinc-300">track:model|prop|texture|structure</span> takes a whole track.
+      </p>
+      <textarea id="jsonpick-input" spellcheck="false" rows="10"
+        class="w-full px-3 py-2.5 rounded-xl bg-black/50 border border-white/[0.1] font-mono text-[11px] text-zinc-100 resize-y focus:outline-none focus:border-white/30"
+        placeholder='{&#10;  "action": "download",&#10;  "format": "glb",&#10;  "versions": "head",&#10;  "name": "foundry_mobs",&#10;  "select": ["stalker_mob", "Gloom Stalker", "coffee*", "folder:STRATA/era2"]&#10;}'></textarea>
+      <div id="jsonpick-report" class="hidden rounded-xl border border-white/[0.09] bg-black/40 p-3 font-mono text-[10.5px] leading-relaxed"></div>
+    </div>
+    <div class="px-5 py-3 border-t border-white/[0.08] flex items-center gap-2">
+      <button class="px-3 py-1.5 rounded-full bg-white/[0.07] hover:bg-white/[0.16] border border-white/[0.08] font-mono text-[10.5px] font-semibold text-zinc-200 tactile-btn" id="jsonpick-check">
+        CHECK MATCHES
+      </button>
+      <div class="flex-1"></div>
+      <button class="px-3 py-1.5 rounded-full bg-white/[0.07] hover:bg-white/[0.16] border border-white/[0.08] font-mono text-[10.5px] font-semibold text-zinc-200 tactile-btn" id="jsonpick-select">
+        SELECT ONLY
+      </button>
+      <button class="px-3.5 py-1.5 rounded-full bg-emerald-400/90 hover:bg-emerald-300 font-mono text-[10.5px] font-bold text-black tactile-btn" id="jsonpick-go">
+        SELECT &amp; DOWNLOAD
+      </button>
+    </div>
+  </div>
+</div>
+
+<div class="fixed z-[70] hidden" id="ctx-menu" style="min-width:208px">
+  <div class="glass-pod-panel rounded-[14px] overflow-hidden border border-white/[0.14] shadow-2xl py-1" id="ctx-menu-body"></div>
+</div>
+
+<!-- ======================================================================= -->
+<!-- MODAL: BULK RENAME — a JSON mapping, and the prompt that writes one       -->
+<!-- ======================================================================= -->
+<div class="fixed inset-0 z-50 hidden items-center justify-center bg-black/70 backdrop-blur-md p-6" id="rename-modal">
+  <div class="glass-pod-panel w-full max-w-2xl rounded-[24px] p-5 flex flex-col gap-3 animate-modal-in relative">
+    <div class="absolute inset-x-0 top-0 h-[1px] bg-gradient-to-r from-transparent via-white/40 to-transparent"></div>
+    <div class="flex items-center justify-between">
+      <div class="flex items-center gap-2.5 min-w-0">
+        <div class="w-7 h-7 rounded-lg bg-white/10 border border-white/20 flex items-center justify-center text-zinc-100 shrink-0">
+          <span class="material-symbols-outlined text-[15px]">drive_file_rename_outline</span>
+        </div>
+        <div class="min-w-0">
+          <h2 class="font-mono text-xs font-bold text-white">BULK RENAME</h2>
+          <p class="font-mono text-[10.5px] text-zinc-400 truncate" id="rename-sub">&mdash;</p>
+        </div>
+      </div>
+      <button class="w-7 h-7 rounded-full bg-white/[0.07] hover:bg-white/[0.15] text-zinc-400 hover:text-white flex items-center justify-center tactile-btn shrink-0" id="close-rename-btn">
+        <span class="material-symbols-outlined text-[15px]">close</span>
+      </button>
+    </div>
+
+    <div class="grid grid-cols-2 gap-1 p-1 rounded-2xl recessed-well">
+      <button class="rename-scope-btn py-1.5 rounded-xl font-mono text-[10.5px] font-semibold tactile-btn" data-scope="assets">ASSETS &mdash; the selection</button>
+      <button class="rename-scope-btn py-1.5 rounded-xl font-mono text-[10.5px] font-semibold tactile-btn" data-scope="versions">VERSIONS &mdash; of the open asset</button>
+    </div>
+
+    <!-- STEP 1 -->
+    <div class="p-3 glass-card-item rounded-2xl flex flex-col gap-2">
+      <div class="flex items-center gap-2">
+        <div class="w-5 h-5 rounded-full bg-white/15 text-white font-mono text-[11px] font-bold flex items-center justify-center border border-white/20">1</div>
+        <span class="font-mono text-[11px] font-semibold text-white uppercase tracking-wide">GET THE MAPPING</span>
+        <div class="flex-1"></div>
+        <span class="font-mono text-[9.5px] text-zinc-500" id="rename-prompt-size">&mdash;</span>
+      </div>
+      <input class="w-full px-3 py-1.5 rounded-xl recessed-well font-mono text-[11px] placeholder-zinc-500" id="rename-hint" placeholder="Optional: what you want — e.g. foundry-era STRATA props, keep the crane family together" type="text"/>
+      <div class="flex items-center gap-1.5">
+        <button class="flex-1 py-1.5 rounded-xl bg-white hover:bg-zinc-100 text-zinc-950 font-mono text-[10.5px] font-bold tactile-btn flex items-center justify-center gap-1" id="rename-copy-prompt">
+          <span class="material-symbols-outlined text-[12px]">content_copy</span>COPY PROMPT
+        </button>
+        <button class="py-1.5 px-2.5 rounded-xl bg-white/[0.07] hover:bg-white/[0.16] font-mono text-[10.5px] font-semibold text-zinc-200 tactile-btn" id="rename-peek">SEE IT</button>
+      </div>
+      <pre class="hidden p-2.5 rounded-xl recessed-well font-mono text-[10.5px] leading-relaxed overflow-x-auto text-zinc-300 whitespace-pre-wrap max-h-44 overflow-y-auto" id="rename-prompt-well"></pre>
+      <p class="font-mono text-[10px] text-zinc-400 leading-snug">
+        The prompt carries the real ids and the JSON contract. Paste it into any AI,
+        paste the answer back below &mdash; prose and fences and all.
+      </p>
+    </div>
+
+    <!-- STEP 2 -->
+    <div class="p-3 glass-card-item rounded-2xl flex flex-col gap-2">
+      <div class="flex items-center gap-2">
+        <div class="w-5 h-5 rounded-full bg-white/15 text-white font-mono text-[11px] font-bold flex items-center justify-center border border-white/20">2</div>
+        <span class="font-mono text-[11px] font-semibold text-white uppercase tracking-wide">PASTE THE JSON</span>
+        <div class="flex-1"></div>
+        <span class="font-mono text-[10.5px] text-zinc-500" id="rename-parsed">nothing parsed yet</span>
+      </div>
+      <textarea class="w-full h-32 px-3 py-2 rounded-xl recessed-well font-mono text-[11px] leading-relaxed placeholder-zinc-500 resize-none" id="rename-input" spellcheck="false" placeholder='{"assets":[{"id":"untitled_model_9f2a","name":"slag_crane"}]}'></textarea>
+      <div class="hidden flex-col gap-1 max-h-36 overflow-y-auto pr-1" id="rename-results"></div>
+    </div>
+
+    <div class="flex items-center justify-end gap-2 pt-1 border-t border-white/[0.08]">
+      <button class="px-4 py-2 rounded-full bg-white/[0.07] hover:bg-white/[0.15] font-mono text-xs text-zinc-300 tactile-btn" id="cancel-rename-btn">CLOSE</button>
+      <button class="px-5 py-2 rounded-full bg-white hover:bg-zinc-100 text-zinc-950 font-mono text-xs font-bold shadow-glow-white tactile-btn" id="confirm-rename-btn">APPLY RENAMES</button>
+    </div>
+  </div>
+</div>
+
+<!-- ======================================================================= -->
+<!-- MODAL: INTAKE — many AI documents at once                                -->
+<!-- ======================================================================= -->
+<div class="fixed inset-0 z-50 hidden items-center justify-center bg-black/70 backdrop-blur-md p-6" id="intake-modal">
+  <div class="glass-pod-panel w-full max-w-2xl rounded-[24px] p-5 flex flex-col gap-3 animate-modal-in relative">
+    <div class="absolute inset-x-0 top-0 h-[1px] bg-gradient-to-r from-transparent via-white/40 to-transparent"></div>
+    <div class="flex items-center justify-between">
+      <div class="flex items-center gap-2.5 min-w-0">
+        <div class="w-7 h-7 rounded-lg bg-white/10 border border-white/20 flex items-center justify-center text-zinc-100 shrink-0">
+          <span class="material-symbols-outlined text-[15px]">move_to_inbox</span>
+        </div>
+        <div class="min-w-0">
+          <h2 class="font-mono text-xs font-bold text-white">INTAKE &mdash; PASTE EVERYTHING AT ONCE</h2>
+          <p class="font-mono text-[10.5px] text-zinc-400 truncate">Every document in the answer is compiled and filed in one pass</p>
+        </div>
+      </div>
+      <button class="w-7 h-7 rounded-full bg-white/[0.07] hover:bg-white/[0.15] text-zinc-400 hover:text-white flex items-center justify-center tactile-btn shrink-0" id="close-intake-btn">
+        <span class="material-symbols-outlined text-[15px]">close</span>
+      </button>
+    </div>
+    <div>
+      <div class="flex items-center justify-between mb-1">
+        <label class="font-mono text-[11px] text-zinc-400 uppercase">AI output</label>
+        <span class="font-mono text-[10.5px] text-zinc-500" id="intake-detect">nothing detected yet</span>
+      </div>
+      <textarea class="w-full h-52 px-3.5 py-2.5 rounded-xl recessed-well font-mono text-[10.5px] leading-relaxed placeholder-zinc-500 resize-none" id="intake-input" spellcheck="false" placeholder="Paste the whole answer — six props, or three takes on one mob, prose and all. Fenced blocks are read first; failing that, every `model` / `design` / `texture` line starts a new document."></textarea>
+    </div>
+    <div class="grid grid-cols-3 gap-2.5">
+      <div>
+        <label class="font-mono text-[11px] text-zinc-400 uppercase block mb-1">Routing</label>
+        <select class="ds-select w-full px-3 py-2 rounded-xl font-mono text-[11px] focus:outline-none" id="intake-mode">
+          <option value="auto">AUTO &mdash; match by name</option>
+          <option value="versions">ALL VERSIONS of this asset</option>
+          <option value="assets">ALL NEW assets</option>
+        </select>
+      </div>
+      <div>
+        <label class="font-mono text-[11px] text-zinc-400 uppercase block mb-1">New assets land on</label>
+        <select class="ds-select w-full px-3 py-2 rounded-xl font-mono text-[11px] focus:outline-none" id="intake-track">
+          <option value="auto">AUTO track</option>
+          <option value="model">MODEL</option>
+          <option value="prop">PROP</option>
+          <option value="texture">TEXTURE</option>
+          <option value="structure">STRUCTURE</option>
+        </select>
+      </div>
+      <div>
+        <label class="font-mono text-[11px] text-zinc-400 uppercase block mb-1">Folder</label>
+        <select class="ds-select w-full px-3 py-2 rounded-xl font-mono text-[11px] focus:outline-none" id="intake-folder-select"></select>
+        <div class="hidden relative mt-1.5" id="intake-folder-new-wrap">
+          <span class="material-symbols-outlined ds-field-icon text-[13px]">create_new_folder</span>
+          <input class="w-full pl-8 pr-3.5 py-2 rounded-xl recessed-well font-mono text-xs placeholder-zinc-500" id="intake-folder" placeholder="New folder" type="text"/>
+        </div>
+      </div>
+    </div>
+    <p class="font-mono text-[10px] text-zinc-500 leading-snug" id="intake-explain">
+      AUTO files a document under the asset whose name it carries, and starts a new asset when it
+      recognises none. A document that does not compile is still filed, with its diagnostics.
+    </p>
+    <div class="hidden flex-col gap-1 max-h-40 overflow-y-auto pr-1" id="intake-results"></div>
+    <div class="flex items-center justify-end gap-2 pt-2 border-t border-white/[0.08]">
+      <button class="px-4 py-2 rounded-full bg-white/[0.07] hover:bg-white/[0.15] font-mono text-xs text-zinc-300 tactile-btn" id="cancel-intake-btn">CLOSE</button>
+      <button class="px-5 py-2 rounded-full bg-white hover:bg-zinc-100 text-zinc-950 font-mono text-xs font-bold shadow-glow-white tactile-btn" id="confirm-intake-btn">FILE EVERYTHING</button>
+    </div>
+  </div>
+</div>
+
+<!-- ======================================================================= -->
+<!-- MODAL: BATCH NEW ASSETS                                                  -->
+<!-- ======================================================================= -->
+<div class="fixed inset-0 z-50 hidden items-center justify-center bg-black/70 backdrop-blur-md p-6" id="bulk-modal">
+  <div class="glass-pod-panel w-full max-w-3xl max-h-[92vh] rounded-[24px] p-5 flex flex-col gap-3 animate-modal-in relative">
+    <div class="absolute inset-x-0 top-0 h-[1px] bg-gradient-to-r from-transparent via-white/40 to-transparent"></div>
+    <div class="flex items-center justify-between">
+      <div class="flex items-center gap-2.5 min-w-0">
+        <div class="w-7 h-7 rounded-lg bg-white/10 border border-white/20 flex items-center justify-center text-zinc-100 shrink-0">
+          <span class="material-symbols-outlined text-[15px]">playlist_add</span>
+        </div>
+        <div class="min-w-0">
+          <h2 class="font-mono text-xs font-bold text-white">CREATE</h2>
+          <p class="font-mono text-[10.5px] text-zinc-400 truncate" id="create-sub">Two questions: do you have the AI's answer yet, and how many?</p>
+        </div>
+      </div>
+      <button class="w-7 h-7 rounded-full bg-white/[0.07] hover:bg-white/[0.15] text-zinc-400 hover:text-white flex items-center justify-center tactile-btn shrink-0" id="close-bulk-btn">
+        <span class="material-symbols-outlined text-[15px]">close</span>
+      </button>
+    </div>
+    <!-- The only two questions there have ever been. They used to be spread
+         across three differently-named modals, so "I already have the output"
+         was unreachable from the button that creates things. -->
+    <div class="flex flex-col gap-2 p-2.5 rounded-xl bg-black/30 border border-white/[0.07]">
+      <div class="flex items-center gap-2">
+        <span class="font-mono text-[10px] text-zinc-500 uppercase tracking-wider w-[74px] shrink-0">I have</span>
+        <button class="px-3 py-1.5 rounded-full font-mono text-[11px] font-semibold tactile-btn border transition-colors" data-create-have="0">A DESCRIPTION &mdash; GIVE ME A PROMPT</button>
+        <button class="px-3 py-1.5 rounded-full font-mono text-[11px] font-semibold tactile-btn border transition-colors" data-create-have="1">THE OUTPUT ALREADY</button>
+      </div>
+      <div class="flex items-center gap-2">
+        <span class="font-mono text-[10px] text-zinc-500 uppercase tracking-wider w-[74px] shrink-0">How many</span>
+        <button class="px-3 py-1.5 rounded-full font-mono text-[11px] font-semibold tactile-btn border transition-colors" data-create-batch="0">ONE</button>
+        <button class="px-3 py-1.5 rounded-full font-mono text-[11px] font-semibold tactile-btn border transition-colors" data-create-batch="1">BATCH &mdash; SEVERAL AT ONCE</button>
+      </div>
+    </div>
+    <!-- ===============================================================
+         THE THREE STEPS OF A BATCH.
+         Describing a batch used to create the assets immediately and then
+         leave you to find the prompt for each one, which is the wrong
+         order: there is nothing to look at until the documents come back.
+         So nothing is created until step 3 compiles. The items are held in
+         the browser until then.
+         =============================================================== -->
+    <div class="hidden items-center gap-1.5" id="bulk-steps">
+      <button class="flex-1 px-2 py-1.5 rounded-xl border font-mono text-[10px] font-semibold tactile-btn text-left" data-bulk-step="1">
+        <span class="opacity-60">1 &middot;</span> DESCRIBE THEM
+      </button>
+      <span class="material-symbols-outlined text-[13px] text-zinc-600">chevron_right</span>
+      <button class="flex-1 px-2 py-1.5 rounded-xl border font-mono text-[10px] font-semibold tactile-btn text-left" data-bulk-step="2">
+        <span class="opacity-60">2 &middot;</span> COPY THE PROMPTS
+      </button>
+      <span class="material-symbols-outlined text-[13px] text-zinc-600">chevron_right</span>
+      <button class="flex-1 px-2 py-1.5 rounded-xl border font-mono text-[10px] font-semibold tactile-btn text-left" data-bulk-step="3">
+        <span class="opacity-60">3 &middot;</span> PASTE THE ANSWER
+      </button>
+    </div>
+
+    <div class="flex-1 min-h-0 overflow-y-auto pr-1 flex flex-col gap-3" id="bulk-scroll">
+    <div class="flex flex-col gap-3" id="bulk-stage-1">
+    <label class="flex items-center gap-2 cursor-pointer" id="bulk-group-row">
+      <input class="rounded focus:ring-0 w-3 h-3" id="bulk-group" type="checkbox" checked/>
+      <span class="font-mono text-[10.5px] text-zinc-300">Keep this batch together in its own dated folder</span>
+      <span class="font-mono text-[9.5px] text-zinc-500" id="bulk-group-hint"></span>
+    </label>
+    <div>
+      <label class="font-mono text-[11px] text-zinc-400 uppercase block mb-1" id="bulk-input-label">Descriptions, or pasted source</label>
+      <textarea class="w-full h-44 px-3.5 py-2.5 rounded-xl recessed-well font-mono text-[11px] leading-relaxed placeholder-zinc-500 resize-none" id="bulk-input" spellcheck="false" placeholder="rusty_barrel: a dented steel barrel with three ribbed bands&#10;wall_tile: tileable soot-stained concrete, heavy wear&#10;a squat four-legged sentry drone with one amber eye"></textarea>
+      <p class="font-mono text-[10px] text-zinc-500 leading-snug mt-1" id="bulk-help"></p>
+      <p class="font-mono text-[10px] text-emerald-300/90 leading-snug mt-1" id="bulk-mode-hint"></p>
+    </div>
+    <div class="grid grid-cols-2 gap-2.5">
+      <div>
+        <label class="font-mono text-[11px] text-zinc-400 uppercase block mb-1">Track</label>
+        <select class="ds-select w-full px-3.5 py-2 rounded-xl font-mono text-xs focus:outline-none" id="bulk-track">
+          <option value="auto">AUTO &mdash; read it off each document</option>
+          <option value="model">VOXEL MODEL</option>
+          <option value="prop">CAD PROP</option>
+          <option value="texture">TEXTURE</option>
+          <option value="structure">STRUCTURE</option>
+        </select>
+      </div>
+      <div>
+        <label class="font-mono text-[11px] text-zinc-400 uppercase block mb-1">Folder</label>
+        <select class="ds-select w-full px-3.5 py-2 rounded-xl font-mono text-xs focus:outline-none" id="bulk-folder-select"></select>
+        <div class="hidden relative mt-1.5" id="bulk-folder-new-wrap">
+          <span class="material-symbols-outlined ds-field-icon text-[13px]">create_new_folder</span>
+          <input class="w-full pl-8 pr-3.5 py-2 rounded-xl recessed-well font-mono text-xs placeholder-zinc-500" id="bulk-folder" placeholder="New folder, e.g. STRATA / mobs" type="text"/>
+        </div>
+      </div>
+    </div>
+    </div><!-- /stage 1 -->
+
+    <!-- STEP 2 - what each item is, and the prompt that asks for it -->
+    <div class="hidden flex-col gap-2.5" id="bulk-stage-2">
+      <div class="flex items-center gap-2">
+        <span class="font-mono text-[11px] text-zinc-400 uppercase">What you are asking for</span>
+        <span class="font-mono text-[10px] text-zinc-500" id="bulk-items-count"></span>
+        <div class="flex-1"></div>
+        <span class="font-mono text-[9.5px] text-zinc-500">track per item &mdash; a texture is not asked for like a model</span>
+      </div>
+      <div class="flex flex-col gap-1 max-h-52 overflow-y-auto pr-0.5" id="bulk-items"></div>
+      <div class="flex items-center gap-2 pt-1">
+        <span class="font-mono text-[11px] text-zinc-400 uppercase">The prompt</span>
+        <span class="font-mono text-[10px] text-zinc-500" id="bulk-prompt-meta"></span>
+        <div class="flex-1"></div>
+        <button class="px-3 py-1.5 rounded-xl bg-white text-black font-mono text-[10.5px] font-bold tactile-btn" id="bulk-prompt-copy">COPY ALL</button>
+      </div>
+      <pre class="h-48 overflow-auto rounded-xl bg-black/50 border border-white/[0.09] p-2.5 font-mono text-[10px] text-zinc-300 whitespace-pre-wrap" id="bulk-prompt-body"></pre>
+      <p class="font-mono text-[10px] text-zinc-500 leading-snug">
+        One copy carries every item, each under its own <span class="text-zinc-300">ASSET n OF m</span> header.
+        Nothing has been created yet &mdash; paste the answer in step 3 and the assets arrive compiled.
+      </p>
+    </div>
+
+    <!-- STEP 3 - the answer, compiled, and only then filed -->
+    <div class="hidden flex-col gap-2" id="bulk-stage-3">
+      <label class="font-mono text-[11px] text-zinc-400 uppercase block">Paste the whole answer</label>
+      <textarea class="w-full h-40 px-3.5 py-2.5 rounded-xl recessed-well font-mono text-[11px] leading-relaxed placeholder-zinc-600 focus:outline-none" id="bulk-results" placeholder="Paste everything the AI sent back. Fenced or bare, in any order - each document is matched to its item by name."></textarea>
+      <div class="flex flex-col gap-1 max-h-44 overflow-y-auto pr-0.5" id="bulk-match"></div>
+      <p class="font-mono text-[10px] text-zinc-500 leading-snug" id="bulk-match-note"></p>
+      <button class="self-start font-mono text-[10px] text-zinc-500 hover:text-zinc-300 underline decoration-dotted" id="bulk-briefs-btn"
+              title="Create the assets now with no document, the way this used to work">or file them as briefs, with no documents yet</button>
+    </div>
+    </div><!-- /scroll -->
+    <div class="flex items-center justify-between gap-2 pt-2 border-t border-white/[0.08]">
+      <div class="flex items-center gap-2 min-w-0">
+        <button class="hidden px-3 py-2 rounded-full bg-white/[0.07] hover:bg-white/[0.15] font-mono text-[11px] text-zinc-300 tactile-btn shrink-0" id="bulk-back-btn">BACK</button>
+        <span class="font-mono text-[10.5px] text-zinc-500" id="bulk-tally">0 briefs</span>
+        <button class="font-mono text-[10px] text-zinc-500 hover:text-zinc-300 underline decoration-dotted shrink-0" id="open-guided-btn" title="What each track is for, with examples">which track?</button>
+      </div>
+      <div class="flex items-center gap-2">
+        <button class="px-4 py-2 rounded-full bg-white/[0.07] hover:bg-white/[0.15] font-mono text-xs text-zinc-300 tactile-btn" id="cancel-bulk-btn">CANCEL</button>
+        <button class="px-5 py-2 rounded-full bg-white hover:bg-zinc-100 text-zinc-950 font-mono text-xs font-bold shadow-glow-white tactile-btn" id="confirm-bulk-btn">CREATE</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Hover preview — a live 3D pane for the asset under the cursor -->
+<div class="fixed z-[60] hidden pointer-events-none" id="hover-preview" style="width:232px">
+  <div class="glass-pod-panel rounded-[18px] overflow-hidden border border-white/[0.12] shadow-2xl">
+    <div class="flex items-center gap-1.5 px-2.5 py-1.5 border-b border-white/[0.08]">
+      <span class="material-symbols-outlined text-[12px] text-zinc-300" id="hover-icon">view_in_ar</span>
+      <span class="font-mono text-[10.5px] font-semibold text-white truncate" id="hover-name">&mdash;</span>
+      <div class="flex-1"></div>
+      <span class="hidden font-mono text-[9px] px-1.5 py-0.5 rounded-full bg-sky-400/15 text-sky-300 border border-sky-400/25 shrink-0" id="hover-clip"></span>
+      <span class="font-mono text-[9px] text-zinc-500 uppercase shrink-0" id="hover-track">&mdash;</span>
+    </div>
+    <div class="relative bg-black/55" style="height:168px">
+      <canvas class="block w-full h-full" id="hover-canvas"></canvas>
+      <img class="hidden absolute inset-0 w-full h-full object-contain p-2" id="hover-img" alt=""/>
+      <div class="absolute inset-0 flex items-center justify-center font-mono text-[10.5px] text-zinc-500" id="hover-msg">LOADING&hellip;</div>
+    </div>
+    <div class="px-2.5 py-1.5 border-t border-white/[0.08] flex items-center gap-1.5">
+      <span class="font-mono text-[9px] text-zinc-500 uppercase tracking-wider">Head</span>
+      <span class="font-mono text-[10px] text-zinc-200 truncate" id="hover-head">&mdash;</span>
+      <div class="flex-1"></div>
+      <span class="font-mono text-[9.5px]" id="hover-status">&mdash;</span>
+    </div>
+  </div>
+</div>
+
+<!-- ======================================================================= -->
+<!-- 10. MODAL: COMMAND PALETTE                                               -->
+<!-- ======================================================================= -->
+<div class="fixed inset-0 z-50 hidden items-start justify-center pt-[14vh] bg-black/65 backdrop-blur-sm p-4" id="cmd-palette-modal">
+  <div class="glass-pod-panel w-full max-w-lg rounded-[22px] overflow-hidden animate-modal-in">
+    <div class="flex items-center gap-2.5 px-4 py-3 border-b border-white/[0.08]">
+      <span class="material-symbols-outlined text-[18px] text-zinc-300">search</span>
+      <input class="flex-1 bg-transparent border-0 focus:ring-0 font-mono text-xs text-white placeholder-zinc-500 p-0" id="cmd-palette-input" placeholder="Type a command, asset, or branch..." type="text"/>
+      <kbd class="px-1.5 py-0.5 rounded bg-white/10 font-mono text-[10.5px] text-zinc-400">ESC</kbd>
+    </div>
+    <div class="max-h-72 overflow-y-auto p-2 space-y-1" id="cmd-palette-list"></div>
+  </div>
+</div>
+
+<!-- ======================================================================= -->
+<!-- 11. MODAL: STUDIO ENGINE & LLM RELAY SETTINGS                            -->
+<!-- ======================================================================= -->
+<div class="fixed inset-0 z-50 hidden items-center justify-center bg-black/70 backdrop-blur-md p-6" id="settings-modal">
+  <div class="glass-pod-panel w-full max-w-xl rounded-[28px] p-6 flex flex-col gap-4 animate-modal-in relative">
+    <div class="absolute inset-x-0 top-0 h-[1px] bg-gradient-to-r from-transparent via-white/40 to-transparent"></div>
+    <div class="flex items-center justify-between">
+      <div class="flex items-center gap-2.5">
+        <div class="w-8 h-8 rounded-xl bg-white/10 border border-white/20 flex items-center justify-center text-zinc-100">
+          <span class="material-symbols-outlined text-[18px]">tune</span>
+        </div>
+        <div>
+          <h2 class="font-mono text-sm font-bold text-white">STUDIO ENGINE &amp; LLM RELAY</h2>
+          <p class="font-mono text-[11px] text-zinc-400">Persisted to the local SQLite store by studio_server.py</p>
+        </div>
+      </div>
+      <button class="w-7 h-7 rounded-full bg-white/[0.07] hover:bg-white/[0.15] text-zinc-400 hover:text-white flex items-center justify-center tactile-btn" id="close-settings-btn">
+        <span class="material-symbols-outlined text-[15px]">close</span>
+      </button>
+    </div>
+
+    <div class="p-3 rounded-2xl recessed-well font-mono text-[11px] space-y-1">
+      <div class="flex items-center justify-between">
+        <span class="text-zinc-400">ENGINE STATUS</span>
+        <span class="font-bold text-emerald-300" id="settings-engine-label">CONNECTING…</span>
+      </div>
+      <div class="flex items-center justify-between gap-3">
+        <span class="text-zinc-400 shrink-0">SQLITE DB</span><span class="text-zinc-300 truncate" id="settings-db-path">—</span>
+      </div>
+      <div class="flex items-center justify-between gap-3">
+        <span class="text-zinc-400 shrink-0">WORKSPACE</span><span class="text-zinc-300 truncate" id="settings-workspace-dir">—</span>
+      </div>
+    </div>
+
+    <div class="space-y-3">
+      <div class="flex items-center justify-between">
+        <label class="flex items-center gap-2 cursor-pointer font-mono text-xs text-zinc-200 font-semibold">
+          <input class="rounded bg-black/60 border-white/20 text-zinc-300 focus:ring-0 w-3.5 h-3.5" id="set-llm-enabled" type="checkbox"/>
+          <span>Enable direct LLM relay</span>
+        </label>
+        <label class="flex items-center gap-1.5 cursor-pointer font-mono text-[11px] text-zinc-300">
+          <input class="rounded bg-black/60 border-white/20 text-zinc-300 focus:ring-0 w-3.5 h-3.5" id="set-llm-autocompile" type="checkbox"/>
+          <span>AUTO-COMPILE</span>
+        </label>
+      </div>
+      <div class="grid grid-cols-2 gap-2.5">
+        <div>
+          <label class="font-mono text-[11px] text-zinc-400 uppercase block mb-1">Provider format</label>
+          <select class="w-full px-3 py-2 rounded-xl recessed-well font-mono text-xs text-white border border-white/10 focus:outline-none focus:border-white/30" id="set-llm-provider">
+            <option value="ollama">Ollama (local)</option>
+            <option value="openai">OpenAI-compatible</option>
+            <option value="gemini">Google Gemini</option>
+          </select>
+        </div>
+        <div>
+          <label class="font-mono text-[11px] text-zinc-400 uppercase block mb-1">Model name</label>
+          <input class="w-full px-3 py-2 rounded-xl recessed-well font-mono text-xs text-white placeholder-zinc-500 focus:outline-none focus:border-white/30" id="set-llm-model" placeholder="qwen2.5-coder:7b" type="text"/>
+        </div>
+      </div>
+      <div>
+        <label class="font-mono text-[11px] text-zinc-400 uppercase block mb-1">Endpoint URL</label>
+        <input class="w-full px-3 py-2 rounded-xl recessed-well font-mono text-xs text-white placeholder-zinc-500 focus:outline-none focus:border-white/30" id="set-llm-endpoint" placeholder="http://127.0.0.1:11434/v1/chat/completions" type="text"/>
+      </div>
+      <div>
+        <label class="font-mono text-[11px] text-zinc-400 uppercase block mb-1">API key (optional for local Ollama)</label>
+        <input class="w-full px-3 py-2 rounded-xl recessed-well font-mono text-xs text-white placeholder-zinc-500 focus:outline-none focus:border-white/30" id="set-llm-apikey" placeholder="sk-… or AIza…" type="password"/>
+      </div>
+    </div>
+
+    <div class="flex items-center justify-between pt-2 border-t border-white/[0.08]">
+      <button class="px-3.5 py-1.5 rounded-full bg-white/[0.06] hover:bg-white/[0.14] border border-white/10 font-mono text-[11px] text-zinc-300 tactile-btn" id="settings-refresh-btn">SYNC FROM SERVER</button>
+      <div class="flex items-center gap-2">
+        <button class="px-4 py-2 rounded-full bg-white/[0.07] hover:bg-white/[0.15] font-mono text-xs text-zinc-300 tactile-btn" id="cancel-settings-btn">CANCEL</button>
+        <button class="px-5 py-2 rounded-full bg-white hover:bg-zinc-100 text-zinc-950 font-mono text-xs font-bold shadow-glow-white tactile-btn" id="save-settings-btn">SAVE SETTINGS</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Toast stack -->
+<div class="fixed bottom-24 right-7 z-50 flex flex-col gap-2 pointer-events-none" id="toast-stack"></div>
+
+<!-- The Studio app: ordered classic scripts sharing one scope.
+     01-api.js loads first, 45-boot.js last. See ui/js/ headers. -->
+<script src="ui/js/01-api.js"></script>
+<script src="ui/js/02-state.js"></script>
+<script src="ui/js/03-ui-kit.js"></script>
+<script src="ui/js/04-pods.js"></script>
+<script src="ui/js/05-stage-core.js"></script>
+<script src="ui/js/06-lit-mode.js"></script>
+<script src="ui/js/07-slot-textures.js"></script>
+<script src="ui/js/08-build-inspector.js"></script>
+<script src="ui/js/09-stage-bar.js"></script>
+<script src="ui/js/10-blueprints.js"></script>
+<script src="ui/js/11-components.js"></script>
+<script src="ui/js/12-prompt-engine.js"></script>
+<script src="ui/js/13-dsl-well.js"></script>
+<script src="ui/js/14-style-controls.js"></script>
+<script src="ui/js/15-render.js"></script>
+<script src="ui/js/16-crud.js"></script>
+<script src="ui/js/17-wiring.js"></script>
+<script src="ui/js/18-tracks.js"></script>
+<script src="ui/js/19-forms.js"></script>
+<script src="ui/js/20-reuse.js"></script>
+<script src="ui/js/21-selection.js"></script>
+<script src="ui/js/22-bulk-create.js"></script>
+<script src="ui/js/23-batch-prompts.js"></script>
+<script src="ui/js/24-hover-preview.js"></script>
+<script src="ui/js/25-intake.js"></script>
+<script src="ui/js/26-rename.js"></script>
+<script src="ui/js/27-ctx-menu.js"></script>
+<script src="ui/js/28-versions.js"></script>
+<script src="ui/js/29-split.js"></script>
+<script src="ui/js/30-selbar.js"></script>
+<script src="ui/js/31-find.js"></script>
+<script src="ui/js/32-ask-dialogs.js"></script>
+<script src="ui/js/33-dragdrop.js"></script>
+<script src="ui/js/34-jsonpick.js"></script>
+<script src="ui/js/35-animate.js"></script>
+<script src="ui/js/36-setup-groups.js"></script>
+<script src="ui/js/37-palettes.js"></script>
+<script src="ui/js/38-prompt-shelf.js"></script>
+<script src="ui/js/39-textures-slots.js"></script>
+<script src="ui/js/40-texture-library.js"></script>
+<script src="ui/js/41-blockplan.js"></script>
+<script src="ui/js/42-workspaces.js"></script>
+<script src="ui/js/43-blockshape-mode.js"></script>
+<script src="ui/js/44-slotmap-doors.js"></script>
+<script src="ui/js/46-runbook.js"></script>
+<script src="ui/js/47-scoped-defaults.js"></script>
+<script src="ui/js/48-plan-runner.js"></script>
+<script src="ui/js/50-scene-mode.js"></script>
+<script src="ui/js/51-automate-panel.js"></script>
+<script src="ui/js/52-vfx.js"></script>
+<script src="ui/js/53-prompt-palette.js"></script>
+<script src="ui/js/54-batch-mapping.js"></script>
+<script src="ui/js/45-boot.js"></script>
+</body>
+</html>

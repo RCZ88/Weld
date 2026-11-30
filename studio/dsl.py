@@ -1,0 +1,331 @@
+"""Reading design text: extraction, splitting, tracks, folders
+
+Split from the original single-file studio_server.py; the code is unchanged,
+only reorganised. See studio/README_STUDIO.md for the module map.
+"""
+
+import argparse
+import base64
+import datetime
+import io
+import json
+import os
+import re
+import shutil
+import sqlite3
+import struct
+import sys
+import urllib.error
+import urllib.request
+import uuid
+import zipfile
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import unquote, urlparse
+
+
+# ======================================================================
+# REAL DESIGNBRIDGE BRIDGE
+# ----------------------------------------------------------------------
+# Everything below delegates to designbridge.py - the actual compiler,
+# verifier and exporter. Studio never invents geometry, never fabricates a
+# report and never synthesises a placeholder box: if designbridge cannot
+# build it, the commit is honestly marked FAIL and the real diagnostics are
+# shown. This is the whole point of the tool, so there is no fallback that
+# quietly makes a broken design look fine.
+# ======================================================================
+
+SENTINEL_RE = re.compile(r"<<<\s*DESIGN\b(.*?)(?:>>>|$)", re.S | re.I)
+
+
+FENCE_RE = re.compile(r"```[ \t]*[A-Za-z0-9_+-]*[ \t]*\r?\n(.*?)(?:\r?\n[ \t]*```|$)", re.S)
+
+
+MARKER_RE = re.compile(r"(?:^|\n)[ \t]*(?:BEGIN[_ ]DESIGN|DESIGN[_ ]START)[ \t]*\r?\n(.*?)"
+                       r"(?:\n[ \t]*(?:END[_ ]DESIGN|DESIGN[_ ]END)|$)", re.S | re.I)
+
+
+
+# A document always opens with one of these, so the body can be recovered
+# from a reply that has no delimiters at all.
+TOP_KEYWORDS = ("model", "texture", "design")
+
+
+# Every statement the three grammars allow. Used to decide where the source
+# stops and the model's closing prose begins.
+BODY_KEYWORDS = (
+    "model", "texture", "design", "bone", "box", "animation", "key", "event",
+    "fx", "note",
+    "profile", "solid", "assembly", "part", "fill", "noise", "gradient",
+    "brick", "planks", "checker", "stripes", "scatter", "veins", "dither",
+    "bevel", "outline", "path", "slot", "hole", "circle", "ellipse", "rect",
+    "ngon", "poly",
+)
+
+
+
+def _looks_like_source(block: str) -> bool:
+    for raw in block.splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#") or line.startswith("//"):
+            continue
+        return line.split()[0].lower().strip('"') in TOP_KEYWORDS
+    return False
+
+
+
+def _carve_bare_source(text: str) -> str:
+    """Recover the document from a reply with no delimiters.
+
+    Starts at the first top-level keyword and keeps going while the lines
+    still look like statements, so a trailing "Hope that helps!" is dropped
+    without taking any of the source with it.
+    """
+    lines = text.splitlines()
+    start = None
+    for i, raw in enumerate(lines):
+        line = raw.strip()
+        if line and line.split()[0].lower().strip('"') in TOP_KEYWORDS:
+            start = i
+            break
+    if start is None:
+        return ""
+    out, misses = [], 0
+    for raw in lines[start:]:
+        line = raw.strip()
+        if not line:
+            out.append(raw)
+            continue
+        head = line.split()[0].lower().strip('",')
+        if line.startswith("#") or line.startswith("//") or head in BODY_KEYWORDS:
+            out.append(raw)
+            misses = 0
+        else:
+            # Two non-statement lines in a row means the prose has resumed.
+            misses += 1
+            if misses >= 2:
+                break
+            out.append(raw)
+    while out and not out[-1].strip():
+        out.pop()
+    if misses:
+        while out and out[-1].strip() and out[-1].strip().split()[0].lower().strip('",') not in BODY_KEYWORDS \
+                and not out[-1].strip().startswith(("#", "//")):
+            out.pop()
+    return "\n".join(out)
+
+
+
+def strip_sentinels(text: str) -> str:
+    """Pull the design document out of whatever the model actually sent.
+
+    The old build demanded <<<DESIGN ... >>>. Models routinely swallow those
+    angle brackets, emit an empty "<<>>", or drop the closing marker, which
+    left nothing to compile. So no single delimiter is trusted: this tries a
+    fenced block, then the legacy sentinels, then BEGIN/END markers, and
+    finally recovers bare source sitting in open prose. A reply only has to
+    contain the document somewhere.
+    """
+    if not text:
+        return ""
+    raw = text.replace("\r\n", "\n")
+
+    candidates = []
+    for m in FENCE_RE.finditer(raw):
+        candidates.append(m.group(1))
+    for m in SENTINEL_RE.finditer(raw):
+        candidates.append(m.group(1))
+    for m in MARKER_RE.finditer(raw):
+        candidates.append(m.group(1))
+
+    for block in candidates:
+        # A fenced block may itself hold the legacy sentinels.
+        inner = SENTINEL_RE.search(block)
+        if inner:
+            block = inner.group(1)
+        block = block.strip("\n")
+        if _is_source(block):
+            return block.rstrip() + "\n"
+
+    if _looks_like_source(raw):
+        return raw.strip("\n").rstrip() + "\n"
+
+    carved = _carve_bare_source(raw)
+    if carved:
+        return carved.rstrip() + "\n"
+
+    # Nothing recognisable. Hand back the stripped text so the compiler can
+    # report a real syntax error against what the model actually said.
+    for block in candidates:
+        if block.strip():
+            return block.strip("\n").rstrip() + "\n"
+    return raw.strip()
+
+
+
+_DOC_START_RE = re.compile(r"^(model|texture|design|structure)\s+[\"\w]")
+
+
+_DOC_NAME_RE = re.compile(r"^(?:model|texture|design|structure)\s+\"?([A-Za-z0-9_\-]+)\"?")
+
+
+
+def _is_source(block: str) -> bool:
+    """designbridge's own sniffer does not know the structure track, so the
+    splitter asks this instead: does any line open a document?"""
+    for raw in (block or "").splitlines():
+        if _DOC_START_RE.match(raw.strip()):
+            return True
+    return _looks_like_source(block)
+
+
+
+def document_name(dsl: str) -> str:
+    """The name the document gives itself, which is the only name that counts."""
+    for raw in (dsl or "").splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#") or line.startswith("//"):
+            continue
+        m = _DOC_NAME_RE.match(line)
+        return m.group(1) if m else ""
+    return ""
+
+
+
+def split_documents(text: str) -> list:
+    """Cut one pasted blob into the separate documents it holds.
+
+    A session with a text AI produces several documents at once - six props in
+    one answer, or three takes on the same mob - and pasting them back one at a
+    time is the slowest part of the loop. Fenced blocks are preferred because
+    that is what the output contract asks for; failing that, each top-level
+    declaration (`model x`, `design y`, `texture z`) starts a new document, so
+    a bare run of documents still separates correctly.
+    """
+    text = (text or "").replace("\r\n", "\n")
+    if not text.strip():
+        return []
+
+    docs = []
+    fenced = re.findall(r"```[a-zA-Z0-9_\-]*\n(.*?)```", text, re.S)
+    for block in fenced:
+        inner = SENTINEL_RE.search(block)
+        if inner:
+            block = inner.group(1)
+        if _is_source(block):
+            docs.append(block.strip("\n").rstrip())
+    if docs:
+        return docs
+
+    # No fences. Legacy sentinels next, then raw declarations.
+    sent = re.findall(r"<<<\s*DESIGN.*?>>>(.*?)<<<\s*/?\s*DESIGN\s*>>>", text, re.S)
+    for block in sent:
+        if _is_source(block):
+            docs.append(block.strip("\n").rstrip())
+    if docs:
+        return docs
+
+    current = []
+    for raw in text.split("\n"):
+        if _DOC_START_RE.match(raw.strip()) and current and any(l.strip() for l in current):
+            docs.append("\n".join(current).strip("\n").rstrip())
+            current = [raw]
+        else:
+            current.append(raw)
+    if current and any(l.strip() for l in current):
+        docs.append("\n".join(current).strip("\n").rstrip())
+    return [d for d in docs if _is_source(d)]
+
+
+
+TRACK_KINDS = ("model", "prop", "texture", "structure")
+
+
+
+TRACK_ICONS = {
+    "model": "view_in_ar",
+    "prop": "precision_manufacturing",
+    "texture": "texture",
+    "structure": "domain",
+    "auto": "auto_awesome",
+}
+
+
+
+# The grammar names its track with the first keyword of the document, and the
+# prop grammar spells that keyword `design`, not `prop` - so the map is not
+# the identity it looks like it should be.
+_KIND_DECL_RE = re.compile(r"^(model|prop|texture|design|structure)\b")
+
+
+_DECL_TO_KIND = {"model": "model", "prop": "prop", "texture": "texture",
+                 "design": "prop", "structure": "structure"}
+
+
+
+_KIND_HINTS = {
+    "texture": ("texture", "tileable", "seamless", "albedo", "swatch", "pattern",
+                "wallpaper", "fabric", "noise", "gradient", "decal", "tile"),
+    "prop": ("prop", "lathe", "turned", "revolve", "sweep", "profile", "vase",
+             "bottle", "barrel", "pillar", "column", "goblet", "cup", "bollard",
+             "canister", "flask", "spindle", "finial"),
+    "model": ("character", "creature", "rig", "rigged", "bone", "skeleton",
+              "animation", "walk cycle", "vehicle", "robot", "mech", "humanoid",
+              "voxel", "blockout", "weapon", "turret", "drone"),
+    "structure": ("building", "structure", "ruin", "ruins", "hall", "tower",
+                  "bunker", "bridge", "room", "architecture", "wall section",
+                  "foundry hall", "shrine", "outpost", "station", "aqueduct",
+                  "jigsaw", "wfc", "floorplan", "colonnade"),
+}
+
+
+
+def normalize_folder(folder) -> str:
+    """One canonical spelling for a folder path.
+
+    A folder is only the slash-separated path its assets carry, so two
+    spellings of the same path - `STRATA / foundry` and `STRATA/foundry` -
+    would otherwise show up as two different folders holding half the assets
+    each. Segments are trimmed and rejoined on a bare slash.
+    """
+    segs = [seg.strip() for seg in str(folder or "").split("/")]
+    return "/".join(seg for seg in segs if seg)
+
+
+
+def detect_kind_from_source(dsl: str) -> str:
+    """Read the kind straight off the document's own declaration.
+
+    The grammar names its own track on the first real line - `model stalker {`
+    - so an AUTO asset never has to be told what it is; the source already
+    says. Comments and blank lines are skipped, nothing else is guessed.
+    """
+    for raw in (dsl or "").splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#") or line.startswith("//"):
+            continue
+        m = _KIND_DECL_RE.match(line)
+        return _DECL_TO_KIND.get(m.group(1), "") if m else ""
+    return ""
+
+
+
+def guess_kind_from_text(text: str) -> str:
+    """Guess a track from a brief, for an AUTO asset with no source yet."""
+    t = (text or "").lower()
+    best, score = "", 0
+    for kind, words in _KIND_HINTS.items():
+        hits = sum(1 for w in words if w in t)
+        if hits > score:
+            best, score = kind, hits
+    return best
+
+
+
+def resolve_kind(track: str, dsl: str = "", text: str = "") -> tuple:
+    """(kind, was_auto). A fixed track is obeyed; AUTO reads the source first."""
+    track = (track or "model").lower()
+    if track in TRACK_KINDS:
+        return track, False
+    kind = detect_kind_from_source(dsl) or guess_kind_from_text(text) or "model"
+    return kind, True

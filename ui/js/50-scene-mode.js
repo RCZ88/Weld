@@ -1,0 +1,421 @@
+/* =====================================================================
+ * DesignBridge Studio - 50-scene-mode.js
+ * SCENE MODE - several assets on one stage.
+ *
+ * The stage showed one asset at a time, so "how do these look together"
+ * could only be answered by imagination. Scene mode keeps the whole stage
+ * pipeline - the same compiler, the same lighting rig, the same floor -
+ * but holds any number of placed assets: pick them from the library, drag
+ * them around the ground, turn and scale them by hand or by number, and
+ * save the arrangement as a scene. Geometry always compiles from the live
+ * source, so improving an asset improves every scene it is in.
+ *
+ * Part of the ordered ui/js/*.js chain: these files share one global
+ * scope, so anything defined in an earlier file is visible here.
+ * Load order is defined by ui/index.html and must not be changed.
+ * ===================================================================== */
+
+'use strict';
+
+  let sceneModeOn = false;
+  let sceneRoot = null;             // holds every placed item
+  const sceneItems = [];            // {pid, name, commit, grp, sel ring}
+  let sceneSelIdx = -1;
+  let sceneDrag = null;             // active drag state
+  let scenePanel = null;
+
+  const SCENE_DARK = 0x0e1118;
+
+  /* ------------------------------------------------------------------ *
+   * Enter / leave
+   * ------------------------------------------------------------------ */
+  function setSceneMode(on) {
+    if (on === sceneModeOn) return;
+    if (!HAS3D) { toast('3D STAGE OFF', 'Scene mode needs the live viewport.', 'warn'); return; }
+    sceneModeOn = on;
+    const btn = document.getElementById('scene-mode-btn');
+    if (btn) {
+      btn.classList.toggle('bg-white', on);
+      btn.classList.toggle('text-zinc-950', on);
+      btn.classList.toggle('shadow-glow-white', on);
+    }
+    if (on) {
+      assetRoot.visible = false;
+      sceneRoot = sceneRoot || new THREE.Group();
+      scene.add(sceneRoot);
+      document.getElementById('scene-panel')?.classList.remove('hidden');
+      document.getElementById('scene-panel')?.classList.add('flex');
+      frameScene();
+      toast('SCENE MODE', 'Add assets from the panel; drag them on the floor to place them.', 'ok');
+    } else {
+      document.getElementById('scene-panel')?.classList.add('hidden');
+      document.getElementById('scene-panel')?.classList.remove('flex');
+      clearSceneItems();
+      if (sceneRoot) { scene.remove(sceneRoot); }
+      assetRoot.visible = true;
+      rebuildStage();
+    }
+  }
+
+  function clearSceneItems() {
+    while (sceneItems.length) {
+      const it = sceneItems.pop();
+      sceneRoot.remove(it.grp);
+      disposeStageObject(it.grp);
+    }
+    sceneSelIdx = -1;
+    renderScenePanel();
+  }
+
+  /* ------------------------------------------------------------------ *
+   * Adding assets
+   * ------------------------------------------------------------------ */
+  async function addAssetToScene(pid) {
+    const p = state.projects[pid];
+    if (!p) return;
+    await ensureProjectLoaded(pid);
+    const proj = state.projects[pid];
+    const head = (proj.commits || []).find(c => c.id === proj.headCommitId)
+      || (proj.commits || []).slice(-1)[0];
+    if (!head) { toast('NO REVISION', `${proj.name} has nothing to place yet.`, 'warn'); return; }
+    if (head.status !== 'PASS') { toast('DOES NOT COMPILE', `${proj.name}'s head revision failed - fix it first.`, 'warn'); return; }
+    let payload = null;
+    try {
+      payload = await apiCall(`/api/mesh/${encodeURIComponent(pid)}/${encodeURIComponent(head.id)}`);
+    } catch (err) { toast('MESH FAILED', err.message, 'err'); return; }
+    if (!payload || !payload.ok || !payload.positions || !payload.positions.length) {
+      toast('NOT PLACEABLE', `${proj.name} has no geometry to place.`, 'warn'); return;
+    }
+    const built = meshGroupFromPayload(payload, { wireframe: false, edges: false });
+    // Spread newcomers in an arc so ten drops do not stack invisibly.
+    const n = sceneItems.length;
+    const ang = n * 0.9, r = 26 + (n % 4) * 9;
+    const grp = new THREE.Group();
+    grp.add(built.grp);
+    grp.position.set(Math.cos(ang) * r, 0, Math.sin(ang) * r);
+    // A soft ring under the item: reads as "this is placed here", and the
+    // selected one brightens so the selection is visible from any angle.
+    const ringGeo = new THREE.RingGeometry(built.radius * 0.5 + 2, built.radius * 0.5 + 3.2, 48);
+    const ring = new THREE.Mesh(ringGeo, new THREE.MeshBasicMaterial({
+      color: 0x10b981, transparent: true, opacity: 0.0, side: THREE.DoubleSide }));
+    ring.rotation.x = -Math.PI / 2;
+    ring.position.y = 0.06;
+    grp.add(ring);
+    sceneRoot.add(grp);
+    sceneItems.push({ pid, name: proj.name, commit: head.id, grp, ring, radius: built.radius });
+    sceneSelIdx = sceneItems.length - 1;
+    frameScene();
+    renderScenePanel();
+    toast('PLACED', `${proj.name} is on the stage — drag it, or use the panel for exact numbers.`, 'ok');
+  }
+
+  function removeSceneItem(i) {
+    const it = sceneItems[i];
+    if (!it) return;
+    sceneRoot.remove(it.grp);
+    disposeStageObject(it.grp);
+    sceneItems.splice(i, 1);
+    sceneSelIdx = Math.min(sceneSelIdx, sceneItems.length - 1);
+    renderScenePanel();
+    frameScene();
+  }
+
+  /* ------------------------------------------------------------------ *
+   * Selection + drag on the floor
+   * ------------------------------------------------------------------ */
+  function selectSceneItem(i) {
+    sceneSelIdx = i;
+    sceneItems.forEach((it, idx) => {
+      it.ring.material.opacity = idx === i ? 0.85 : 0.0;
+      it.ring.material.color.setHex(idx === i ? 0x10b981 : 0x64748b);
+    });
+    renderScenePanel();
+  }
+
+  function sceneRaycastFloor(ev) {
+    const rect = renderer.domElement.getBoundingClientRect();
+    const ndc = new THREE.Vector2(
+      ((ev.clientX - rect.left) / rect.width) * 2 - 1,
+      -((ev.clientY - rect.top) / rect.height) * 2 + 1);
+    const rc = new THREE.Raycaster();
+    rc.setFromCamera(ndc, camera);
+    const plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
+    const hit = new THREE.Vector3();
+    return rc.ray.intersectPlane(plane, hit) ? hit : null;
+  }
+
+  function scenePick(ev) {
+    const rect = renderer.domElement.getBoundingClientRect();
+    const ndc = new THREE.Vector2(
+      ((ev.clientX - rect.left) / rect.width) * 2 - 1,
+      -((ev.clientY - rect.top) / rect.height) * 2 + 1);
+    const rc = new THREE.Raycaster();
+    rc.setFromCamera(ndc, camera);
+    const hits = rc.intersectObjects(sceneRoot ? sceneRoot.children : [], true);
+    for (const h of hits) {
+      let o = h.object;
+      while (o && o.parent !== sceneRoot) o = o.parent;
+      const idx = sceneItems.findIndex(it => it.grp === o);
+      if (idx >= 0) return idx;
+    }
+    return -1;
+  }
+
+  function wireSceneDrag() {
+    const el = renderer.domElement;
+    el.addEventListener('pointerdown', ev => {
+      if (!sceneModeOn || ev.button !== 0) return;
+      const hit = scenePick(ev);
+      if (hit >= 0) {
+        selectSceneItem(hit);
+        sceneDrag = { idx: hit, off: null };
+        el.setPointerCapture(ev.pointerId);
+      }
+    });
+    el.addEventListener('pointermove', ev => {
+      if (!sceneModeOn || !sceneDrag) return;
+      const floor = sceneRaycastFloor(ev);
+      if (!floor) return;
+      const it = sceneItems[sceneDrag.idx];
+      if (!it) { sceneDrag = null; return; }
+      if (!sceneDrag.off) {
+        sceneDrag.off = { x: floor.x - it.grp.position.x, z: floor.z - it.grp.position.z };
+      }
+      it.grp.position.x = Math.round((floor.x - sceneDrag.off.x) * 10) / 10;
+      it.grp.position.z = Math.round((floor.z - sceneDrag.off.z) * 10) / 10;
+      renderScenePanel();
+    });
+    const drop = () => { sceneDrag = null; };
+    el.addEventListener('pointerup', drop);
+    el.addEventListener('pointercancel', drop);
+  }
+
+  /* ------------------------------------------------------------------ *
+   * Framing: the grid and the camera take the whole scene in.
+   * ------------------------------------------------------------------ */
+  function frameScene() {
+    if (!sceneRoot || !sceneItems.length) return;
+    let mnx = Infinity, mxx = -Infinity, mnz = Infinity, mxz = -Infinity;
+    sceneItems.forEach(it => {
+      const r = it.radius * (it.grp.scale.x || 1);
+      mnx = Math.min(mnx, it.grp.position.x - r); mxx = Math.max(mxx, it.grp.position.x + r);
+      mnz = Math.min(mnz, it.grp.position.z - r); mxz = Math.max(mxz, it.grp.position.z + r);
+    });
+    const span = Math.max(mxx - mnx, mxz - mnz, 30) * 1.35;
+    buildGrid(Math.ceil(span));
+    modelRadius = Math.max(20, span / 2);      // the studio rig lights the scene bounds
+    fitStudioRig();
+    setCameraPreset('iso', true);
+  }
+
+  /* ------------------------------------------------------------------ *
+   * The panel: items, exact numbers, save / load.
+   * ------------------------------------------------------------------ */
+  function sceneItemsPayload() {
+    return sceneItems.map(it => ({
+      asset: it.pid, commit: it.commit,
+      pos: [it.grp.position.x, it.grp.position.y, it.grp.position.z],
+      rotY: Math.round(THREE.MathUtils.radToDeg(it.grp.rotation.y) * 10) / 10,
+      scale: Math.round((it.grp.scale.x || 1) * 1000) / 1000,
+    }));
+  }
+
+  function renderScenePanel() {
+    const host = document.getElementById('scene-items');
+    if (!host) return;
+    if (!sceneItems.length) {
+      host.innerHTML = `<div class="px-2 py-3 text-center font-mono text-[10px] text-zinc-500 leading-relaxed">
+        Nothing placed yet. Use ADD, or select assets in the library and press ADD SELECTED.</div>`;
+      return;
+    }
+    host.innerHTML = sceneItems.map((it, i) => {
+      const sel = i === sceneSelIdx;
+      const p = it.grp.position, r = it.grp.rotation.y, s = it.grp.scale.x || 1;
+      return `<div class="px-2 py-1.5 rounded-xl ${sel ? 'bg-emerald-400/10 ring-1 ring-emerald-400/30' : 'bg-white/[0.04]'} mb-1 flex flex-col gap-1">
+        <div class="flex items-center gap-1.5">
+          <button class="font-mono text-[10px] font-bold ${sel ? 'text-emerald-200' : 'text-zinc-200'} text-left truncate flex-1 tactile-btn hover:text-white" data-scene-sel="${i}">${escapeHtml(it.name)}</button>
+          <button class="w-5 h-5 rounded-md hover:bg-red-500/25 text-zinc-400 hover:text-red-300 flex items-center justify-center tactile-btn shrink-0" data-scene-del="${i}" title="Remove">
+            <span class="material-symbols-outlined text-[12px]">close</span></button>
+        </div>
+        ${sel ? `<div class="grid grid-cols-3 gap-1">
+          ${['x', 'y', 'z'].map((ax, k) => `<input class="scene-pos bg-black/50 border border-white/[0.1] rounded-md px-1.5 py-0.5 font-mono text-[9.5px] text-zinc-200 focus:ring-0" data-scene-pos="${k}" value="${Math.round(p[ax === 'x' ? 'x' : ax === 'y' ? 'y' : 'z'] * 10) / 10}" placeholder="${ax}"/>`).join('')}
+          <input class="scene-rot bg-black/50 border border-white/[0.1] rounded-md px-1.5 py-0.5 font-mono text-[9.5px] text-zinc-200 focus:ring-0" data-scene-rot="1" value="${Math.round(THREE.MathUtils.radToDeg(r) * 10) / 10}" placeholder="turn°"/>
+          <input class="scene-scale bg-black/50 border border-white/[0.1] rounded-md px-1.5 py-0.5 font-mono text-[9.5px] text-zinc-200 focus:ring-0" data-scene-scale="1" value="${Math.round(s * 1000) / 1000}" placeholder="scale"/>
+          <button class="px-1 rounded-md bg-white/[0.07] hover:bg-white/[0.16] border border-white/[0.1] font-mono text-[9px] text-zinc-200 tactile-btn" data-scene-dup="${i}" title="Duplicate">DUP</button>
+        </div>` : ''}
+      </div>`;
+    }).join('');
+    host.querySelectorAll('[data-scene-sel]').forEach(b =>
+      b.addEventListener('click', () => selectSceneItem(Number(b.dataset.sceneSel))));
+    host.querySelectorAll('[data-scene-del]').forEach(b =>
+      b.addEventListener('click', () => removeSceneItem(Number(b.dataset.sceneDel))));
+    host.querySelectorAll('[data-scene-dup]').forEach(b =>
+      b.addEventListener('click', async () => {
+        const i = Number(b.dataset.sceneDup);
+        const it = sceneItems[i];
+        await addAssetToScene(it.pid);
+        const nu = sceneItems[sceneItems.length - 1];
+        if (nu && it) {
+          nu.grp.position.set(it.grp.position.x + it.radius + 4, it.grp.position.y, it.grp.position.z);
+          nu.grp.rotation.y = it.grp.rotation.y;
+          nu.grp.scale.copy(it.grp.scale);
+        }
+        renderScenePanel();
+      }));
+    const it = sceneItems[sceneSelIdx];
+    if (it) {
+      host.querySelectorAll('[data-scene-pos]').forEach(inp =>
+        inp.addEventListener('change', () => {
+          const v = parseFloat(inp.value);
+          if (isNaN(v)) return;
+          it.grp.position.setComponent(Number(inp.dataset.scenePos), v);
+          frameScene();
+        }));
+      const rot = host.querySelector('[data-scene-rot]');
+      if (rot) rot.addEventListener('change', () => {
+        const v = parseFloat(rot.value);
+        if (!isNaN(v)) it.grp.rotation.y = THREE.MathUtils.degToRad(v);
+      });
+      const sc = host.querySelector('[data-scene-scale]');
+      if (sc) sc.addEventListener('change', () => {
+        const v = parseFloat(sc.value);
+        if (!isNaN(v) && v > 0) it.grp.scale.setScalar(v);
+        frameScene();
+      });
+    }
+  }
+
+  async function saveCurrentScene() {
+    if (!sceneItems.length) { toast('NOTHING TO SAVE', 'Place at least one asset.', 'warn'); return; }
+    const name = await askText({
+      title: 'SAVE THE SCENE', label: 'scene name',
+      help: 'Which assets stand where. The geometry itself is not frozen - assets keep improving.',
+      value: (window._lastSceneName || ''),
+    });
+    if (!name || !name.trim()) return;
+    window._lastSceneName = name.trim();
+    try {
+      const r = await apiCall('/api/scenes/save', {
+        method: 'POST',
+        body: JSON.stringify({ id: window._lastSceneId || '', name: name.trim(),
+                               items: sceneItemsPayload() }),
+      });
+      window._lastSceneId = r.id;
+      toast('SCENE SAVED', `${name.trim()} · ${sceneItems.length} item(s)`, 'ok');
+      renderSceneList();
+    } catch (err) { toast('SAVE FAILED', err.message, 'err'); }
+  }
+
+  async function renderSceneList() {
+    const host = document.getElementById('scene-saved');
+    if (!host) return;
+    let scenes = [];
+    try { scenes = (await apiCall('/api/scenes', { method: 'POST', body: '{}' })).scenes || []; }
+    catch { return; }
+    state.scenes = scenes;
+    host.innerHTML = scenes.length
+      ? scenes.map(s => `<div class="flex items-center gap-1.5 px-2 py-1 rounded-xl bg-white/[0.04] mb-1">
+          <button class="flex-1 text-left font-mono text-[10px] text-zinc-200 hover:text-white truncate tactile-btn" data-scene-load="${s.id}">${escapeHtml(s.name)} <span class="text-zinc-600">${s.items.length}</span></button>
+          <button class="w-5 h-5 rounded-md hover:bg-red-500/25 text-zinc-500 hover:text-red-300 flex items-center justify-center tactile-btn shrink-0" data-scene-rm="${s.id}" title="Delete">
+            <span class="material-symbols-outlined text-[12px]">delete</span></button>
+        </div>`).join('')
+      : '<div class="px-2 py-1.5 font-mono text-[9.5px] text-zinc-600">no saved scenes yet</div>';
+    host.querySelectorAll('[data-scene-load]').forEach(b =>
+      b.addEventListener('click', () => loadSceneById(b.dataset.sceneLoad)));
+    host.querySelectorAll('[data-scene-rm]').forEach(b =>
+      b.addEventListener('click', async () => {
+        await apiCall('/api/scenes/delete', {
+          method: 'POST', body: JSON.stringify({ id: b.dataset.sceneRm }) });
+        renderSceneList();
+      }));
+  }
+
+  async function loadSceneById(sid) {
+    // Self-sufficient: fetch the list if it is not in state yet, so loading
+    // works even before renderSceneList has had its turn.
+    let s = (state.scenes || []).find(x => x.id === sid);
+    if (!s) {
+      try {
+        const r = await apiCall('/api/scenes', { method: 'POST', body: '{}' });
+        state.scenes = r.scenes || [];
+        s = state.scenes.find(x => x.id === sid);
+      } catch {}
+    }
+    if (!s) { toast('SCENE MISSING', 'That scene is not on the server any more.', 'warn'); return; }
+    if (!sceneModeOn) setSceneMode(true);
+    clearSceneItems();
+    for (const it of s.items) {
+      await addAssetToScene(it.asset);
+      const placed = sceneItems[sceneItems.length - 1];
+      if (placed) {
+        placed.grp.position.set(it.pos[0], it.pos[1], it.pos[2]);
+        placed.grp.rotation.y = THREE.MathUtils.degToRad(it.rotY || 0);
+        placed.grp.scale.setScalar(it.scale || 1);
+      }
+    }
+    window._lastSceneId = sid;
+    window._lastSceneName = s.name;
+    frameScene();
+    renderScenePanel();
+    toast('SCENE LOADED', `${s.name} · ${s.items.length} item(s)`, 'ok');
+  }
+
+  /* ------------------------------------------------------------------ *
+   * The panel DOM + wiring, created once.
+   * ------------------------------------------------------------------ */
+  (function createScenePanel() {
+    if (document.getElementById('scene-panel')) return;
+    const panel = document.createElement('div');
+    panel.id = 'scene-panel';
+    panel.className = 'hidden absolute left-6 top-24 z-20 flex-col gap-2 p-3.5 rounded-[22px] glass-pod-panel w-[248px]';
+    panel.innerHTML = `
+      <div class="flex items-center gap-2">
+        <span class="material-symbols-outlined text-[15px] text-emerald-300">theater_comedy</span>
+        <span class="font-mono text-[11px] font-bold text-white uppercase tracking-wider">Scene</span>
+        <div class="flex-1"></div>
+        <button id="scene-exit" class="px-2 py-0.5 rounded-full bg-white/[0.07] hover:bg-white/[0.15] border border-white/[0.1] font-mono text-[9px] font-semibold text-zinc-300 tactile-btn">EXIT</button>
+      </div>
+      <div class="flex items-center gap-1.5">
+        <button id="scene-add" class="flex-1 px-2.5 py-1.5 rounded-xl bg-white hover:bg-zinc-100 text-zinc-950 font-mono text-[10px] font-bold tactile-btn">ADD AN ASSET</button>
+        <button id="scene-add-sel" class="px-2.5 py-1.5 rounded-xl bg-white/[0.08] hover:bg-white/[0.18] border border-white/[0.12] font-mono text-[10px] font-semibold text-zinc-100 tactile-btn" title="Place every asset selected in the library">SELECTED</button>
+      </div>
+      <div id="scene-items" class="flex flex-col max-h-64 overflow-y-auto pr-0.5"></div>
+      <div class="pt-1.5 border-t border-white/[0.08] flex items-center gap-1.5">
+        <button id="scene-save" class="flex-1 px-2.5 py-1.5 rounded-xl bg-emerald-400/15 hover:bg-emerald-400/25 border border-emerald-400/30 font-mono text-[10px] font-bold text-emerald-200 tactile-btn">SAVE SCENE</button>
+      </div>
+      <div id="scene-saved" class="flex flex-col max-h-36 overflow-y-auto pr-0.5"></div>`;
+    document.body.appendChild(panel);
+    panel.querySelector('#scene-exit').addEventListener('click', () => setSceneMode(false));
+    panel.querySelector('#scene-save').addEventListener('click', saveCurrentScene);
+    panel.querySelector('#scene-add').addEventListener('click', () => openSceneAssetPicker());
+    panel.querySelector('#scene-add-sel').addEventListener('click', async () => {
+      const sel = (state.selection || []).filter(id => state.projects[id]);
+      if (!sel.length) { toast('NONE SELECTED', 'Tick assets in the library first (ctrl-click).', 'warn'); return; }
+      for (const pid of sel) await addAssetToScene(pid);
+    });
+    wireSceneDrag();
+  })();
+
+  async function openSceneAssetPicker() {
+    // A compact picker: every placeable asset in the current project scope.
+    const items = Object.values(state.projects)
+      .filter(p => !['texture'].includes(resolvedTrack(p)))
+      .sort((a, b) => a.name.localeCompare(b.name))
+      .slice(0, 40);
+    if (!items.length) { toast('NOTHING TO PLACE', 'No model, prop or structure assets yet.', 'warn'); return; }
+    openCtxMenu(window.innerWidth - 300, 110, items.map(p => ({
+      label: `${p.name}   ${resolvedTrack(p)}`,
+      icon: p.icon || 'view_in_ar',
+      onPick: () => addAssetToScene(p.id),
+    })), 'PLACE AN ASSET');
+  }
+
+  /* The mode rail (51-automate-panel.js) carries the SCENE entry; scene
+   * mode is also reachable from the command palette and the panel's EXIT. */
+
+  /* Fresh scene lists whenever the panel opens. */
+  const _origSetSceneMode = setSceneMode;
+  setSceneMode = function (on) {
+    _origSetSceneMode(on);
+    if (on) { renderScenePanel(); renderSceneList(); }
+  };

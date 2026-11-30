@@ -412,10 +412,11 @@ was two metres away behind a copy-paste boundary.
 
 ## Tier 2 — Studio work
 
-9. **Animation extreme-pose report.** Print the bounding box at each animation's
-   extreme keys. Catches arms through the floor, parts leaving the model, and
-   limbs that do not follow the body — the kneel bug the first review caught in
-   its own output.
+9. **Animation extreme-pose report.** *Partially landed (Round 36): a rotation
+   segment over 200° on one axis now warns that it reads as a spin.* Still
+   open: print the bounding box at each animation's extreme keys. Catches arms
+   through the floor, parts leaving the model, and limbs that do not follow
+   the body — the kneel bug the first review caught in its own output.
 
 10. **Texture contact sheet.** 8× nearest-neighbour upscale, a 3×3 tiling to
     expose seams, edge-delta seamlessness score, palette linter, and the top five

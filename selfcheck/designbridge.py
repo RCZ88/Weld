@@ -644,6 +644,93 @@ class Box:
         self.lo, self.hi, self.color, self.line = lo, hi, color, line
 
 
+# ------------------------------------------------- motion & vfx vocabulary
+# Easing as the DSL writes it. The viewport evaluates these directly; the
+# GLB export BAKES eased segments into dense LINEAR keys, because that is
+# the only interpolation every glTF consumer reliably honours.
+def _ease_bounce(f):
+    n1, d1 = 7.5625, 2.75
+    if f < 1 / d1: return n1 * f * f
+    if f < 2 / d1:
+        f -= 1.5 / d1; return n1 * f * f + 0.75
+    if f < 2.5 / d1:
+        f -= 2.25 / d1; return n1 * f * f + 0.9375
+    f -= 2.625 / d1
+    return n1 * f * f + 0.984375
+
+
+EASES = {
+    "linear":   lambda f: f,
+    "smooth":   lambda f: f * f * (3.0 - 2.0 * f),
+    "in":       lambda f: f * f,
+    "out":      lambda f: 1.0 - (1.0 - f) ** 2,
+    "in_out":   lambda f: 2 * f * f if f < 0.5 else 1 - 2 * (1 - f) ** 2,
+    "in_back":  lambda f: 2.70158 * f ** 3 - 1.70158 * f * f,   # anticipation
+    "out_back": lambda f: 1 + 2.70158 * (f - 1) ** 3 + 1.70158 * (f - 1) ** 2,  # settle
+    "bounce":   _ease_bounce,
+}
+
+
+# What an event is FOR, so the prompt can teach it and the report can read
+# it back. Anything the engine wants to hang off a frame, one of these names
+# it; `message` is the escape hatch.
+EVENT_TYPES = {
+    "hit":        "damage becomes active - the hit window opens",
+    "window":     "a named gameplay window opens: cancel, invuln, parry, dash...",
+    "telegraph":  "the wind-up tell that warns the player a boss attack is coming",
+    "fx":         "spawn a named fx at a bone  (fx=<name>)",
+    "sfx":        "sound cue, named like the engine's sound bank  (sfx=<name>)",
+    "camera":     "camera shake cue  (strength=0..1)",
+    "footstep":   "foot contacts the ground - dust and sound",
+    "projectile": "spawn point + direction for a shot  (fx=<name>, dir=(x,y,z), speed=)",
+    "message":    "a free-form note the engine reads  (text=\"...\")",
+}
+
+
+# Particle archetypes. Each one is a recipe the compiler owns; the AI tunes
+# the numbers, never the motion itself. Defaults live in FX_DEFAULTS so the
+# viewport can render a bare `fx x spark` and still look right.
+FX_KINDS = {
+    "spark":      "short bright streaks flying one way - hit sparks",
+    "burst":      "radial explosion of light and debris",
+    "ring":       "shockwave expanding on the ground plane - boss slams",
+    "flash":      "one bright pop of light at the point",
+    "smoke":     "slow rising puffs - dust, exhaust, impact residue",
+    "trail":      "particles streaming off a moving bone - slash arcs",
+    "muzzle":     "gunfire: short cone flash plus sparks",
+    "beam":       "a glowing bolt from the bone along a direction",
+    "projectile": "a moving glowing shot that carries its own trail",
+    "aura":       "particles orbiting the bone - charge-ups and buffs",
+    "debris":     "heavy chunks that fall with gravity",
+}
+
+FX_PARAMS = ("color", "color2", "size", "count", "life", "speed", "spread",
+             "gravity", "up", "dir", "width", "radius", "fade")
+
+FX_DEFAULTS = {
+    "spark":      {"color": "#ffd34d", "color2": "#ff7a1a", "size": 1.6, "count": 14, "life": 0.30, "speed": 60, "spread": 25, "gravity": 60},
+    "burst":      {"color": "#fb923c", "color2": "#fde68a", "size": 2.4, "count": 22, "life": 0.45, "speed": 46, "gravity": 30},
+    "ring":       {"color": "#7dd3fc", "color2": "#e0f2fe", "size": 2.0, "count": 26, "life": 0.55, "speed": 34},
+    "flash":      {"color": "#ffffff", "size": 5.0, "count": 1, "life": 0.14},
+    "smoke":      {"color": "#9ca3af", "size": 3.0, "count": 8, "life": 0.90, "up": 9},
+    "trail":      {"color": "#e2e8f0", "color2": "#ffffff", "size": 1.4, "count": 3, "life": 0.22},
+    "muzzle":     {"color": "#fde68a", "color2": "#ff922b", "size": 1.8, "count": 10, "life": 0.16, "speed": 80, "spread": 12},
+    "beam":       {"color": "#a5f3fc", "size": 1.2, "count": 1, "life": 0.25},
+    "projectile": {"color": "#fca5a5", "color2": "#fef08a", "size": 2.2, "count": 1, "life": 0.90, "speed": 90},
+    "aura":       {"color": "#a78bfa", "size": 1.6, "count": 12, "life": 0.80, "speed": 8},
+    "debris":     {"color": "#a8a29e", "size": 2.2, "count": 9, "life": 0.80, "speed": 40, "gravity": 140},
+}
+
+
+def fx_resolved(fx):
+    """An FXDef with its kind's defaults filled in - what the viewport and
+    any engine render from. Declared values win; defaults only fill gaps."""
+    out = {"kind": fx.kind}
+    out.update(FX_DEFAULTS.get(fx.kind, {}))
+    out.update(fx.params or {})
+    return out
+
+
 class Bone:
     def __init__(self, name, pivot, parent, line):
         self.name, self.pivot, self.parent, self.line = name, pivot, parent, line
@@ -651,14 +738,37 @@ class Bone:
 
 
 class Keyframe:
-    def __init__(self, t, bone, rot=None, pos=None, scale=None):
-        self.t, self.bone, self.rot, self.pos, self.scale = t, bone, rot, pos, scale
+    def __init__(self, t, bone, rot=None, pos=None, scale=None, ease=None):
+        self.t, self.bone, self.rot, self.pos = t, bone, rot, pos
+        self.scale, self.ease = scale, ease
+
+
+class AnimEvent:
+    """A marker on a clip's timeline that fires gameplay when the playhead
+    crosses it - the Unity 'animation event' / Unreal 'anim notify' idea.
+
+    The tool never decides what a hit MEANS; it names the moment so the
+    engine, the sound bank and the VFX can all land on the same frame.
+    """
+    def __init__(self, type_, name, t, bone, params, line):
+        self.type, self.name, self.t = type_, name, t
+        self.bone, self.params, self.line = bone, params, line
+
+
+class FXDef:
+    """A named particle effect described by intent. The AI picks a kind and
+    tunes colour/size/count; the viewport and the engine build the motion
+    from the kind's recipe. Same contract as geometry: no raw particles.
+    """
+    def __init__(self, name, kind, params, line):
+        self.name, self.kind, self.params, self.line = name, kind, params, line
 
 
 class Anim:
     def __init__(self, name, loop, line):
         self.name, self.loop, self.line = name, loop, line
         self.keys = []
+        self.events = []
 
 
 class ModelDoc:
@@ -667,6 +777,7 @@ class ModelDoc:
         self.bones = {}            # name -> Bone, in declaration order
         self.order = []
         self.anims = {}
+        self.fx = {}               # name -> FXDef
         self.diags, self.repairs = [], []
 
     def err(self, line, msg, fix="", code=""):
@@ -827,7 +938,27 @@ def export_glb(doc, path):
             "baseColorFactor": [1, 1, 1, 1], "metallicFactor": 0.0, "roughnessFactor": 0.9}}],
     }
 
-    # animations -> glTF channels (rotation/translation per bone over time)
+    # animations -> glTF channels (rotation/translation/scale per bone over
+    # time). Eased segments are BAKED into dense linear sub-keys: glTF
+    # consumers honour LINEAR, so baking is how the curve an author wrote
+    # survives into every engine that plays this file.
+    def _baked(kk, extract):
+        pts = []
+        for i, k in enumerate(kk):
+            if i + 1 < len(kk):
+                nxt = kk[i + 1]
+                e = (getattr(k, "ease", None) or "linear").lower()
+                if e != "linear" and e in EASES and nxt.t - k.t > 1e-6:
+                    fn, a, b = EASES[e], extract(k), extract(nxt)
+                    n = max(4, min(24, int((nxt.t - k.t) * 30)))
+                    for s in range(1, n):
+                        f, g = s / n, fn(s / n)
+                        pts.append((k.t + (nxt.t - k.t) * f,
+                                    tuple(a[j] + (b[j] - a[j]) * g for j in range(len(a)))))
+            pts.append((k.t, extract(k)))
+        pts.sort(key=lambda p: p[0])
+        return [p[0] for p in pts], [p[1] for p in pts]
+
     animations = []
     for aname, anim in doc.anims.items():
         by_bone = {}
@@ -838,26 +969,21 @@ def export_glb(doc, path):
             if bname not in name_to_node: continue
             node = name_to_node[bname]
             keys = sorted(keys, key=lambda k: k.t)
-            times = [k.t for k in keys]
-            for chan_path, extract, comp in (
-                ("rotation", lambda k: k.rot, 4),
-                ("translation", lambda k: k.pos, 3)):
+            for chan_path, extract in (
+                ("rotation", lambda k: k.rot),
+                ("translation", lambda k: k.pos),
+                ("scale", lambda k: k.scale)):
                 kk = [k for k in keys if extract(k) is not None]
                 if not kk: continue
                 path_is_rot = (chan_path == "rotation")
-                t = [k.t for k in kk]
+                t, raw = _baked(kk, extract)
+                if not t: continue
                 tdata = b"".join(struct.pack("<f", float(v)) for v in t)
                 tv = add_view(tdata)
                 ta = len(accessors)
                 accessors.append({"bufferView": tv, "componentType": 5126, "count": len(t),
                                   "type": "SCALAR", "min": [min(t)], "max": [max(t)]})
-                vals = []
-                for k in kk:
-                    if path_is_rot:
-                        vals.append(_euler_quat(extract(k)))
-                    else:
-                        p = extract(k)
-                        vals.append((p[0], p[1], p[2], 0))
+                vals = [_euler_quat(v) if path_is_rot else (v[0], v[1], v[2]) for v in raw]
                 if path_is_rot:
                     vdata = b"".join(struct.pack("<4f", *v) for v in vals)
                     typ = "VEC4"
@@ -871,7 +997,14 @@ def export_glb(doc, path):
                 channels.append({"sampler": len(samplers) - 1,
                                  "target": {"node": node, "path": chan_path}})
         if channels:
-            animations.append({"name": aname, "channels": channels, "samplers": samplers})
+            entry = {"name": aname, "channels": channels, "samplers": samplers}
+            # Animation events ride in extras - the Unity 'animation event' /
+            # Unreal 'anim notify' idea, in the one place glTF allows custom
+            # data. Consumers that don't read it ignore it; the standalone
+            # cue sheet (_cues.json) carries the same list for audio/gameplay.
+            if anim.events or doc.fx:
+                entry["extras"] = {"designbridge": _extras_payload(doc, anim)}
+            animations.append(entry)
     if animations:
         gltf["animations"] = animations
 
@@ -898,6 +1031,32 @@ def _euler_quat(deg):
             cx * sy * cz - sx * cy * sz,
             cx * cy * sz + sx * sy * cz,
             cx * cy * cz - sx * sy * sz)
+
+
+def _plain(v):
+    """JSON-safe: tuples become lists, everything else passes through."""
+    return list(v) if isinstance(v, (tuple, list)) else v
+
+
+def _event_row(ev):
+    row = {"t": round(float(ev.t), 4), "type": ev.type, "name": ev.name}
+    if ev.bone:
+        row["bone"] = ev.bone
+    if ev.params:
+        row["params"] = {k: _plain(v) for k, v in ev.params.items()}
+    return row
+
+
+def _extras_payload(doc, anim):
+    """Events + the fx they reference, JSON-safe for glTF extras."""
+    out = {"events": [_event_row(ev) for ev in sorted(anim.events, key=lambda e: e.t)]}
+    used = {str(ev.params.get("fx")) for ev in anim.events
+            if ev.params.get("fx") is not None}
+    if doc.fx:
+        out["fx"] = {n: {"kind": f.kind,
+                         **{k: _plain(v) for k, v in f.params.items()}}
+                     for n, f in doc.fx.items() if n in used or not used}
+    return out
 
 
 def export_obj(doc, path):
@@ -929,14 +1088,45 @@ def export_strata_json(doc, path):
     if doc.anims:
         out["animations"] = {}
         for aname, anim in doc.anims.items():
-            out["animations"][aname] = {"loop": anim.loop, "keys": [
+            entry = {"loop": anim.loop, "keys": [
                 {"t": k.t, "bone": k.bone,
                  **({"rot": list(k.rot)} if k.rot else {}),
-                 **({"pos": list(k.pos)} if k.pos else {})}
+                 **({"pos": list(k.pos)} if k.pos else {}),
+                 **({"scale": list(k.scale)} if k.scale else {}),
+                 **({"ease": k.ease} if k.ease else {})}
                 for k in anim.keys]}
+            if anim.events:
+                entry["events"] = [_event_row(ev)
+                                   for ev in sorted(anim.events, key=lambda e: e.t)]
+            out["animations"][aname] = entry
+    if doc.fx:
+        out["fx"] = {n: {"kind": f.kind,
+                         **{k: _plain(v) for k, v in f.params.items()}}
+                     for n, f in doc.fx.items()}
     with open(path, "w") as f:
         json.dump(out, f, indent=2)
     return out
+
+
+def export_cuesheet(doc):
+    """Every event on every clip, as a standalone cue sheet.
+
+    This is the hand-off to the side of the game that is not visual: audio
+    (FMOD/Wwise event names), gameplay code (hit windows, projectile
+    spawns) and game feel (camera shake). Same moments the viewport fires,
+    in the order they fire, named the way the author named them.
+    """
+    clips = {}
+    for aname, anim in doc.anims.items():
+        evs = [_event_row(ev) for ev in sorted(anim.events, key=lambda e: e.t)]
+        if evs:
+            clips[aname] = {
+                "loop": anim.loop,
+                "duration": round(max([k.t for k in anim.keys] +
+                                      [e["t"] for e in evs]), 4),
+                "events": evs,
+            }
+    return {"name": doc.name, "format": "designbridge.cues.v1", "clips": clips}
 
 
 # ---------------------------------------------------------------- model parse
@@ -1072,16 +1262,114 @@ def parse_model(text, doc=None):
             t = _time(kw.get("t", kw.get("at", "0")))
             rot = _tuple(kw.get("rot", "")) if "rot" in kw else None
             pos = _tuple(kw.get("pos", "")) if "pos" in kw else None
-            if rot is None and pos is None:
-                doc.err(ln, "keyframe does nothing (no rot= or pos=)",
+            scale = _tuple(kw.get("scale", "")) if "scale" in kw else None
+            if scale is not None:
+                # a multiplier, not a size: 1 = rest. Pad short tuples so
+                # scale=(0.8) means squash on every axis.
+                scale = tuple(list(scale) + [1.0] * (3 - len(scale)))[:3]
+                if any(s <= 0 for s in scale):
+                    doc.err(ln, "scale must be positive - it is a multiplier (1 = rest)",
+                            "scale=(1,0.8,1) squashes to 80% height", "DIM"); scale = None
+            ease = (kw.get("ease") or "").strip().lower() or None
+            if ease and ease not in EASES:
+                alt = _suggest_m(ease, list(EASES))
+                doc.err(ln, f"unknown ease '{ease}'",
+                        f"did you mean '{alt}'?" if alt else "eases: " + ", ".join(EASES), "EASE")
+                ease = None
+            if rot is None and pos is None and scale is None:
+                doc.err(ln, "keyframe does nothing (no rot=, pos= or scale=)",
                         "key arm t=0.2 rot=(-90,0,0)", "EMPTY"); continue
-            cur_anim.keys.append(Keyframe(t, bone, rot, pos))
+            cur_anim.keys.append(Keyframe(t, bone, rot, pos, scale, ease))
+            continue
+        if head == "event":
+            # event hit "impact" t=0.35 bone=arm_r fx=hit_spark sfx="sfx_impact"
+            if cur_anim is None:
+                doc.err(ln, "event outside an animation",
+                        'put it under:  animation "name"', "ORDER"); continue
+            if not words:
+                doc.err(ln, "event needs a type and a name",
+                        'event hit "impact" t=0.35 bone=arm_r', "NAME"); continue
+            etype = words[0].lower()
+            if etype not in EVENT_TYPES:
+                alt = _suggest_m(etype, list(EVENT_TYPES))
+                doc.err(ln, f"unknown event type '{etype}'",
+                        f"did you mean '{alt}'?" if alt else "types: " + ", ".join(EVENT_TYPES),
+                        "TYPE"); continue
+            ename = words[1].strip("\"'") if len(words) > 1 else etype
+            if "t" in kw or "at" in kw:
+                t = _time(kw.get("t", kw.get("at")))
+            else:
+                doc.warn(ln, "event has no t= - it defaults to 0",
+                         'event hit "impact" t=0.35', "TIME")
+                t = 0.0
+            bone = (kw.get("bone") or "").strip() or None
+            if bone and bone not in doc.bones:
+                alt = _suggest_m(bone, list(doc.bones))
+                doc.err(ln, f"event targets unknown bone '{bone}'",
+                        f"did you mean '{alt}'?" if alt else
+                        f"bones: {', '.join(doc.order)}", "REF"); continue
+            params = {}
+            for k, v in kw.items():
+                if k in ("t", "at", "bone"):
+                    continue
+                if k == "dir":
+                    params["dir"] = _tuple(v) or (0, 0, 1)
+                else:
+                    try:
+                        params[k] = float(v)
+                    except ValueError:
+                        params[k] = v.strip('"\'')
+            cur_anim.events.append(AnimEvent(etype, ename, t, bone, params, ln))
+            continue
+        if head == "fx":
+            # fx hit_spark spark color=#ffd34d count=16 life=0.35
+            if len(words) < 2:
+                doc.err(ln, "fx needs a name and a kind",
+                        "fx hit_spark spark color=#ffd34d count=16", "NAME"); continue
+            fname, fkind = words[0], words[1].lower()
+            if fkind not in FX_KINDS:
+                alt = _suggest_m(fkind, list(FX_KINDS))
+                doc.err(ln, f"unknown fx kind '{fkind}'",
+                        f"did you mean '{alt}'?" if alt else "kinds: " + ", ".join(FX_KINDS),
+                        "KIND"); continue
+            if fname in doc.fx:
+                doc.err(ln, f"fx '{fname}' already defined", "use a different name", "DUP"); continue
+            params = {}
+            bad = False
+            for k, v in kw.items():
+                if k in ("color", "color2"):
+                    c = parse_color(v)
+                    if c is None:
+                        doc.err(ln, f"fx {k}={v} is not a colour", "color=#ffd34d", "COLOR")
+                        bad = True; continue
+                    params[k] = hex_of(c)
+                elif k == "dir":
+                    params["dir"] = _tuple(v) or (0, 0, 1)
+                elif k == "count":
+                    try:
+                        params[k] = max(1, min(64, int(float(v))))
+                    except ValueError:
+                        doc.err(ln, f"fx count={v} is not a number", "count=16", "NUM")
+                        bad = True
+                elif k == "fade":
+                    params[k] = str(v).lower() in ("true", "yes", "1", "on")
+                elif k in ("size", "life", "speed", "spread", "gravity", "up", "width", "radius"):
+                    try:
+                        params[k] = float(v)
+                    except ValueError:
+                        doc.err(ln, f"fx {k}={v} is not a number", f"{k}=2.5", "NUM")
+                        bad = True
+                else:
+                    doc.warn(ln, f"fx '{fname}' ignores unknown param '{k}'",
+                             "known: " + ", ".join(FX_PARAMS), "PARAM")
+            if not bad:
+                doc.fx[fname] = FXDef(fname, fkind, params, ln)
             continue
 
-        alt = _suggest_m(head, ["model", "bone", "box", "animation", "key"])
+        alt = _suggest_m(head, ["model", "bone", "box", "animation", "key", "event", "fx"])
         doc.err(ln, f"unknown statement '{head}'",
                 f"did you mean '{alt}'?" if alt else
-                "statements: model, bone, box, animation, key", "STMT")
+                "statements: model, bone, box, animation, key, event, fx", "STMT")
 
     # validation
     for nm, b in doc.bones.items():
@@ -1097,6 +1385,47 @@ def parse_model(text, doc=None):
     if doc.bones and not bones_with_boxes and not doc.errors:
         doc.warn(0, "no bone has any boxes - the model is empty",
                  "add a box to a bone", "EMPTY")
+
+    # --- motion & vfx validation ---------------------------------------
+    # fx referenced by an event must exist; fx nobody fires is dead weight.
+    # Checked after the whole parse because fx may be declared after the
+    # clip that uses them.
+    used_fx = set()
+    for anim in doc.anims.values():
+        for ev in anim.events:
+            fxref = ev.params.get("fx")
+            if fxref is None:
+                continue
+            fxref = str(fxref)
+            if fxref not in doc.fx:
+                alt = _suggest_m(fxref, list(doc.fx))
+                doc.err(ev.line, f"event '{ev.name}' references unknown fx '{fxref}'",
+                        f"did you mean '{alt}'?" if alt else
+                        (f"defined fx: {', '.join(doc.fx)}" if doc.fx else
+                         f"no fx is defined - add one first:  fx {fxref} spark color=#ffd34d"),
+                        "REF")
+            else:
+                used_fx.add(fxref)
+    if doc.anims:
+        for name, f in doc.fx.items():
+            if name not in used_fx:
+                doc.warn(f.line, f"fx '{name}' is never fired by any event",
+                         f'add:  event fx "{name}_pop" t=0.3 fx={name}', "DEAD")
+    # A single segment swinging most of a turn reads as a spin, not a swing.
+    # Splitting it with one extra key is the fix; meaning it is also allowed.
+    for anim in doc.anims.values():
+        by_bone = {}
+        for k in anim.keys:
+            by_bone.setdefault(k.bone, []).append(k)
+        for bn, keys in by_bone.items():
+            rk = sorted([k for k in keys if k.rot], key=lambda k: k.t)
+            for a, b in zip(rk, rk[1:]):
+                if b.t - a.t <= 1e-6:
+                    continue
+                if any(abs(b.rot[i] - a.rot[i]) > 200 for i in range(3)):
+                    doc.warn(a.line, f"'{anim.name}': bone '{bn}' rotates >200 degrees "
+                             f"between t={a.t:g} and t={b.t:g} - that reads as a spin",
+                             "split the swing with an extra key, or mean it and keep it", "POSE")
     return doc
 
 
@@ -3169,7 +3498,22 @@ def prompt_model(brief, runnable=False):
   animation "<name>" [loop=true|false]
     key <bone> t=<seconds> rot=(rx,ry,rz)        # degrees, about the pivot
     key <bone> t=<seconds> pos=(dx,dy,dz)        # offset in pixels
-  pivot defaults to (0,0,0); parent defaults to none (a root bone).""")
+    key <bone> t=<seconds> scale=(sx,sy,sz)      # multiplier, 1 = rest
+    key <bone> t=<seconds> ... ease=out_back     # curve INTO the next key
+    event <type> "<name>" t=<seconds> [bone=]    # fires gameplay at a moment
+  fx <name> <kind> color=#rrggbb count=16 ...    # particle effect, used by events
+  pivot defaults to (0,0,0); parent defaults to none (a root bone).
+  eases: linear smooth in out in_out in_back out_back bounce
+  event types: hit window telegraph fx sfx camera footstep projectile message
+  fx kinds: spark burst ring flash smoke trail muzzle beam projectile aura debris""")
+    P.append("")
+    P.append("""TIMING IS THE ANIMATION
+  An attack is anticipation -> strike -> follow-through -> recover. Wind the
+  limb BACK first (ease=in_back overshoots nicely), snap it forward fast
+  (ease=out), then settle home slowly. Mark the moment it lands with
+  event hit - that is the frame damage goes active, sparks spawn and the
+  camera shakes. Boss attacks get a telegraph event during the windup so the
+  player can see it coming.""")
     P.append("")
     P.append("""WORKED EXAMPLE - a simple boss torso with a swinging arm
 <<<DESIGN
@@ -3180,10 +3524,14 @@ bone head parent=body pivot=(0,16,0)
   box from=(-5,16,-5) to=(5,24,5) color=#5f6f4a
 bone arm_r parent=body pivot=(-7,15,0)
   box from=(-11,3,-3) to=(-7,15,3) color=#47553a
+fx slam_dust ring color=#d8c9a3 size=3 count=22 life=0.5
 animation "slam" loop=false
   key arm_r t=0 rot=(0,0,0)
-  key arm_r t=0.3 rot=(-120,0,0)
-  key arm_r t=0.6 rot=(0,0,0)
+  key arm_r t=0.3 rot=(-120,0,0) ease=in_back
+  key arm_r t=0.6 rot=(0,0,0) ease=out
+  event telegraph "windup" t=0.05 bone=arm_r
+  event hit "impact" t=0.32 bone=arm_r
+  event fx "slam_dust_pop" t=0.32 bone=arm_r fx=slam_dust
 >>>
 The arm's pivot is its shoulder (-7,15,0), so it swings from the top, not the middle.""")
     P.append("")
@@ -3336,9 +3684,12 @@ def model_report(doc, width=40):
     lo, hi = bbox(doc)
     size = [round(hi[i] - lo[i], 1) for i in range(3)]
     nboxes = sum(len(doc.bones[n].boxes) for n in doc.order)
+    nevents = sum(len(a.events) for a in doc.anims.values())
     L.append(bar)
     L.append(f"MODEL '{doc.name}'   {len(doc.order)} bones, {nboxes} boxes, "
-             f"{len(doc.anims)} animation(s)")
+             f"{len(doc.anims)} animation(s)"
+             + (f", {nevents} event(s)" if nevents else "")
+             + (f", {len(doc.fx)} fx" if doc.fx else ""))
     L.append(f"STATUS: {'PASS' if ok else 'FAIL'}   {len(doc.errors)} error(s), "
              f"{len(doc.warnings)} warning(s)")
     L.append(bar)
@@ -3387,6 +3738,28 @@ def model_report(doc, width=40):
             movers = sorted({k.bone for k in an.keys})
             L.append(f"  {an.name}  {'loop' if an.loop else 'once'}  {span:.2f}s  "
                      f"{len(an.keys)} keys on: {', '.join(movers)}")
+            # Events are the combat layer: what fires, when, on which bone.
+            # Printed per clip so the author can check the timing reads.
+            for ev in sorted(an.events, key=lambda e: e.t):
+                bits = [f"t={ev.t:g}", ev.type, f'"{ev.name}"']
+                if ev.bone:
+                    bits.append(f"bone={ev.bone}")
+                for k, v in (ev.params or {}).items():
+                    bits.append(f"{k}=" + (f"({','.join(str(x) for x in v)})"
+                                           if isinstance(v, tuple) else str(v)))
+                L.append("      " + "  ".join(bits))
+            # Attack anatomy: windup -> active -> recover, straight from the
+            # hit events. The numbers a combat designer actually argues about.
+            hits = [ev.t for ev in an.events if ev.type == "hit"]
+            if hits:
+                L.append(f"      phases: windup 0->{min(hits):.2f}s -> active until "
+                         f"{max(hits):.2f}s -> recover to {span:.2f}s")
+    if doc.fx:
+        L.append("")
+        L.append("FX  (fired by events; kind + the params you set)")
+        for f in doc.fx.values():
+            ps = " ".join(f"{k}={v}" for k, v in f.params.items()) or "(all defaults)"
+            L.append(f"  {f.name}  {f.kind}  {ps}")
     if not doc.errors and nboxes:
         m = _model_mesh(doc)
         L.append("")
@@ -3548,6 +3921,12 @@ def export_any(kind, doc, outdir, slug):
         export_obj(doc, j(outdir, slug + ".obj")); made.append(j(outdir, slug + ".obj"))
         export_strata_json(doc, j(outdir, slug + ".boxmodel.json"))
         made.append(j(outdir, slug + ".boxmodel.json"))
+        cues = export_cuesheet(doc)
+        if cues["clips"]:
+            cp = j(outdir, slug + "_cues.json")
+            with open(cp, "w") as f:
+                json.dump(cues, f, indent=2)
+            made.append(cp)
         p = preview_any(kind, doc, j(outdir, slug + "_preview.png"))
         if p: made.append(p)
     else:
@@ -3686,8 +4065,12 @@ def selftest(verbose=False):
                      '  box from=(-6,0,-3) to=(6,14,3) color=#4a6a3a\n'
                      'bone arm parent=body pivot=(6,13,0)\n'
                      '  box from=(6,3,-2) to=(10,14,2) color=#45603a\n'
-                     'animation "a" loop=false\n  key arm t=0 rot=(0,0,0)\n'
-                     '  key arm t=0.3 rot=(-90,0,0)')
+                     'fx pop spark color=#ffd34d count=10\n'
+                     'animation "a" loop=false\n'
+                     '  key arm t=0 rot=(0,0,0)\n'
+                     '  key arm t=0.3 rot=(-90,0,0) ease=out_back\n'
+                     '  key arm t=0.5 rot=(0,0,0) scale=(1,0.9,1)\n'
+                     '  event hit "impact" t=0.3 bone=arm fx=pop sfx="sfx_hit"')
     if md.errors:
         fails.append(f"model: clean source reported errors {[e[2] for e in md.errors]}")
     else:
@@ -3713,14 +4096,54 @@ def selftest(verbose=False):
                 fails.append(f"model: GLB accessor {i} overruns buffer")
         if not g.get("animations"):
             fails.append("model: animation missing from GLB")
+        else:
+            anim0 = g["animations"][0]
+            paths = {c["target"]["path"] for c in anim0["channels"]}
+            if "scale" not in paths:
+                fails.append("model: scale channel missing from GLB")
+            # eased keys are baked, so an ease=out_back segment must show up
+            # as more rotation keys than were written
+            rot_channels = [c for c in anim0["channels"] if c["target"]["path"] == "rotation"]
+            n_rot_keys = 0
+            if rot_channels:
+                sampler_in = anim0["samplers"][rot_channels[0]["sampler"]]["input"]
+                n_rot_keys = g["accessors"][sampler_in]["count"]
+            if n_rot_keys < 4:
+                fails.append("model: eased segment not baked into GLB")
+            ex = (anim0.get("extras") or {}).get("designbridge") or {}
+            if not ex.get("events"):
+                fails.append("model: events missing from GLB extras")
+        # the standalone cue sheet for audio/gameplay wiring
+        cues = export_cuesheet(md)
+        if not cues["clips"] or "a" not in cues["clips"]:
+            fails.append("model: cue sheet lost the clip")
+        elif not any(e["type"] == "hit" for e in cues["clips"]["a"]["events"]):
+            fails.append("model: cue sheet lost the hit event")
         _os.remove(gp); _os.rmdir(tf)
         if verbose and not fails:
-            print("  model track              -> GLB valid, accessors in-bounds, animation present")
+            print("  model track              -> GLB valid, anim+scale+events, cues present")
     mb = parse_model('model "b"\nbone body\n  box from=(0,0,0) to=(0,5,5)')  # zero-thickness
     if not mb.errors:
         fails.append("model: zero-thickness box not caught")
     elif verbose:
         print("  model bad box            -> rejected")
+    # --- motion & vfx validation: bad ease, bad fx ref, bad event type
+    mv = parse_model('model "v"\nbone body\n  box from=(0,0,0) to=(2,5,2) color=#333\n'
+                     'animation "a"\n  key body t=0 rot=(0,0,0) ease=squelch')
+    if not any("unknown ease" in e[2] for e in mv.errors):
+        fails.append("model: unknown ease not caught")
+    mv2 = parse_model('model "v"\nbone body\n  box from=(0,0,0) to=(2,5,2) color=#333\n'
+                      'animation "a"\n  key body t=0 rot=(0,0,0)\n'
+                      '  event fx "pop" t=0.2 fx=nope')
+    if not any("unknown fx" in e[2] for e in mv2.errors):
+        fails.append("model: unknown fx reference not caught")
+    mv3 = parse_model('model "v"\nbone body\n  box from=(0,0,0) to=(2,5,2) color=#333\n'
+                      'animation "a"\n  key body t=0 rot=(0,0,0)\n'
+                      '  event exploshion "boom" t=0.2')
+    if not any("unknown event type" in e[2] for e in mv3.errors):
+        fails.append("model: unknown event type not caught")
+    if verbose and not fails:
+        print("  motion/vfx validation    -> bad ease, fx ref, event type rejected")
 
     # --- dispatcher routes each kind correctly
     if kind_of('texture "t"\nfill color=#000') != "texture":

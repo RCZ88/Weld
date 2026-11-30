@@ -25,6 +25,106 @@ No tool calling. No API key. No third-party packages. No GPU needed to compile.
 
 ---
 
+## What's new in v2.3 — your data is safe, and the sidebar grew a second surface
+
+- **THE DATABASE REBUILDS ITSELF** — the projects on disk were always the
+  truth; `studio.db` is only the index. On every boot the server imports
+  any project folder the database does not know and re-adopts assets the
+  database has under the wrong head, so a lost, corrupted or replaced
+  database heals itself on the next start. See `RESTORE_YOUR_DATA.md`.
+- **AUTOMATIC BACKUPS** — a rotating snapshot of the database plus every
+  project file lands in `workspace/backups/` on boot and every few hours
+  while the server runs. The SETUP tab has a BACKUPS card (back up now,
+  list, restore), and the CLI has `--backup-now` / `--list-backups` /
+  `--restore-backup`. The bundle zip itself carries no database, so
+  unzipping an update can never overwrite your workspace again.
+- **CAD ⇄ AUTOMATE, ONE SIDEBAR** — the AI round trip is the second
+  surface of the same right sidebar, behind a CAD/AUTOMATE toggle in the
+  header (or the A key, or the AUTOMATE key in the top rail). Same pod,
+  same width, same aspect ratio; nothing floats over the stage and the
+  collapse no longer leaves a glass ghost behind.
+- **PROMPTS, TWICE OVER** — the PROMPTS tab is back in the CAD engine
+  (the traditional shelf, untouched by automation), and a new popup
+  (Ctrl+P, or the PROMPTS key in the header) lists every prompt from
+  every role, accepts a pasted AI reply, recognises what it is — mapping,
+  plan, zones, block shapes, rename, pick list, or a design document,
+  junk prose and fences and all — and opens the door it belongs to,
+  prefilled.
+- **SINGLE ⇄ BATCH, ON EACH SECTION** — the prompts tab has a SINGLE/BATCH
+  toggle (one asset at a time vs. batch briefs, batch asset prompts,
+  plans), and the new BATCH MAPPING builder maps textures onto many
+  assets at once where EACH ASSET can carry a different mapping — its own
+  picked textures per colour slot, or a config from its folder, its
+  project, or the studio default. Same v2 JSON, previewed against the
+  real assets before anything is written.
+- **THE LAYOUT FITS THE SCREEN IT IS GIVEN** — the left pod runs the full
+  height of the window (clear of the header, a hand's margin below), the
+  hardware buffer folds to its title bar, and the pods trim themselves
+  proportionally on small windows so nothing is pushed off screen or
+  under anything else.
+
+## What's new in v2.2 — motion & vfx: the combat layer
+
+- **ANIMATION EVENTS** — the Unity-events / Unreal-notifies idea in the DSL:
+  `event hit "impact" t=0.36 bone=sword` fires gameplay at a moment. Nine
+  types: hit, window, telegraph, fx, sfx, camera, footstep, projectile,
+  message. They play on the stage (diamonds on the scrubber, a live event
+  log), ride in the GLB extras, and export as a standalone **cue sheet**
+  (`_cues.json` + a CUES dock key) for FMOD/Wwise and gameplay code.
+- **PARTICLE FX** — eleven compiler-built archetypes (`spark burst ring
+  flash smoke trail muzzle beam projectile aura debris`) described by intent:
+  `fx hit_spark spark color=#ffd34d count=16`. A new viewport engine renders
+  them additively, with camera shake and synthesized cue blips.
+- **SCALE + EASE KEYS** — squash & stretch (`scale=(1,0.85,1)`) and game-feel
+  curves (`in_back`, `out`, `bounce`...). The viewport plays the curves; the
+  GLB export bakes them to dense linear keys so every engine sees the same
+  motion. Scale exports as real glTF scale channels.
+- **COMBAT TEACHING** — the animate brief now teaches attack anatomy
+  (anticipation -> strike -> recover), telegraphs for boss moves, hit
+  windows, and lists the rig's existing fx. The plan `animate` op carries
+  events + fx, and MCP gains `animate_prompt` / `animate_apply`.
+
+## What's new in v2.1 — plans, roles, scenes, MCP, and a much faster studio
+
+- **THE PLAN (`strata.plan.v2`)** — one reply is a whole plan, walked page by
+  page in the new **Plan Runner**: machine steps (folders, assets, compiles,
+  bindings, scoped defaults) run on their own, and `ask_human` steps stop for
+  the operator to look, tick a checklist, pick a choice or type an answer.
+  Answers and step results go back to the AI as one `strata.plan.status.v1`
+  block, so the next round plans from the truth. A plan survives a reload
+  and resumes where it stopped. Plain `strata.runbook.v1` still works.
+- **RUN LINKS** — any plan encodes into one clickable URL
+  (`#run=...`, compressed in the browser). Works on any AI website that
+  renders links: click, the runner opens with the plan loaded.
+- **MCP SERVER** — `mcp_server.py` exposes the studio as MCP tools
+  (list/read assets, validate and run plans, slotmap, scopes, export) for
+  Claude Desktop, Claude Code, Cursor and any MCP client. See
+  [MCP_SETUP.md](MCP_SETUP.md).
+- **ROLE-BASED PROMPTS** — the prompt shelf reads for five different
+  assistants: chat artist, automation planner, materials specialist, world
+  builder, and a **zero-context coding agent** that gets the whole system
+  (grammars, protocols, the local HTTP API) in one briefing.
+- **SCENE MODE** — several assets on one stage: place from the library,
+  drag on the floor, turn and scale by hand or number, save and reload
+  scenes. The rail at the top switches BUILD · SCENE, and **AUTOMATE** (or
+  the `A` key) opens the AI round trip on its own wide panel.
+- **SCOPED DEFAULTS** — texture bindings, block-shape mode and target size
+  can be set once at a folder or project level and every asset there
+  inherits them (asset-level values still win). The mapping door and the
+  plan `scope` op both write them.
+- **MUCH FASTER** — the bootstrap ships head revisions only (a 60-asset
+  library went from ~1.2 MB to a few KB gzipped; histories load on demand),
+  Tailwind is precompiled (no CDN runtime JIT), three.js is vendored,
+  responses are gzipped with ETag revalidation, thumbnails render lazily
+  and cache, and server-side plan steps stopped re-exporting whole artifact
+  sets per revision (a 60-asset plan: 21 s -> 1.7 s).
+- **FIXED** — the `material.map.dispose is not a function` crash that froze
+  the studio after switching away from a textured asset (slot-mapped meshes
+  carry material *arrays*; disposal now handles them and never disposes the
+  shared texture cache).
+
+---
+
 ## The problem
 
 Text models can't draw.
@@ -317,7 +417,8 @@ graph TB
 | Component | Responsibility |
 |---|---|
 | `designbridge.py` | The whole engine: prompt compiler, parser, geometry kernel, linter, reporters, renderers, exporters, CLI, and built-in Studio v1. |
-| `studio_server.py` | Studio v2 server: project/branch/commit storage, HTTP API, export bundles, direct LLM relay. Imports `designbridge` automatically when present. |
+| `studio_server.py` + `studio/` | Studio v2 server, now a package: thin entry plus focused modules (storage mixins, prompt builders, runbook executor, HTTP API). Imports `designbridge` automatically when present. |
+| `ui/` | The Studio browser UI: `index.html` layout, `css/`, and the ordered `js/` chain (01-api … 45-boot) that used to be one 12,000-line file. |
 | `index.html` | Studio v2 interface: three.js viewport, commit rail, branch map, orthographic blueprints, prompt workbench, diff/history tabs, settings. |
 | `examples/` | Ready-to-check sources for all three tracks. |
 | `GEOMETRY_GUIDE.md` | The full how-to-think guide for the parametric prop track. |
@@ -589,7 +690,11 @@ python3 designbridge.py check design.db --json
 ```text
 .
 ├── designbridge.py          # compiler, CLI, linter, renderers, exporters, Studio v1
-├── studio_server.py         # Studio v2 API, SQLite storage, LLM relay
+├── studio_server.py         # thin entry: python3 studio_server.py
+├── studio/                  # the server: storage mixins, prompts, runbook,
+│                            # styles, compile bridge, HTTP API (see
+│                            # studio/README_STUDIO.md for the module map)
+├── ui/                      # the Studio UI: index.html + css/ + js/ chain
 ├── index.html               # Studio v2 three.js interface
 ├── examples/
 │   ├── mossy_cobble.tex.db  # texture

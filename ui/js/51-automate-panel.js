@@ -1,0 +1,234 @@
+/* =====================================================================
+ * DesignBridge Studio - 51-automate-panel.js
+ * AUTOMATE - the AI round trip shares the right sidebar with the CAD
+ * engine, behind one toggle.
+ *
+ * DESIGN RULES (learned the hard way):
+ *   1. The AUTOMATE surface is the SAME pod as the CAD engine: same
+ *      width, same position, same aspect ratio, same resizer, same
+ *      collapse. It never widens the pod, never floats over the stage
+ *      and never covers anything. Switching CAD -> AUTOMATE swaps the
+ *      content of the pod and nothing else moves.
+ *   2. The toggle lives in TWO places that are always reachable: the
+ *      CAD / AUTOMATE segmented control in the pod header, and the
+ *      AUTOMATE key in the top rail. Pressing A works too.
+ *   3. The traditional studio is untouched by any of this: PROMPTS is
+ *      a normal tab of the CAD engine, so every prompt is reachable
+ *      without ever opening AUTOMATE.
+ *
+ * Part of the ordered ui/js/*.js chain: these files share one global
+ * scope, so anything defined in an earlier file is visible here.
+ * Load order is defined by ui/index.html and must not be changed.
+ * ===================================================================== */
+
+'use strict';
+
+  let automateOpen = false;
+
+  function automateDom() {
+    let root = document.getElementById('automate-panel');
+    if (root) return root;
+    root = document.createElement('div');
+    root.id = 'automate-panel';
+    // Absolute inside the slab's own content pod: the CSS in studio.css
+    // turns it from an eased-out ghost into the live surface when the
+    // slab carries .automate-open. No width or position of its own —
+    // it IS the slab.
+    root.innerHTML = `
+      <div class="absolute inset-x-0 top-0 h-[1px] bg-gradient-to-r from-transparent via-white/35 to-transparent"></div>
+      <div class="flex items-center gap-2.5 px-4 pt-4 pb-3 border-b border-white/[0.08] min-w-0 shrink-0">
+        <div class="w-7 h-7 rounded-lg bg-white/10 border border-white/20 text-zinc-100 flex items-center justify-center shadow-inner shrink-0">
+          <span class="material-symbols-outlined text-[15px]">bolt</span>
+        </div>
+        <div class="min-w-0">
+          <h2 class="font-mono text-xs font-semibold text-white tracking-wide uppercase">AI ROUND TRIP</h2>
+          <p class="font-mono text-[9.5px] text-zinc-400 tracking-wider">ROLES · PROMPTS · PLANS</p>
+        </div>
+      </div>
+      <div class="flex items-center gap-1.5 px-4 py-2.5 border-b border-white/[0.08] shrink-0">
+        <button id="automate-run-plan" class="flex-1 flex items-center justify-center gap-1.5 py-2 rounded-full bg-white hover:bg-zinc-100 text-zinc-950 font-mono text-[10.5px] font-bold tactile-btn" title="Paste a plan or a run link">
+          <span class="material-symbols-outlined text-[14px]">route</span>RUN A PLAN
+        </button>
+        <button id="automate-resume" class="px-3 py-2 rounded-full bg-white/[0.07] hover:bg-white/[0.15] border border-white/[0.12] font-mono text-[10.5px] font-semibold text-zinc-100 tactile-btn shrink-0" title="Resume the plan in progress">
+          <span class="material-symbols-outlined text-[14px] align-middle">resume</span>
+        </button>
+      </div>
+      <div class="flex-1 min-h-0 overflow-y-auto px-4 py-3 flex flex-col gap-3" id="automate-body">
+        <!-- Prompt shortcuts: the shelf itself lives in the CAD engine's
+             PROMPTS tab (the traditional place); these take you straight
+             to the prompts that an automation round actually uses, with
+             the right role already picked. -->
+        <div class="p-3 rounded-2xl bg-white/[0.04] border border-white/[0.08] flex flex-col gap-2">
+          <div class="font-mono text-[10px] font-bold text-zinc-300 uppercase tracking-wide">THE PROMPTS</div>
+          <p class="font-mono text-[9.5px] text-zinc-500 leading-snug">
+            Every prompt lives in the CAD engine's PROMPTS tab. These open it
+            with the right row already in front of you.
+          </p>
+          <div class="grid grid-cols-2 gap-1.5" id="automate-prompt-links"></div>
+        </div>
+        <div class="p-3 rounded-2xl bg-white/[0.04] border border-white/[0.08] flex flex-col gap-2" id="automate-plan-slot"></div>
+        <div class="p-3 rounded-2xl bg-white/[0.04] border border-white/[0.08] flex flex-col gap-2">
+          <div class="font-mono text-[10px] font-bold text-zinc-300 uppercase tracking-wide">BATCH MAPPING</div>
+          <p class="font-mono text-[9.5px] text-zinc-500 leading-snug">
+            Map textures onto many assets at once — each asset with its own
+            mapping, or a config from a folder or project.
+          </p>
+          <button class="w-full flex items-center justify-center gap-1.5 py-2 rounded-full bg-sky-400/90 hover:bg-sky-300 font-mono text-[10.5px] font-bold text-black tactile-btn" id="automate-batch-map">
+            <span class="material-symbols-outlined text-[13px]">texture</span>
+            <span>OPEN BATCH MAPPING</span>
+          </button>
+        </div>
+      </div>`;
+    const slab = document.getElementById('right-slab-content');
+    slab.appendChild(root);
+    root.querySelector('#automate-run-plan').addEventListener('click', () => openRunbook());
+    root.querySelector('#automate-resume').addEventListener('click', () => {
+      const saved = planLoadSaved();
+      if (!saved) { toast('NO PLAN SAVED', 'Paste one first — RUN A PLAN.', 'warn'); return; }
+      openPlanRunner(saved.text, { resumeFrom: saved.cursor || 0 });
+    });
+    root.querySelector('#automate-batch-map').addEventListener('click', () => openBatchMapping());
+    return root;
+  }
+
+  /* The shortcut grid: each entry opens the CAD engine on its PROMPTS tab
+   * with the matching role or search already applied, so "the prompt I
+   * need" is one click from either surface. */
+  const AUTOMATE_LINKS = [
+    { id: 'role',      label: 'ROLE BRIEFINGS', icon: 'badge',
+      go: () => openPromptPalette('role') },
+    { id: 'runbook',   label: 'THE PLAN PROMPT', icon: 'route',
+      go: () => { setAutomateOpen(false); switchRightTab('prompts');
+                  promptShelfSearch('plan'); } },
+    { id: 'slotmap',   label: 'MAP TEXTURES', icon: 'texture',
+      go: () => { setAutomateOpen(false); switchRightTab('prompts');
+                  promptShelfSearch('texture'); } },
+    { id: 'jsonpick',  label: 'PICK BY JSON', icon: 'data_object',
+      go: () => { setAutomateOpen(false); switchRightTab('prompts');
+                  promptShelfSearch('json'); } },
+  ];
+
+  function renderAutomateLinks() {
+    const host = document.getElementById('automate-prompt-links');
+    if (!host) return;
+    host.innerHTML = AUTOMATE_LINKS.map(l => `
+      <button class="flex items-center gap-1.5 px-2 py-1.5 rounded-xl bg-white/[0.06] hover:bg-white/[0.14] border border-white/[0.08] font-mono text-[9.5px] font-semibold text-zinc-200 hover:text-white tactile-btn text-left min-w-0" data-auto-link="${l.id}">
+        <span class="material-symbols-outlined text-[13px] shrink-0">${l.icon}</span>
+        <span class="truncate">${l.label}</span>
+      </button>`).join('');
+    host.querySelectorAll('[data-auto-link]').forEach(b =>
+      b.addEventListener('click', () =>
+        (AUTOMATE_LINKS.find(x => x.id === b.dataset.autoLink) || {}).go()));
+  }
+
+  function setAutomateOpen(open) {
+    automateOpen = open;
+    automateDom();
+    renderAutomateLinks();
+    const slab = document.getElementById('right-slab-content');
+    slab.classList.toggle('automate-open', open);
+    // The segmented control in the slab header and the top-rail key both
+    // say which surface is live.
+    const cad = document.getElementById('slab-mode-cad');
+    const auto = document.getElementById('slab-mode-auto');
+    if (cad && auto) {
+      cad.classList.toggle('bg-white', !open);
+      cad.classList.toggle('text-zinc-950', !open);
+      cad.classList.toggle('text-zinc-400', open);
+      auto.classList.toggle('bg-white', open);
+      auto.classList.toggle('text-zinc-950', open);
+      auto.classList.toggle('text-zinc-400', !open);
+    }
+    const btn = document.getElementById('automate-btn');
+    if (btn) {
+      btn.classList.toggle('bg-white', open);
+      btn.classList.toggle('text-zinc-950', open);
+      btn.classList.toggle('shadow-glow-white', open);
+    }
+    // The header stays put in both surfaces; only its words say which
+    // one is live.
+    const t = document.getElementById('slab-title');
+    const s = document.getElementById('slab-sub');
+    if (t) t.textContent = open ? 'AI ROUND TRIP' : 'CAD PROMPT ENGINE';
+    if (s) s.textContent = open ? 'ROLES · PROMPTS · PLANS' : 'SYNTHETIC TOPOLOGY LOOP';
+  }
+
+  /* ------------------------------------------------------------------ *
+   * Boot: build the surface, wire the toggles. The prompts shelf stays
+   * a tab of the CAD engine (it is never moved), so the traditional
+   * studio works with AUTOMATE closed, open or not yet discovered.
+   * ------------------------------------------------------------------ */
+  (function buildAutomatePanel() {
+    automateDom();
+    renderAutomateLinks();
+    const cad = document.getElementById('slab-mode-cad');
+    const auto = document.getElementById('slab-mode-auto');
+    if (cad) cad.addEventListener('click', () => setAutomateOpen(false));
+    if (auto) auto.addEventListener('click', () => setAutomateOpen(true));
+  })();
+
+  /* ------------------------------------------------------------------ *
+   * The top rail: BUILD | SCENE for the stage, AUTOMATE for the slab,
+   * PROMPTS for the palette popup. One place that says what the studio
+   * is doing right now.
+   * ------------------------------------------------------------------ */
+  (function buildModeRail() {
+    const anchor = document.getElementById('toggle-2d-ortho-btn');
+    const host = (anchor && anchor.parentElement) || document.body;
+    const rail = document.createElement('div');
+    rail.className = 'flex items-center rounded-full glass-pod-panel border border-white/15 overflow-hidden tactile-btn';
+    rail.id = 'mode-rail';
+    rail.innerHTML = `
+      <button id="rail-build" class="px-3 py-1 font-mono text-[10.5px] font-semibold text-zinc-950 bg-white tactile-btn" title="One asset, the whole workbench (default)">BUILD</button>
+      <button id="rail-scene" class="px-3 py-1 font-mono text-[10.5px] font-semibold text-zinc-300 hover:text-white tactile-btn" title="Several assets placed on one stage">SCENE</button>`;
+    const auto = document.createElement('button');
+    auto.id = 'automate-btn';
+    auto.className = 'flex items-center gap-1.5 px-3 py-1 rounded-full glass-pod-panel text-zinc-300 hover:text-white border border-white/15 tactile-btn font-mono text-[10.5px] font-medium';
+    auto.title = 'The AI round trip: roles, prompts, plans (A)';
+    auto.innerHTML = '<span class="material-symbols-outlined text-[13px]">bolt</span><span class="hidden min-[1600px]:inline">AUTOMATE</span>';
+    if (anchor) {
+      host.insertBefore(rail, anchor);
+      host.insertBefore(auto, anchor);
+    } else { host.appendChild(rail); host.appendChild(auto); }
+
+    window._paintModeRail = () => {
+      const build = rail.querySelector('#rail-build');
+      const scene = rail.querySelector('#rail-scene');
+      const set = (el, on) => {
+        el.classList.toggle('bg-white', on);
+        el.classList.toggle('text-zinc-950', on);
+        el.classList.toggle('text-zinc-300', !on);
+      };
+      set(build, !sceneModeOn);
+      set(scene, sceneModeOn);
+    };
+    window._paintModeRail();
+    rail.querySelector('#rail-build').addEventListener('click', () => setSceneMode(false));
+    rail.querySelector('#rail-scene').addEventListener('click', () => setSceneMode(true));
+    auto.addEventListener('click', () => setAutomateOpen(!automateOpen));
+    window.addEventListener('keydown', e => {
+      if (e.key.toLowerCase() === 'a' && !e.metaKey && !e.ctrlKey && !e.altKey
+          && document.activeElement && !['INPUT', 'TEXTAREA'].includes(document.activeElement.tagName)
+          && !document.querySelector('.find-modal:not(.hidden)')
+          && !document.querySelector('#ask-modal:not(.hidden)')
+          && !document.querySelector('#prompt-palette:not(.hidden)')) {
+        setAutomateOpen(!automateOpen);
+      }
+    });
+  })();
+
+  /* Switching to any slab tab means you want the CAD surface, so the
+   * toggle follows. The 'prompts' tab is a real tab now — it stays. */
+  const _origSwitchRightTab = switchRightTab;
+  switchRightTab = function (tab, silent) {
+    if (automateOpen) setAutomateOpen(false);
+    return _origSwitchRightTab(tab, silent);
+  };
+
+  /* And the rail stays in step with scene mode however it is toggled. */
+  const _origSceneForRail = setSceneMode;
+  setSceneMode = function (on) {
+    const r = _origSceneForRail(on);
+    if (window._paintModeRail) window._paintModeRail();
+    return r;
+  };

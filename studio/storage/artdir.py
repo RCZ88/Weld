@@ -1,0 +1,263 @@
+"""StudioStorage: palettes and scoped style locks
+
+Split from the original single-file studio_server.py; the code is unchanged,
+only reorganised. See studio/README_STUDIO.md for the module map.
+"""
+
+import argparse
+import base64
+import datetime
+import io
+import json
+import os
+import re
+import shutil
+import sqlite3
+import struct
+import sys
+import urllib.error
+import urllib.request
+import uuid
+import zipfile
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import unquote, urlparse
+
+from studio.blockshape import blockshape_report, structure_form_name
+from studio.compile_bridge import compile_source
+from studio.palette import named_palette
+from studio.util import now_iso
+
+
+class ArtDirMixin:
+    """Palettes and scoped style locks."""
+
+
+
+
+    def project_palette(self, workspace_id: str = "", cap: int = 60) -> dict:
+        """One place that answers "what is this world built out of".
+
+        Blocks, block shapes and textures were each only visible from inside
+        whichever asset happened to be open, so there was no way to see the
+        vocabulary of a project as a whole.
+        """
+        boot = self.get_bootstrap_state()
+        root = ""
+        if workspace_id:
+            w = next((x for x in self.list_workspaces() if x["id"] == workspace_id), None)
+            root = w["root"] if w else ""
+
+        def inside(folder):
+            f = folder or ""
+            return (not root) or f == root or f.startswith(root + "/")
+
+        forms, materials, shapes, looked = {}, {}, [], 0
+        for pid, p in boot["projects"].items():
+            if not inside(p.get("folder")):
+                continue
+            track = p.get("track") or ""
+            if track == "structure" and looked < cap:
+                looked += 1
+                cm = self._commit_row(pid, p.get("headCommitId") or "")
+                res = compile_source((cm["dsl"] if cm else "") or "")
+                if res.ok and res.kind == "structure":
+                    doc = res.doc
+                    for c in doc.cells.values():
+                        fname = (structure_form_name(c.form) or f"form_{c.form}")
+                        e = forms.setdefault(fname, {"form": fname, "cells": 0, "assets": []})
+                        e["cells"] += 1
+                        if p["name"] not in e["assets"]:
+                            e["assets"].append(p["name"])
+                    for alias, m in (doc.materials or {}).items():
+                        k = f"{alias}|{m.get('texture') or ''}"
+                        e = materials.setdefault(k, {
+                            "alias": alias, "texture": m.get("texture") or "",
+                            "color": m.get("color") or "", "light": int(m.get("light", 0) or 0),
+                            "assets": []})
+                        if p["name"] not in e["assets"]:
+                            e["assets"].append(p["name"])
+            if (self.get_meta(pid, "block_shape") or {}).get("on"):
+                cm = self._commit_row(pid, p.get("headCommitId") or "")
+                rep = blockshape_report((cm["dsl"] if cm else "") or "")
+                shapes.append({"id": pid, "name": p["name"], "boxes": rep.get("boxes", 0),
+                               "valid": rep.get("ok", False),
+                               "violations": len(rep.get("violations", []))})
+
+        known = {t["name"] for t in self.list_textures()}
+        textures = []
+        for t in self.list_textures():
+            if not inside(t.get("folder")):
+                continue
+            used = [m["alias"] for m in materials.values() if m["texture"] == t["name"]]
+            textures.append({"name": t["name"], "id": t["id"], "head": t.get("head", ""),
+                             # Imported textures have no commit to preview, so
+                             # they carry their own URL; the sheet must use it
+                             # rather than build one from id and head.
+                             "url": t.get("url", ""), "source": t.get("source", "authored"),
+                             "folder": t.get("folder", ""),
+                             "colors": t.get("colors", []),
+                             "target": t.get("target")
+                             or self.texture_intent(t["id"]).get("target", "block"),
+                             "usedBy": used})
+        missing = sorted({m["texture"] for m in materials.values()
+                          if m["texture"] and m["texture"] not in known})
+        return {
+            "ok": True, "root": root,
+            "forms": sorted(forms.values(), key=lambda d: -d["cells"]),
+            "materials": sorted(materials.values(), key=lambda d: d["alias"]),
+            "textures": sorted(textures, key=lambda d: d["name"]),
+            "shapes": sorted(shapes, key=lambda d: d["name"]),
+            "missingTextures": missing,
+        }
+
+
+
+    def list_palettes(self, project_id: str = "") -> list:
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM palettes WHERE project_id=? ORDER BY created_at",
+                (project_id or "",)).fetchall()
+        return [{"id": r["id"], "projectId": r["project_id"], "name": r["name"],
+                 "body": r["body"], "inherit": bool(r["inherit"]),
+                 "active": bool(r["active"]),
+                 "colors": [{"name": n, "hex": h} for n, h in named_palette(r["body"])]}
+                for r in rows]
+
+
+
+    def save_palette(self, payload: dict) -> dict:
+        pid = (payload.get("projectId") or "").strip()
+        name = (payload.get("name") or "").strip()
+        if not name:
+            raise ValueError("A variant needs a name.")
+        vid = (payload.get("id") or "").strip() or f"pal_{uuid.uuid4().hex[:8]}"
+        body = payload.get("body") or ""
+        inherit = 1 if payload.get("inherit", True) else 0
+        with self._connect() as conn:
+            exists = conn.execute("SELECT id FROM palettes WHERE id=?", (vid,)).fetchone()
+            if exists:
+                conn.execute("UPDATE palettes SET name=?, body=?, inherit=? WHERE id=?",
+                             (name, body, inherit, vid))
+            else:
+                conn.execute(
+                    "INSERT INTO palettes (id, project_id, name, body, inherit, active, created_at)"
+                    " VALUES (?,?,?,?,?,?,?)",
+                    (vid, pid, name, body, inherit, 0, now_iso()))
+        if payload.get("activate"):
+            self.activate_palette({"projectId": pid, "id": vid})
+        return {"ok": True, "id": vid, "palettes": self.list_palettes(pid)}
+
+
+
+    def activate_palette(self, payload: dict) -> dict:
+        pid = (payload.get("projectId") or "").strip()
+        vid = (payload.get("id") or "").strip()
+        with self._connect() as conn:
+            conn.execute("UPDATE palettes SET active=0 WHERE project_id=?", (pid,))
+            if vid:
+                conn.execute("UPDATE palettes SET active=1 WHERE id=? AND project_id=?", (vid, pid))
+        return {"ok": True, "palettes": self.list_palettes(pid)}
+
+
+
+    def delete_palette(self, payload: dict) -> dict:
+        vid = (payload.get("id") or "").strip()
+        pid = (payload.get("projectId") or "").strip()
+        with self._connect() as conn:
+            conn.execute("DELETE FROM palettes WHERE id=?", (vid,))
+        return {"ok": True, "palettes": self.list_palettes(pid)}
+
+
+
+    # ---- scoped style locks ---------------------------------------------
+
+    SCOPE_ALL = ""
+
+
+
+    def list_locks(self) -> list:
+        with self._connect() as conn:
+            rows = conn.execute("SELECT * FROM style_locks ORDER BY scope").fetchall()
+        return [{"scope": r["scope"], "body": r["body"], "at": r["updated_at"]}
+                for r in rows if (r["body"] or "").strip()]
+
+
+
+    def set_lock(self, scope: str, body: str) -> dict:
+        scope = (scope or "").strip()
+        with self._connect() as conn:
+            if (body or "").strip():
+                conn.execute(
+                    "INSERT INTO style_locks (scope, body, updated_at) VALUES (?,?,?)"
+                    " ON CONFLICT(scope) DO UPDATE SET body=excluded.body,"
+                    " updated_at=excluded.updated_at",
+                    (scope, body, now_iso()))
+            else:
+                conn.execute("DELETE FROM style_locks WHERE scope=?", (scope,))
+        return {"ok": True, "locks": self.list_locks()}
+
+
+
+    def scopes_for_asset(self, project_id: str) -> list:
+        """Which lock scopes cover this asset, general to specific."""
+        boot = self.get_bootstrap_state()
+        proj = boot["projects"].get(project_id) or {}
+        folder = (proj.get("folder") or "").strip("/")
+        out = [self.SCOPE_ALL]
+        for w in self.list_workspaces():
+            root = w["root"]
+            if folder == root or folder.startswith(root + "/"):
+                out.append(f"prj:{w['id']}")
+        if folder:
+            segs = folder.split("/")
+            for i in range(len(segs)):
+                out.append("dir:" + "/".join(segs[:i + 1]))
+        return out
+
+
+
+    def lock_label(self, scope: str) -> str:
+        if not scope:
+            return "every project"
+        if scope.startswith("prj:"):
+            w = next((x for x in self.list_workspaces() if x["id"] == scope[4:]), None)
+            return f"project {w['name']}" if w else "a project that no longer exists"
+        if scope.startswith("dir:"):
+            return f"folder {scope[4:]}"
+        return scope
+
+
+
+    def resolved_lock(self, project_id: str, fallback: str = "") -> dict:
+        """Every lock that covers this asset, layered general to specific.
+
+        The lock used to be one global string, so a workspace holding two
+        art directions could only have one of them. Scoped, the house style
+        stays at the top and a project or a folder adds to it - which is the
+        same inheritance the region palettes already use.
+        """
+        stored = {l["scope"]: l["body"] for l in self.list_locks()}
+        if self.SCOPE_ALL not in stored and (fallback or "").strip():
+            stored[self.SCOPE_ALL] = fallback      # the old global setting
+        parts, used = [], []
+        for sc in self.scopes_for_asset(project_id):
+            body = (stored.get(sc) or "").strip()
+            if not body:
+                continue
+            used.append({"scope": sc, "label": self.lock_label(sc)})
+            parts.append(body if sc == self.SCOPE_ALL
+                         else f"# {self.lock_label(sc).upper()}\n{body}")
+        return {"text": "\n\n".join(parts), "applied": used}
+
+
+
+    def effective_lock(self, project_id: str, base_lock: str) -> str:
+        """The project lock with the active variant layered on top."""
+        for v in self.list_palettes(project_id):
+            if v["active"]:
+                if v["inherit"] and (base_lock or "").strip():
+                    return (base_lock.rstrip() + "\n\n"
+                            + f"REGION / VARIANT: {v['name']}\n" + (v["body"] or ""))
+                return f"REGION / VARIANT: {v['name']}\n" + (v["body"] or "")
+        return base_lock or ""

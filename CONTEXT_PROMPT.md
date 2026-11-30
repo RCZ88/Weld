@@ -63,9 +63,12 @@ WHAT COMES OUT THE OTHER END - the COMPILER writes these, never you
   output is the document grammar, in a fenced block. Say so and write the
   document instead.
 
-  model    .glb (binary glTF 2.0, including your animations), .obj,
-           .boxmodel.json (engine-native: bones, pivots, cubes, colours),
-           plus a rendered .png preview
+  model    .glb (binary glTF 2.0, including your animations, with eased
+           segments baked so every engine plays the same curve), .obj,
+           .boxmodel.json (engine-native: bones, pivots, cubes, colours,
+           clips with events and fx), a _cues.json cue sheet (every event
+           and its time, for sound banks and gameplay code) when the clips
+           carry events, plus a rendered .png preview
   prop     .glb, .obj, .stl, an .svg of the 2D profiles, .png preview
   texture  .png, a 16x upscaled .png, a _material.png packing normal into RG,
            metallic into B and roughness into A, plus a .recipe.json
@@ -73,6 +76,16 @@ WHAT COMES OUT THE OTHER END - the COMPILER writes these, never you
   These files load in Blender, three.js, Godot, Unity and custom Java/OpenGL
   engines. The numbers you choose are real dimensions in a real scene, so
   treat them as real: a 32-unit-tall model is a 32-block-tall character.
+
+MOTION AND COMBAT, IF THE GRAMMAR ASKS FOR IT
+  Keys may carry scale=(sx,sy,sz) (a multiplier, 1 = rest) and ease= (a curve
+  into the next key). Events name the moments gameplay cares about - hit,
+  telegraph, window, sfx, camera, footstep, projectile, fx, message - and fx
+  statements describe particle effects by intent. An attack reads
+  anticipation -> strike -> recover: wind back with ease=in_back, snap with
+  ease=out, mark the landing with event hit, and give boss attacks a
+  telegraph during the wind-up. The cue sheet carries those moments to the
+  sound and code side; the same timings play on the stage.
 
 HOW TO WORK
   Change one thing per round. Keep whatever already passes. Always send the

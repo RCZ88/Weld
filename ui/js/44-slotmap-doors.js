@@ -1,0 +1,388 @@
+/* =====================================================================
+ * DesignBridge Studio - 44-slotmap-doors.js
+ * PROJECT PALETTE + the slotmap paste doors.
+ *
+ * Part of the ordered ui/js/*.js chain: these files share one global
+ * scope, so anything defined in an earlier file is visible here.
+ * Load order is defined by ui/index.html and must not be changed.
+ * ===================================================================== */
+
+'use strict';
+
+  /* =====================================================================
+   * PROJECT PALETTE
+   * Blocks, block shapes and textures were each only visible from inside
+   * whichever asset happened to be open, so there was no way to see what
+   * a project is built out of. One sheet, off the project chip.
+   * =================================================================== */
+  /** Paste zones back onto a building that has none.
+   * `prefill` (optional) arrives from the prompt palette: the reply was
+   * pasted there first, recognised as zones, and is handed over ready. */
+  async function openZones(prefill) {
+    const p = getActiveProject();
+    if (!p || resolvedTrack(p) !== 'structure') {
+      toast('STRUCTURES ONLY', 'Zones name the parts of a building.', 'warn');
+      return;
+    }
+    const text = await askText({
+      title: 'PASTE THE ZONES', label: 'zone lines',
+      help: 'Each line starts with zone "name" (x,y,z) (x,y,z). Ctrl+Enter to apply.',
+      value: String(prefill || ''), multiline: true, confirmLabel: 'APPLY',
+    });
+    if (text === null || !String(text).trim()) return;
+    try {
+      const boot = await withBusy('MERGING ZONES…', () => apiCall('/api/zones/apply', {
+        method: 'POST',
+        body: JSON.stringify({ projectId: p.id, text, style: activeStyle(),
+                               styleLock: state.settings.styleLock || '' }),
+      }));
+      applyBootstrapState(boot);
+      renderAll(); await rebuildStage(); await refreshPromptPreview();
+      const n = zonesOf().length;
+      toast('ZONES MERGED', `${n} zone(s) — pick one in the bar at the bottom`, 'ok');
+    } catch (err) { toast('ZONES FAILED', err.message, 'err'); }
+  }
+
+  /* The mapping door for a model. A building writes `material wall stone`
+   * into its own source, so its mapping merges as text; a model's colour
+   * bindings live outside the document, so the reply is JSON and lands in
+   * meta instead. Same round trip either way. */
+  /** The mapping prompt, scoped to whatever you are plainly working on.
+   *
+   *  Selected assets win, because selecting them is the clearest statement
+   *  of intent. Otherwise the open asset. With neither, every model and
+   *  prop in the project - which is the case where asking per asset was
+   *  worst, since the same grey would come back as rust on one mob and
+   *  bare metal on the next with nothing holding them side by side.
+   *
+   *  WHATEVER the scope, the prompt is the same multi-asset shape: the
+   *  scope is stated as the ask, the open asset is marked, and the answer
+   *  is one v2 object that names each asset it touches. One format taught
+   *  once, one door to paste it back into.
+   */
+  function slotmapContext() {
+    const sel = (state.selection || []).filter(id => {
+      const q = state.projects[id];
+      return q && ['model', 'prop'].includes(resolvedTrack(q));
+    });
+    const p = getActiveProject();
+    const openId = (p && ['model', 'prop'].includes(resolvedTrack(p))) ? p.id : '';
+    if (sel.length) {
+      const body = { projectIds: sel, batch: true };
+      // One selected asset still has an unambiguous owner for a reply that
+      // forgets to name itself, so keep that fallback explicit.
+      if (sel.length === 1) body.projectId = sel[0];
+      return { body, label: `${sel.length} selected asset${sel.length === 1 ? '' : 's'}` };
+    }
+    // No selection: the whole workspace is the batch, with the open asset
+    // marked so the prompt can say which one is actually being worked on.
+    const w = activeWorkspace();
+    return { body: { batch: true, workspaceId: (w || {}).id || '', projectId: openId },
+             label: openId && p ? p.name : (w ? w.name : 'the whole workspace') };
+  }
+
+  async function slotmapPromptFor() {
+    const r = await apiCall('/api/slotmap/prompt', {
+      method: 'POST', body: JSON.stringify(slotmapContext().body),
+    });
+    return r.prompt;
+  }
+
+  /* The paste door used to apply blind: the JSON was parsed on the server and
+   * only the toast said what happened. Now the same parser runs as a dry run
+   * while the operator types, so each asset, colour and texture is visible
+   * before APPLY is pressed. */
+  let slotmapPreviewTimer = null;
+  let slotmapPreviewSeq = 0;
+
+  function renderSlotmapPreview(r) {
+    const swatch = hx => /^#[0-9A-F]{6}$/i.test(String(hx || ''))
+      ? `<span class="inline-block w-2.5 h-2.5 rounded-sm border border-white/25 align-middle mr-1 shrink-0" style="background:${escapeHtml(hx)}"></span>`
+      : '';
+    const known = (r.assets || []).filter(a => !a.unknown).length;
+    const head = `<div class="text-zinc-400 mb-1">${known} asset(s) · ${r.textured || 0} colour(s) textured`
+      + ` · ${r.cleared || 0} back to flat`
+      + ((r.skipped || 0) ? ` · <span class="text-red-300">${r.skipped} skipped</span>` : '')
+      + ((r.warnings || 0) ? ` · <span class="text-amber-300">${r.warnings} warning(s)</span>` : '')
+      + '</div>';
+    const rows = (r.assets || []).map(a => {
+      if (a.unknown) {
+        return `<div class="mt-1.5 text-red-300">${escapeHtml(a.name)} — ${escapeHtml(a.reason || 'not applied')}</div>`;
+      }
+      const lines = (a.entries || []).map(en => {
+        const state = en.state === 'bound'
+          ? `<span class="text-emerald-300">${escapeHtml(en.texture)}</span>`
+          : en.state === 'flat'
+            ? '<span class="text-amber-300">flat colour</span>'
+            : `<span class="text-red-300">skipped — ${escapeHtml(en.reason || 'not applied')}</span>`;
+        return `<div class="flex items-center gap-1 min-w-0 pl-2">
+          ${swatch(en.hex)}
+          <span class="text-zinc-300 shrink-0">${escapeHtml(en.hex)}</span>
+          <span class="text-zinc-500 truncate">${escapeHtml(en.name || '')}</span>
+          <span class="text-zinc-600 shrink-0">→</span>
+          <span class="truncate">${state}</span>
+        </div>`;
+      }).join('');
+      return `<div class="mt-1.5">
+        <div class="text-zinc-100 font-semibold">${escapeHtml(a.name)} <span class="text-zinc-500 font-normal">(${escapeHtml(a.kind || 'asset')})</span></div>
+        ${lines || '<div class="pl-2 text-zinc-500">no changes</div>'}
+      </div>`;
+    }).join('');
+    return head + rows;
+  }
+
+  /* Which scopes a mapping can land on. The assets themselves is what
+   * the door always did; the folder and project scopes write a DEFAULT
+   * that every model and prop under them inherits, so "this grey is rust
+   * everywhere in village/" is said once instead of once per asset. */
+  function slotmapScopeChoices() {
+    const out = [{ id: '', label: 'THE ASSETS', title: 'Write the bindings on each named asset' }];
+    const w = activeWorkspace();
+    if (w) out.push({ id: `prj:${w.id}`, label: 'THIS PROJECT',
+                      title: `Default for every model and prop in ${w.name}` });
+    const p = getActiveProject();
+    const folder = (p && p.folder) || (w && w.root) || '';
+    if (folder) out.push({ id: `dir:${folder}`, label: 'THIS FOLDER',
+                           title: `Default for everything under ${folder}/` });
+    out.push({ id: 'global', label: 'EVERYWHERE', title: 'Studio-wide default' });
+    return out;
+  }
+
+  function renderScopedSlotmapPreview(r) {
+    const swatch = hx => /^#[0-9A-F]{6}$/i.test(String(hx || ''))
+      ? `<span class="inline-block w-2.5 h-2.5 rounded-sm border border-white/25 align-middle mr-1 shrink-0" style="background:${escapeHtml(hx)}"></span>` : '';
+    const problems = (r.problems || []).map(p =>
+      `<div class="text-red-300">• ${escapeHtml(p)}</div>`).join('');
+    const binds = Object.entries(r.bind || {}).map(([hx, tex]) =>
+      `<div class="flex items-center gap-1 min-w-0 mt-0.5">${swatch(hx)}
+        <span class="text-zinc-300">${escapeHtml(hx)}</span>
+        <span class="text-zinc-600">→</span>
+        <span class="text-emerald-300 truncate">${escapeHtml(tex)}</span></div>`).join('');
+    const inherit = (r.assets || []).slice(0, 8).map(a => a.name).join(', ')
+      + ((r.assets || []).length > 8 ? ` +${(r.assets || []).length - 8} more` : '');
+    return `<div class="text-zinc-100 font-semibold">DEFAULT FOR ${escapeHtml((r.scopeLabel || 'this scope').toUpperCase())}</div>`
+      + `<div class="text-zinc-500 mt-0.5">${(r.assets || []).length} asset(s) inherit: ${escapeHtml(inherit)}</div>`
+      + (binds || '<div class="text-zinc-500 mt-1">nothing set</div>')
+      + (problems ? `<div class="mt-1.5">${problems}</div>` : '');
+  }
+
+  async function previewSlotmap(text, ctx, scope) {
+    const gen = askPreviewGeneration();
+    const seq = ++slotmapPreviewSeq;
+    clearTimeout(slotmapPreviewTimer);
+    const raw = String(text || '').trim();
+    if (!raw) {
+      setAskPreview('<span class="text-zinc-500">Paste the JSON reply. It is checked against the real assets, colours and textures before anything is applied.</span>'
+        + '<div class="mt-2 text-zinc-500">Multi-asset format — one bind per asset</div>'
+        + '<pre class="mt-1 text-[9.5px] text-zinc-400 whitespace-pre-wrap">'
+        + '{"format":"strata.slotmap.v2","assets":[\n'
+        + '  {"asset":"asset_a","bind":{"#3A3F45":"rusted_iron"}},\n'
+        + '  {"asset":"asset_b","bind":{"#22252A":null}}\n'
+        + ']}</pre>');
+      return;
+    }
+    setAskPreview('<span class="text-zinc-500">reading the mapping…</span>', 'WHAT WILL BE APPLIED');
+    slotmapPreviewTimer = setTimeout(async () => {
+      try {
+        const body = { ...(ctx || {}).body, text: raw };
+        if (scope) body.scope = scope;
+        const r = await apiCall('/api/slotmap/preview', {
+          method: 'POST', body: JSON.stringify(body),
+        });
+        if (seq !== slotmapPreviewSeq || gen !== askPreviewGeneration()) return;
+        if (!r.ok) {
+          setAskPreview(`<span class="text-red-300">${escapeHtml(r.error || 'Could not read that JSON.')}</span>`,
+                        'WHAT WILL BE APPLIED');
+          return;
+        }
+        setAskPreview(r.scope !== undefined ? renderScopedSlotmapPreview(r) : renderSlotmapPreview(r),
+                      'WHAT WILL BE APPLIED');
+      } catch (err) {
+        if (seq !== slotmapPreviewSeq || gen !== askPreviewGeneration()) return;
+        setAskPreview(`<span class="text-red-300">${escapeHtml(err.message)}</span>`,
+                      'WHAT WILL BE APPLIED');
+      }
+    }, 220);
+  }
+
+  async function openSlotMap(prefill) {
+    // No asset need be open: a batch mapping names its own assets, so the
+    // door takes either shape and works from anywhere. `prefill` arrives
+    // from the prompt palette with an already-recognised reply.
+    const ctx = slotmapContext();
+    let scope = '';
+    const text = await askText({
+      title: 'PASTE THE MAPPING', label: 'the JSON reply',
+      help: 'One asset or many. Each asset gets its own bind: '
+          + '{"assets":[{"asset":"name_a","bind":{...}},{"asset":"name_b","bind":{...}}]}. '
+          + 'The whole reply is fine; the JSON is found inside it. Ctrl+Enter to apply.',
+      value: String(prefill || ''), multiline: true, confirmLabel: 'APPLY',
+      scopeLabel: 'APPLY TO',
+      scopeChoices: slotmapScopeChoices(),
+      onScopeChange: (s) => { scope = s; },
+      previewLabel: 'WHAT WILL BE APPLIED',
+      previewHint: '<span class="text-zinc-500">Paste the JSON reply. It is checked against the real assets, colours and textures before anything is applied.</span>',
+      onInput: (txt) => { scope = askTextScope(); previewSlotmap(txt, ctx, scope); },
+    });
+    if (text === null || !String(text).trim()) return;
+    scope = askTextScope() || scope;
+    try {
+      const body = { ...ctx.body, text };
+      if (scope) body.scope = scope;
+      const r = await withBusy(scope ? 'SETTING THE SCOPE DEFAULT…' : 'APPLYING THE MAPPING…',
+        () => apiCall('/api/slotmap/apply', {
+          method: 'POST', body: JSON.stringify(body),
+        }));
+      if (r.slots) state.slotInfo = r;
+      await loadTextureList();
+      renderSlots(); renderTexLib();
+      await rebuildStage();
+      // A scoped apply is a different sentence: N assets inherit a default.
+      if (r.scope !== undefined) {
+        toast('SCOPE DEFAULT SET',
+          `${Object.keys(r.bind || {}).length} colour(s) default for ${r.scopeLabel}`
+          + ` · ${(r.assets || []).length} asset(s) inherit`, 'ok');
+        await loadScopedDefaults();
+        return;
+      }
+      const hit = (r.assets || []).filter(a =>
+        Object.keys(a.bound || {}).length || (a.cleared || []).length);
+      toast('MAPPING APPLIED',
+        `${r.textured || 0} colour(s) textured across ${hit.length} asset(s)`
+        + (r.cleared ? `, ${r.cleared} back to flat` : '')
+        + ((r.skipped || 0) ? ` \u00b7 ${r.skipped} skipped` : '')
+        + ((r.warnings || 0) ? ` \u00b7 ${r.warnings} warning(s)` : ''), 'ok');
+      if ((r.notes || []).length) texlibWarn(r.notes.join('  \u00b7  '), 'amber');
+      // A batch touches assets that are not on screen, so say what changed
+      // rather than leaving it to be discovered one asset at a time.
+      if ((r.assets || []).length > 1 || (r.notes || []).length) {
+        const detail = (r.assets || []).map(a => {
+          if (a.unknown) return `${a.name}: SKIPPED — ${a.reason || 'not applied'}`;
+          const lines = (a.entries || []).map(en => {
+            const state = en.state === 'bound'
+              ? en.texture
+              : en.state === 'flat' ? 'flat colour'
+                : `skipped — ${en.reason || 'not applied'}`;
+            return `  ${en.hex}${en.name ? ' ' + en.name : ''} → ${state}`;
+          }).join('\n');
+          return `${a.name}:\n${lines || '  no changes'}`;
+        }).join('\n');
+        await askConfirm({
+          title: 'MAPPING APPLIED',
+          body: detail || 'Nothing changed.',
+          confirmLabel: 'DONE',
+        });
+      }
+    } catch (err) { toast('MAPPING FAILED', err.message, 'err'); }
+  }
+
+  /* Block shape mode is a per-asset switch, and deciding which of thirty
+   * models deserve it is exactly the judgement nobody wants to make by
+   * hand. The sizes are measured, so the answer is checkable. */
+  async function openBlockShapes(prefill) {
+    const text = await askText({
+      title: 'PASTE THE BLOCK SHAPE JSON', label: 'the JSON reply',
+      help: 'The whole reply is fine. Anything too big for one block is refused with a reason.',
+      value: String(prefill || ''), multiline: true, confirmLabel: 'APPLY',
+    });
+    if (text === null || !String(text).trim()) return;
+    try {
+      const r = await withBusy('SETTING BLOCK SHAPES\u2026', () => apiCall('/api/blockshapes/apply', {
+        method: 'POST', body: JSON.stringify({ text }),
+      }));
+      const on = (r.changed || []).filter(c => c.on).length;
+      const off = (r.changed || []).filter(c => !c.on).length;
+      await loadBlockShape();
+      renderAll();
+      toast('BLOCK SHAPES SET',
+        `${on} turned on, ${off} turned off`
+        + ((r.notes || []).length ? ` \u00b7 ${r.notes.length} refused` : ''),
+        (r.notes || []).length ? 'warn' : 'ok');
+      if ((r.changed || []).length || (r.notes || []).length) {
+        await askConfirm({
+          title: 'BLOCK SHAPES',
+          body: [
+            (r.changed || []).map(c => `${c.on ? 'ON ' : 'OFF'}  ${c.name}`
+              + (c.reason ? ` \u2014 ${c.reason}` : '')).join('\n'),
+            (r.notes || []).length ? '\nREFUSED\n' + r.notes.join('\n') : '',
+          ].filter(Boolean).join('\n') || 'Nothing changed.',
+          confirmLabel: 'DONE',
+        });
+      }
+    } catch (err) { toast('BLOCK SHAPES FAILED', err.message, 'err'); }
+  }
+
+  async function openProjectPalette() {
+    const modal = document.getElementById('palsheet-modal');
+    const body = document.getElementById('palsheet-body');
+    modal.classList.remove('hidden'); modal.classList.add('flex');
+    body.innerHTML = '<div class="font-mono text-[10.5px] text-zinc-500 py-6 text-center">reading the project…</div>';
+    const w = activeWorkspace();
+    document.getElementById('palsheet-title').textContent =
+      (w ? w.name + ' — ' : '') + 'PROJECT PALETTE';
+    try {
+      const r = await apiCall('/api/palette/project', {
+        method: 'POST', body: JSON.stringify({ workspaceId: w ? w.id : '' }),
+      });
+      document.getElementById('palsheet-sub').textContent =
+        `${r.forms.length} block type(s) · ${r.materials.length} material(s) · `
+        + `${r.textures.length} texture(s) · ${r.shapes.length} custom shape(s)`
+        + (r.root ? ` · under ${r.root}` : ' · whole workspace');
+      const sect = (title, inner, note) => `
+        <div>
+          <div class="font-mono text-[10px] text-zinc-500 uppercase tracking-wider mb-1.5">${title}</div>
+          ${inner || `<div class="font-mono text-[10px] text-zinc-600">none</div>`}
+          ${note ? `<div class="font-mono text-[9.5px] text-amber-300 mt-1.5">${note}</div>` : ''}
+        </div>`;
+
+      const forms = r.forms.map(f => `
+        <span class="px-2 py-1 rounded-lg bg-white/[0.06] border border-white/[0.08] font-mono text-[10px] text-zinc-200">
+          ${escapeHtml(f.form)} <span class="text-zinc-500">${f.cells}</span>
+          <span class="text-zinc-600">· ${escapeHtml(f.assets.slice(0, 2).join(', '))}${f.assets.length > 2 ? ` +${f.assets.length - 2}` : ''}</span>
+        </span>`).join('');
+
+      const mats = r.materials.map(m => `
+        <div class="px-2.5 py-1.5 rounded-lg bg-white/[0.04] border border-white/[0.07] flex items-center gap-2 min-w-0">
+          <span class="w-3.5 h-3.5 rounded border border-white/25 shrink-0" style="background:${escapeHtml(m.color || '#888')}"></span>
+          <span class="font-mono text-[10.5px] text-zinc-200 w-20 shrink-0 truncate">${escapeHtml(m.alias)}</span>
+          <span class="font-mono text-[10px] ${m.texture ? 'text-emerald-300' : 'text-amber-300'} truncate flex-1">${escapeHtml(m.texture || 'colour only')}</span>
+          ${m.light ? `<span class="font-mono text-[9px] text-amber-200 shrink-0">light ${m.light}</span>` : ''}
+          <span class="font-mono text-[9px] text-zinc-600 shrink-0 truncate max-w-[140px]">${escapeHtml(m.assets.join(', '))}</span>
+        </div>`).join('');
+
+      const texs = r.textures.map(t => `
+        <div class="px-2.5 py-1.5 rounded-lg bg-white/[0.04] border border-white/[0.07] flex items-center gap-2 min-w-0 cursor-pointer hover:bg-white/[0.08]" data-pal-tex="${escapeHtml(t.id)}">
+          <img class="w-8 h-8 rounded border border-white/20 shrink-0" style="image-rendering:pixelated"
+               src="${escapeHtml(API.BASE)}${escapeHtml(t.url || ('/api/preview/' + t.id + '/' + (t.head || '')))}"
+               alt="${escapeHtml(t.name)}" title="${escapeHtml(t.name)}"/>
+          <span class="font-mono text-[10.5px] text-zinc-200 truncate flex-1">${escapeHtml(t.name)}</span>
+          ${t.source === 'imported' ? '<span class="font-mono text-[7px] px-1 py-0.5 rounded-full bg-sky-400/15 text-sky-200 border border-sky-400/25 shrink-0">YOURS</span>' : ''}
+          <span class="font-mono text-[9px] px-1.5 py-0.5 rounded-full bg-white/[0.07] text-zinc-300 border border-white/10 shrink-0">${escapeHtml(t.target)}</span>
+          <span class="font-mono text-[9px] ${t.usedBy.length ? 'text-zinc-500' : 'text-zinc-600'} shrink-0">${t.usedBy.length ? 'on ' + escapeHtml(t.usedBy.slice(0, 3).join(', ')) : 'unused'}</span>
+        </div>`).join('');
+
+      const shapes = r.shapes.map(sh => `
+        <div class="px-2.5 py-1.5 rounded-lg bg-white/[0.04] border border-white/[0.07] flex items-center gap-2 cursor-pointer hover:bg-white/[0.08]" data-pal-asset="${escapeHtml(sh.id)}">
+          <span class="material-symbols-outlined text-[13px] ${sh.valid ? 'text-emerald-300' : 'text-red-300'}">deployed_code</span>
+          <span class="font-mono text-[10.5px] text-zinc-200 truncate flex-1">${escapeHtml(sh.name)}</span>
+          <span class="font-mono text-[9.5px] text-zinc-500">${sh.boxes} box(es)</span>
+          ${sh.valid ? '' : `<span class="font-mono text-[9.5px] text-red-300">${sh.violations} problem(s)</span>`}
+        </div>`).join('');
+
+      body.innerHTML =
+        sect('Block types in use', `<div class="flex flex-wrap gap-1">${forms}</div>`)
+        + sect('Materials', `<div class="flex flex-col gap-1">${mats}</div>`,
+               r.missingTextures.length ? `These materials name a texture that does not exist: ${r.missingTextures.map(escapeHtml).join(', ')}` : '')
+        + sect('Textures', `<div class="flex flex-col gap-1">${texs}</div>`)
+        + sect('Custom block shapes', `<div class="flex flex-col gap-1">${shapes}</div>`);
+
+      body.querySelectorAll('[data-pal-tex],[data-pal-asset]').forEach(el =>
+        el.addEventListener('click', () => {
+          modal.classList.add('hidden'); modal.classList.remove('flex');
+          openAsset(el.dataset.palTex || el.dataset.palAsset);
+        }));
+    } catch (err) {
+      body.innerHTML = `<div class="font-mono text-[10.5px] text-red-300 py-6 text-center">${escapeHtml(err.message)}</div>`;
+    }
+  }
+

@@ -1,0 +1,213 @@
+/* =====================================================================
+ * DesignBridge Studio - 49-scoped-defaults.js
+ * PROJECT DEFAULTS - settings that apply by where an asset lives.
+ *
+ * A style lock could already say "this is the art direction for village/"
+ * and every asset under it inherited it. This card gives the same layering
+ * to the settings that used to exist only per asset: texture bindings,
+ * block-shape mode and the target voxel budget. Say once, at the folder or
+ * the project, what every model there inherits - and see, for the asset
+ * actually open, where each effective value came from.
+ *
+ * Part of the ordered ui/js/*.js chain: these files share one global
+ * scope, so anything defined in an earlier file is visible here.
+ * Load order is defined by ui/index.html and must not be changed.
+ * ===================================================================== */
+
+'use strict';
+
+  let scopeDefaultsScope = '';      // which scope the card is editing
+  let scopeDefaultsResolved = null; // what the open asset actually gets
+
+  function scopeDefaultChoices() {
+    const out = [{ id: '', label: 'ALL', title: 'The studio-wide default' }];
+    const w = activeWorkspace();
+    if (w) out.push({ id: `prj:${w.id}`, label: 'THIS PROJECT', title: w.name });
+    const p = getActiveProject();
+    const folder = (p && p.folder) || (w && w.root) || '';
+    if (folder) out.push({ id: `dir:${folder}`, label: 'THIS FOLDER', title: `${folder} and below` });
+    return out;
+  }
+
+  function scopeDefaultLabel(scope) {
+    if (!scope) return 'every project';
+    if (scope.startsWith('prj:')) {
+      const w = (state.workspaces || []).find(x => `prj:${x.id}` === scope);
+      return `project ${w ? w.name : '?'}`;
+    }
+    if (scope.startsWith('dir:')) return `folder ${scope.slice(4)}`;
+    return scope;
+  }
+
+  async function loadScopedDefaults() {
+    const p = getActiveProject();
+    try {
+      const r = await apiCall('/api/scopes', {
+        method: 'POST',
+        body: JSON.stringify({ projectId: p ? p.id : '' }),
+      });
+      if (r && r.ok) {
+        state.scopeSettings = r.settings || [];
+        scopeDefaultsResolved = r.resolved || null;
+      }
+    } catch { /* offline: the card simply shows nothing */ }
+    renderScopedDefaults();
+  }
+
+  function _scopeRowFor(key) {
+    return (state.scopeSettings || []).find(s => s.key === key && s.scope === scopeDefaultsScope);
+  }
+
+  function renderScopedDefaults() {
+    const host = document.getElementById('defaults-body');
+    if (!host) return;
+    const choices = scopeDefaultChoices();
+    if (!choices.some(c => c.id === scopeDefaultsScope)) scopeDefaultsScope = '';
+    const editing = scopeDefaultLabel(scopeDefaultsScope);
+
+    const chips = choices.map(c => `<button type="button" class="px-2 py-0.5 rounded-full font-mono text-[9.5px] font-semibold border tactile-btn ${
+      c.id === scopeDefaultsScope ? 'bg-white text-zinc-950 border-white' : 'bg-white/[0.05] text-zinc-300 border-white/[0.1] hover:bg-white/[0.12]'
+    }" data-defaults-scope="${escapeHtml(c.id)}" title="${escapeHtml(c.title || '')}">${escapeHtml(c.label)}</button>`).join('');
+
+    const bindRow = _scopeRowFor('slot_bindings');
+    const binds = bindRow ? Object.entries(bindRow.value || {}) : [];
+    const bindChips = binds.map(([hx, tex]) => {
+      const sw = /^#[0-9A-F]{6}$/i.test(hx)
+        ? `<span class="inline-block w-2.5 h-2.5 rounded-sm border border-white/25" style="background:${escapeHtml(hx)}"></span>` : '';
+      return `<span class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-lg bg-white/[0.06] border border-white/[0.09] font-mono text-[9.5px] text-zinc-200">${sw}${escapeHtml(hx)}<span class="text-zinc-500">→</span>${escapeHtml(tex)}</span>`;
+    }).join(' ');
+    const blockRow = _scopeRowFor('blockshape');
+    const sizeRow = _scopeRowFor('target_size');
+
+    // What the open asset actually gets, and from where.
+    const p = getActiveProject();
+    let inherited = '';
+    if (p && scopeDefaultsResolved) {
+      const line = (label, key, fmt) => {
+        const r = (scopeDefaultsResolved || {})[key] || {};
+        if (r.value === null || r.value === '' || r.value === {}) return '';
+        return `<div class="flex items-center gap-1.5 min-w-0">
+          <span class="text-zinc-500 shrink-0">${label}</span>
+          <span class="text-zinc-200 truncate">${fmt(r.value)}</span>
+          <span class="font-mono text-[8.5px] text-zinc-600 shrink-0">from ${escapeHtml(r.fromLabel || '?')}</span>
+        </div>`;
+      };
+      inherited = `<div class="mt-2 pt-2 border-t border-white/[0.07] flex flex-col gap-1">
+        <div class="font-mono text-[9px] text-zinc-500 uppercase tracking-wider">${escapeHtml(p.name)} inherits</div>`
+        + line('bindings', 'slot_bindings', v => Object.entries(v || {}).map(([h, t]) => `${h}→${t}`).join(', ') || '—')
+        + line('block shape', 'blockshape', v => v && v.on ? 'ON' : 'OFF')
+        + line('target size', 'target_size', v => `${v} voxels`)
+        + '</div>';
+    }
+
+    host.innerHTML = `
+      <div class="flex items-center gap-1.5 flex-wrap">${chips}</div>
+      <div class="font-mono text-[9px] text-zinc-600 mt-1.5">editing defaults for ${escapeHtml(editing)}</div>
+      <div class="mt-1.5 flex flex-col gap-2">
+        <div>
+          <div class="flex items-center gap-1.5">
+            <span class="font-mono text-[9.5px] text-zinc-400 uppercase tracking-wider">texture bindings</span>
+            <button type="button" class="font-mono text-[9px] text-zinc-500 hover:text-white underline tactile-btn" id="defaults-bind-edit">MAP…</button>
+            ${bindRow ? `<button type="button" class="font-mono text-[9px] text-zinc-600 hover:text-red-300 underline tactile-btn" id="defaults-bind-clear">CLEAR</button>` : ''}
+          </div>
+          <div class="flex flex-wrap gap-1 mt-1">${bindChips || '<span class="font-mono text-[9.5px] text-zinc-600">none set — assets bind their own</span>'}</div>
+        </div>
+        <div>
+          <div class="font-mono text-[9.5px] text-zinc-400 uppercase tracking-wider mb-1">block-shape default</div>
+          <div class="flex items-center gap-1">
+            ${[true, false].map(v => `<button type="button" class="px-2 py-0.5 rounded-full font-mono text-[9.5px] font-semibold border tactile-btn ${
+              blockRow && !!blockRow.value.on === v ? 'bg-white text-zinc-950 border-white' : 'bg-white/[0.05] text-zinc-300 border-white/[0.1] hover:bg-white/[0.12]'
+            }" data-defaults-bs="${v}">${v ? 'ON' : 'OFF'}</button>`).join('')}
+            ${blockRow ? `<button type="button" class="font-mono text-[9px] text-zinc-600 hover:text-red-300 underline tactile-btn" id="defaults-bs-clear">INHERIT</button>` : '<span class="font-mono text-[9px] text-zinc-600">not set — each asset decides</span>'}
+          </div>
+        </div>
+        <div>
+          <div class="font-mono text-[9.5px] text-zinc-400 uppercase tracking-wider mb-1">target size</div>
+          <div class="flex items-center gap-1.5">
+            <input id="defaults-size-input" class="flex-1 min-w-0 rounded-lg bg-black/50 border border-white/[0.1] px-2 py-1 font-mono text-[10px] text-zinc-200 focus:ring-0" placeholder="e.g. 24"
+              value="${escapeHtml(sizeRow ? String(sizeRow.value) : '')}" spellcheck="false"/>
+            <button type="button" class="px-2.5 py-1 rounded-full bg-white/[0.08] hover:bg-white/[0.16] border border-white/[0.12] font-mono text-[9.5px] font-semibold text-zinc-100 tactile-btn" id="defaults-size-save">SET</button>
+          </div>
+        </div>
+      </div>
+      ${inherited}`;
+
+    host.querySelectorAll('[data-defaults-scope]').forEach(b =>
+      b.addEventListener('click', () => { scopeDefaultsScope = b.dataset.defaultsScope; renderScopedDefaults(); }));
+    const mapBtn = host.querySelector('#defaults-bind-edit');
+    if (mapBtn) mapBtn.addEventListener('click', async () => {
+      const text = await askText({
+        title: 'SCOPE BINDINGS', label: 'colour → texture, one per line',
+        help: `Defaults for ${editing}. Format: #RRGGBB texture_name — a colour no asset under this scope carries is refused.`,
+        value: binds.map(([h, t]) => `${h} ${t}`).join('\n'), multiline: true, confirmLabel: 'SAVE',
+      });
+      if (text === null) return;
+      const value = {};
+      String(text).split('\n').forEach(line => {
+        const m = line.trim().match(/^(#[0-9A-Fa-f]{6})\s+(\S+)$/);
+        if (m) value[m[1].toUpperCase()] = m[2];
+      });
+      try {
+        await apiCall('/api/scopes/set', {
+          method: 'POST', body: JSON.stringify({ scope: scopeDefaultsScope, key: 'slot_bindings', value }),
+        });
+        await loadScopedDefaults(); loadAssetMeta(); renderSlots(); rebuildStage();
+        toast('DEFAULTS SAVED', `${Object.keys(value).length} binding(s) for ${editing}`, 'ok');
+      } catch (err) { toast('SAVE FAILED', err.message, 'err'); }
+    });
+    const clearBtn = host.querySelector('#defaults-bind-clear');
+    if (clearBtn) clearBtn.addEventListener('click', async () => {
+      await apiCall('/api/scopes/clear', {
+        method: 'POST', body: JSON.stringify({ scope: scopeDefaultsScope, key: 'slot_bindings' }),
+      });
+      await loadScopedDefaults(); loadAssetMeta(); renderSlots(); rebuildStage();
+      toast('DEFAULTS CLEARED', `bindings for ${editing} removed`, 'ok');
+    });
+    host.querySelectorAll('[data-defaults-bs]').forEach(b =>
+      b.addEventListener('click', async () => {
+        await apiCall('/api/scopes/set', {
+          method: 'POST', body: JSON.stringify({ scope: scopeDefaultsScope, key: 'blockshape',
+            value: { on: b.dataset.defaultsBs === 'true' } }),
+        });
+        await loadScopedDefaults();
+        toast('DEFAULT SAVED', `block shape ${b.dataset.defaultsBs === 'true' ? 'ON' : 'OFF'} for ${editing}`, 'ok');
+      }));
+    const bsClear = host.querySelector('#defaults-bs-clear');
+    if (bsClear) bsClear.addEventListener('click', async () => {
+      await apiCall('/api/scopes/clear', {
+        method: 'POST', body: JSON.stringify({ scope: scopeDefaultsScope, key: 'blockshape' }),
+      });
+      await loadScopedDefaults();
+      toast('DEFAULT CLEARED', `block shape for ${editing} inherits again`, 'ok');
+    });
+    const saveSize = host.querySelector('#defaults-size-save');
+    if (saveSize) saveSize.addEventListener('click', async () => {
+      const v = (host.querySelector('#defaults-size-input').value || '').trim();
+      try {
+        await apiCall('/api/scopes/set', {
+          method: 'POST', body: JSON.stringify({ scope: scopeDefaultsScope, key: 'target_size', value: v }),
+        });
+        await loadScopedDefaults();
+        toast('DEFAULT SAVED', `target size ${v || '(cleared)'} for ${editing}`, 'ok');
+      } catch (err) { toast('SAVE FAILED', err.message, 'err'); }
+    });
+  }
+
+  /* The card itself is created here and dropped into the setup scroll, so
+   * the big index.html stays untouched and the group collector (36) picks
+   * it up by id like every other card. */
+  (function createDefaultsCard() {
+    const host = document.getElementById('setup-scroll');
+    if (!host || document.getElementById('defaults-card')) return;
+    const card = document.createElement('div');
+    card.className = 'p-3 glass-card-item rounded-2xl flex flex-col gap-1.5';
+    card.id = 'defaults-card';
+    card.innerHTML = `
+      <div class="flex items-center gap-2">
+        <span class="material-symbols-outlined text-[14px] text-zinc-400">layers</span>
+        <span class="font-mono text-[11px] font-bold text-white uppercase tracking-wide">Project defaults</span>
+        <span class="font-mono text-[9px] text-zinc-600">by folder &amp; project</span>
+      </div>
+      <div id="defaults-body" class="flex flex-col gap-1.5"></div>`;
+    host.appendChild(card);
+  })();

@@ -1,0 +1,95 @@
+/* =====================================================================
+ * DesignBridge Studio - 03-ui-kit.js
+ * C. Toasts, busy bar, downloads, tiny formatting helpers.
+ *
+ * Part of the ordered ui/js/*.js chain: these files share one global
+ * scope, so anything defined in an earlier file is visible here.
+ * Load order is defined by ui/index.html and must not be changed.
+ * ===================================================================== */
+
+'use strict';
+
+  /* =====================================================================
+   * C. TOASTS
+   * ===================================================================== */
+  function escapeHtml(s) {
+    return String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  }
+  /* ------------------------------------------------------------------
+   * BUSY + DOWNLOADS
+   * A download used to be an <a download> click, which tells you nothing:
+   * the browser goes quiet while the server zips, and a big structure
+   * looked like a dead button. Fetching it as a blob gives a real start
+   * and a real finish to show, and lets the server name the file.
+   * ------------------------------------------------------------------ */
+  let busyDepth = 0;
+  function busyOn(label, sub = '') {
+    busyDepth++;
+    const bar = document.getElementById('busy-bar');
+    if (!bar) return;
+    document.getElementById('busy-label').textContent = label || 'WORKING…';
+    document.getElementById('busy-sub').textContent = sub;
+    bar.classList.remove('hidden');
+  }
+  function busyOff() {
+    busyDepth = Math.max(0, busyDepth - 1);
+    const bar = document.getElementById('busy-bar');
+    if (bar && !busyDepth) bar.classList.add('hidden');
+  }
+  async function withBusy(label, fn, sub = '') {
+    busyOn(label, sub);
+    try { return await fn(); } finally { busyOff(); }
+  }
+
+  /** Download through fetch so the wait is visible and the server's
+   *  Content-Disposition name is the name on disk. */
+  async function downloadFrom(url, label, sub = '') {
+    return withBusy(label, async () => {
+      const r = await fetch(url);
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      const cd = r.headers.get('Content-Disposition') || '';
+      const m = /filename\*?=(?:UTF-8\'\')?"?([^";]+)"?/i.exec(cd);
+      const blob = await r.blob();
+      const href = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = href;
+      a.download = m ? decodeURIComponent(m[1]) : 'designbridge_export.zip';
+      document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(href), 8000);
+      return { name: a.download, bytes: blob.size };
+    }, sub);
+  }
+
+  function prettyBytes(n) {
+    if (n < 1024) return n + ' B';
+    if (n < 1024 * 1024) return (n / 1024).toFixed(1) + ' KB';
+    return (n / 1048576).toFixed(1) + ' MB';
+  }
+
+  function toast(title, detail = '', tone = 'neutral') {
+    const stack = document.getElementById('toast-stack');
+    const tones = {
+      neutral: 'border-white/20 text-zinc-100',
+      ok: 'border-emerald-400/40 text-emerald-300',
+      warn: 'border-amber-400/40 text-amber-300',
+      err: 'border-red-400/45 text-red-300',
+    };
+    const el = document.createElement('div');
+    el.className = `pointer-events-auto glass-pod-panel px-3.5 py-2.5 rounded-2xl border ${tones[tone] || tones.neutral} font-mono text-[11px] flex flex-col gap-0.5 max-w-xs animate-modal-in`;
+    el.innerHTML = `<span class="font-bold tracking-wide">${escapeHtml(title)}</span>${detail ? `<span class="text-zinc-400 text-[10.5px] leading-snug">${escapeHtml(detail)}</span>` : ''}`;
+    stack.appendChild(el);
+    setTimeout(() => {
+      el.style.transition = 'all 0.22s ease';
+      el.style.opacity = '0';
+      el.style.transform = 'translateY(6px)';
+      setTimeout(() => el.remove(), 240);
+    }, 3200);
+  }
+
+  function markToggle(id, on) {
+    const el = document.getElementById(id);
+    if (!el) return;
+    el.classList.toggle('bg-white/20', on);
+    el.classList.toggle('text-white', on);
+  }
+

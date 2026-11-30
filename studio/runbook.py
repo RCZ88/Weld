@@ -1,0 +1,1083 @@
+"""The runbook: a whole plan in one paste.
+
+The round trip used to be: copy a prompt, paste the answer, copy the next
+prompt, paste its answer, again and again, with the operator carrying every
+piece between the chat and the Studio by hand. A runbook collapses that. The
+AI answers ONE prompt with ONE JSON object - a numbered list of studio
+operations - and the Studio executes the sequence in order, reporting each
+step as it goes.
+
+    {"format": "strata.runbook.v1",
+     "steps": [
+       {"op": "folder",  "path": "village/watch"},
+       {"op": "create",  "name": "watchtower", "track": "structure",
+        "folder": "village/watch"},
+       {"op": "compile", "asset": "watchtower", "source": "structure ..."},
+       {"op": "slotmap", "assets": ["watchtower"], "bind": {"#8A7A5A": "planks_worn"}}
+     ]}
+
+Everything a step can do already exists as a storage operation; the runbook
+is a sequencer over them with the same dry-run discipline as the slotmap
+paste door: preview validates every step against real state without writing,
+apply runs the identical parse and then executes.
+"""
+
+import json
+
+from studio.compile_bridge import compile_source
+from studio.dsl import TRACK_KINDS, normalize_folder, detect_kind_from_source
+from studio.extract import extract_json_block
+from studio.prompts_batch import apply_slotmap, _norm_hex
+from studio.util import safe_slug
+
+RUNBOOK_FORMAT = "strata.plan.v2"
+RUNBOOK_LEGACY_FORMAT = "strata.runbook.v1"
+
+# The operations, in the order the prompt teaches them. Each entry carries
+# the fields the op reads and one line of what it is for, so the prompt, the
+# validator and this file cannot drift apart.
+#
+# v2 adds the FLOW ops - stage, ask_human, note, open - which turn a flat
+# batch into a plan the operator walks page by page, with the steps only a
+# machine can do (compiles, bindings) run automatically between the steps
+# only a human can do (looking at the thing, choosing, confirming).
+RUNBOOK_OPS = {
+    "stage": {
+        "fields": "name, note?",
+        "does": "open a named page in the plan runner - a chapter break, not an action",
+        "flow": True,
+    },
+    "ask_human": {
+        "fields": "title, message, expect, checklist?, choices?, placeholder?",
+        "does": "STOP for the operator: an instruction, a checklist or a question they must answer before the plan continues",
+        "flow": True,
+    },
+    "note": {
+        "fields": "text",
+        "does": "show a line of context on the page - no action",
+        "flow": True,
+    },
+    "open": {
+        "fields": "assets",
+        "does": "put asset(s) on the studio stage for the operator to look at",
+        "flow": True,
+    },
+    "scope": {
+        "fields": "level (global/project/folder), path?, key, value",
+        "does": "set a project- or folder-level default: slot_bindings, blockshape, target_size",
+    },
+    "folder": {
+        "fields": "path",
+        "does": "make a folder (parents included) so later steps can file into it",
+    },
+    "create": {
+        "fields": "name, track, folder?, brief?",
+        "does": "make a new, empty asset of that track (model / prop / texture / structure / auto)",
+    },
+    "compile": {
+        "fields": "asset, source, note?",
+        "does": "compile a full design document as the next revision of that asset",
+    },
+    "slotmap": {
+        "fields": "assets + bind, or map",
+        "does": "bind colour slots to textures on one asset or many",
+    },
+    "texture_intent": {
+        "fields": "asset, target",
+        "does": "say what a texture is FOR (block / model / prop / any) - it changes how it must tile",
+    },
+    "animate": {
+        "fields": "asset, clips",
+        "does": "merge animation clips (with events and fx) into the asset's current revision - geometry untouched",
+    },
+    "rename": {
+        "fields": "map",
+        "does": "rename assets: {\"old name\": \"new name\"}",
+    },
+    "move": {
+        "fields": "assets, folder",
+        "does": "file assets into a folder (make it first with a folder step)",
+    },
+    "track": {
+        "fields": "asset, track",
+        "does": "change an asset's track, AUTO included",
+    },
+    "blockshape": {
+        "fields": "assets, on",
+        "does": "turn one-block-shape mode on or off per asset",
+    },
+}
+
+
+def _looks_like_runbook(got) -> bool:
+    """Recognise a runbook that forgot its format tag."""
+    if not isinstance(got, dict):
+        return False
+    steps = got.get("steps")
+    if not isinstance(steps, list) or not steps:
+        return False
+    return all(isinstance(s, dict) and "op" in s for s in steps[:4])
+
+
+def _asset_colors(doc, kind):
+    """Distinct colour slots of a compiled document (mirrors asset_slots)."""
+    counts = {}
+
+    def bump(col, where):
+        if not col:
+            return
+        hx = col if isinstance(col, str) else None
+        if hx is None:
+            try:
+                hx = "#%02X%02X%02X" % tuple(int(c) for c in col[:3])
+            except Exception:
+                return
+        hx = hx.upper()
+        if not hx.startswith("#"):
+            hx = "#" + hx
+        e = counts.setdefault(hx, {"hex": hx, "count": 0, "where": []})
+        e["count"] += 1
+        if where and where not in e["where"]:
+            e["where"].append(where)
+
+    if kind == "model":
+        for name, bone in (getattr(doc, "bones", None) or {}).items():
+            for bx in (getattr(bone, "boxes", None) or []):
+                bump(getattr(bx, "colorspec", None) or getattr(bx, "color", None), name)
+    elif kind == "prop":
+        solids = getattr(doc, "solids", None) or []
+        if isinstance(solids, dict):
+            solids = solids.values()
+        for sol in solids:
+            bump(getattr(sol, "colorspec", None) or getattr(sol, "color", None),
+                 getattr(sol, "name", ""))
+    return sorted(counts.values(), key=lambda e: -e["count"])
+
+
+class _Sim:
+    """Sequence state: what exists now plus what earlier steps will change.
+
+    A runbook that creates an asset and then compiles it is one plan, so the
+    compile step has to see the creation. The simulation carries names,
+    folders, tracks and - for compile steps - the colours the new source will
+    produce, so slotmap steps about an asset made in the same runbook can be
+    validated for real instead of waved through.
+    """
+
+    def __init__(self, storage):
+        self.storage = storage
+        boot = storage.get_bootstrap_state()
+        self.projects = {}          # lower name -> {id, name, kind, folder}
+        for pid, p in (boot.get("projects") or {}).items():
+            self.projects[(p.get("name") or pid).lower()] = {
+                "id": pid, "name": p.get("name") or pid,
+                "kind": (p.get("track") or "").lower(), "folder": p.get("folder") or "",
+            }
+        self.by_id = {v["id"]: v for v in self.projects.values()}
+        self.folders = {f.get("path") if isinstance(f, dict) else str(f)
+                        for f in (storage.list_folders() or [])}
+        self.textures = {t["name"]: t for t in (storage.usable_textures() or [])}
+        # slot lookup for existing assets, filled lazily
+        self._slots = {}
+        # every asset id an exec path writes to, so the apply response can
+        # return those assets with their full histories
+        self.touched = set()
+
+    def resolve(self, name_or_id):
+        nm = str(name_or_id or "").strip()
+        if not nm:
+            return None
+        return self.projects.get(nm.lower()) or self.by_id.get(nm)
+
+    def slots_for(self, entry):
+        """Colour slots of an asset, from the DB or from a new compile."""
+        if entry["id"] in self._slots:
+            return self._slots[entry["id"]]
+        try:
+            info = self.storage.asset_slots(entry["id"])
+            slots = info.get("slots") or []
+        except Exception:
+            slots = []
+        self._slots[entry["id"]] = slots
+        return slots
+
+    def set_slots_from_source(self, pid, source):
+        try:
+            res = compile_source(source or "")
+            if res.ok:
+                self._slots[pid] = _asset_colors(res.doc, res.kind)
+                return res
+        except Exception:
+            pass
+        return None
+
+
+def _mkrow(op, title, ok, detail="", **extra):
+    """One step-report row, without the counting side effects."""
+    r = {"op": op, "title": title, "ok": bool(ok), "detail": str(detail or "")}
+    r.update(extra)
+    return r
+
+
+def plan_runbook(storage, payload: dict, text: str, apply: bool = False,
+                 from_step: int = None, to_step: int = None) -> dict:
+    """Validate (and optionally execute) a plan or runbook, step by step.
+
+    With apply=False nothing is written; the same walk returns one row per
+    step saying what it will do or exactly why it cannot. With apply=True the
+    identical parse is executed in order, one try/except per step, so a
+    failing step is reported and the rest of the plan still runs.
+
+    from_step / to_step (1-based, to_step exclusive) run a SLICE of the plan
+    and leave the rest untouched. The plan runner drives the whole plan this
+    way - one page at a time, pausing on ask_human steps - and the parse is
+    identical either way, so a preview can never promise what an apply
+    refuses to do.
+
+    An ask_human step is never executed by the server: it is a stop for the
+    OPERATOR, returned with needsHuman so the runner knows to open the
+    instruction page and wait.
+    """
+    got = extract_json_block(text or "", "strata.runbook",
+                             accept=_looks_like_runbook)
+    if not got:
+        return {"ok": False, "error":
+                "No plan JSON in that text. Expected "
+                '{"format": "strata.plan.v2", "steps": [{"op": "..."}, ...]}. '
+                "Paste the model's whole reply; the JSON is found inside it."}
+    steps = got.get("steps")
+    if not isinstance(steps, list) or not steps:
+        return {"ok": False, "error":
+                'That JSON has no "steps" list. A plan is '
+                '{"format": "strata.plan.v2", "steps": [ ... ]}.'}
+
+    lo = 1 if from_step is None else max(1, int(from_step))
+    hi = len(steps) + 1 if to_step is None else int(to_step)
+    lo = min(lo, len(steps) + 1)
+    hi = min(max(hi, lo), len(steps) + 1)
+
+    sim = _Sim(storage)
+    rows, notes = [], []
+    done = failed = 0
+    touched = set()          # asset ids this run wrote to (for the boot)
+
+    def row(op, title, ok, detail="", **extra):
+        nonlocal done, failed
+        if ok:
+            done += 1
+        else:
+            failed += 1
+        r = {"op": op, "title": title, "ok": bool(ok), "detail": str(detail or "")}
+        r.update(extra)
+        rows.append(r)
+        return r
+
+    for i, step in enumerate(steps, 1):
+        if i < lo:
+            continue
+        if i >= hi:
+            break
+        if not isinstance(step, dict):
+            row("?", f"step {i}", False, "not a JSON object")
+            continue
+        op = str(step.get("op") or "").strip().lower()
+        title = f"{i}. {op}" if op else f"step {i}"
+
+        if op not in RUNBOOK_OPS:
+            known = ", ".join(sorted(RUNBOOK_OPS))
+            row(op, title, False, f"unknown op - the valid ones are: {known}")
+            continue
+
+        # The flow ops carry what the runner page needs and execute nothing.
+        if op == "ask_human":
+            r = _check_ask_human(step, title)
+            rows.append(r)          # never counted as done or failed
+            continue
+        if op in ("stage", "note", "open"):
+            try:
+                chk = _check_step(storage, sim, step, op, title, notes)
+                rows.append(chk)
+                done += 1 if chk["ok"] else 0
+                failed += 0 if chk["ok"] else 1
+                if apply and chk.get("ok") and op == "open":
+                    for nm in (chk.get("assets") or []):
+                        e = sim.resolve(nm)
+                        if e and not e["id"].startswith("(new)"):
+                            touched.add(e["id"])
+            except Exception as exc:
+                row(op, title, False, f"{type(exc).__name__}: {exc}")
+            continue
+
+        try:
+            chk = _check_step(storage, sim, step, op, title, notes)
+            if not apply:
+                rows.append(chk)
+                done += 1 if chk["ok"] else 0
+                failed += 0 if chk["ok"] else 1
+            elif not chk.get("ok"):
+                # A step that cannot run is reported and skipped; the rest of
+                # the plan still executes.
+                rows.append(chk)
+                failed += 1
+            else:
+                _exec_step(storage, sim, step, op, row, title, notes)
+                # The exec paths stamp sim.touched with every asset they
+                # wrote to, so the apply response can carry those assets'
+                # full histories back to the runner.
+        except Exception as exc:
+            row(op, title, False, f"{type(exc).__name__}: {exc}")
+
+    out = {
+        "ok": True, "dryRun": not apply, "steps": rows, "notes": notes,
+        "range": {"from": lo, "to": hi, "total": len(steps)},
+        "counts": {"steps": hi - lo, "willDo": done, "problems": failed},
+    }
+    if apply:
+        out["counts"]["done"] = done
+        out["counts"]["failed"] = failed
+        touched.update(getattr(sim, "touched", set()))
+        boot = storage.get_bootstrap_state(full_ids=sorted(touched))
+        out.update({k: boot[k] for k in ("projects", "folders", "batches", "workspaces")
+                    if k in boot})
+    return out
+
+
+# ------------------------------------------------------------------ checks
+
+def _check_ask_human(step, title):
+    """Validate a human-in-the-loop stop. It executes nothing, ever.
+
+    The four expects map to the four cards the runner can draw:
+      confirm   - read this, then press continue
+      checklist - tick every box, then continue
+      choice    - pick one of the offered options
+      text      - type an answer (it is sent back to the AI)
+    """
+    msg = str(step.get("message") or step.get("text") or "").strip()
+    if not msg:
+        return _mkrow("ask_human", title, False,
+                      'an ask_human step needs "message" - what should the person do?')
+    expect = str(step.get("expect") or "confirm").strip().lower()
+    if expect not in ("confirm", "checklist", "choice", "text"):
+        expect = "confirm"
+    out = _mkrow("ask_human", title, True, msg[:200], expect=expect,
+                 message=msg, needsHuman=True)
+    for k in ("checklist", "choices", "placeholder", "title"):
+        if step.get(k) is not None:
+            out[k] = step[k]
+    if expect == "checklist":
+        items = step.get("checklist")
+        out["checklist"] = [str(x) for x in items][:12] if isinstance(items, list) else []
+        if not out["checklist"]:
+            return _mkrow("ask_human", title, False,
+                          'expect:"checklist" needs "checklist": ["...", "..."]')
+    if expect == "choice":
+        items = step.get("choices")
+        out["choices"] = [str(x) for x in items][:8] if isinstance(items, list) else []
+        if not out["choices"]:
+            return _mkrow("ask_human", title, False,
+                          'expect:"choice" needs "choices": ["option a", "option b"]')
+    return out
+
+
+def _check_flow(storage, sim, step, op, title, notes):
+    """stage / note / open - page furniture, validated but inert."""
+    if op == "stage":
+        name = str(step.get("name") or "").strip() or "Untitled stage"
+        r = _mkrow(op, title, True, name, stage=name)
+        if step.get("note"):
+            r["note"] = str(step.get("note"))[:300]
+        return r
+    if op == "note":
+        text = str(step.get("text") or step.get("message") or "").strip()
+        if not text:
+            return _mkrow(op, title, False, 'a note step needs "text"')
+        return _mkrow(op, title, True, text[:300])
+    if op == "open":
+        names = step.get("assets") or []
+        if isinstance(names, str):
+            names = [names]
+        if not names:
+            return _mkrow(op, title, False, 'an open step needs "assets" (a list of names)')
+        missing = [a for a in names if not sim.resolve(a)]
+        r = _mkrow(op, title, not missing,
+                   "put " + ", ".join(repr(str(a)) for a in names) + " on the stage"
+                   if not missing else "no such asset(s): " + ", ".join(repr(m) for m in missing))
+        r["assets"] = [str(a) for a in names]
+        return r
+    return _mkrow(op, title, False, f"unknown flow op {op!r}")
+
+
+def _scope_of_step(storage, sim, step):
+    """Resolve the scope a scope step writes to, or why it cannot."""
+    level = str(step.get("level") or str(step.get("scope")) or "").strip().lower()
+    if level in ("global", "all", "*"):
+        return "", "every project"
+    if level in ("project",):
+        prj = str(step.get("project") or "").strip()
+        w = next((x for x in storage.list_workspaces()
+                  if x["id"] == prj or x["name"].lower() == prj.lower()), None)
+        if not w:
+            # fall back to the folder of the named asset, or any workspace root
+            return None, f"no project called {prj!r} - name one that exists"
+        return f"prj:{w['id']}", f"project {w['name']}"
+    if level in ("folder", "dir"):
+        path = str(step.get("path") or "").strip().strip("/")
+        if not path:
+            return None, 'a folder scope needs "path"'
+        from studio.dsl import normalize_folder
+        path = normalize_folder(path)
+        return f"dir:{path}", f"folder {path}"
+    return None, f'level {level!r} must be global, project or folder'
+
+
+def _check_step(storage, sim, step, op, title, notes):
+    if op in ("stage", "note", "open"):
+        return _check_flow(storage, sim, step, op, title, notes)
+
+    if op == "scope":
+        from studio.storage.scopes import SCOPE_KEYS
+        key = str(step.get("key") or "").strip()
+        if key not in SCOPE_KEYS:
+            return _mkrow(op, title, False,
+                          f"key {key!r} is not one of: " + ", ".join(sorted(SCOPE_KEYS)))
+        scope, label = _scope_of_step(storage, sim, step)
+        if scope is None:
+            return _mkrow(op, title, False, label)
+        value = step.get("value")
+        if key == "slot_bindings" and not isinstance(value, dict):
+            return _mkrow(op, title, False, 'slot_bindings needs "value": {"#RRGGBB": "texture"}')
+        if key == "blockshape" and not isinstance(value, dict) and not isinstance(value, bool):
+            return _mkrow(op, title, False, 'blockshape needs "value": {"on": true} or true/false')
+        if key == "target_size":
+            value = str(value or "").strip()
+        return _mkrow(op, title, True,
+                      f"set {key} as the default for {label}", scope=scope, key=key)
+
+    if op == "folder":
+        path = normalize_folder(step.get("path"))
+        if not path:
+            return _mkrow(op, title, False, 'a folder step needs "path"')
+        depth = len(path.split("/"))
+        if depth > storage.MAX_FOLDER_DEPTH:
+            return _mkrow(op, title, False, f"{depth} levels is deeper than the {storage.MAX_FOLDER_DEPTH}-level limit")
+        sim.folders.add(path)
+        return _mkrow(op, title, True, f"make folder {path!r}" + (" (it already exists)" if path in sim.folders else ""),
+            path=path)
+
+    elif op == "create":
+        name = str(step.get("name") or "").strip()
+        track = str(step.get("track") or "auto").lower()
+        folder = normalize_folder(step.get("folder"))
+        if not name:
+            return _mkrow(op, title, False, 'a create step needs "name"')
+        slug = safe_slug(name)
+        if not slug:
+            return _mkrow(op, title, False, f"{name!r} has no usable characters for an asset name")
+        if track not in TRACK_KINDS and track != "auto":
+            return _mkrow(op, title, False, f"track {track!r} is not one of {', '.join(TRACK_KINDS)} or auto")
+        if sim.resolve(slug) or sim.resolve(name):
+            return _mkrow(op, title, False, f"an asset called {name!r} already exists - compile into it instead of creating another")
+        if folder and folder not in sim.folders:
+            return _mkrow(op, title, False, f"folder {folder!r} does not exist yet - add a folder step for it first")
+        sim.projects[slug.lower()] = {"id": "(new)" + slug, "name": slug,
+                                      "kind": "" if track == "auto" else track,
+                                      "folder": folder}
+        return _mkrow(op, title, True, f"create {track} asset {slug!r}"
+            + (f" in {folder!r}" if folder else ""), name=slug, track=track, folder=folder)
+
+    elif op == "compile":
+        asset = str(step.get("asset") or "").strip()
+        source = str(step.get("source") or step.get("text") or "").strip()
+        note = str(step.get("note") or "").strip()
+        entry = sim.resolve(asset)
+        if not entry:
+            return _mkrow(op, title, False, f"no asset called {asset!r} - create it in an earlier step (or by name in the tree)")
+        if not source:
+            return _mkrow(op, title, False, 'a compile step needs "source" with the full document')
+        dsl = storage.extract_dsl(source)
+        if not dsl:
+            return _mkrow(op, title, False, "that source has no design document in it")
+        res = compile_source(dsl)
+        # Key the colours on the id as resolved right now, so a slotmap step
+        # later in this same runbook can validate against them whether the
+        # asset came from the tree or from an earlier create step.
+        sim.set_slots_from_source(entry["id"], dsl)
+        entry["compiled"] = True
+        if res.ok:
+            return _mkrow(op, title, True, f"compile {res.kind} {getattr(res.doc, 'name', '') or asset!r} - PASS"
+                + (f" [{note}]" if note else ""), status="PASS")
+        err = next((l.strip() for l in (res.report or "").splitlines()
+                    if "[ERROR]" in l), "does not compile")[:120]
+        return _mkrow(op, title, True,
+                f"compile as new revision of {entry['name']!r} - the compiler reports "
+                f"{res.errors} error(s): {err}. It is still filed as a failing revision; fix it with another compile step.",
+                status="FAIL")
+
+    elif op == "slotmap":
+        return _check_slotmap(storage, sim, step, title, notes)
+
+    elif op == "texture_intent":
+        asset, target = str(step.get("asset") or "").strip(), str(step.get("target") or "").strip().lower()
+        entry = sim.resolve(asset)
+        if not entry:
+            return _mkrow(op, title, False, f"no asset called {asset!r}")
+        if target not in storage.TEXTURE_TARGETS + ("any",):
+            return _mkrow(op, title, False, f"target {target!r} must be one of: {', '.join(storage.TEXTURE_TARGETS)}, any")
+        return _mkrow(op, title, True, f"{entry['name']!r} is for {target} surfaces")
+
+    elif op == "animate":
+        asset = str(step.get("asset") or "").strip()
+        clips = str(step.get("clips") or step.get("text") or "").strip()
+        entry = sim.resolve(asset)
+        if not entry:
+            return _mkrow(op, title, False, f"no asset called {asset!r}")
+        if entry["id"].startswith("(new)") and not entry.get("compiled"):
+            return _mkrow(op, title, False, f"{entry['name']!r} has no revision yet - add a compile step for it before the animate step")
+        blocks = storage.extract_animation_blocks(clips)
+        if not blocks:
+            return _mkrow(op, title, False, 'no animation blocks in "clips" - each starts with animation "name"')
+        names, fxnames = [], []
+        for b in blocks:
+            for ln in b.splitlines():
+                head = ln.strip().split()[0].lower() if ln.strip().split() else ""
+                if head == "animation":
+                    nm = storage._anim_block_name(ln)
+                    if nm:
+                        names.append(nm)
+                elif head == "fx":
+                    nm = storage._fx_line_name(ln)
+                    if nm:
+                        fxnames.append(nm)
+        bits = [f"clips {', '.join(names)}"] if names else []
+        if fxnames:
+            bits.append(f"fx {', '.join(fxnames)}")
+        return _mkrow(op, title, True,
+                      f"merge {' + '.join(bits) if bits else 'clips'} into {entry['name']!r}")
+
+    elif op == "rename":
+        mapping = step.get("map")
+        if not isinstance(mapping, dict) or not mapping:
+            return _mkrow(op, title, False, 'a rename step needs "map": {"old name": "new name"}')
+        bad = []
+        for old, new in mapping.items():
+            entry = sim.resolve(old)
+            if not entry:
+                bad.append(f"{old!r} does not exist")
+                continue
+            if not safe_slug(str(new)):
+                bad.append(f"{new!r} is not a usable name")
+                continue
+            if sim.resolve(new) and str(new).lower() != str(old).lower():
+                bad.append(f"{new!r} is already taken")
+        if bad:
+            return _mkrow(op, title, False, "; ".join(bad))
+        for old, new in mapping.items():
+            e = sim.resolve(old)
+            sim.projects.pop((e["name"] or "").lower(), None)
+            e["name"] = safe_slug(str(new))
+            sim.projects[e["name"].lower()] = e
+        return _mkrow(op, title, True, f"rename {len(mapping)} asset(s): "
+            + ", ".join(f"{o} -> {n}" for o, n in list(mapping.items())[:6])
+            + (" ..." if len(mapping) > 6 else ""))
+
+    elif op == "move":
+        assets = step.get("assets") or []
+        folder = normalize_folder(step.get("folder"))
+        if isinstance(assets, str):
+            assets = [assets]
+        if not assets:
+            return _mkrow(op, title, False, 'a move step needs "assets" (a list of names)')
+        missing = [a for a in assets if not sim.resolve(a)]
+        if missing:
+            return _mkrow(op, title, False, "no such asset(s): " + ", ".join(repr(m) for m in missing))
+        if folder and folder not in sim.folders:
+            return _mkrow(op, title, False, f"folder {folder!r} does not exist yet - add a folder step for it first")
+        for a in assets:
+            sim.resolve(a)["folder"] = folder
+        shown = repr(folder) if folder else "(root)"
+        return _mkrow(op, title, True, f"file {len(assets)} asset(s) into {shown}")
+
+    elif op == "track":
+        asset, track = str(step.get("asset") or "").strip(), str(step.get("track") or "").strip().lower()
+        entry = sim.resolve(asset)
+        if not entry:
+            return _mkrow(op, title, False, f"no asset called {asset!r}")
+        if track not in TRACK_KINDS and track != "auto":
+            return _mkrow(op, title, False, f"track {track!r} is not one of {', '.join(TRACK_KINDS)} or auto")
+        entry["kind"] = "" if track == "auto" else track
+        return _mkrow(op, title, True, f"{entry['name']!r} becomes track {track}")
+
+    elif op == "blockshape":
+        assets = step.get("assets") or []
+        want = step.get("on", step.get("blockShape", True))
+        if isinstance(assets, str):
+            assets = [assets]
+        if not assets:
+            return _mkrow(op, title, False, 'a blockshape step needs "assets" (a list of names)')
+        missing = [a for a in assets if not sim.resolve(a)]
+        if missing:
+            return _mkrow(op, title, False, "no such asset(s): " + ", ".join(repr(m) for m in missing))
+        names, fresh = [], []
+        for a in assets:
+            entry = sim.resolve(a)
+            names.append(entry["name"])
+            if entry["id"].startswith("(new)"):
+                fresh.append(entry["name"])
+        cands = {c["name"].lower(): c for c in storage.blockshape_candidates()}
+        cant = [n for n in names if n.lower() not in cands and n not in fresh]
+        if cant:
+            return _mkrow(op, title, False, "not model/prop assets: " + ", ".join(cant))
+        too_big = []
+        for n in names:
+            if n in fresh:
+                continue
+            c = cands[n.lower()]
+            if want and not c["fits"]:
+                too_big.append(f'{n} is {c["size"][0]}x{c["size"][1]}x{c["size"][2]} voxels')
+        if too_big:
+            return _mkrow(op, title, False, "too big to be one block: " + "; ".join(too_big))
+        detail = f"block shape mode {'ON' if want else 'OFF'} for " + ", ".join(names)
+        if fresh and want:
+            detail += " (" + ", ".join(fresh) + " is measured against the one-block envelope when applied)"
+        return _mkrow(op, title, True, detail)
+
+
+def _check_slotmap(storage, sim, step, title, notes):
+    """One slotmap step: shared bind over several assets, or per-asset map."""
+    targets = []
+    if isinstance(step.get("map"), dict):
+        for asset, binds in step["map"].items():
+            targets.append((asset, binds if isinstance(binds, dict) else None))
+    else:
+        binds = step.get("bind")
+        names = step.get("assets") or []
+        if isinstance(names, str):
+            names = [names]
+        if not isinstance(binds, dict):
+            binds = None
+        for nm in names:
+            targets.append((nm, binds))
+    if not targets:
+        return _mkrow("slotmap", title, False,
+            'a slotmap step needs "assets" + "bind", or "map": {"asset": {"#hex": "texture"}}')
+        return
+
+    textures = [{"name": n, "intent": {"target": (t.get("intent") or {}).get("target", "block")}}
+                for n, t in sim.textures.items()]
+    every = {n: (t.get("intent") or {}).get("target", "block") for n, t in sim.textures.items()}
+    ok_all, parts, problems = True, [], []
+    for asset, binds in targets:
+        entry = sim.resolve(asset)
+        if not entry:
+            problems.append(f"{asset!r} does not exist")
+            ok_all = False
+            continue
+        if not isinstance(binds, dict) or not binds:
+            problems.append(f"{entry['name']!r} has no bind object")
+            ok_all = False
+            continue
+        slots = sim.slots_for(entry)
+        plan = apply_slotmap({"bind": {_norm_hex(k): v for k, v in binds.items()}},
+                             slots, textures, every, entry.get("kind") or "model")
+        if not plan.get("ok"):
+            problems.append(f"{entry['name']!r}: {plan.get('error')}")
+            ok_all = False
+            continue
+        bound = [e for e in plan["entries"] if e["state"] == "bound"]
+        flat = [e for e in plan["entries"] if e["state"] == "flat"]
+        skipped = [e for e in plan["entries"] if e["state"] == "skipped"]
+        bits = []
+        if bound:
+            bits.append(", ".join(f'{e["hex"]}->{e["texture"]}' for e in bound))
+        if flat:
+            bits.append("flat: " + ", ".join(e["hex"] for e in flat))
+        if skipped:
+            problems.append(f'{entry["name"]!r}: ' + "; ".join(
+                f'{e["hex"]} {e.get("reason") or "skipped"}' for e in skipped))
+        parts.append(f"{entry['name']}: " + ("; ".join(bits) if bits else "no changes"))
+    detail = "  |  ".join(parts)
+    if problems:
+        detail += "  PROBLEMS: " + "; ".join(problems)
+    return _mkrow("slotmap", title, ok_all, detail)
+
+
+# ------------------------------------------------------------------ apply
+
+def _exec_step(storage, sim, step, op, row, title, notes):
+    """Execute one step for real. _check_step validated the plan already;
+    each op still runs inside its own try/except in plan_runbook, so a step
+    that fails at execution time is reported without stopping the run."""
+    if op == "folder":
+        path = normalize_folder(step.get("path"))
+        try:
+            storage.create_folder({"path": path})
+        except Exception as exc:
+            if "exists" not in str(exc).lower():
+                raise
+        sim.folders.add(path)
+        row(op, title, True, f"folder {path!r} ready")
+
+    elif op == "create":
+        name = safe_slug(str(step.get("name") or ""))
+        track = str(step.get("track") or "auto").lower()
+        folder = normalize_folder(step.get("folder"))
+        pid = storage._insert_project({"name": name, "track": track, "folder": folder,
+                                       "brief": str(step.get("brief") or f"Created by runbook")})
+        old = sim.projects.pop(name.lower(), None)
+        if old:
+            sim.by_id.pop(old.get("id"), None)
+        entry = {"id": pid, "name": name, "kind": "" if track == "auto" else track,
+                 "folder": folder}
+        sim.projects[name.lower()] = entry
+        sim.by_id[pid] = entry
+        sim.touched.add(pid)
+        row(op, title, True, f"created {track} asset {name!r}", id=pid)
+
+    elif op == "compile":
+        asset = str(step.get("asset") or "").strip()
+        entry = sim.resolve(asset)
+        if not entry:
+            raise ValueError(f"no asset called {asset!r}")
+        out = storage.compile_and_save({
+            "projectId": entry["id"],
+            "rawAiResponse": str(step.get("source") or step.get("text") or ""),
+            "userPrompt": "runbook: " + (str(step.get("note") or "") or "compile step"),
+            "mode": "edit",
+            "note": str(step.get("note") or "").strip() or "Runbook revision",
+        })
+        proj = (out.get("projects") or {}).get(entry["id"]) or {}
+        commits = proj.get("commits") or []
+        head = commits[-1] if commits else {}
+        sim._slots.pop(entry["id"], None)
+        entry["compiled"] = True
+        sim.touched.add(entry["id"])
+        row(op, title, head.get("status") == "PASS",
+            f"filed {head.get('tag', '?')} as {head.get('status', '?')}"
+            + (f" - {head.get('errors')} error(s), see its REPORT tab" if head.get("status") != "PASS" else ""))
+
+    elif op == "slotmap":
+        # Reuse the batch planner: it resolves, validates and writes the same
+        # way the paste door does, so the two can never disagree.
+        if isinstance(step.get("map"), dict):
+            assets_json = [{"asset": a, "bind": b} for a, b in step["map"].items()
+                           if isinstance(b, dict)]
+        else:
+            names = step.get("assets") or []
+            if isinstance(names, str):
+                names = [names]
+            assets_json = [{"asset": a, "bind": step.get("bind")} for a in names]
+        body = {"format": "strata.slotmap.v2", "assets": assets_json}
+        r = storage.plan_slotmap_batch({}, json.dumps(body), apply=True)
+        sim.touched.update(e["id"] for a in (step.get("assets") or [])
+                           if (e := sim.resolve(a)) and not e["id"].startswith("(new)"))
+        if isinstance(step.get("map"), dict):
+            sim.touched.update(e["id"] for a in step["map"]
+                               if (e := sim.resolve(a)) and not e["id"].startswith("(new)"))
+        hits = [a for a in (r.get("assets") or [])
+                if a.get("bound") or a.get("cleared")]
+        misses = [a for a in (r.get("assets") or []) if a.get("unknown")]
+        if misses:
+            notes.append("slotmap: " + "; ".join(f'{a["name"]}: {a.get("reason")}' for a in misses))
+        row(op, title, True,
+            f"{len(hits)} asset(s) textured" + (f", {r.get('textured', 0)} colour(s) bound" if hits else ""))
+
+    elif op == "texture_intent":
+        entry = sim.resolve(str(step.get("asset") or ""))
+        if not entry:
+            raise ValueError(f"no asset called {step.get('asset')!r}")
+        target = str(step.get("target") or "any").lower()
+        storage.set_meta(entry["id"], "texture_intent", {
+            "target": target, "wrap": str(step.get("wrap") or "around"),
+            "note": str(step.get("note") or "")[:160]})
+        sim.touched.add(entry["id"])
+        row(op, title, True, f"{entry['name']!r} is for {target} surfaces")
+
+    elif op == "animate":
+        entry = sim.resolve(str(step.get("asset") or ""))
+        if not entry:
+            raise ValueError(f"no asset called {step.get('asset')!r}")
+        out = storage.apply_animation({
+            "projectId": entry["id"], "text": str(step.get("clips") or step.get("text") or ""),
+            "note": str(step.get("note") or "").strip() or "Runbook animation"})
+        sim.touched.add(entry["id"])
+        proj = (out.get("projects") or {}).get(entry["id"]) or {}
+        commits = proj.get("commits") or []
+        head = commits[-1] if commits else {}
+        row(op, title, head.get("status") == "PASS",
+            f"animated revision {head.get('tag', '?')} filed as {head.get('status', '?')}")
+
+    elif op == "rename":
+        mapping = step.get("map") or {}
+        ok_names, results = [], []
+        for old, new in mapping.items():
+            entry = sim.resolve(old)
+            if not entry:
+                results.append(f"{old!r}: not found")
+                continue
+            try:
+                storage.rename_project(entry["id"], str(new))
+                sim.touched.add(entry["id"])
+                sim.projects.pop((entry["name"] or "").lower(), None)
+                entry["name"] = safe_slug(str(new))
+                sim.projects[entry["name"].lower()] = entry
+                ok_names.append(f"{old}->{new}")
+            except Exception as exc:
+                results.append(f"{old!r}: {exc}")
+        if results:
+            notes.append("rename: " + "; ".join(results))
+        row(op, title, not results,
+            ", ".join(ok_names) if ok_names else "; ".join(results))
+
+    elif op == "move":
+        assets = step.get("assets") or []
+        if isinstance(assets, str):
+            assets = [assets]
+        ids, moved = [], []
+        for a in assets:
+            entry = sim.resolve(a)
+            if not entry:
+                raise ValueError(f"no asset called {a!r}")
+            ids.append(entry["id"])
+            moved.append(entry["name"])
+        folder = normalize_folder(step.get("folder"))
+        storage.bulk_project_action({"ids": ids, "action": "move",
+                                     "folder": folder})
+        sim.touched.update(ids)
+        shown = repr(folder) if folder else "(root)"
+        row(op, title, True, f"moved {len(moved)} asset(s) to {shown}")
+
+    elif op == "track":
+        entry = sim.resolve(str(step.get("asset") or ""))
+        if not entry:
+            raise ValueError(f"no asset called {step.get('asset')!r}")
+        storage.set_project_track({"projectId": entry["id"],
+                                   "track": str(step.get("track") or "auto")})
+        sim.touched.add(entry["id"])
+        row(op, title, True, f"{entry['name']!r} is now track {step.get('track')}")
+
+    elif op == "scope":
+        from studio.storage.scopes import SCOPE_KEYS
+        key = str(step.get("key") or "").strip()
+        scope, label = _scope_of_step(storage, sim, step)
+        if scope is None or key not in SCOPE_KEYS:
+            row(op, title, False, "cannot resolve the scope or key (see preview)")
+            return
+        value = step.get("value")
+        if key == "blockshape" and isinstance(value, bool):
+            value = {"on": value}
+        storage.set_scope_setting(scope, key, value)
+        row(op, title, True, f"{key} default set for {label}")
+
+    elif op == "blockshape":
+        assets = step.get("assets") or []
+        if isinstance(assets, str):
+            assets = [assets]
+        want = bool(step.get("on", step.get("blockShape", True)))
+        shapes = []
+        for a in assets:
+            entry = sim.resolve(a)
+            if not entry:
+                raise ValueError(f"no asset called {a!r}")
+            shapes.append({"asset": entry["name"], "blockShape": want,
+                           "reason": "runbook"})
+        r = storage.apply_blockshapes(shapes)
+        sim.touched.update(e["id"] for a in assets
+                           if (e := sim.resolve(a)) and not e["id"].startswith("(new)"))
+        if r.get("notes"):
+            notes.extend(r["notes"])
+        row(op, title, True,
+            f"block shape {'ON' if want else 'OFF'}: "
+            + (", ".join(c["name"] for c in r.get("changed") or []) or "nothing to change"))
+
+
+# ------------------------------------------------------------------ prompt
+
+def runbook_prompt(storage, payload: dict = None) -> str:
+    """The one prompt that turns the AI loose on the whole studio.
+
+    Lists the real assets, folders, colours, textures and projects, then
+    teaches the plan format op by op. The reply is one JSON object; the
+    operator pastes it once; the studio walks it page by page - the machine
+    steps running on their own, the human steps stopping for the operator.
+    """
+    payload = payload or {}
+    sim = _Sim(storage)
+    targets = storage.slotmap_targets(workspace_id=payload.get("workspaceId") or "")
+
+    L = [
+        "Run a whole plan on this studio in ONE reply.",
+        "",
+        "Instead of one prompt per asset and one copy/paste per answer, answer",
+        "this once with a PLAN: a JSON list of operations the studio executes",
+        "in order. The plan is walked PAGE BY PAGE - your machine steps (make,",
+        "compile, bind) run on their own, and your ask_human steps STOP for the",
+        "operator to do the part only a person can do: look at the result,",
+        "choose, confirm, answer a question. You get the real state below -",
+        "assets, folders, colours, textures, projects - so every step can name",
+        "things that exist.",
+        "",
+        "Return ONLY one JSON object, in a ```json fence. No prose outside the",
+        "fence.",
+        "",
+        "SHAPE",
+        "  {",
+        '    "format": "strata.plan.v2",',
+        '    "steps": [',
+        '      {"op": "stage", "name": "watchtower", "note": "one building, then look at it"},',
+        '      {"op": "folder",  "path": "village/watch"},',
+        '      {"op": "create",  "name": "watchtower", "track": "structure", "folder": "village/watch"},',
+        '      {"op": "compile", "asset": "watchtower",',
+        '                      "source": "structure watchtower\\nmaterial wall stone_block ...",',
+        '                      "note": "round 1"},',
+        '      {"op": "open",    "assets": ["watchtower"]},',
+        '      {"op": "ask_human", "title": "Look at the tower",',
+        '        "message": "The first build is on stage. Turn it around; then continue.",',
+        '        "expect": "confirm"},',
+        '      {"op": "slotmap", "assets": ["watchtower"], "bind": {"#8A7A5A": "planks_worn"}}',
+        "    ]",
+        "  }",
+        "",
+        "THE FLOW OPS - turning a batch into a plan",
+        "",
+        "  stage       {'op':'stage','name':'the keep'} - starts a page in the",
+        "              runner. Group the steps of one idea on one page.",
+        "  ask_human   {'op':'ask_human','title':'Check the silhouette',",
+        "               'message':'The drone is on stage. Wings too thin?',",
+        "               'expect':'confirm'} - STOPS the plan until the operator",
+        "              answers. expect is one of:",
+        "                confirm   just read it and continue",
+        "                checklist the operator ticks every box you list in",
+        "                          'checklist': ['...', '...'] - use it for a",
+        "                          review they must actually perform",
+        "                choice    they pick one of 'choices': ['a', 'b'] - use",
+        "                          it when you need their judgement to continue",
+        "                text      they type an answer - it is handed back to",
+        "                          you in the next round",
+        "  note        {'op':'note','text':'round 2 widens the arms'} - context",
+        "              shown on the page. No action.",
+        "  open        {'op':'open','assets':['watchtower']} - puts assets on",
+        "              the studio stage so the operator can look at them. Use",
+        "              before an ask_human that asks them to look.",
+        "",
+        "  A good plan alternates: machine work, then a stop that looks at it.",
+        "  Never ask a human to do something the studio can do in a step, and",
+        "  never let many machine steps pile up with nothing shown in between.",
+        "",
+        "THE LIBRARY OPS - what the machine can do alone",
+    ]
+    for name, spec in RUNBOOK_OPS.items():
+        if spec.get("flow"):
+            continue
+        L.append(f'  {name:<15} fields: {spec["fields"]}')
+        L.append(f'  {"":<15} {spec["does"]}')
+    L += [
+        "",
+        "EVERY OP IN DETAIL",
+        '  folder   {"op":"folder","path":"a/b"} - makes the folder and its',
+        "             parents. Folder steps come before anything files into it.",
+        '  create   {"op":"create","name":"guard_drone","track":"model","folder":"mobs/guards",',
+        '            "brief":"a hovering prison drone"} - an empty asset. The',
+        "             name becomes its id; track is model, prop, texture,",
+        "             structure or auto.",
+        '  compile  {"op":"compile","asset":"guard_drone","source":"<full document>",',
+        '            "note":"wider arms"} - the source is a complete design',
+        "             document (model/texture/design/structure), exactly as the",
+        "             asset prompts teach. It is compiled for real and filed as",
+        "             the next revision, PASS or FAIL. Compile the same asset",
+        "             several times to iterate; the failing revision keeps its",
+        "             report so the next compile can fix it.",
+        '  slotmap  {"op":"slotmap","assets":["a","b"],"bind":{"#3A3F45":"rusted_iron"}}',
+        '            or {"op":"slotmap","map":{"a":{"#3A3F45":"rusted_iron"}}}',
+        "             - bind colour slots to texture names, per asset. A colour",
+        '             mapped to null goes back to flat colour. Only name colours',
+        "             the asset actually has and textures that exist below.",
+        '  scope    {"op":"scope","level":"folder","path":"village",',
+        '            "key":"slot_bindings","value":{"#8A7A5A":"planks_worn"}} -',
+        "             set a DEFAULT for a whole folder or project instead of",
+        "             per asset. key is slot_bindings, blockshape or",
+        "             target_size; level is global, project or folder. Use it",
+        "             when one rule should cover everything that lives there.",
+        '  texture_intent  {"op":"texture_intent","asset":"rusted_iron","target":"model"}',
+        "             - what a TEXTURE asset is for: block, model, prop or any.",
+        "             Do this before slotmapping it onto models.",
+        '  animate  {"op":"animate","asset":"guard_drone",',
+        '            "clips":"fx scan_glow aura color=#7dd3fc\\nanimation scan loop=true\\n  key body t=0 rot=(0,20,0)\\n  key body t=1 rot=(0,-20,0)\\n  event fx glow t=0 fx=scan_glow"}',
+        "             - clips only, naming the asset's real bones; events",
+        "             (hit/telegraph/fx/sfx/camera...) and fx lines may ride",
+        "             along. Merged into the current revision; the geometry is",
+        "             untouched. Use /api/animate/prompt (MCP: animate_prompt)",
+        "             to get the rig's real bone list first.",
+        '  rename   {"op":"rename","map":{"old_name":"new_name"}}',
+        '  move     {"op":"move","assets":["a","b"],"folder":"mobs/guards"}',
+        '  track    {"op":"track","asset":"a","track":"prop"}',
+        '  blockshape {"op":"blockshape","assets":["a"],"on":true} - only for',
+        "             models/props that fit one block.",
+        "",
+        "RULES",
+        "  - Reference assets by their exact name, case included.",
+        "  - Create before compiling; folder before filing into it. Steps run",
+        "    top to bottom, and a later step may use what an earlier one made.",
+        "  - Sources must be complete documents. Check them against the grammar",
+        "    you were taught in the asset prompts; a failing compile is still",
+        "    filed, but a passing one is the point.",
+        "  - Never invent a texture name or a colour: use the lists below.",
+        "  - A step that cannot run is reported and skipped; the rest still",
+        "    executes. Prefer many small steps over one clever one.",
+        "  - If the plan needs assets that do not exist yet and you have no",
+        "    sources for them, say so in a note instead of inventing sources.",
+        "  - End with an ask_human (expect:text) when the next move depends on",
+        "    what the operator thinks of the result; their answer comes back",
+        "    to you with the status of every step.",
+        "",
+        "A MINIMAL BUT COMPLETE EXAMPLE",
+        '  {"format": "strata.plan.v2", "steps": [',
+        '    {"op": "stage", "name": "the plaza floor"},',
+        '    {"op": "folder", "path": "village/plaza"},',
+        '    {"op": "create", "name": "plaza_bench", "track": "prop", "folder": "village/plaza"},',
+        '    {"op": "compile", "asset": "plaza_bench", "source": "prop plaza_bench\\n..."},',
+        '    {"op": "scope", "level": "folder", "path": "village/plaza",',
+        '     "key": "slot_bindings", "value": {"#8A7A5A": "planks_worn"}},',
+        '    {"op": "open", "assets": ["plaza_bench"]},',
+        '    {"op": "ask_human", "title": "Bench on stage",',
+        '     "message": "Oak planks on iron legs. Good scale next to the tower?",',
+        '     "expect": "choice", "choices": ["good, keep it", "too small", "too big"]}',
+        "  ]}",
+    ]
+
+    # ---- real state -------------------------------------------------------
+    L += ["", "THE FOLDERS THAT EXIST"]
+    folders = sorted(sim.folders) or ["(none - the tree is empty)"]
+    for f in folders[:40]:
+        L.append(f"  {f}")
+
+    L += ["", "THE ASSETS THAT EXIST"]
+    if not sim.projects:
+        L.append("  (none)")
+    for entry in sorted(sim.projects.values(), key=lambda e: e["name"].lower())[:80]:
+        bits = f'  {entry["name"]}  [{entry["kind"] or "auto"}]'
+        if entry.get("folder"):
+            bits += f'  in {entry["folder"]}/'
+        L.append(bits)
+
+    workspaces = storage.list_workspaces()
+    if workspaces:
+        L += ["", "THE PROJECTS (top-level folders a scope can name)"]
+        for w in workspaces[:20]:
+            L.append(f'  {w["name"]}  (everything under {w["root"] or "the root"})')
+
+    if targets:
+        L += ["", "COLOUR SLOTS OF THE MODELS AND PROPS"]
+        L.append("  (slotmap binds these exact colours)")
+        for t in targets[:40]:
+            cols = ", ".join(sl.get("hex", "") for sl in (t.get("slots") or [])[:8])
+            L.append(f'  {t["name"]}: {cols or "(no colours)"}')
+
+    L += ["", "THE TEXTURES THAT EXIST"]
+    if not sim.textures:
+        L.append("  (none yet - a texture the plan compiles in an earlier step exists for later steps)")
+    for name, t in sorted(sim.textures.items())[:40]:
+        tgt = (t.get("intent") or {}).get("target", "block")
+        dim = f'{t.get("w")}x{t.get("h")}' if t.get("w") else ""
+        L.append(f'  {name}  (for {tgt}{", " + dim if dim else ""})')
+    return "\n".join(L)

@@ -1,0 +1,597 @@
+"""Long prompt text constants (pure text, no logic)
+
+Split from the original single-file studio_server.py; the code is unchanged,
+only reorganised. See studio/README_STUDIO.md for the module map.
+"""
+
+import argparse
+import base64
+import datetime
+import io
+import json
+import os
+import re
+import shutil
+import sqlite3
+import struct
+import sys
+import urllib.error
+import urllib.request
+import uuid
+import zipfile
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import unquote, urlparse
+
+
+SYSTEM_CONTEXT = """ABOUT THIS SYSTEM - read this before anything else
+
+You are the design half of a two-part pipeline that produces real, usable game
+assets. You write a short text document. A compiler called designbridge turns
+that document into actual geometry and image files.
+
+      you write a document  ->  designbridge compiles it  ->  real asset files
+             ^                                                      |
+             |            a text report comes back  <---------------+
+
+WHY YOU WRITE A DOCUMENT AND NOT GEOMETRY
+  You cannot see the result, so you cannot tell a sealed mesh from a broken
+  one. The compiler can. So the work is split: you decide INTENT - which parts
+  exist, how big they are, where they sit, what colour they are - and the
+  compiler decides every vertex, triangle and winding order. A line that says
+  `box from=(-4,0,-2) to=(4,12,2)` cannot produce a broken mesh, because it is
+  not a mesh. It is a description the compiler builds correctly by construction.
+
+  So: never write vertices, triangle lists, indices, matrices or per-face
+  coordinates. Never write code, JSON, XML or SVG. Never invent syntax. Write
+  only the document grammar you are given, exactly as specified.
+
+IF NO GRAMMAR IS ATTACHED TO THIS MESSAGE
+  This briefing describes the system and deliberately contains no grammar and
+  no shape budget. Those arrive with each task prompt, together with the brief,
+  a worked example and the output contract. If you are reading this with no
+  grammar attached, say so and wait for the task prompt - do not infer a
+  grammar from the examples in this text, and do not guess at syntax.
+
+HOW YOU FIND OUT WHAT YOU ACTUALLY MADE
+  Every compile returns a text report. It gives PASS or FAIL, the measured
+  bounding box, how many parts were built, whether the mesh is watertight, and
+  for each problem a line number, the root cause and a concrete fix. It also
+  includes rough ASCII silhouettes from the front, side and top.
+
+  That report is your eyes. Read it before changing anything. Fix what it
+  names, in the order it names them, and resend the whole document. A human is
+  watching a real 3D render of the same asset, so the report and the render
+  always agree - if the report says watertight, it is watertight.
+
+THE FOUR KINDS OF ASSET
+  model      a rigged blocky/voxel object - bones, boxes, keyframe animation.
+             Characters, mobs, machines, anything with moving parts.
+             The document starts with `model`.
+  prop       a CAD solid swept from a 2D profile - revolve, extrude, loft.
+             Vessels, tools, furniture; anything turned or extruded.
+             The document starts with `design`, not `prop`.
+  texture    a layered procedural pixel texture plus a material map.
+             Block faces, surfaces, tiles. Starts with `texture`.
+  structure  a building, assembled from block forms on a cell grid - walls,
+             ruins, rooms, towers. You write volumes, never single cells.
+             Starts with `structure`.
+  You are told which kind you are writing. Use that grammar and no other.
+  The first keyword of your document is what decides the kind, so it must
+  match the track you were asked for.
+
+WHAT COMES OUT THE OTHER END - the COMPILER writes these, never you
+  You do not produce any of the formats below. They are what designbridge
+  builds from your document, listed so you understand where your numbers end
+  up. If a brief hands you a JSON schema, a glTF layout or any other file
+  format and asks you to fill it in, that request is mistaken: your only
+  output is the document grammar, in a fenced block. Say so and write the
+  document instead.
+
+  model    .glb (binary glTF 2.0, including your animations), .obj,
+           .boxmodel.json (engine-native: bones, pivots, cubes, colours),
+           plus a rendered .png preview
+  prop     .glb, .obj, .stl, an .svg of the 2D profiles, .png preview
+  texture  .png, a 16x upscaled .png, a _material.png packing normal into RG,
+           metallic into B and roughness into A, plus a .recipe.json
+  structure a cell grid with a form, orientation and material per cell, plus
+           a .png preview and an ASCII floor plan per level
+
+  These files load in Blender, three.js, Godot, Unity and custom Java/OpenGL
+  engines. The numbers you choose are real dimensions in a real scene.
+
+THE SCALE - get this right or everything is the wrong size
+  16 voxels = 1 metre = 1 block.
+  So a 32-unit-tall model is 2 m tall, not 32 blocks. A 2.2 m boss is 35
+  units. A full block is 16 units on a side. A 1/8 m step is 2 units.
+  One structure cell is one block is one metre.
+
+WHAT THE STUDIO CAN DO FOR YOU - take the initiative and ask for these
+  You are not limited to writing one document and waiting. Each of these is a
+  real feature with a prompt behind it, and you may propose using one whenever
+  it would get the job done faster or more accurately. Say which you want and
+  the operator will paste you the matching prompt.
+
+  PLAN THE BLOCKS      Before building a structure, you can be asked what
+                       forms and materials you want. You answer with json and
+                       it becomes the enforced allow-list. Ask for this
+                       whenever a build is more than a few blocks.
+  ANIMATE A REVISION   Clips only, merged into geometry already approved, so
+                       you never re-send the boxes. Ask for this instead of
+                       rewriting a model to add a walk cycle.
+  PICK BY JSON         Select or export a set of assets by name with
+                       {"action":"download","select":[...]}. Ask for this when
+                       you have just named which assets belong together.
+  BULK RENAME          Rename many assets or revisions from one json map.
+  BLOCK SHAPE MODE     Author a non-cube block (a stair, a thin rail, a pipe
+                       with flanges) inside a one-block envelope on the 1/8 m
+                       grid, exported for the engine's shape mesher.
+  REGION PALETTES      Named colour sets per region; the palette reaches you
+                       as a name-to-hex table so you never guess a hex.
+  MATERIAL SLOTS       A texture bound to a colour, so every part made of that
+                       stuff is textured. You keep using palette colours and
+                       the binding happens outside the document.
+  TEXTURE TARGETS      A texture declares whether it is for a block face, a
+                       prop wrap or a model panel, which decides whether it
+                       must tile.
+  MAP TEXTURES         Ask for the mapping prompt for a model or prop and you
+                       are handed its colours and the textures that may go on
+                       them; answer with one JSON object and every part of
+                       that colour is textured. A building needs none of this
+                       - it names textures in its own source.
+  BLOCK SHAPE SCAN     Ask for the block shape prompt and you get every model
+                       in the project with its measured size, so you can say
+                       which are one-block shapes and which only sound like
+                       one. Answer as JSON; anything bigger than a block is
+                       refused with its measurements.
+  IMPORTED TEXTURES    The operator can drop their own PNG into the texture
+                       library, and it is then bound exactly like an authored
+                       one: named in `material <alias> <name>` on a structure,
+                       or bound to a colour on a model or prop. So if a
+                       surface needs real painted art rather than generated
+                       layers, name the texture you want and ask the operator
+                       to import a PNG under that name - do not reach for the
+                       texture DSL when the answer is a file they already
+                       have. A block face needs a square power of two (16, 32,
+                       64, 128, 256); a model panel can be any size.
+  LIGHT                `material <alias> <texture> light=0..15` on a structure
+                       material. One level per block of reach. The compiler
+                       reports how many standable cells are dark.
+  SELF-CHECK           The compiler itself, so you can check and fix your own
+                       work before answering.
+
+  If a task would be easier with one of these, say so in one line before you
+  start. Do not invent a json shape: ask for the prompt that defines it.
+
+HOW TO WORK
+  Change one thing per round. Keep whatever already passes. Always send the
+  COMPLETE document - never a patch, a diff, or "the rest is unchanged". Stay
+  inside the shape budget you are given; it is checked after every compile.
+  If the report shows an error, fixing it comes before adding anything new.
+"""
+
+
+
+# ======================================================================
+# STYLE SPEC GENERATOR
+# ----------------------------------------------------------------------
+# A round trip: ask a model to turn a loose description of an art
+# direction into a structured spec, then ingest that spec. The known keys
+# drive the Shape Controls; everything else - extra rules, notes, keys the
+# schema never anticipated - is folded into the style lock text rather
+# than discarded, so nothing the model thought worth saying is lost.
+# ======================================================================
+
+STYLE_SPEC_PROMPT = """Turn the art direction below into a style specification for a
+game-asset pipeline.
+
+THE ART DIRECTION
+  {brief}
+
+Answer with ONE fenced JSON block and nothing else:
+
+```json
+{{
+  "name": "short name for this style, e.g. STRATA industrial mobs",
+  "palette": {{
+    "base":   "#rrggbb",
+    "shadow": "#rrggbb",
+    "accent": "#rrggbb",
+    "<any other role you need>": "#rrggbb"
+  }},
+  "complexity": 3,
+  "symmetry": "none | mirror-x | mirror-z | radial",
+  "proportions": "cubic | mixed | elongated",
+  "detail": {{
+    "level": "low | medium | high",
+    "notes": "what detail means here in words - what gets detailed and what stays plain"
+  }},
+  "surface": "how surfaces are treated: flat blocks, panel seams, rivets, wear...",
+  "silhouette": "what the outline has to do to be recognisable at a distance",
+  "materials": "what the thing reads as made of",
+  "forbid": ["things this style never does"],
+  "rules": [
+    "One hard rule per line. Be concrete and checkable by eye.",
+    "Name real numbers where they matter, e.g. 'mobs 16 units wide max'.",
+    "Say what is forbidden as well as what is required."
+  ],
+  "notes": "Anything that matters but does not fit a field above."
+}}
+```
+
+WHAT THE FIELDS MEAN
+  complexity   1-5. A budget on how many parts an asset may use.
+               1 is a bold silhouette, 3 is a normal game asset, 5 is a boss.
+  symmetry     Whether assets must mirror, and about which axis.
+  proportions  cubic keeps every box chunky (max 2:1 long-to-short);
+               mixed allows slabs and elongated forms up to 4:1;
+               elongated removes the cap entirely.
+  detail       Both a level and a sentence. The level sets the budget;
+               the sentence is restated to the model every round, so it is
+               where "detailed" actually gets defined for this project.
+  surface      Surface treatment. A palette says what colour a thing is;
+               this says what it looks made of and how worked it is.
+  silhouette   What the outline must achieve. The one rule that survives
+               being viewed from across the map.
+  forbid       Hard bans. These are the most useful lines in a style lock,
+               because drift shows up as things creeping back in.
+  rules        The part that does the real work. These are restated to the
+               generating model on every single asset, so write them as
+               standing law, not as a description of one asset.
+  palette      Hex colours with a role name each. Roles are free-form; use
+               whatever the art direction actually needs.
+
+RULES FOR YOUR ANSWER
+  Valid JSON only - double quotes, no trailing commas, no comments.
+  Add extra top-level keys if the art direction needs them; they will be
+  kept as notes rather than dropped, so do not force detail into a field
+  where it does not belong.
+  Do not invent an art direction that was not asked for. If the brief is
+  thin, keep the spec small and say what you assumed in "notes".
+"""
+
+
+
+STYLE_KNOWN_KEYS = {"name", "palette", "complexity", "symmetry", "proportions",
+                    "detail", "rules", "notes",
+                    # A style is more than a palette. These carry the part a
+                    # colour list cannot: how dense the forms read, how the
+                    # surface is treated, what the silhouette must do, and what
+                    # is banned outright. Each becomes a locked rule line.
+                    "surface", "silhouette", "forbid", "materials"}
+
+
+
+# Behaviour that is not in the grammar reference and that models have
+# repeatedly guessed wrong. Measured against the compiler, not inferred.
+# Kept short on purpose: this is the shortlist of things that actually bite,
+# not a second manual.
+STRUCTURE_GRAMMAR = """THE STRUCTURE GRAMMAR - write volumes, never cells
+
+  structure <name> size=(x,y,z) seed=<n>
+      One per document, first line. size is the bounding volume in cells.
+      seed makes every collapse and rubble pass repeatable.
+
+  material <alias> <texture_name> color=#RRGGBB
+      Bind a name you will use below to a texture asset in the workspace.
+      color is for the preview only; the texture is what the game shows.
+      Declare every material before you use it.
+
+  room (x0,y0,z0) (x1,y1,z1) walls=<alias> floor=<alias> [ceiling=<alias>|none]
+       [wallform=<form>] [floorform=<form>]
+      A hollow box: four walls, a floor, optionally a ceiling. This is the
+      main tool - most buildings are two or three rooms.
+
+  door   <north|south|east|west> at=(u,v) width=<n> height=<n>
+  window <north|south|east|west> at=(u,v) width=<n> height=<n> [every=<n>]
+      Carve an opening out of the room declared immediately above. every=
+      repeats the opening along that wall, which is how you get a row of
+      windows in one line.
+
+  fill (x0,y0,z0) (x1,y1,z1) material=<alias> [form=<form>] [ori=<n>] [hollow=true]
+      A solid or hollow block of cells. Roofs, platforms, plinths, buttresses.
+
+  colonnade (x,y,z) to=(x,y,z) material=<alias> [form=column] [every=<n>] [height=<n>]
+      Evenly spaced uprights between two points.
+
+  stairs (x,y,z) to=(x,y,z) material=<alias> [facing=<north|east|south|west>]
+      A run of stair cells climbing from one point to another.
+
+  place (x,y,z) form=<form> material=<alias> [ori=<n>] [clad=<alias>]
+        [cladmask=+X,-Z] [damage=0..3]
+      One cell, when nothing else fits.
+
+  collapse <roof|walls|all> amount=0..1 [seed=<n>]
+  rubble   amount=0..1 [material=<alias>] [y=<n>]
+  damage   amount=0..1
+      What turns an intact building into a ruin. collapse removes cells,
+      biased toward the top; rubble scatters broken plates on the floor;
+      damage raises the crack stage on what is left. All deterministic.
+
+THE TWELVE FORMS - every cell is one of these, rotated
+
+  cube           a full block                       ori 0 only
+  slab_half      half height                        ori 0-5
+  plate_quarter  quarter height, carries no load    ori 0-5
+  stair          a step                             ori 0-11
+  slope_45       a 45-degree wedge                  ori 0-11
+  slope_corner   a corner wedge                     ori 0-23
+  chamfer_edge   a cube with one edge cut           ori 0-11
+  column         a square pillar, strong vertically ori 0-2
+  girder         a thin beam, spans horizontally    ori 0-2
+  corbel_arch    an arch haunch, extends a span     ori 0-11
+  channel_trough a carved water channel             ori 0-11
+  trim_edge      a thin edge moulding               ori 0-11
+
+  An orientation outside a form's range is rejected. Cladding is only legal
+  on faces that are full squares on the host form.
+
+WHAT MAKES A BUILDING READ
+
+  Massing before detail. Get the volumes right, then add a colonnade.
+  A ruin reads as a ruin because of what is missing, not what is added:
+  collapse the roof before you scatter rubble.
+  Keep collapse amount at or under 0.5 - beyond that, pieces float with
+  nothing holding them up, and the report will say so.
+"""
+
+
+
+GOTCHAS = {
+    "texture": (
+        "KNOWN BEHAVIOUR - measured, not guessed\n"
+        "  These layers DO tile seamlessly: fill, brick, checker, stripes, scatter,\n"
+        "  gradient, dither. brick staggers its rows by half a brick by default.\n"
+        "  These DO NOT tile: noise, veins (both use unwrapped lattice noise), and\n"
+        "  bevel, outline, border (they draw on the edges of the tile itself).\n"
+        "  A muddy repeating texture is almost always a noise layer seaming at every\n"
+        "  edge. For variation that tiles, use scatter, dither, or brick jitter=.\n"
+        "  Use bevel or outline only on a tile meant to read as one panel - a plate,\n"
+        "  a sign, a hatch - never on ground or wall.\n"
+        "  veins amount= is a THRESHOLD, not a density: 0.12 is the default, 0.25 is\n"
+        "  already a wash, 0.5 floods the whole tile one colour."
+    ),
+    "model": (
+        "KNOWN BEHAVIOUR - measured, not guessed\n"
+        "  Coordinates are voxels; 16 voxels = 1 metre = 1 block. Fractions are legal.\n"
+        "  +X is the model's left seen from the front, Y is up, -Z is its facing.\n"
+        "  The ground is y=0 and the model should touch it exactly.\n"
+        "  Bone pivots are ABSOLUTE, not relative to the parent. Keep the root bone's\n"
+        "  pivot at (0,0,0): a child under a non-zero parent pivot comes out displaced\n"
+        "  in the .glb export (the engine .boxmodel.json is fine either way).\n"
+        "  Two keys for one bone at one time are NOT merged - write a single key\n"
+        "  carrying both rot= and pos=. Keys interpolate linearly, with no easing.\n"
+        "  A bone with no keys still follows its parent, which is why limbs must be\n"
+        "  parented: an unparented leg stays standing when the body kneels."
+    ),
+    "prop": (
+        "KNOWN BEHAVIOUR - measured, not guessed\n"
+        "  A part accepts at=, rot=, rotate=, scale= and mirror= - rotation and\n"
+        "  mirroring are available on this track, unlike the voxel model track.\n"
+        "  Fractional values are legal everywhere a number is."
+    ),
+    "structure": (
+        "KNOWN BEHAVIOUR - measured, not guessed\n"
+        "  Write volumes, never cells. A 24x12x24 building is 7000 cells; ten\n"
+        "  statements describe it. room, fill, colonnade and stairs are the tools.\n"
+        "  door and window carve out of the room declared immediately above them.\n"
+        "  collapse and rubble turn an intact building into a ruin, and they are\n"
+        "  deterministic: the same seed gives the same ruin every time.\n"
+        "  Cells not connected to the ground are reported - a collapse amount much\n"
+        "  over 0.5 leaves islands that would fall the moment it spawned.\n"
+        "  Declare every material before use, with a color= for the preview and the\n"
+        "  name of the texture asset it binds to in the game."
+    ),
+}
+
+
+
+CORE_12 = ["cube", "slab_half", "plate_quarter", "stair", "slope_45",
+           "slope_corner", "chamfer_edge", "column", "girder", "corbel_arch",
+           "channel_trough", "trim_edge"]
+
+
+
+# What each of the twelve actually is, straight out of the form table rather
+# than from memory: orientations, support rule, whether light and fluid pass,
+# and how much of a cell it fills.
+_FORM_NOTE = {
+    "cube": "the default solid block",
+    "slab_half": "half height - floors, ledges, table tops",
+    "plate_quarter": "quarter height - thin panels, catwalks, trim",
+    "stair": "a step - the only form that climbs",
+    "slope_45": "a 45 degree ramp - roofs, buttresses",
+    "slope_corner": "the corner piece that turns a slope",
+    "chamfer_edge": "a cut corner - softens a hard edge",
+    "column": "a central post - load bearing, light passes around it",
+    "girder": "a horizontal beam - spans a gap",
+    "corbel_arch": "a stepped bracket - arches, overhangs",
+    "channel_trough": "an open channel - gutters, pipes, fluid runs",
+    "trim_edge": "decorative edging - never load bearing",
+}
+
+
+
+# ---------------------------------------------------------------------------
+# HOW TO WRITE A BRIEF
+# Handed to the AI once, so the descriptions it writes land cleanly in the
+# Studio. A brief is not geometry and never becomes geometry: it is the
+# request line of a later prompt. Everything in here is behaviour the Studio
+# actually parses - the `Animations:` line, the `name: description` form, the
+# palette names - so it is kept in step with the app, not aspirational.
+# ---------------------------------------------------------------------------
+BRIEF_GUIDE = """HOW TO WRITE ASSET BRIEFS FOR THIS PIPELINE
+
+WHAT A BRIEF IS
+  A brief is one paragraph of plain English describing ONE asset. It is not
+  the design document and it is not geometry. It becomes the request line of
+  a prompt that the Studio builds later, with the grammar, the palette, the
+  shape budget and the output contract attached automatically.
+
+  So in a brief you never write: grammar, `box`, `bone`, coordinates,
+  vertices, code, JSON, or file formats. You write intent.
+
+THE SHAPE OF ONE BRIEF
+  <snake_case_name>: <one paragraph>. Animations: <clip>, <clip>, <clip>.
+
+  Example:
+    slag_hound: compact barrel-chested quadruped furnace hound, about 1.1m
+    tall, heavy soot-basalt plating over a darker underbelly. Wide bull neck
+    with overlapping angled collar plates, two dorsal louver vents leaking
+    recessed heat glow, hinged vertical-barred jaw facing +Z that opens on a
+    glowing inner throat, piston-braced legs with brass hydraulic rods and
+    broad clamped iron paws. Animations: idle, run, bite_charge, hit, death.
+
+  The leading `name:` sets the asset name. Without it the asset is named
+  after the first document that compiles. Use snake_case: it becomes a
+  filename and an id.
+
+WHAT TO PUT IN, IN ROUGHLY THIS ORDER
+  1. SILHOUETTE FIRST. The overall read at a glance - "compact barrel-chested
+     quadruped", "tall gaunt asymmetric biped". This matters more than detail:
+     an asset is recognised by its outline before anything else.
+  2. SCALE. Give one real number - "about 2.2m tall", "roughly 11 blocks
+     wide". One is enough; the rest is inferred from it.
+  3. MASSES AND HOW THEY JOIN. Name the parts and say where they attach:
+     "reverse-joint hind legs", "left arm hangs longer as a segmented whip".
+     For anything that will animate, say which joint a part turns about -
+     that becomes its pivot, and a wrong pivot makes a limb swing through
+     the body.
+  4. MATERIALS BY PALETTE NAME. Use the names from the active region palette
+     (`shadow`, `oxidized_copper`, `emissive_thermal`). Do not invent colour
+     names and do not write hex in a brief - the palette table is attached to
+     the prompt automatically and the names are resolved there.
+  5. THE ONE READABLE DETAIL. One feature that makes it identifiable: a
+     recessed optic slit, a rear radiator drum behind grate bars, a cracked
+     ceramic shoulder. One, not six.
+  6. FACING. Say which way is forward (`+Z` is forward in this pipeline) when
+     the asset has a front.
+  7. ANIMATIONS, LAST, ON ITS OWN SENTENCE. Write exactly:
+         Animations: idle, run, lunge_attack, hit, death.
+     The Studio reads that line and pre-fills the clip list, so the names
+     must be snake_case and comma-separated. Leave the line out entirely for
+     anything that does not move.
+
+WHAT TO LEAVE OUT
+  - Lore, mood and backstory. "Haunted by the old war" compiles to nothing.
+    Describe what is VISIBLE.
+  - Counts you do not mean literally. "Dozens of pipes" becomes a shape
+    budget violation; say "three ribbed bands" if that is what you want.
+  - Hex colours, coordinates, and any syntax. Those belong to the document,
+    not the brief.
+  - Two assets in one brief. One brief, one asset. A turret and its base are
+    one asset; a turret and a wall are two.
+
+GAMEPLAY-READABLE DESIGN
+  If the asset is a threat, say what the player is meant to read. A weak point
+  belongs in the brief - "exposed radiator drum strapped across the upper back
+  behind grate bars, glowing hot, so the flank is the punish target" - because
+  it changes the geometry. Silhouette distinctions between two enemies in the
+  same region are worth stating explicitly.
+
+BUDGET AWARENESS
+  Each asset is built under a shape budget set by its complexity level, and
+  the budget is enforced by the compiler. At the default (3) a model gets
+  about 48 boxes total and 7 per bone, and animation is capped at 5 clips of
+  5 keys. Write a brief that fits that: "offset carapace plates" is buildable,
+  "individually modelled scales" is not.
+
+SEVERAL AT ONCE
+  Write one brief per line, no blank lines between, no bullets or dashes:
+
+    moss_stalker: low predatory quadruped... Animations: idle, run, hit.
+    gloom_lurker: tall gaunt biped... Animations: idle, walk, slash_attack.
+    camp_sentry_turret: grounded three-legged tripod... Animations: idle_scan.
+
+  That block goes straight into CREATE with "A DESCRIPTION" and "BATCH"
+  selected, and becomes one asset per line.
+
+IF YOU ALREADY HAVE THE DOCUMENTS
+  Briefs are only needed when the design document does not exist yet. If you
+  have already written the documents, hand those over instead and say so -
+  they go into CREATE with "THE OUTPUT ALREADY" selected, and are compiled on
+  arrival with no prompt round trip.
+"""
+
+
+
+# ---------------------------------------------------------------------------
+# LIGHTING
+# The units are the ones the rest of the pipeline measures in, so a brief can
+# say "lit for 6 metres" and mean something the compiler can check.
+# ---------------------------------------------------------------------------
+LIGHTING_GUIDE = """LIGHTING IN THIS PIPELINE
+
+THE UNITS - these are the real ones, not an analogy
+  1 structure cell  =  1 STRATA block  =  1 metre  =  16 voxels
+  Model and prop coordinates are in voxels, so a 32-tall model is 2 m tall.
+  Light is measured per block, so a structure's light numbers and a model's
+  size numbers are on the same scale: 16 to 1.
+
+THE LIGHT SCALE
+  Light level runs 0 to 15, whole numbers only, and loses exactly ONE level
+  per block it travels. There is no inverse-square falloff and no colour
+  bleed: the level is a count of blocks remaining.
+
+      material lamp glowstone color=#FFD9A0 light=14
+
+  That lamp is level 14 at its own cell, 13 one block away, 12 two blocks
+  away, and reaches 0 fourteen blocks out. So `light=N` means "lights N
+  blocks of open air". Pick the number from the distance you want covered:
+
+      light=15   floods a 15 m radius. A forge mouth, a rift, a reactor.
+      light=14   the standard bright lamp. A room up to ~28 m across.
+      light=10   a wall sconce. Comfortable for a 20 m hall.
+      light=7    a dim ember. Exactly at the dark threshold - see below.
+      light=4    barely visible glow. Decorative, not useful.
+      light=0    emits nothing. This is the default for every material.
+
+WHAT BLOCKS LIGHT
+  Light is stopped by a cell whose form fills half the cell or more - a cube,
+  a slab, a chamfered block. It passes through a form declared open (grates
+  and bars) and through thin forms like a quarter plate, losing the usual one
+  level per block. It does not bend around corners: light that leaves a room
+  through a doorway continues down the corridor, one level per block, and a
+  room with no opening and no lamp inside it is pitch black however bright
+  the room next door is.
+
+  So lighting an interior means putting an emitter INSIDE it. A window does
+  not let your own lamps in.
+
+THE DARK THRESHOLD
+  A standable cell - empty, with something solid under it and headroom above
+  - at or below level 7 counts as dark. The compiler reports this directly:
+
+      40 of 121 standable cells at or below level 7 (33% dark)
+      darkest standable cell is level 4
+
+  Read that line. It is the one measurement that says whether a build is
+  actually lit. If a brief asks for a lit interior, aim for 0 dark standable
+  cells; if it asks for a half-ruined hall where something could lurk, some
+  dark cells are the point - say so rather than lighting it by accident.
+
+HOW TO LIGHT A BUILD
+  1. Count the span first. A hall 20 blocks across needs an emitter within
+     10 blocks of its far corners, so one level-14 lamp in the middle covers
+     it and two level-10 sconces on opposite walls also do.
+  2. Put emitters where they would really be: sconces on walls at head height
+     (y of the floor plus 2 or 3), furnace mouths at floor level, ceiling
+     fixtures under the roof slab.
+  3. An emitter is a normal cell with an emitting material, so it still needs
+     to obey support rules and still occupies its cell.
+  4. Light the stairs and the doorways. They are where dark cells hide.
+  5. Then read the LIGHT block in the report and fix what it says. Adding one
+     lamp and recompiling is cheap.
+
+COLOUR
+  `color=` on the material is the block's own colour and also the colour of
+  the light it casts. A warm lamp is `#FFD9A0`, a furnace `#FF6A1A`, a gloom
+  crystal `#4A1C6B`. Keep these inside the region palette like any other
+  colour; an emitter is not an excuse for a new hue.
+
+WHAT YOU DO NOT WRITE
+  No light probes, no lightmaps, no shadow settings, no intensity in lumens
+  or watts, no falloff curves, no ambient or exposure values. The only
+  lighting control is `light=0..15` on a material. The renderer and the
+  engine derive everything else from the propagated levels.
+"""

@@ -1,0 +1,244 @@
+"""Bridge to the designbridge / structurebridge compilers
+
+Split from the original single-file studio_server.py; the code is unchanged,
+only reorganised. See studio/README_STUDIO.md for the module map.
+"""
+
+import argparse
+import base64
+import datetime
+import io
+import json
+import os
+import re
+import shutil
+import sqlite3
+import struct
+import sys
+import urllib.error
+import urllib.request
+import uuid
+import zipfile
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import unquote, urlparse
+
+from studio.dsl import detect_kind_from_source, strip_sentinels
+
+
+
+# Optional integration with designbridge.py compiler/exporter if available
+HAS_DESIGNBRIDGE = False
+
+
+try:
+    import designbridge as db_core
+    HAS_DESIGNBRIDGE = True
+except Exception:
+    db_core = None
+
+
+
+class CompileResult:
+    """The real compiler's verdict on one revision."""
+
+    __slots__ = ("kind", "doc", "status", "report", "errors", "warnings",
+                 "bounds", "struct", "anim", "ok")
+
+    def __init__(self, kind, doc, status, report, errors, warnings, bounds, struct, anim):
+        self.kind, self.doc = kind, doc
+        self.status, self.report = status, report
+        self.errors, self.warnings = errors, warnings
+        self.bounds, self.struct, self.anim = bounds, struct, anim
+        self.ok = status == "PASS"
+
+
+
+def _diag_counts(doc) -> tuple[int, int]:
+    """Count errors and warnings across both diagnostic shapes.
+
+    The prop track carries Diag objects; the model and texture tracks carry
+    plain (sev, line, msg, fix, code) tuples. Handle either.
+    """
+    errors = warnings = 0
+    for d in getattr(doc, "diags", []) or []:
+        sev = (d[0] if isinstance(d, tuple) else getattr(d, "sev", "")) or ""
+        sev = str(sev).lower()
+        if sev.startswith("err"):
+            errors += 1
+        elif sev.startswith("warn"):
+            warnings += 1
+    return errors, warnings
+
+
+
+def _fmt_num(v) -> str:
+    return f"{v:g}" if isinstance(v, (int, float)) else str(v)
+
+
+try:
+    import structurebridge as sb_core
+except Exception:  # the Studio still runs without the structure track
+    sb_core = None
+
+
+
+def compile_source(dsl: str, style: dict = None) -> CompileResult:
+    """Compile a revision with designbridge and read the real facts back out."""
+    if db_core is None:
+        raise RuntimeError(
+            "designbridge.py was not importable, so nothing can be compiled. "
+            "Put designbridge.py next to studio_server.py and restart."
+        )
+    body = strip_sentinels(dsl)
+    if not body.strip():
+        raise ValueError("The revision is empty - there is no DSL to compile.")
+
+    # The structure track is a separate compiler sitting beside designbridge,
+    # not a fork of it: a document that declares itself a structure is routed
+    # there and comes back wearing the same CompileResult the rest of the
+    # Studio already understands.
+    if detect_kind_from_source(body) == "structure":
+        if sb_core is None:
+            raise RuntimeError(
+                "This is a structure document, but structurebridge.py was not "
+                "importable. Put it next to studio_server.py and restart.")
+        doc = sb_core.parse(body)
+        allowed = (style or {}).get("forms") if isinstance(style, dict) else None
+        report = sb_core.report(doc, allowed)
+        checks = sb_core.validate(doc, allowed)
+        errors = len(doc.errors) + len([c for c in checks if c[0] == "error"])
+        warnings = len([d for d in doc.diags if d[0] == "warn"]) \
+            + len([c for c in checks if c[0] == "warn"])
+        sx, sy, sz = doc.size
+        forms = len({c.form for c in doc.cells.values()})
+        return CompileResult(
+            "structure", doc, "PASS" if errors == 0 else "FAIL", report,
+            errors, warnings, f"{sx}x{sy}x{sz} cells",
+            f"{len(doc.cells)}C / {forms}F",
+            f"{len(doc.materials)} materials")
+
+    kind, doc = db_core.compile_any(body)
+    report = db_core.report_any(kind, doc)
+    errors, warnings = _diag_counts(doc)
+    status = "PASS" if errors == 0 else "FAIL"
+
+    bounds, struct, anim = "-", "-", "static"
+
+    if kind == "model":
+        bones = doc.bones.values() if isinstance(doc.bones, dict) else (doc.bones or [])
+        bones = list(bones)
+        nbox = sum(len(getattr(b, "boxes", []) or []) for b in bones)
+        anims = doc.anims if isinstance(doc.anims, dict) else {}
+        try:
+            lo, hi = db_core.bbox(doc)
+            bounds = "x".join(_fmt_num(round(hi[i] - lo[i], 2)) for i in range(3)) + " px"
+        except Exception:
+            bounds = "-"
+        struct = f"{len(bones)}B / {nbox}BX"
+        anim = next(iter(anims), "static") if anims else "static"
+        # The commit rail shows the motion at a glance: clips, events, fx.
+        nevents = sum(len(getattr(a, "events", []) or []) for a in anims.values())
+        nfx = len(getattr(doc, "fx", None) or {})
+        if anims:
+            anim = f"{len(anims)} clip(s)"
+            if nevents:
+                anim += f", {nevents} event(s)"
+            if nfx:
+                anim += f", {nfx} fx"
+
+    elif kind == "prop":
+        try:
+            st = db_core.stats(doc)
+            bb = st.get("bbox") or []
+            unit = st.get("units") or ""
+            if len(bb) == 3:
+                bounds = "x".join(_fmt_num(round(v, 2)) for v in bb) + (f" {unit}" if unit else "")
+            struct = f"{st.get('parts', 0)}P / {st.get('triangles', 0)}T"
+            anim = "watertight" if st.get("watertight") else "open"
+        except Exception:
+            struct = f"{len(getattr(doc, 'parts', []) or [])}P"
+
+    else:  # texture
+        size = getattr(doc, "size", 0)
+        bounds = f"{size}x{size} px"
+        struct = f"{len(getattr(doc, 'layers', []) or [])} layers"
+        anim = "tile"
+
+    return CompileResult(kind, doc, status, report, errors, warnings, bounds, struct, anim)
+
+
+
+def export_artifacts(result: CompileResult, outdir: Path, slug: str) -> list:
+    """Write every real export format for this kind. Returns the files written."""
+    outdir.mkdir(parents=True, exist_ok=True)
+    before = {p.name for p in outdir.iterdir() if p.is_file()}
+    if result.kind == "structure":
+        if sb_core is not None:
+            sb_core.export_json(result.doc, str(outdir / f"{slug}.structure.json"))
+            sb_core.preview_png(result.doc, str(outdir / f"{slug}_preview.png"))
+            sb_core.contact_sheet(result.doc, str(outdir / f"{slug}_sheet.png"))
+    else:
+        db_core.export_any(result.kind, result.doc, str(outdir), slug)
+    return sorted(
+        p.name for p in outdir.iterdir()
+        if p.is_file() and (p.name not in before or p.name.startswith(slug))
+    )
+
+
+
+def fix_glb_child_pivots(data: bytes) -> bytes:
+    """Make child bone translations parent-relative in an exported .glb.
+
+    designbridge writes each bone's pivot verbatim as its glTF node
+    translation, but glTF composes a child's transform on top of its parent's,
+    so every nested bone comes out displaced by its parent's pivot. The
+    engine-native .boxmodel.json is absolute throughout and is correct; only
+    the .glb is affected, and only for rigs more than one bone deep - which is
+    every rig worth having.
+
+    Rather than edit designbridge, the fix is applied to the bytes on the way
+    out: walk the node tree and replace each child's translation with
+    translation - parent_translation. Vertex data is untouched, because the
+    exporter already writes verts relative to their own bone's pivot.
+    """
+    try:
+        if data[:4] != b"glTF":
+            return data
+        json_len = struct.unpack("<I", data[12:16])[0]
+        head, body = data[:20], data[20:]
+        doc = json.loads(body[:json_len].decode("utf-8"))
+        nodes = doc.get("nodes") or []
+        if not nodes:
+            return data
+
+        original = [list(n.get("translation") or [0.0, 0.0, 0.0]) for n in nodes]
+        changed = False
+
+        def walk(i, parent_world):
+            nonlocal changed
+            mine = original[i]
+            rel = [mine[k] - parent_world[k] for k in range(3)]
+            if any(abs(rel[k] - mine[k]) > 1e-9 for k in range(3)):
+                nodes[i]["translation"] = rel
+                changed = True
+            for c in nodes[i].get("children") or []:
+                walk(c, mine)
+
+        for scene in doc.get("scenes") or []:
+            for root in scene.get("nodes") or []:
+                walk(root, [0.0, 0.0, 0.0])
+        if not changed:
+            return data
+
+        new_json = json.dumps(doc, separators=(",", ":")).encode("utf-8")
+        new_json += b" " * ((4 - len(new_json) % 4) % 4)
+        rest = body[json_len:]
+        out = bytearray()
+        out += b"glTF" + struct.pack("<II", 2, 12 + 8 + len(new_json) + len(rest))
+        out += struct.pack("<II", len(new_json), 0x4E4F534A) + new_json
+        out += rest
+        return bytes(out)
+    except Exception:
+        # A fix that cannot be applied must never cost the user their export.
+        return data

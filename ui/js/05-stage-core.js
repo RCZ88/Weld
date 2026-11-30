@@ -1,0 +1,1040 @@
+/* =====================================================================
+ * DesignBridge Studio - 05-stage-core.js
+ * E. three.js stage: renderer, real mesh build, orbit camera.
+ *
+ * Part of the ordered ui/js/*.js chain: these files share one global
+ * scope, so anything defined in an earlier file is visible here.
+ * Load order is defined by ui/index.html and must not be changed.
+ * ===================================================================== */
+
+'use strict';
+
+  /* =====================================================================
+   * E. THREE.JS STAGE — renders the REAL compiled asset
+   * The old build drew a hardcoded humanoid robot from regex-scraped
+   * numbers, so the viewport never showed your actual design. Now the
+   * server compiles the revision with designbridge and hands back the
+   * real triangles; this just draws them.
+   * ===================================================================== */
+  const vp = document.getElementById('three-viewport');
+  if (vp && !document.getElementById('stage-loading')) {
+    // A big structure takes a visible moment to fetch and mesh, and an empty
+    // stage reads as a broken asset rather than a slow one.
+    vp.insertAdjacentHTML('afterbegin',
+      '<div class="hidden absolute inset-0 z-20 items-center justify-center pointer-events-none" id="stage-loading">'
+      + '<div class="flex items-center gap-2.5 px-4 py-2.5 rounded-2xl glass-pod-panel border border-white/[0.12]">'
+      + '<span class="material-symbols-outlined text-[15px] text-zinc-300 animate-spin">progress_activity</span>'
+      + '<span class="font-mono text-[11px] font-semibold text-zinc-200" id="stage-loading-label">LOADING…</span>'
+      + '</div></div>');
+    if (getComputedStyle(vp).position === 'static') vp.style.position = 'relative';
+  }
+
+  // The 3D stage is optional. If three.js could not load (offline, blocked
+  // CDN, no WebGL) the rest of the Studio must still work: the prompt engine,
+  // the compiler, the report, the blueprints and the exports do not need it.
+  // The old build died completely here, taking the whole tool with it.
+  const HAS3D = (typeof THREE !== 'undefined') && (() => {
+    try {
+      const c = document.createElement('canvas');
+      return !!(c.getContext('webgl2') || c.getContext('webgl'));
+    } catch { return false; }
+  })();
+
+  let scene = null, camera = null, renderer = null, assetRoot = null;
+  let keyLight = null, rimLight = null, bounce = null;
+  let studioLights = [];      // [light, baseIntensity] - dimmed by LIT mode
+  let gameLightRoot = null;   // the build's own emitters live here
+  let litMode = false;
+
+  if (HAS3D) {
+    scene = new THREE.Scene();
+    camera = new THREE.PerspectiveCamera(40, window.innerWidth / window.innerHeight, 0.1, 4000);
+    renderer = new THREE.WebGLRenderer({
+      antialias: true, alpha: true, preserveDrawingBuffer: true, powerPreference: 'high-performance',
+    });
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.15;
+    vp.appendChild(renderer.domElement);
+
+    // Studio lighting - how an asset is displayed, not how the game lights
+    // it. LIT mode dims these to near nothing and lets the build's own
+    // emitters do the work, so the two are never confused. The three
+    // directional lights are file-scoped (not consts in this init block) so
+    // fitStudioRig() can re-anchor them around each model's own size.
+    const amb = new THREE.AmbientLight(0xffffff, 1.05);
+    scene.add(amb);
+    keyLight = new THREE.DirectionalLight(0xffffff, 1.8);
+    keyLight.position.set(24, 45, 26); scene.add(keyLight);
+    rimLight = new THREE.DirectionalLight(0x94a3b8, 1.2);
+    rimLight.position.set(-25, 20, -25); scene.add(rimLight);
+    bounce = new THREE.DirectionalLight(0x475569, 0.6);
+    bounce.position.set(0, -20, 10); scene.add(bounce);
+    studioLights = [[amb, 1.05], [keyLight, 1.8], [rimLight, 1.2], [bounce, 0.6]];
+    gameLightRoot = new THREE.Group();
+    scene.add(gameLightRoot);
+
+    assetRoot = new THREE.Group();
+    scene.add(assetRoot);
+  } else {
+    vp.innerHTML = `
+      <div class="absolute inset-0 flex items-center justify-center pointer-events-none">
+        <div class="glass-pod-panel rounded-2xl px-6 py-5 max-w-md text-center flex flex-col gap-2">
+          <span class="material-symbols-outlined text-[22px] text-amber-300 mx-auto">deployed_code_history</span>
+          <div class="font-mono text-[11px] font-bold text-amber-200">3D STAGE UNAVAILABLE</div>
+          <div class="font-mono text-[11px] text-zinc-300 leading-relaxed">
+            three.js did not load, so the live viewport is off. Everything else still
+            works — the compiler, the report, the 2D blueprints and the exports.
+          </div>
+          <div class="font-mono text-[10.5px] text-zinc-500 leading-relaxed mt-1">
+            To run fully offline, put <span class="text-zinc-300">three.min.js</span> and
+            <span class="text-zinc-300">tailwind.js</span> in a <span class="text-zinc-300">vendor/</span>
+            folder next to index.html.
+          </div>
+        </div>
+      </div>`;
+  }
+
+  let wireframe = false, autoRotate = false, isPlaying = true, showFloor = true;
+  let animTime = 0, animDuration = 0.5;
+  let modelRadius = 20, modelCentreY = 5;
+  let partMeshes = {};        // component name -> THREE.Mesh
+  let boneSubs = {};          // bone name -> THREE.Group, parented as the rig is
+  let activeClip = '';        // which animation is on the scrubber
+  let selectedPart = null;    // the component an edit is currently scoped to
+
+  let gridMajor = null, gridSub = null;
+  function buildGrid(span) {
+    [gridMajor, gridSub].forEach(g => {
+      if (!g) return;
+      scene.remove(g);
+      g.geometry.dispose();
+      g.material.dispose();
+    });
+    gridMajor = new THREE.GridHelper(span, Math.max(4, Math.round(span / 4)), 0x475569, 0x1e222d);
+    gridSub = new THREE.GridHelper(span, Math.max(10, Math.round(span)), 0x27272a, 0x14161f);
+    gridMajor.position.y = -0.02;
+    gridSub.position.y = -0.04;
+    gridMajor.visible = showFloor;
+    gridSub.visible = showFloor;
+    scene.add(gridMajor); scene.add(gridSub);
+  }
+  if (HAS3D) buildGrid(50);
+
+
+  function clearStage() {
+    if (!HAS3D) return;
+    if (window.VFX) { try { VFX.clear(); } catch {} }
+    while (assetRoot.children.length) {
+      const c = assetRoot.children[0];
+      assetRoot.remove(c);
+      disposeStageObject(c);
+    }
+  }
+
+  /** Free GPU memory without tripping over the shapes this stage produces.
+   *
+   *  A slot-mapped mesh carries a MATERIAL ARRAY - one material per colour
+   *  bucket (07-slot-textures.js) - and on an array `material.map` is
+   *  Array.prototype.map, a function with no .dispose. The old traverse
+   *  crashed on exactly that, which killed rebuildStage, which killed
+   *  openAsset and renderAll: the whole studio locked up the moment a
+   *  textured asset was swapped for another. Textures themselves come from
+   *  the shared slotTexCache and outlive any one mesh, so they are left
+   *  alone; only geometry and the mesh's own materials are freed. */
+  function disposeStageObject(root) {
+    root.traverse?.(o => {
+      if (o.geometry && typeof o.geometry.dispose === 'function') o.geometry.dispose();
+      const mats = Array.isArray(o.material) ? o.material : (o.material ? [o.material] : []);
+      mats.forEach(m => {
+        if (!m) return;
+        const shared = (typeof slotTexCacheHas === 'function') && slotTexCacheHas(m.map);
+        if (m.map && m.map.isTexture && !shared) {
+          try { m.map.dispose(); } catch {}
+        }
+        if (typeof m.dispose === 'function') {
+          try { m.dispose(); } catch {}
+        }
+      });
+    });
+  }
+
+  /** Convert the document's own axes into viewer axes (+Y up).
+   *  designbridge revolves props about Z, so a prop document is Z-up while a
+   *  voxel model is Y-up. Treating everything as Y-up laid props on their
+   *  side and left the floor grid slicing straight through them. */
+  function toViewerAxes(positions, up) {
+    if (up !== 'z') return positions.slice();
+    const out = new Array(positions.length);
+    for (let i = 0; i < positions.length; i += 3) {
+      out[i]     = positions[i];        // x stays
+      out[i + 1] = positions[i + 2];    // z becomes up
+      out[i + 2] = -positions[i + 1];   // y becomes depth
+    }
+    return out;
+  }
+
+  /** Build the asset from the server's real triangles, one mesh per
+   *  component so a part can be highlighted and picked. */
+  function buildRealMesh(payload) {
+    const built = meshGroupFromPayload(payload, { wireframe, edges: true });
+    partMeshes = built.partMeshes;
+    boneSubs = built.boneSubs;
+    poseBones();
+    modelRadius = built.radius;
+    modelCentreY = built.centreY;
+    return built.grp;
+  }
+
+  /** The mesh builder as a pure function: same triangles, same part naming,
+   *  same bone parenting - but no globals touched. The stage uses it for the
+   *  one asset it is showing; SCENE mode builds one per placed asset, and
+   *  both get identical meshes because there is only this one builder. */
+  function meshGroupFromPayload(payload, opts = {}) {
+    const pos = toViewerAxes(payload.positions, payload.up);
+    const col = payload.colors || [];
+    const grp = new THREE.Group();
+    const partMeshes = {};
+    const boneSubs = {};
+    const wire = !!opts.wireframe;
+
+    // Work out the whole-asset extents in viewer axes.
+    let mnx = Infinity, mny = Infinity, mnz = Infinity;
+    let mxx = -Infinity, mxy = -Infinity, mxz = -Infinity;
+    for (let i = 0; i < pos.length; i += 3) {
+      mnx = Math.min(mnx, pos[i]);     mxx = Math.max(mxx, pos[i]);
+      mny = Math.min(mny, pos[i + 1]); mxy = Math.max(mxy, pos[i + 1]);
+      mnz = Math.min(mnz, pos[i + 2]); mxz = Math.max(mxz, pos[i + 2]);
+    }
+    let radius = 20, centreY = 5;
+    if (!isFinite(mnx)) { return { grp, partMeshes, boneSubs, radius, centreY }; }
+
+    // Centre on X/Z and seat the asset on the floor so the grid reads as
+    // ground rather than a plane cutting through the middle of it.
+    const offX = -(mnx + mxx) / 2, offY = -mny, offZ = -(mnz + mxz) / 2;
+
+    const groups = (payload.groups && payload.groups.length)
+      ? payload.groups
+      : [{ name: 'asset', kind: 'all', start: 0, count: pos.length / 9 }];
+
+    const pivotOf = {}, parentOf = {};
+    groups.forEach(g => {
+      pivotOf[g.name] = (g.pivot && g.pivot.length === 3) ? g.pivot : [0, 0, 0];
+      parentOf[g.name] = g.parent || null;
+    });
+    groups.forEach(g => {
+      const a = g.start * 9, b = (g.start + g.count) * 9;
+      const slice = pos.slice(a, b);
+      if (!slice.length) return;
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.Float32BufferAttribute(slice, 3));
+      if (col.length >= b) {
+        geo.setAttribute('color', new THREE.Float32BufferAttribute(col.slice(a, b), 3));
+      }
+      geo.computeVertexNormals();
+      geo.computeBoundingBox();
+
+      const mat = new THREE.MeshStandardMaterial({
+        vertexColors: !!geo.getAttribute('color'),
+        color: geo.getAttribute('color') ? 0xffffff : 0xc8ccd4,
+        roughness: 0.42, metalness: 0.28,
+        wireframe: wire, side: THREE.DoubleSide,
+        transparent: true, opacity: 1,
+      });
+      const mesh = new THREE.Mesh(geo, mat);
+      mesh.name = g.name;
+      mesh.userData.part = g.name;
+
+      const sub = new THREE.Group();
+      sub.add(mesh);
+      if (opts.edges !== false) {
+        try {
+          const edges = new THREE.EdgesGeometry(geo, 18);
+          const line = new THREE.LineSegments(edges, new THREE.LineBasicMaterial({
+            color: 0xffffff, transparent: true, opacity: 0.15,
+          }));
+          sub.add(line);
+          mesh.userData.edges = line;
+        } catch {}
+      }
+      // A bone has to rotate about its own pivot, and a child has to ride its
+      // parent. So the geometry is moved so the pivot sits at the bone's
+      // origin, and the bone is then placed at its pivot relative to its
+      // parent's. This is the same transform the GLB exporter needs, and
+      // without it a nested rig animates from the wrong point entirely.
+      const isBone = g.kind === 'bone';
+      if (isBone) {
+        const pv = pivotOf[g.name];
+        geo.translate(-pv[0], -pv[1], -pv[2]);
+        if (mesh.userData.edges) mesh.userData.edges.geometry.translate(-pv[0], -pv[1], -pv[2]);
+        const par = parentOf[g.name];
+        if (par && pivotOf[par]) {
+          const pp = pivotOf[par];
+          sub.position.set(pv[0] - pp[0], pv[1] - pp[1], pv[2] - pp[2]);
+        } else {
+          sub.position.set(offX + pv[0], offY + pv[1], offZ + pv[2]);
+        }
+        sub.userData.basePos = sub.position.clone();
+        sub.userData.bone = g.name;
+        boneSubs[g.name] = sub;
+      } else {
+        sub.position.set(offX, offY, offZ);
+      }
+      sub.userData.part = g.name;
+      partMeshes[g.name] = mesh;
+      if (!isBone) grp.add(sub);
+    });
+
+    // Parent the bones once every group exists, so declaration order cannot
+    // leave a child orphaned.
+    Object.keys(boneSubs).forEach(name => {
+      const par = parentOf[name];
+      if (par && boneSubs[par]) boneSubs[par].add(boneSubs[name]);
+      else grp.add(boneSubs[name]);
+    });
+    const sx = mxx - mnx, sy = mxy - mny, sz = mxz - mnz;
+    radius = Math.max(sx, sy, sz) || 20;
+    centreY = sy / 2;
+    return { grp, partMeshes, boneSubs, radius, centreY };
+  }
+
+  /** Textures are flat art, so show the real generated PNG on a tile grid. */
+  function buildTexturePlane(url, px) {
+    const grp = new THREE.Group();
+    const loader = new THREE.TextureLoader();
+    loader.setCrossOrigin('anonymous');
+    const tex = loader.load(url + '?t=' + Date.now(), () => renderer.render(scene, camera));
+    tex.magFilter = THREE.NearestFilter;
+    tex.minFilter = THREE.NearestFilter;
+    tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+    tex.repeat.set(3, 3);
+    const mat = new THREE.MeshStandardMaterial({ map: tex, roughness: 0.65, metalness: 0.25, wireframe });
+    const cube = new THREE.Mesh(new THREE.BoxGeometry(14, 14, 14), mat);
+    cube.position.y = 7;
+    grp.add(cube);
+    const edges = new THREE.EdgesGeometry(cube.geometry);
+    const lines = new THREE.LineSegments(edges, new THREE.LineBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.18 }));
+    lines.position.y = 7;
+    grp.add(lines);
+    modelRadius = 14;
+    modelCentreY = 7;
+    partMeshes = {};
+    if (px) tex.repeat.set(1, 1);
+    return grp;
+  }
+
+  /** Shown when the revision does not compile — honest, not a fake model. */
+  function buildFailureMarker() {
+    const grp = new THREE.Group();
+    const g = new THREE.BoxGeometry(10, 10, 10);
+    const m = new THREE.MeshStandardMaterial({
+      color: 0x2a1518, roughness: 0.8, metalness: 0.1, transparent: true, opacity: 0.35, wireframe: true,
+    });
+    const box = new THREE.Mesh(g, m);
+    box.position.y = 5;
+    grp.add(box);
+    modelRadius = 14;
+    modelCentreY = 5;
+    partMeshes = {};
+    return grp;
+  }
+
+  function fitGrid() {
+    if (!HAS3D) return;
+    buildGrid(Math.max(24, Math.ceil(modelRadius * 2.2 / 10) * 10));
+  }
+
+  /** The studio rig is relative to whatever is on stage.
+   *
+   *  The key, rim and bounce keep their directions but re-anchor around the
+   *  model's own size, so a 6-voxel gizmo and a 120-voxel keep are BOTH lit
+   *  from outside themselves. With fixed positions the rig was tuned for
+   *  small models and sat buried inside anything larger, which read as a
+   *  murky self-lit blob instead of an object under studio light.
+   */
+  function fitStudioRig() {
+    if (!HAS3D || typeof keyLight === 'undefined' || !keyLight) return;
+    const r = modelRadius || 20;
+    const place = (light, dx, dy, dz, k, floor) => {
+      const m = Math.hypot(dx, dy, dz) || 1;
+      const d = Math.max(r * k + floor, 12);
+      light.position.set(dx / m * d, dy / m * d, dz / m * d);
+    };
+    place(keyLight, 24, 45, 26, 2.6, 8);    // key: high front-right
+    place(rimLight, -25, 20, -25, 3.0, 10); // rim: behind, colder
+    place(bounce, 0, -20, 10, 2.0, 6);      // bounce: below, faint
+  }
+
+  /** Pull the real mesh for the active revision and put it on the stage. */
+  function stageBusy(on, label) {
+    const el = document.getElementById('stage-loading');
+    if (!el) return;
+    el.classList.toggle('hidden', !on);
+    el.classList.toggle('flex', !!on);
+    if (on) document.getElementById('stage-loading-label').textContent = label || 'LOADING…';
+  }
+
+  async function rebuildStage() {
+    const p = getActiveProject(); const c = getActiveCommit();
+    clearStage();
+    state.mesh = null;
+    if (!p || !c) { stageBusy(false); renderOrthoBlueprints(); return; }
+    stageBusy(true, resolvedTrack(p) === 'structure'
+      ? `BUILDING ${p.name.toUpperCase()}…` : `LOADING ${p.name.toUpperCase()}…`);
+
+    if (!API.LIVE) {
+      stageBusy(false);
+      if (HAS3D) assetRoot.add(buildFailureMarker());
+      renderOrthoBlueprints();
+      return;
+    }
+
+    // The mesh is fetched whether or not the 3D stage exists — the 2D
+    // blueprints and the telemetry panel are driven from the same payload.
+    let payload = null;
+    try {
+      payload = await apiCall(`/api/mesh/${encodeURIComponent(p.id)}/${encodeURIComponent(c.id)}`);
+    } catch (err) {
+      payload = { ok: false, error: err.message };
+    }
+    state.mesh = payload;
+    // The clip list and the duration are DOM, so they are populated here
+    // rather than inside the 3D builder - a machine with no working WebGL
+    // should still be able to see which clips a revision carries.
+    syncClipPicker();
+
+    if (HAS3D) {
+      // A driver or WebGL fault here must not take the Studio down with it:
+      // the report, the blueprints and the exports do not depend on it.
+      try {
+        if (payload && payload.ok && payload.kind === 'texture') {
+          assetRoot.add(buildTexturePlane(API.BASE + payload.preview, payload.size));
+        } else if (payload && payload.ok && payload.positions && payload.positions.length) {
+          assetRoot.add(buildRealMesh(payload));
+          // These walk assetRoot, so they run once the mesh is in it.
+          applySlotTextures();
+          buildCut = null;
+          refreshBuildView();
+        } else {
+          assetRoot.add(buildFailureMarker());
+        }
+        // Every path, so the VIEW pod matches the asset actually on screen -
+        // a texture has no sun to move and must not inherit the last one's.
+        renderStageBar();
+        fitGrid();
+        fitStudioRig();
+        // The sun's orbit radius is relative to the model, so it has to be
+        // re-anchored every time the asset on stage changes - otherwise a
+        // huge build kept the gizmo from the small one before it.
+        if (typeof applySun === 'function') applySun();
+        resetView(true);
+      } catch (err) {
+        console.warn('3D stage failed for this revision:', err.message);
+      }
+    }
+    stageBusy(false);
+    renderFormsCard();
+    renderOrthoBlueprints();
+    renderComponents();
+    updateScopeRow();
+    updateHardwarePanel();
+  }
+
+  /* --- ORBIT CAMERA ----------------------------------------------------
+   * The old build rotated the asset itself on two axes at once, which rolls
+   * the horizon and tilts everything diagonally — there was no way to get
+   * back to level. This is a standard turntable instead: the asset never
+   * moves, the camera orbits it. Azimuth wraps freely, pitch is clamped just
+   * short of the poles so the view can never flip, and up is always +Y.
+   * Left-drag orbits, right/middle-drag pans, wheel zooms at the target.
+   * ------------------------------------------------------------------- */
+  const orb = {
+    az: Math.PI * 0.25,   // horizontal angle
+    el: Math.PI * 0.30,   // polar angle from +Y, clamped below
+    dist: 60,
+    target: { x: 0, y: 0, z: 0 },
+  };
+  const EL_MIN = 0.08, EL_MAX = Math.PI - 0.08;
+
+  function applyCamera() {
+    if (!HAS3D) return;
+    try { _applyCamera(); } catch (err) { console.warn('camera update failed:', err.message); }
+  }
+  function _applyCamera() {
+    orb.el = Math.max(EL_MIN, Math.min(EL_MAX, orb.el));
+    orb.dist = Math.max(modelRadius * 0.25, Math.min(modelRadius * 20, orb.dist));
+    const se = Math.sin(orb.el), ce = Math.cos(orb.el);
+    camera.position.set(
+      orb.target.x + orb.dist * se * Math.sin(orb.az),
+      orb.target.y + orb.dist * ce,
+      orb.target.z + orb.dist * se * Math.cos(orb.az),
+    );
+    camera.up.set(0, 1, 0);           // horizon stays level, always
+    camera.lookAt(orb.target.x, orb.target.y, orb.target.z);
+    const yaw = ((orb.az * 180 / Math.PI) % 360 + 360) % 360;
+    const pitch = 90 - orb.el * 180 / Math.PI;
+    const rx = document.getElementById('hud-rot-x');
+    const ry = document.getElementById('hud-rot-y');
+    if (rx) rx.textContent = pitch.toFixed(1) + '°';
+    if (ry) ry.textContent = yaw.toFixed(1) + '°';
+  }
+
+  let drag = null;
+  vp.addEventListener('contextmenu', e => e.preventDefault());
+  vp.addEventListener('pointerdown', e => {
+    if (!HAS3D) return;
+    vp.setPointerCapture?.(e.pointerId);
+    const pan = e.button === 1 || e.button === 2 || e.shiftKey;
+    drag = { x: e.clientX, y: e.clientY, pan, moved: 0 };
+    vp.style.cursor = pan ? 'move' : 'grabbing';
+  });
+  function endDrag(e) {
+    if (!drag) return;
+    // A click that barely moved is a selection, not an orbit.
+    if (drag.moved < 5 && !drag.pan) pickAt(e);
+    drag = null;
+    vp.style.cursor = '';
+  }
+  window.addEventListener('pointerup', endDrag);
+  window.addEventListener('pointercancel', () => { drag = null; vp.style.cursor = ''; });
+  window.addEventListener('pointermove', e => {
+    if (!drag || !HAS3D) return;
+    const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
+    drag.moved += Math.abs(dx) + Math.abs(dy);
+    if (drag.pan) {
+      // Pan across the camera's own screen plane, scaled to the zoom level.
+      const k = orb.dist * 0.0022;
+      const sinA = Math.sin(orb.az), cosA = Math.cos(orb.az);
+      orb.target.x -= (dx * cosA - dy * Math.cos(orb.el) * sinA) * k;
+      orb.target.z -= (-dx * sinA - dy * Math.cos(orb.el) * cosA) * k;
+      orb.target.y += dy * Math.sin(orb.el) * k;
+    } else {
+      orb.az -= dx * 0.006;
+      orb.el -= dy * 0.006;
+    }
+    drag.x = e.clientX; drag.y = e.clientY;
+    applyCamera();
+  });
+  vp.addEventListener('wheel', e => {
+    if (!HAS3D) return;
+    e.preventDefault();
+    orb.dist *= e.deltaY > 0 ? 1.1 : 0.9;
+    applyCamera();
+  }, { passive: false });
+
+  // Exact angles, so a named view is always the same view.
+  const CAM_VIEWS = {
+    iso:   { az: Math.PI * 0.25, el: Math.PI * 0.30 },
+    front: { az: 0,              el: Math.PI * 0.5 },
+    side:  { az: Math.PI * 0.5,  el: Math.PI * 0.5 },
+    top:   { az: 0,              el: EL_MIN },
+  };
+  function setCameraPreset(key, silent = false) {
+    if (!silent) syncSettings({ cameraPreset: key });
+    document.querySelectorAll('.cam-btn').forEach(b => {
+      const on = b.dataset.cam === key;
+      b.className = on
+        ? 'cam-btn px-3 py-1 rounded-full font-mono text-[11px] font-semibold bg-white/20 text-white border border-white/25 shadow-sm tactile-btn'
+        : 'cam-btn px-3 py-1 rounded-full font-mono text-[11px] font-medium text-zinc-400 hover:text-zinc-200 tactile-btn';
+    });
+    if (!HAS3D) return;
+    const v = CAM_VIEWS[key] || CAM_VIEWS.iso;
+    orb.az = v.az; orb.el = v.el;
+    applyCamera();
+  }
+  document.querySelectorAll('.cam-btn').forEach(b =>
+    b.addEventListener('click', () => { state.settings.cameraPreset = b.dataset.cam; setCameraPreset(b.dataset.cam); }));
+
+  /** Frame the whole asset: centre the target on it and back off to fit. */
+  function resetView(keepAngle = true) {
+    if (!HAS3D) return;
+    orb.target = { x: 0, y: modelCentreY, z: 0 };
+    orb.dist = modelRadius * 2.4;
+    if (!keepAngle) { orb.az = CAM_VIEWS.iso.az; orb.el = CAM_VIEWS.iso.el; }
+    applyCamera();
+  }
+  document.getElementById('cam-reset').addEventListener('click', () => {
+    resetView(false);
+    toast('VIEW RESET', 'Back to the framed isometric view');
+  });
+
+  /* --- Scrubber & playback -------------------------------------------- */
+  const scrubber = document.getElementById('timeline-scrubber');
+  let scrubbing = false;
+  function scrubFrom(e) {
+    const r = scrubber.getBoundingClientRect();
+    animTime = Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)) * animDuration;
+    poseBones();
+    updateScrubberUI();
+  }
+  function updateScrubberUI() {
+    const pct = animDuration ? (animTime / animDuration) * 100 : 0;
+    document.getElementById('scrubber-fill').style.width = `${pct.toFixed(1)}%`;
+    document.getElementById('scrubber-time').textContent = `${animTime.toFixed(2)}s`;
+    document.getElementById('scrubber-total').textContent = `${animDuration.toFixed(2)}s`;
+  }
+  scrubber.addEventListener('pointerdown', e => { scrubbing = true; isPlaying = false; updatePlayIcon(); scrubFrom(e); });
+  window.addEventListener('pointermove', e => { if (scrubbing) scrubFrom(e); });
+  window.addEventListener('pointerup', () => { scrubbing = false; });
+  function updatePlayIcon() {
+    document.querySelector('#play-pause-btn .material-symbols-outlined').textContent = isPlaying ? 'pause' : 'play_arrow';
+  }
+  document.getElementById('play-pause-btn').addEventListener('click', () => { isPlaying = !isPlaying; updatePlayIcon(); });
+
+
+  document.getElementById('cam-lit').addEventListener('click', () => {
+    const L = lightData();
+    if (!L) {
+      toast('NOTHING TO LIGHT', 'LIT mode needs a structure — only builds carry light levels.', 'warn');
+      return;
+    }
+    litMode = !litMode;
+    markToggle('cam-lit', litMode);
+    if (litMode) buildHeat = false;
+    applyLitMode();
+    renderBuildHud();
+    syncSettings({ litMode });
+    if (litMode && !L.emitterCount) {
+      toast('NO EMITTERS', 'Nothing in this build emits light — add material … light=14', 'warn');
+    }
+  });
+
+  document.getElementById('cam-wireframe').addEventListener('click', () => {
+    wireframe = !wireframe;
+    markToggle('cam-wireframe', wireframe);
+    assetRoot.traverse(o => { if (o.material && 'wireframe' in o.material) o.material.wireframe = wireframe; });
+    syncSettings({ wireframe });
+  });
+  document.getElementById('cam-autorotate').addEventListener('click', () => {
+    autoRotate = !autoRotate;
+    markToggle('cam-autorotate', autoRotate);
+    syncSettings({ autoRotate });
+  });
+  document.getElementById('cam-floor').addEventListener('click', () => {
+    showFloor = !showFloor;
+    markToggle('cam-floor', showFloor);
+    if (gridMajor) gridMajor.visible = showFloor;
+    if (gridSub) gridSub.visible = showFloor;
+    syncSettings({ showFloor });
+  });
+
+  /* --- Render loop ----------------------------------------------------- */
+  let lastFrame = performance.now(), frames = 0, fpsLast = performance.now(), frameMs = 0;
+  /* ------------------------------------------------------------------
+   * ANIMATION PLAYBACK
+   * The compiler has always produced real keyframe animation and exported
+   * it as proper glTF channels - but the viewport never received the keys,
+   * so animDuration sat at a hardcoded 0.5 and the scrubber drove nothing.
+   * Rotation is XYZ Euler degrees about the bone's pivot, which is exactly
+   * what the GLB exporter writes, so what you scrub is what you ship.
+   * ------------------------------------------------------------------ */
+  function clipsOf() {
+    return (state.mesh && state.mesh.ok && state.mesh.animations) || {};
+  }
+
+  function syncClipPicker() {
+    const clips = clipsOf();
+    const names = Object.keys(clips);
+    const sel = document.getElementById('anim-clip-select');
+    const lab = document.getElementById('anim-name-label');
+    const dot = document.getElementById('anim-dot');
+    if (!sel || !lab) return;
+    if (!names.length) {
+      activeClip = '';
+      animDuration = 0;
+      sel.classList.add('hidden');
+      lab.classList.remove('hidden');
+      lab.textContent = 'static';
+      if (dot) dot.className = 'w-1.5 h-1.5 rounded-full bg-zinc-600';
+      updateScrubberUI();
+      return;
+    }
+    if (!names.includes(activeClip)) activeClip = names[0];
+    sel.innerHTML = names.map(n =>
+      `<option value="${escapeHtml(n)}"${n === activeClip ? ' selected' : ''}>${escapeHtml(n)}${clips[n].loop ? ' ↻' : ''}</option>`).join('');
+    sel.classList.remove('hidden');
+    lab.classList.add('hidden');
+    if (dot) dot.className = 'w-1.5 h-1.5 rounded-full bg-emerald-400';
+    animDuration = Math.max(0.01, clips[activeClip].duration || 0);
+    if (animTime > animDuration) animTime = 0;
+    updateScrubberUI();
+    renderEventMarkers();
+  }
+
+  /** The same ease curves the GLB exporter bakes. ease= on a key shapes
+   *  the segment it starts, so what the viewport plays is what ships. */
+  const EASE = {
+    linear: f => f,
+    smooth: f => f * f * (3 - 2 * f),
+    in: f => f * f,
+    out: f => 1 - (1 - f) ** 2,
+    in_out: f => (f < 0.5) ? 2 * f * f : 1 - 2 * (1 - f) ** 2,
+    in_back: f => 2.70158 * f ** 3 - 1.70158 * f * f,
+    out_back: f => 1 + 2.70158 * (f - 1) ** 3 + 1.70158 * (f - 1) ** 2,
+    bounce: f => {
+      const n1 = 7.5625, d1 = 2.75;
+      if (f < 1 / d1) return n1 * f * f;
+      if (f < 2 / d1) { f -= 1.5 / d1; return n1 * f * f + 0.75; }
+      if (f < 2.5 / d1) { f -= 2.25 / d1; return n1 * f * f + 0.9375; }
+      f -= 2.625 / d1; return n1 * f * f + 0.984375;
+    },
+  };
+
+  /** Eased interpolation between the two keys straddling t, per bone.
+   *  Channels are independent: rot, pos and scale each straddle on their
+   *  own key subset, each with the ease of the key that starts the span. */
+  function sampleBone(keys, t) {
+    const pick = field => {
+      const ks = keys.filter(k => (k[field] || []).length === 3);
+      if (!ks.length) return null;
+      if (t <= ks[0].t) return ks[0][field].slice();
+      if (t >= ks[ks.length - 1].t) return ks[ks.length - 1][field].slice();
+      for (let i = 0; i < ks.length - 1; i++) {
+        const a = ks[i], b = ks[i + 1];
+        if (t >= a.t && t <= b.t) {
+          const span = b.t - a.t;
+          let f = span > 1e-6 ? (t - a.t) / span : 0;
+          f = (EASE[a.ease] || EASE.linear)(f);
+          return [0, 1, 2].map(j => a[field][j] + (b[field][j] - a[field][j]) * f);
+        }
+      }
+      return ks[ks.length - 1][field].slice();
+    };
+    return { rot: pick('rot'), pos: pick('pos'), scale: pick('scale') };
+  }
+
+  function poseBones() {
+    if (!HAS3D) return;
+    const names = Object.keys(boneSubs);
+    if (!names.length) return;
+    // Back to rest first, so a bone the clip never mentions does not keep a
+    // pose left over from the clip before it.
+    names.forEach(n => {
+      const sub = boneSubs[n];
+      sub.rotation.set(0, 0, 0);
+      sub.scale.set(1, 1, 1);
+      if (sub.userData.basePos) sub.position.copy(sub.userData.basePos);
+    });
+    const clip = clipsOf()[activeClip];
+    if (!clip || !clip.keys || !clip.keys.length) return;
+    const byBone = {};
+    clip.keys.forEach(k => { (byBone[k.bone] = byBone[k.bone] || []).push(k); });
+    Object.keys(byBone).forEach(bn => {
+      const sub = boneSubs[bn];
+      if (!sub) return;
+      const keys = byBone[bn].slice().sort((a, b) => a.t - b.t);
+      const { rot, pos, scale } = sampleBone(keys, animTime);
+      if (rot) {
+        sub.rotation.set(rot[0] * Math.PI / 180, rot[1] * Math.PI / 180, rot[2] * Math.PI / 180);
+      }
+      if (pos && sub.userData.basePos) {
+        sub.position.set(sub.userData.basePos.x + pos[0],
+                         sub.userData.basePos.y + pos[1],
+                         sub.userData.basePos.z + pos[2]);
+      }
+      // Scale is a multiplier about the bone's pivot (the group's origin),
+      // so squash and stretch bends children with it.
+      if (scale) sub.scale.set(scale[0], scale[1], scale[2]);
+    });
+  }
+
+  /* --- Animation events: the combat layer -----------------------------
+   * A marker on the clip's timeline that fires when the playhead crosses
+   * it - Unity's animation events / Unreal's notifies. The viewport spawns
+   * fx, shakes the camera and blips a cue; the engine gets the same moments
+   * through the GLB extras and the _cues.json export. */
+  const firedLog = [];
+  function eventsOfClip(name) {
+    const c = clipsOf()[name || activeClip];
+    return (c && c.events) || [];
+  }
+  function boneWorldPos(name) {
+    const sub = boneSubs[name];
+    if (!sub) return null;
+    try {
+      const v = new THREE.Vector3();
+      sub.getWorldPosition(v);
+      return v;
+    } catch { return null; }
+  }
+  function fireStudioEvent(ev) {
+    firedLog.push(Object.assign({}, ev, { clip: activeClip, at: animTime }));
+    if (firedLog.length > 200) firedLog.shift();
+    if (window.VFX) {
+      try {
+        VFX.fireEvent(ev, {
+          bonePos: ev.bone ? boneWorldPos(ev.bone) : null,
+          radius: modelRadius || 20,
+        });
+      } catch {}
+    }
+  }
+  /** Fire every event the playhead crossed, loop wraps included. */
+  function advanceEvents(prev, now) {
+    const evs = eventsOfClip();
+    if (!evs.length) return;
+    const crossed = e => (now >= prev)
+      ? (e.t > prev && e.t <= now)
+      : (e.t > prev || e.t <= now);
+    evs.forEach(e => { if (crossed(e)) fireStudioEvent(e); });
+  }
+
+  const EVENT_COLORS = {
+    hit: '#f87171', window: '#34d399', telegraph: '#fbbf24', fx: '#a78bfa',
+    sfx: '#38bdf8', camera: '#60a5fa', footstep: '#a1a1aa',
+    projectile: '#fb923c', message: '#a1a1aa',
+  };
+  function renderEventMarkers() {
+    const host = document.getElementById('timeline-scrubber');
+    if (!host) return;
+    host.querySelectorAll('.vfx-marker').forEach(m => m.remove());
+    const evs = eventsOfClip();
+    if (!evs.length || !animDuration) return;
+    evs.forEach(e => {
+      const m = document.createElement('div');
+      m.className = 'vfx-marker';
+      m.style.left = `${Math.max(0, Math.min(100, (e.t / animDuration) * 100))}%`;
+      m.style.background = EVENT_COLORS[e.type] || '#a1a1aa';
+      m.title = `${e.type} "${e.name}" @ ${e.t.toFixed(2)}s${e.bone ? ' · ' + e.bone : ''}`;
+      m.addEventListener('pointerdown', ev => {
+        ev.stopPropagation();
+        animTime = e.t; poseBones(); updateScrubberUI();
+      });
+      host.appendChild(m);
+    });
+  }
+
+  document.getElementById('anim-clip-select').addEventListener('change', e => {
+    activeClip = e.target.value;
+    animTime = 0;
+    const c = clipsOf()[activeClip];
+    animDuration = Math.max(0.01, (c && c.duration) || 0);
+    updateScrubberUI();
+    poseBones();
+    renderEventMarkers();
+  });
+
+  /* A small read-only window onto the running viewport. Handy for inspecting
+   * a rig from the browser console, and it gives the browser tests something
+   * to assert on other than pixels. */
+  window.__studio = {
+    get clips() { return clipsOf(); },
+    get clip() { return activeClip; },
+    get time() { return animTime; },
+    get duration() { return animDuration; },
+    get meshOk() { return !!(state.mesh && state.mesh.ok); },
+    get project() { return (getActiveProject() || {}).id || ''; },
+    /* Motion & vfx surfaces, so browser tests can assert on the combat
+     * layer without reading pixels: the events on the playing clip, the
+     * fx definitions in the payload, and everything fired so far. */
+    get events() { return eventsOfClip(); },
+    get fx() { return (state.mesh && state.mesh.fx) || {}; },
+    get fired() { return firedLog.slice(); },
+    clearFx() { firedLog.length = 0; if (window.VFX) VFX.clear(); },
+    fireEvent(ev) { fireStudioEvent(ev); return true; },
+    bones() {
+      const out = {};
+      Object.keys(boneSubs).forEach(n => {
+        const sb = boneSubs[n];
+        out[n] = {
+          pos: [sb.position.x, sb.position.y, sb.position.z],
+          rotDeg: [sb.rotation.x, sb.rotation.y, sb.rotation.z].map(r => r * 180 / Math.PI),
+          children: sb.children.filter(c => c.userData && c.userData.bone).map(c => c.userData.bone),
+        };
+      });
+      return out;
+    },
+    seek(t) { animTime = t; poseBones(); updateScrubberUI(); return this.bones(); },
+    get lit() { return { on: litMode, lights: gameLightRoot ? gameLightRoot.children.length : 0,
+                         data: lightData() }; },
+    clipsFromBrief(t) { return clipsFromBrief(t); },
+    reveal(pid) { revealAsset(pid, { flash: true }); },
+    texlib: {
+      open: () => openTexLib(),
+      list: () => (state.textureList || []).map(t => ({
+        name: t.name, source: t.source, target: t.intent && t.intent.target,
+        w: t.w, h: t.h, url: t.url })),
+      mine: () => (state.textureList || []).filter(t => t.source === 'imported').map(t => t.name),
+      slot: () => texlibSlot,
+      pick: (hex) => { texlibSlot = hex; renderTexLib(); return texlibSlot; },
+      paint: (name) => {
+        const el = document.querySelector(`[data-texlib-tex="${name}"]`);
+        if (!el) return 'not offered: ' + name;
+        el.click(); return 'clicked ' + name;
+      },
+      tiles: () => [...document.querySelectorAll('[data-texlib-tex]')].length,
+      shown: () => [...document.querySelectorAll('#texlib-body img')].map(i => ({
+        src: i.getAttribute('src'), w: i.naturalWidth })),
+    },
+    probeSlots() {
+      const st = (state.mesh && state.mesh.slotTextures) || null;
+      const out = { st, meshes: [] };
+      if (!assetRoot) return { error: 'no assetRoot' };
+      assetRoot.traverse(o => {
+        if (!o.geometry) return;
+        const a = o.geometry.attributes || {};
+        const row = { part: o.userData && o.userData.part, hasPos: !!a.position, hasCol: !!a.color };
+        if (a.color && a.position) {
+          const C = a.color.array;
+          const seen = new Set();
+          for (let i = 0; i < C.length; i += 9) seen.add(hexOfVertex(C, i));
+          row.hexes = [...seen];
+        }
+        out.meshes.push(row);
+      });
+      return out;
+    },
+    get verts() {
+      let n = 0;
+      if (assetRoot) {
+        assetRoot.traverse(x => {
+          if (x.geometry && x.geometry.attributes && x.geometry.attributes.position
+              && x.userData && x.userData.part) {
+            n += x.geometry.attributes.position.array.length;
+          }
+        });
+      }
+      return n;
+    },
+    get rig() {
+      // Model-relative lighting, exposed so the scaling can be tested: the
+      // rig distances are multiples of the model's own radius.
+      const d = l => l ? +Math.hypot(l.position.x, l.position.y, l.position.z).toFixed(1) : null;
+      return { modelRadius, centreY: modelCentreY,
+               key: d(keyLight), rim: d(rimLight), bounce: d(bounce),
+               sun: d(sunLight) };
+    },
+    get build() { return { cut: buildCut, heat: buildHeat, levels: buildLevels(),
+                           zone: activeZone, zones: zonesOf(),
+                           sun: { on: sunOn, azi: sunAzi, ele: sunEle, sky: skyLevel,
+                                  intensity: sunLight ? sunLight.intensity : 0 } }; },
+    get plan() { return state.blockPlan; },
+    get shape() { return { on: state.blockShape, report: state.blockShapeReport }; },
+    palette() { return openProjectPalette(); },
+    get projects() { return { all: state.workspaces, active: state.settings.activeWorkspaceId || '' }; },
+    setProject(id) { return setActiveWorkspace(id); },
+    projectHistory(id) { return openProjectHistory(id); },
+    get forms() { return activeStyle().forms; },
+    get view() {
+      const pod = document.getElementById('view-pod');
+      const inside = document.getElementById('view-interior');
+      const vis = el => !!el && !el.classList.contains('hidden');
+      return {
+        kind: (state.mesh && state.mesh.kind) || '',
+        pod: vis(pod), interior: vis(inside), sunRow: vis(document.getElementById('sb-sun-row')),
+        inLeftRail: !!(pod && pod.closest('#left-pod-content')),
+        sunOn, sunGizmo, azi: sunAzi, ele: sunEle, sky: skyLevel,
+        marker: sunMarker ? {
+          visible: sunMarker.visible,
+          at: [Math.round(sunMarker.position.x), Math.round(sunMarker.position.y),
+               Math.round(sunMarker.position.z)],
+          parts: sunMarker.children.length,
+          line: !!(sunMarker.userData.line && sunMarker.userData.line.visible),
+        } : null,
+        showEdges,
+        edgeLines: (() => {
+          let n = 0, vis = 0;
+          if (assetRoot) assetRoot.traverse(o => {
+            const ln = o.userData && o.userData.edges;
+            if (ln) { n++; if (ln.visible) vis++; }
+          });
+          return { total: n, visible: vis };
+        })(),
+        controls: ['sb-sun', 'sb-gizmo', 'sb-edges', 'sb-azi', 'sb-ele', 'sb-sky',
+                   'sb-zone', 'sb-cut', 'sb-lit', 'sb-heat']
+          .filter(i => document.getElementById(i)).length,
+      };
+    },
+    maps: {
+      prompt: () => shelfText('slotmap'),
+      // Mirrors the real door, refresh included: an apply that does not
+      // re-render proves nothing about whether the texture arrives.
+      apply: async (t) => {
+        const p = getActiveProject();
+        const r = await apiCall('/api/slotmap/apply', {
+          method: 'POST', body: JSON.stringify({ projectId: (p || {}).id || '', text: t }),
+        });
+        state.slotInfo = r;
+        await loadTextureList();
+        renderSlots();
+        await rebuildStage();
+        return r;
+      },
+      shapesPrompt: () => shelfText('blockshapes'),
+      shapesApply: (t) => apiCall('/api/blockshapes/apply', {
+        method: 'POST', body: JSON.stringify({ text: t }),
+      }),
+      askVisible: () => !document.getElementById('texlib-askai').classList.contains('hidden'),
+      pasteVisible: () => !!document.getElementById('texlib-paste'),
+      batchPrompt: () => slotmapPromptFor(),
+      batchApply: (t) => apiCall('/api/slotmap/apply', {
+        method: 'POST', body: JSON.stringify({ text: t }),
+      }),
+      scope: (v) => {
+        const el = document.getElementById('texlib-scope');
+        if (v !== undefined) { el.value = v; el.dispatchEvent(new Event('change', { bubbles: true })); }
+        return { scope: texScope, options: [...el.options].map(o => o.value) };
+      },
+      paintAsset: (id) => {
+        const el = document.getElementById('texlib-asset');
+        if (id !== undefined) { el.value = id; el.dispatchEvent(new Event('change', { bubbles: true })); }
+        return { asset: texlibAsset, options: [...el.options].length };
+      },
+      offered: () => (state.textureList || []).map(t => ({ name: t.name, fits: t.fits })),
+      bound: () => ((texlibInfo || {}).bindings) || {},
+      select: (names) => {
+        state.selection = Object.values(state.projects)
+          .filter(p => names.includes(p.name)).map(p => p.id);
+        return state.selection.length;
+      },
+      steps: () => PROMPT_SHELF.map(p => p.id),
+    },
+    batch: {
+      stage: () => bulkStage,
+      items: () => bulkItems.map(i => ({ name: i.name, track: i.track, brief: i.brief })),
+      go: (n) => { setBulkStage(n); return bulkStage; },
+      type: (txt) => {
+        const el = document.getElementById('bulk-input');
+        el.value = txt; el.dispatchEvent(new Event('input', { bubbles: true }));
+        return bulkLines().length;
+      },
+      paste: (txt) => {
+        const el = document.getElementById('bulk-results');
+        el.value = txt; el.dispatchEvent(new Event('input', { bubbles: true }));
+        return (document.getElementById('bulk-match-note').textContent || '');
+      },
+      prompt: () => document.getElementById('bulk-prompt-body').textContent || '',
+      label: () => document.getElementById('confirm-bulk-btn').textContent,
+      visible: () => [1, 2, 3].filter(n =>
+        !document.getElementById('bulk-stage-' + n).classList.contains('hidden')),
+      next: () => document.getElementById('confirm-bulk-btn').click(),
+      open: (o) => { openBulk(o || { have: false, batch: true }); return bulkStage; },
+      count: () => Object.keys(state.projects).length,
+      made: (names) => Object.values(state.projects)
+        .filter(p => names.includes(p.name))
+        .map(p => ({ name: p.name, track: resolvedTrack(p),
+                     brief: (p.brief || '').slice(0, 40) })),
+    },
+    get slotTrace() { return slotTrace; },
+    get textured() {
+      const out = [];
+      if (assetRoot) {
+        assetRoot.traverse(o => {
+          if (o.geometry && o.geometry.attributes && o.geometry.attributes.uv) {
+            const ms = Array.isArray(o.material) ? o.material : [o.material];
+            out.push({ part: o.userData.part,
+                       uvs: o.geometry.attributes.uv.array.length,
+                       pos: o.geometry.attributes.position.array.length,
+                       groups: (o.geometry.groups || []).length,
+                       mats: ms.length,
+                       maps: ms.filter(m => m && m.map).length,
+                       mapUrls: ms.map(m => (m && m.map && (m.map.url || m.map.src)) || '').filter(Boolean),
+                       hasMap: ms.some(m => m && m.map) });
+          }
+        });
+      }
+      return { slots: (state.mesh && state.mesh.slotTextures) || null, meshes: out };
+    },
+  };
+

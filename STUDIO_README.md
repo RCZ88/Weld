@@ -1,7 +1,97 @@
 # DesignBridge Studio — setup & what was fixed
 
+> **v2.3, in one breath:** your data cannot be lost the way it was — the
+> bundle ships no database, the boot rebuilds the index from the
+> `projects/` tree on disk, and rotating backups land in
+> `workspace/backups/` automatically (a BACKUPS card in SETUP and
+> `--backup-now` / `--list-backups` / `--restore-backup` on the CLI; see
+> `RESTORE_YOUR_DATA.md`). The right sidebar gained a second surface,
+> AUTOMATE, behind a CAD ⇄ AUTOMATE toggle in its header — same pod, same
+> width, same aspect ratio, no floating layer, no collapse ghost. The
+> PROMPTS tab is back where it always was, a Ctrl+P prompt palette lists
+> every prompt and recognises any pasted AI reply (mapping / plan / zones
+> / block shapes / rename / pick / design document — prose and fences
+> included) and opens the door it belongs to, prefilled. The prompts tab
+> and the new batch mapping builder each have a SINGLE ⇄ BATCH toggle,
+> and in the batch builder EVERY asset can carry a different mapping —
+> per-colour picks of its own, or a config from its folder, its project,
+> or the studio. The left pod runs the full window height, the hardware
+> buffer folds away, and the pods trim themselves to the aspect ratio
+> they are given so nothing is ever off screen or underneath anything.
+
+> **This build's reorganisation + features.** The Studio is no longer two
+> monster files. The server is the `studio/` package (one module per concern —
+> see `studio/README_STUDIO.md`), and the UI is `ui/index.html` plus an
+> ordered `ui/js/*.js` chain and `ui/css/studio.css`. New in this build:
+>
+> - **The runbook** — one AI reply containing a numbered plan (folders, new
+>   assets, compiles, colour→texture bindings, animations, renames) executed
+>   by the Studio in order, validated step by step before anything is
+>   written. `POST /api/runbook/prompt|preview|apply`, the RUNBOOK door in
+>   PROMPTS, and `dbcheck.py plan.json --runbook` in the selfcheck bundle.
+> - **Multi-asset texture mapping, always** — every "ASK AI TO MAP" prompt
+>   now teaches the same multi-asset `strata.slotmap.v2` shape (the open
+>   asset is marked, the ask is stated), and the paste door previews exactly
+>   which colour goes to which texture on which asset before APPLY.
+> - **Model-relative lighting** — the studio key/rim/bounce rig, the sun and
+>   its gizmo, and the hover pane's light all re-anchor around each model's
+>   own bounding size, so nothing is lit from inside itself.
+> - **Library grid view** — LIST | GRID in the scene cartridges toolbar;
+>   grid shows every asset as a preview card, and STILL | ANIM decides
+>   whether hovering plays the asset's first animation clip.
+> - **A prompts panel you can search** — live filter plus grouped sections
+>   (set up once / per asset / batches), and every prompt now lives
+>   server-side (jsonpick included).
+> - **A roomier UI** — the smallest text lifted from 7.5px to a 9px floor,
+>   wider default pods, taller asset pane.
+> - **Folders in the prompt** — the master prompt now states the real folder
+>   tree and where the current asset lives, so replies file things somewhere
+>   that exists.
+
 Two files changed: `index.html` and `studio_server.py`.
 **`designbridge.py` is untouched** (verified byte-identical, `selftest` still green).
+
+---
+
+
+## What's new in v2.1 — plans, roles, scenes, MCP, and a much faster studio
+
+- **THE PLAN (`strata.plan.v2`)** — one reply is a whole plan, walked page by
+  page in the new **Plan Runner**: machine steps (folders, assets, compiles,
+  bindings, scoped defaults) run on their own, and `ask_human` steps stop for
+  the operator to look, tick a checklist, pick a choice or type an answer.
+  Answers and step results go back to the AI as one `strata.plan.status.v1`
+  block, so the next round plans from the truth. A plan survives a reload
+  and resumes where it stopped. Plain `strata.runbook.v1` still works.
+- **RUN LINKS** — any plan encodes into one clickable URL
+  (`#run=...`, compressed in the browser). Works on any AI website that
+  renders links: click, the runner opens with the plan loaded.
+- **MCP SERVER** — `mcp_server.py` exposes the studio as MCP tools
+  (list/read assets, validate and run plans, slotmap, scopes, export) for
+  Claude Desktop, Claude Code, Cursor and any MCP client. See
+  [MCP_SETUP.md](MCP_SETUP.md).
+- **ROLE-BASED PROMPTS** — the prompt shelf reads for five different
+  assistants: chat artist, automation planner, materials specialist, world
+  builder, and a **zero-context coding agent** that gets the whole system
+  (grammars, protocols, the local HTTP API) in one briefing.
+- **SCENE MODE** — several assets on one stage: place from the library,
+  drag on the floor, turn and scale by hand or number, save and reload
+  scenes. The rail at the top switches BUILD · SCENE, and **AUTOMATE** (or
+  the `A` key) opens the AI round trip on its own wide panel.
+- **SCOPED DEFAULTS** — texture bindings, block-shape mode and target size
+  can be set once at a folder or project level and every asset there
+  inherits them (asset-level values still win). The mapping door and the
+  plan `scope` op both write them.
+- **MUCH FASTER** — the bootstrap ships head revisions only (a 60-asset
+  library went from ~1.2 MB to a few KB gzipped; histories load on demand),
+  Tailwind is precompiled (no CDN runtime JIT), three.js is vendored,
+  responses are gzipped with ETag revalidation, thumbnails render lazily
+  and cache, and server-side plan steps stopped re-exporting whole artifact
+  sets per revision (a 60-asset plan: 21 s -> 1.7 s).
+- **FIXED** — the `material.map.dispose is not a function` crash that froze
+  the studio after switching away from a textured asset (slot-mapped meshes
+  carry material *arrays*; disposal now handles them and never disposes the
+  shared texture cache).
 
 ---
 
@@ -21,13 +111,16 @@ python3 studio_server.py --port 9000 --workspace ~/strata_assets
 python3 studio_server.py --ui /path/to/index.html     # if you move the UI
 ```
 
-All four files should sit in the same folder:
+Run from the bundle root — the layout is now:
 
 ```
-designbridge_studio/
-├── designbridge.py     the compiler (untouched)
-├── studio_server.py    the backend
-├── index.html          the UI
+glmDesignBridgeBundle/
+├── designbridge.py     the compiler (untouched, single file on purpose)
+├── structurebridge.py  the buildings compiler (also single file)
+├── studio_server.py    thin entry point
+├── studio/             the backend package (module map in studio/README_STUDIO.md)
+├── ui/                 index.html + css/ + the ordered js/ chain
+├── index.html          legacy single-file UI (still served if present first-come)
 └── workspace/          created on first run — SQLite + every revision on disk
 ```
 
@@ -2048,3 +2141,167 @@ on its last assertion and wrote nothing, so three good changes silently went
 with it. The surviving symptom was a toast saying TEXTURE BOUND while the
 database recorded it against the wrong asset. Worth remembering that a failed
 edit batch is not a no-op — it is a partial intention with no record.
+
+---
+
+## Round 36 — motion & vfx: the combat layer
+
+The model track had keyframe animation from the start: bones, pivots, rot and
+pos keys, exported as real glTF channels. But a *game* needs more than bones
+that move — an attack is timing. The moment damage goes active, the wind-up
+tell that says dodge now, the spark where the sword lands, the shake when the
+boss hits the ground. None of that had a place in the language.
+
+This round gives it one, holding the line the whole tool is built on: the AI
+writes *intent*, the compiler builds the thing.
+
+**Scale keys.** `key body t=0.35 scale=(1,0.85,1)` — a multiplier, 1 is rest,
+applied about the bone's pivot so children ride it. Squash on impact, stretch
+on anticipation, deflate on death. Exported as real glTF `scale` channels.
+
+**Eases.** `ease=` on any key shapes the segment it starts: `in_back` overshoots
+backwards first (free anticipation), `out` is the snap of a strike, `bounce`
+is a settle. The viewport evaluates the curves directly; the GLB export *bakes*
+eased segments into dense linear sub-keys (~30/s, capped) — because LINEAR is
+the only interpolation every glTF consumer honours, and the curve you wrote
+should survive the trip into any engine.
+
+**Events — the Unity-events / Unreal-notifies idea.** `event hit "impact"
+t=0.36 bone=sword` is a marker on the clip that fires when the playhead
+crosses it. Nine types, each meaning something to gameplay: `hit` (damage
+window), `window` (cancel/invuln/parry), `telegraph` (the boss wind-up tell),
+`fx`, `sfx` (a named sound cue), `camera` (shake, with strength), `footstep`,
+`projectile` (spawn point + direction), and `message` for anything else. The
+viewport shows every event as a coloured diamond on the scrubber — click to
+seek — fires them during playback, and keeps a log so you can *see* that the
+hit frame fired, not just trust it.
+
+**Fx — eleven particle archetypes.** `fx hit_spark spark color=#ffd34d
+count=16` describes an effect by intent; the kinds are `spark burst ring
+flash smoke trail muzzle beam projectile aura debris`, each with sane defaults
+so a bare `fx x spark` still looks right. A new engine (52-vfx.js) renders
+them on the stage: one pooled particle system with a small additive shader,
+a recipe per kind, camera shake for `camera` events, and synthesized WebAudio
+blips for `sfx` events — no audio files, the blips exist so *timing* is
+checkable by ear. Two dock toggles (FX, CUES) control both.
+
+**Where it all lands.**
+- **GLB** — scale channels, eased curves baked, events + the fx they use in
+  `animations[].extras.designbridge`.
+- **`.boxmodel.json`** — scale/ease on keys, `events` per clip, `fx` block.
+- **`_cues.json` — new.** The standalone cue sheet: every event on every clip
+  with its time and params, for FMOD/Wwise and gameplay code. There is a
+  **CUES** export key in the dock, and the ZIP bundle carries it too.
+- **The report** — EVENTS lines per clip, and when `hit` events exist, the
+  attack anatomy a combat designer argues about: `windup 0→0.36s → active
+  until 0.36s → recover to 0.75s`.
+- **The animate round trip** — the clips-only door now accepts events inside
+  the blocks and standalone `fx` lines; a resent fx replaces the old one, the
+  same way a resent clip does. The brief teaches the whole combat syntax and
+  lists the fx the rig already has. The plan `animate` op covers it, and MCP
+  gains `animate_prompt` / `animate_apply`.
+
+**Validation grew teeth.** Unknown ease, unknown event type, unknown fx kind,
+an event pointing at a bone that isn't there — each is an error with a
+suggestion. An fx nothing fires is a warning. And the extreme-pose check from
+the roadmap landed: a bone rotating more than 200° in one segment reads as a
+spin, so the compiler says so.
+
+**Combat chips.** The ANIMATE modal has one-tap clip sets — ATTACKS, BOSS,
+REACT, CAST, SHOOT, DEATH — because remembering the vocabulary should not be
+the hard part of choreographing a fight.
+
+Two files changed materially: `designbridge.py` (data classes, parser,
+validation, exports, selftest — all four assertions green: scale channel,
+baked easing, events in extras, cue sheet) and the studio server (payload,
+brief, merge, runbook, MCP, cues export). The UI gained `52-vfx.js` and edits
+to `05-stage-core.js`, `09-stage-bar.js`, `35-animate.js`, `45-boot.js`,
+`38-prompt-shelf.js`, `index.html`, `studio.css`. Checks: `selftest`,
+`checks/verify_all.py` (40/40), and a browser run asserting clips, events,
+fx, markers, eased sampling (-138° at the in_back overshoot), fired events
+and live particles through `window.__studio`.
+
+---
+
+## Round 37 — the stage reads properly: HUDs that were clipped, AUTOMATE that covers nothing, a grid that aligns, and a header that fits
+
+Four things were broken at once, and all four were about the same thing:
+the stage is a small, busy place, and every element on it has to earn its
+pixels without falling over another one.
+
+**The brightness read-outs never showed.** The LIT capsule (emitter count,
+how many standable cells are dark) and the BUILD inspector (blocks,
+materials, the truth about textures) were absolutely-positioned children
+of the bottom dock — a rounded, `overflow-hidden` pill about 44px tall.
+Both were clipped to nothing: the one number LIT mode exists to give was
+invisible. They now live in a `#viewport-hud-layer` of their own over the
+stage: the LIT capsule under the telemetry capsule (centred in the band
+between the pods), the BUILD inspector beside the left pod above the
+collapsed-ortho line — measured against the dock (66px), the ortho strip
+(96px) and both pods, so no pair can ever meet. And while in there, LIT
+mode's emitters were fixed: the code set the emissive colour and then the
+intensity to 0.0, so every lamp rendered as a dead black block in the one
+mode whose point is showing where light comes from. A material with
+`light>0` now glows in proportion to its level.
+
+**AUTOMATE stopped floating and started replacing.** It used to hang over
+the studio in its own 560px window — covering the right slab AND the
+stage, which is exactly the kind of stacking a small window cannot afford.
+It now takes over the right slab in place: the slab's own header, tab rail
+and panels ease out to the left, the automate surface eases in from the
+right — same glass pod, same width, same resizer, same spring physics
+(opening eases the slab a little wider and closing restores it, without
+touching your saved width). Anything that switches the slab to another tab
+hands it back first, so a compile's result is never hidden behind the
+panel. The two AI-round-trip cards moved with it properly this time: they
+were listed in the SETUP groups, and `buildSetupGroups()` — which runs on
+the first render, after every script — moved them straight back out again,
+so the original move silently undid itself.
+
+**The grid view aligned.** Each sub-folder's cards were wrapped in another
+2-column grid *inside* the parent's grid, halving card width per level of
+nesting: every card came out a different shape and nothing lined up with
+its folder. Now a folder is never a grid inside a grid — every folder, at
+any depth, gets one full-width header row (indented per depth, with the
+same elbow the list view's rail gives) and one 2-column run of cards that
+always starts at the panel's left edge. All cards are pixel-identical.
+Headers carry the full `tree-folder` behaviour: click to fold, right-click
+for the folder menu, drop an asset on one to file it. Empty folders show a
+dashed drop hint instead of vanishing.
+
+**The header fits every window.** The right cluster (mode rail, AUTOMATE,
+ortho, NEW_ASSET) used to overflow the viewport below ~1300px — NEW_ASSET
+was literally off screen. Side clusters are now pinned (`shrink-0`) and
+the middle one flexes, so a cramped window eats the middle first and never
+the primary key; optional labels drop out in width tiers (bare controls
+below 1600px, +labels at 1600, +branch map/CTX/branches/settings/LOD at
+1800). The engine pill carries its tier classes through repaints (the
+status code rebuilt `className` wholesale and used to strip them). The
+telemetry capsule is centred in the free band between the pods — not on
+the viewport — because the pods are different widths and a viewport-centred
+capsule ran under the wider one.
+
+**The frozen-Tailwind rule, written down at last.** The server swaps the
+Tailwind CDN for a precompiled snapshot (`ui/css/studio.tailwind.css`) so
+the app runs offline — but the snapshot cannot grow, and a class it does
+not contain renders as *nothing*, no error anywhere. That is how the BUILD
+inspector's size classes, the plan runner's `w-56`/`mt-4`, the VFX round's
+hover tones and the old `border-white/12` all silently vanished. Every
+utility the snapshot lacks is now hand-compiled in a marked FROZEN-TAILWIND
+PATCH block at the end of `studio.css` (never edit the snapshot itself),
+and `scripts/audit_tailwind_tokens.py` in the project scripts folder lists
+any class that is missing from both — run it whenever markup gains a class.
+
+Also fixed on the way past: `studio.css` shipped with literal `<style>`
+wrapper tags while being served as a linked sheet, which made the parser
+drop its first rule (the `:root` token block) entirely.
+
+Files touched: `ui/index.html` (HUD layer, header tiers, telemetry band),
+`ui/css/studio.css` (HUD anchors, AUTOMATE transition, grid sections, the
+frozen-tailwind patch), `ui/js/01-api.js`, `04`—`08`, `15-render.js`,
+`17-wiring.js`, `36-setup-groups.js`, `51-automate-panel.js`. Checks:
+`checks/verify_all.py` 40/40, plus a browser run asserting no console
+errors at 1280/1440/1600/1920, NEW_ASSET on screen at every width,
+pixel-identical grid cards, folder fold/unfold in both views, the AUTOMATE
+handover both ways, and LIT mode on a real `light=14` structure showing
+the survey pill and a glowing lamp (emissive `#ffd9a0` at intensity 1.16).

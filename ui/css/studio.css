@@ -592,6 +592,31 @@
    * =================================================================== */
   .z-\[15\] { z-index: 15; }
   .z-\[280\] { z-index: 280; }
+  /* --- overlay ladder -------------------------------------------------
+   * The snapshot also lacks every rung the later dialogs climb to, so a
+   * dialog invented after the snapshot rendered with NO z-index at all —
+   * which is how the locks page ended up behind the pods it was meant
+   * to cover. Every rung any dialog uses is compiled here:
+   *   250 batch-mapping + scene picker (also #batch-map-modal/#scene-pick-modal)
+   *   260 prompt palette (also #prompt-palette)
+   *   265 reserved (former locks page layer)
+   *   270 automate extras (history, sources, help)
+   *   280 plan runner
+   *   290 the feature matrix (one rung under the locks page)
+   *   300 busy bar (index.html)
+   *   340 THE LOCKS PAGE — the most forward layer in the app; it must
+   *       sit above every dialog because it is the one place that
+   *       configures the scopes all of them read.
+   * ------------------------------------------------------------------ */
+  .z-\[250\] { z-index: 250; }
+  .z-\[260\] { z-index: 260; }
+  .z-\[265\] { z-index: 265; }
+  .z-\[270\] { z-index: 270; }
+  .z-\[290\] { z-index: 290; }
+  .z-\[340\] { z-index: 340; }
+  /* Confirmations must survive every overlay: a toast that fires behind
+   * the very modal whose SAVE button produced it does not exist. */
+  #toast-stack { z-index: 500; }
   .top-\[86px\] { top: 86px; }
   .max-w-\[240px\] { max-width: 240px; }
   .w-\[62px\] { width: 62px; }
@@ -808,6 +833,23 @@
   .bg-white\/\[0\.04\] { background-color: rgba(255, 255, 255, 0.04); }
   .text-amber-100\/40 { color: rgba(254, 243, 199, 0.4); }
   .text-amber-100\/50 { color: rgba(254, 243, 199, 0.5); }
+
+  /* --- the locks page + feature matrix round ---------------------------
+   * The locks page shipped with amber/sky card classes the snapshot never
+   * contained, so its STYLE LOCK and ANIMATION LOCK cards rendered with
+   * no border and no tint - invisible chrome on a page that was also
+   * stuck on the wrong layer. Compiled here with them. */
+  .bg-amber-400\/\[0\.03\] { background-color: rgba(251, 191, 36, 0.03); }
+  .bg-sky-400\/\[0\.03\] { background-color: rgba(56, 189, 248, 0.03); }
+  .bg-sky-400\/10 { background-color: rgba(56, 189, 248, 0.1); }
+  .hover\:bg-sky-400\/20:hover { background-color: rgba(56, 189, 248, 0.2); }
+  .border-amber-400\/20 { border-color: rgba(251, 191, 36, 0.2); }
+  .border-sky-400\/20 { border-color: rgba(56, 189, 248, 0.2); }
+  .text-sky-100\/50 { color: rgba(224, 242, 254, 0.5); }
+  .text-amber-200\/70 { color: rgba(253, 230, 138, 0.7); }
+  .py-8 { padding-top: 2rem; padding-bottom: 2rem; }
+  @media (min-width: 768px) { .md\:p-8 { padding: 2rem; } }
+  .hover\:bg-black\/40:hover { background-color: rgba(0, 0, 0, 0.4); }
   .text-amber-200\/60 { color: rgba(253, 230, 138, 0.6); }
   .text-amber-200\/90 { color: rgba(253, 230, 138, 0.9); }
   .hover\:text-amber-100:hover { color: #fef3c7; }
@@ -817,3 +859,79 @@
   .hover\:bg-sky-300:hover { background-color: #7dd3fc; }
   .bg-sky-400\/\[0\.07\] { background-color: rgba(56, 189, 248, 0.07); }
   .bg-emerald-400\/\[0\.07\] { background-color: rgba(52, 211, 153, 0.07); }
+
+  /* --- v2.4: the bulk bar keeps a fixed shape --------------------------
+   * The note line reserves its height once, so switching THIS ASSET /
+   * SELECTED / AI PICKS / FOLDER - or ticking assets - never grows or
+   * shrinks the prompt card, and nothing downstream moves. */
+  #bulk-note { min-height: 12px; }
+  #bulk-chips::-webkit-scrollbar { height: 3px; }
+  #bulk-chips::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.18); border-radius: 2px; }
+
+  /* --- v2.4: the real hardware readout ----------------------------------
+   * Classes the frozen Tailwind snapshot never contained, compiled by
+   * hand like the rest of this block. */
+  .col-span-3 { grid-column: span 3 / span 3; }
+  .hw-sec-folded .hw-sec-body { display: none !important; }
+  .hw-sec-folded .hw-sec-chev { transform: rotate(180deg); }
+  .hw-sec-chev { transition: transform .15s ease; }
+
+  /* --- v2.4: the world builder panel ------------------------------------ */
+  #world-panel { max-height: calc(100vh - 200px); }
+  #world-panel .w-2\.5 { width: 0.625rem; }
+  #world-panel .h-2\.5 { height: 0.625rem; }
+  .col-span-full { grid-column: 1 / -1; }
+
+  /* --- v2.4: the stats screen, wider on a wide window ------------------ */
+  .stats-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  @media (min-width: 900px) { .stats-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+
+  /* --- v2.4: the three build steps fold, like every other card -------- */
+  .step-fold-body { display: flex; }
+  .step-folded .step-fold-body { display: none !important; }
+  .step-folded .step-fold-chev { transform: rotate(180deg); }
+  .step-fold-chev { transition: transform .15s ease; }
+
+  /* --- v2.4 round 2: the classes the new markup invented ---------------
+   * Hand-compiled like every block above, because the Tailwind snapshot
+   * is frozen and a class it never contained is a class that silently
+   * does nothing. Verified missing by the token audit. */
+  .max-w-\[130px\] { max-width: 130px; }
+  .max-w-\[45\%\] { max-width: 45%; }
+  .max-h-32 { max-height: 8rem; }
+  .w-\[268px\] { width: 268px; }
+  .w-\[86px\] { width: 86px; }
+  .w-\[70px\] { width: 70px; }
+  .w-\[130px\] { width: 130px; }
+  .aspect-\[16\/10\] { aspect-ratio: 16 / 10; }
+  .bg-\[\#0a0c11\] { background-color: #0a0c11; }
+  .h-2\.5 { height: 0.625rem; }
+  .w-2\.5 { width: 0.625rem; }
+  .min-h-\[12px\] { min-height: 12px; }
+  .max-w-\[94vw\], .max-w-\[95vw\], .max-w-\[96vw\] { max-width: 94vw; }
+  .max-w-\[95vw\] { max-width: 95vw; }
+  .max-w-\[96vw\] { max-width: 96vw; }
+  .max-h-\[calc\(100vh-200px\)\] { max-height: calc(100vh - 200px); }
+
+  /* The STATS and CLEANUP modals borrow the scene picker's card shape. */
+  #stats-modal, #cleanup-modal {
+    position: fixed; inset: 0; z-index: 360;
+    display: flex; align-items: center; justify-content: center;
+    padding: clamp(12px, 5vh, 64px) clamp(12px, 6vw, 80px);
+    background: rgba(4, 5, 8, 0.62);
+    backdrop-filter: blur(6px);
+    -webkit-backdrop-filter: blur(6px);
+  }
+  #stats-modal.hidden, #cleanup-modal.hidden { display: none !important; }
+  #stats-card, #cleanup-card {
+    width: min(720px, 100%);
+    max-height: min(82vh, 840px);
+    display: flex; flex-direction: column; min-height: 0;
+    background: rgba(18, 20, 26, 0.94);
+    border: 1px solid rgba(255, 255, 255, 0.16);
+    border-radius: 22px;
+    box-shadow: 0 32px 80px -12px rgba(0, 0, 0, 0.85),
+                inset 0 1px 0 rgba(255, 255, 255, 0.16);
+    overflow: hidden;
+  }
+  #world-panel { z-index: 20; }

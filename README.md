@@ -248,6 +248,8 @@ animation "attack" loop=false
 
 This is where mobs, bosses, and their attack animations come from. The GLB carries the bones and animation channels; the box-model JSON is a flat list a blocky-mob renderer can load directly.
 
+Keyframes accept the bone and the time in either order — `key arm_r t=0.25 rot=…`, `key arm_r 0.25 rot=…`, or `key 0.25 arm_r rot=…` — plus `at=`/`time=`/`frame=` (frames go through the clip's `fps`).
+
 ### `design` / `prop` — smooth parametric 3D
 
 Props are 2D profiles swept into 3D with `extrude`, `revolve`, or `loft`. Hollow objects put the void in the 2D profile, so parts are watertight by construction instead of by luck.
@@ -640,6 +642,14 @@ Studio v2 exposes a small JSON API. Responses are JSON except for thumbnails and
 | `POST` | `/api/branches/merge` | Merge a commit into `main`: `{projectId, sourceCommitId}`. |
 | `POST` | `/api/compile` | Extract DSL from an AI response, compile, and save a commit. |
 | `POST` | `/api/llm/run` | Relay a prompt to the configured LLM endpoint. |
+| `POST` | `/api/world` | Block worlds: `{action: list \| load \| save \| delete}`. |
+| `POST` | `/api/world/apply` | Apply a `db.world.ops.v1` document (preview with `apply:false`). |
+| `POST` | `/api/world/prompt` | The world-builder prompt, with your real asset names. |
+| `GET` | `/api/stats` | The studio, counted: assets, blocks, colours, lines, per-day series. |
+| `POST` | `/api/cleanup` | Scan or remove blank assets, failed-only assets, empty folders. |
+| `GET` | `/api/featurebrief` | The feature briefing prompt (what every build type can do). |
+| `GET` | `/api/toolsprompt` | The JSON tool-call contract (every format an agent can send). |
+| `GET` | `/api/query` | The read side: `what=assets\|tree\|asset\|textures\|locks\|scenes\|worlds\|sources\|automation\|stats`, with `folder`/`track`/`after`/`before`/`day`/`order` filters. |
 | `GET` | `/api/export/{project}/{commit}/{fmt}` | Download `glb`, `obj`, `stl`, `json`, or `zip`. |
 | `GET` | `/api/export/{project}/repo.zip` | Download the full repository archive. |
 | `GET` | `/api/thumb/{project}/{commit}` | Commit thumbnail PNG. |

@@ -119,6 +119,26 @@ RUNBOOK_OPS = {
         "does": "look assets up without changing anything: is each named asset there, where does it live, what track is it. Also answers folder queries (what is inside mobs/). Use it to test before you act.",
         "read": True,
     },
+    "style_lock": {
+        "fields": "level (global/project/folder), path?, text (or clear=true)",
+        "does": "set or clear the style lock for a scope: the locked colours and rules that ride every prompt under it. A folder lock beats the studio lock.",
+    },
+    "settings": {
+        "fields": "set (an object of studio settings)",
+        "does": "change studio settings: styleLock, targetSize, palette, lightCfg (sunPower, exposure, floor, gamma), and the UI defaults. Everything a human sets by hand.",
+    },
+    "world": {
+        "fields": "world, ops (world ops), size?, sun?, materials?",
+        "does": "build or edit a block world - the Minecraft-style scene canvas. The ops are place, fill, erase, paint, clear, asset, unasset (the world prompt teaches them).",
+    },
+    "cleanup": {
+        "fields": "what (blank, emptyFolders, failed)",
+        "does": "tidy the library: remove assets that never compiled a mesh, failed-only assets, and folders that hold nothing. Everything is listed in the report before it goes.",
+    },
+    "delete": {
+        "fields": "assets, (or folders with what=folders)",
+        "does": "delete assets by name - the nuclear op. Reversible only from a backup; say exactly what went in the note.",
+    },
 }
 
 
@@ -556,6 +576,111 @@ def _scope_of_step(storage, sim, step):
 def _check_step(storage, sim, step, op, title, notes):
     if op in ("stage", "note", "open"):
         return _check_flow(storage, sim, step, op, title, notes)
+
+    if op == "style_lock":
+        level = str(step.get("level") or "global").lower()
+        if level not in ("global", "studio", "project", "folder"):
+            return _mkrow(op, title, False,
+                          "level is global, project or folder")
+        text = str(step.get("text") or "").strip()
+        clear = bool(step.get("clear")) or str(step.get("clear", "")).lower() == "true"
+        if level == "folder":
+            path = normalize_folder(step.get("path"))
+            if not path:
+                return _mkrow(op, title, False,
+                              'a folder-scoped lock needs "path"')
+            label = f"folder {path}"
+        elif level == "project":
+            pid = str(step.get("project") or step.get("path") or "").strip()
+            e = sim.resolve(pid) if pid else None
+            if not e:
+                return _mkrow(op, title, False,
+                              'a project-scoped lock needs "project" (an asset name from it)')
+            label = f"project of {e['name']}"
+        else:
+            label = "the whole studio"
+        if not clear and not text:
+            return _mkrow(op, title, False,
+                          "a style lock needs text, or clear=true to remove it")
+        return _mkrow(op, title, True,
+                      ("clear the style lock for " if clear else
+                       f"set the style lock for {label}") + ("" if clear else f": {text[:60]}{'…' if len(text) > 60 else ''}"),
+                      level=level)
+
+    if op == "settings":
+        patch = step.get("set") if isinstance(step.get("set"), dict) else None
+        if not patch:
+            return _mkrow(op, title, False,
+                          'settings needs "set": {"styleLock": "...", ...}')
+        return _mkrow(op, title, True,
+                      "set " + ", ".join(sorted(patch.keys())))
+
+    if op == "world":
+        name = str(step.get("world") or step.get("name") or "").strip()
+        if not name:
+            return _mkrow(op, title, False,
+                          'a world step needs "world": the world name')
+        ops = step.get("ops")
+        if not isinstance(ops, list) or not ops:
+            return _mkrow(op, title, False,
+                          'a world step needs "ops": [place/fill/erase/paint/asset/...]')
+        # The real validation runs in apply_world_ops against a copy; here we
+        # only prove the shape, so the preview stays fast on huge fills.
+        doc = {"format": "db.world.ops.v1", "world": name}
+        for k in ("size", "sun", "materials"):
+            if step.get(k) is not None:
+                doc[k] = step[k]
+        doc["ops"] = [{"op": str(s.get("op") or "").strip().lower(),
+                       "at": s.get("at"), "from": s.get("from"), "to": s.get("to"),
+                       "block": s.get("block"), "mat": s.get("mat"),
+                       "name": s.get("name"), "rotY": s.get("rotY"),
+                       "scale": s.get("scale")} for s in ops if isinstance(s, dict)]
+        try:
+            chk = storage.apply_world_ops(doc, apply=False)
+            return _mkrow(op, title, True,
+                          f"{len(ops)} op(s) on world {name!r}: {chk.get('changes', 0)} change(s)"
+                          + ("; " + "; ".join(chk.get("report") or []) if chk.get("report") else ""),
+                          world=name)
+        except Exception as exc:
+            return _mkrow(op, title, False, f"{type(exc).__name__}: {exc}")
+
+    if op == "cleanup":
+        what = step.get("what") or ["blank", "emptyFolders"]
+        if isinstance(what, str):
+            what = [what]
+        allowed = {"blank", "emptyFolders", "failed"}
+        bad = [w for w in what if w not in allowed]
+        if bad:
+            return _mkrow(op, title, False,
+                          f"what can be {sorted(allowed)} - not {bad}")
+        scan = storage.scan_cleanup({"what": list(what)})
+        return _mkrow(op, title, True,
+                      f"remove {len(scan.get('blankAssets') or [])} blank asset(s), "
+                      f"{len(scan.get('failedAssets') or [])} failed-only asset(s), "
+                      f"{len(scan.get('emptyFolders') or [])} empty folder(s)",
+                      what=list(what))
+
+    if op == "delete":
+        names = step.get("assets") or []
+        if isinstance(names, str):
+            names = [names]
+        if not names:
+            return _mkrow(op, title, False,
+                          'delete needs "assets": [names] - there is no undo')
+        missing, found = [], []
+        for nm in names:
+            e = sim.resolve(str(nm))
+            if not e or e["id"].startswith("(new)"):
+                missing.append(str(nm))
+            else:
+                found.append(e["name"])
+        if missing:
+            return _mkrow(op, title, False,
+                          "no asset called " + ", ".join(missing))
+        return _mkrow(op, title, True,
+                      f"delete {len(found)} asset(s): " + ", ".join(found[:8])
+                      + ("…" if len(found) > 8 else ""),
+                      assets=found)
 
     if op == "scope":
         from studio.storage.scopes import SCOPE_KEYS
@@ -1125,6 +1250,81 @@ def _exec_step(storage, sim, step, op, row, title, notes):
         row(op, title, True,
             f"block shape {'ON' if want else 'OFF'}: "
             + (", ".join(c["name"] for c in r.get("changed") or []) or "nothing to change"))
+
+    elif op == "style_lock":
+        level = str(step.get("level") or "global").lower()
+        text = str(step.get("text") or "").strip()
+        clear = bool(step.get("clear")) or str(step.get("clear", "")).lower() == "true"
+        if level == "folder":
+            scope = "dir:" + normalize_folder(step.get("path"))
+        elif level == "project":
+            e = sim.resolve(str(step.get("project") or step.get("path") or ""))
+            if not e:
+                raise ValueError("no such project for the lock")
+            scope = "project:" + e["id"]
+        else:
+            scope = ""
+        storage.set_lock(scope, "" if clear else text)
+        row(op, title, True,
+            ("cleared" if clear else "locked") + f" the style lock for {scope or 'the studio'}")
+
+    elif op == "settings":
+        patch = step.get("set") if isinstance(step.get("set"), dict) else None
+        if not patch:
+            raise ValueError('settings needs "set": {...}')
+        # lightCfg arrives nested; the UI settings store takes it as one key.
+        clean = {}
+        for k, v in patch.items():
+            if k == "lightCfg" and isinstance(v, dict):
+                clean["lightCfg"] = v
+            else:
+                clean[str(k)] = v
+        storage.update_settings(clean)
+        row(op, title, True, "set " + ", ".join(sorted(clean.keys())))
+
+    elif op == "world":
+        name = str(step.get("world") or step.get("name") or "").strip()
+        doc = {"format": "db.world.ops.v1", "world": name}
+        for k in ("size", "sun", "materials"):
+            if step.get(k) is not None:
+                doc[k] = step[k]
+        doc["ops"] = step.get("ops") or []
+        r = storage.apply_world_ops(doc, apply=True)
+        row(op, title, True,
+            f"world {name!r}: {r.get('changes', 0)} change(s), "
+            f"{len((r.get('world') or {}).get('blocks') or {})} block(s) now")
+        for line in (r.get("report") or [])[:4]:
+            notes.append("world: " + line)
+
+    elif op == "cleanup":
+        what = step.get("what") or ["blank", "emptyFolders"]
+        if isinstance(what, str):
+            what = [what]
+        r = storage.apply_cleanup({"what": list(what)})
+        row(op, title, True,
+            f"removed {r.get('removedAssets', 0)} asset(s) and "
+            f"{r.get('removedFolders', 0)} folder(s)")
+
+    elif op == "delete":
+        names = step.get("assets") or []
+        if isinstance(names, str):
+            names = [names]
+        gone = []
+        for nm in names:
+            e = sim.resolve(str(nm))
+            if not e or e["id"].startswith("(new)"):
+                raise ValueError(f"no asset called {nm!r}")
+            gone.append(e["id"])
+        # Journaled: one Ctrl+Z brings the whole set back, because a plan
+        # that deletes should be exactly as recoverable as a hand delete.
+        self_r = storage.delete_projects_journaled(gone)
+        for pid in gone:
+            sim.projects.pop(next((n for n, p in sim.projects.items()
+                                   if p.get("id") == pid), ""), None)
+            sim.by_id.pop(pid, None)
+        row(op, title, True,
+            f"deleted {len(gone)} asset(s): " + ", ".join(names[:8])
+            + " (one ctrl+z brings them back)")
 
 
 # ------------------------------------------------------------------ prompt

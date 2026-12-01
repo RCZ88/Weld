@@ -668,17 +668,69 @@ def propagate_light(doc):
     return grid
 
 
-def light_survey(doc, grid=None):
+def propagate_sky(doc, grid=None):
+    """The sun's own channel, Minecraft-style.
+
+    Block light (propagate_light) starts at emitters and dies in the dark;
+    the sun starts at level LIGHT_MAX above every cell with open sky and
+    seeps sideways under eaves and into doorways, losing one level per
+    step. Without it, LIT mode paints every exterior wall black however
+    bright the display sun is - the vertex colours said level 0, and no
+    renderer argues with a vertex colour that says black.
+
+    Two passes, same as the engine's model:
+      1. columns: scan each (x, z) from the top; every air cell above the
+         first light-blocking cell gets full sky;
+      2. flood: BFS out from those cells, -1 per step, through anything
+         that does not block light, never raising a cell above what a
+         shorter path already gave it.
+    """
+    sx, sy, sz = doc.size
+    sky, queue = {}, []
+    for x in range(sx):
+        for z in range(sz):
+            for y in range(sy - 1, -1, -1):
+                if _blocks_light(doc.cells.get((x, y, z))):
+                    break
+                sky[(x, y, z)] = LIGHT_MAX
+                queue.append((x, y, z, LIGHT_MAX))
+    queue.sort(key=lambda q: -q[3])
+    head = 0
+    while head < len(queue):
+        x, y, z, lvl = queue[head]
+        head += 1
+        if lvl <= 1 or sky.get((x, y, z), 0) > lvl:
+            continue
+        for dx, dy, dz in ((1, 0, 0), (-1, 0, 0), (0, 1, 0),
+                           (0, -1, 0), (0, 0, 1), (0, 0, -1)):
+            nx, ny, nz = x + dx, y + dy, z + dz
+            if not (0 <= nx < sx and 0 <= ny < sy and 0 <= nz < sz):
+                continue
+            nxt = lvl - 1
+            if nxt <= sky.get((nx, ny, nz), 0):
+                continue
+            if _blocks_light(doc.cells.get((nx, ny, nz))):
+                continue
+            sky[(nx, ny, nz)] = nxt
+            queue.append((nx, ny, nz, nxt))
+    return sky
+
+
+def light_survey(doc, grid=None, sky=None):
     """Where a player could stand, and whether they could see.
 
     A standable cell is empty, has something solid under it and headroom
     above - the places that actually matter for whether a build is lit.
+    The sun counts: a yard with no torches is not dark at noon, so the
+    level a standable cell sees is the brighter of block light and sky.
     """
     if grid is None:
         grid = propagate_light(doc)
+    if sky is None:
+        sky = propagate_sky(doc, grid)
     sx, sy, sz = doc.size
     emitters = [(p, c.light) for p, c in doc.cells.items() if c.light > 0]
-    standable, dark, darkest = 0, 0, LIGHT_MAX
+    standable, dark, darkest, skylit = 0, 0, LIGHT_MAX, 0
     for (x, y, z), cell in list(doc.cells.items()):
         above, head = (x, y + 1, z), (x, y + 2, z)
         if y + 1 >= sy or above in doc.cells or not _blocks_light(cell):
@@ -686,7 +738,9 @@ def light_survey(doc, grid=None):
         if head in doc.cells and _blocks_light(doc.cells.get(head)):
             continue
         standable += 1
-        lvl = grid.get(above, 0)
+        lvl = max(grid.get(above, 0), sky.get(above, 0))
+        if sky.get(above, 0) >= LIGHT_MAX:
+            skylit += 1
         if lvl <= DARK_THRESHOLD:
             dark += 1
             darkest = min(darkest, lvl)
@@ -696,6 +750,7 @@ def light_survey(doc, grid=None):
         "lit_cells": len(grid),
         "standable": standable,
         "dark_standable": dark,
+        "sky_lit": skylit,
         "darkest": 0 if dark == 0 else darkest,
         "threshold": DARK_THRESHOLD,
     }

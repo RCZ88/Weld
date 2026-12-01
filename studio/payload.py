@@ -69,7 +69,8 @@ def _light_payload(doc):
     try:
         import structurebridge as sb_core
         grid = sb_core.propagate_light(doc)
-        survey = sb_core.light_survey(doc, grid)
+        sky = sb_core.propagate_sky(doc, grid)
+        survey = sb_core.light_survey(doc, grid, sky)
     except Exception:
         return {"light": None}
     by_mat = {}
@@ -85,9 +86,21 @@ def _light_payload(doc):
     emitters.sort(key=lambda e: -e["level"])
     # A sparse level-per-cell list; the client reads it into a lookup.
     cells = [[x, y, z, lvl] for (x, y, z), lvl in grid.items() if lvl > 0]
+    # The sun's channel, sparse too. A wide open site is mostly sky-15, so
+    # the list is capped and says so: a truncated sky still lights every
+    # face that has any, it just loses the under-eave shading detail.
+    sky_cells = [[x, y, z, lvl] for (x, y, z), lvl in sky.items()
+                 if lvl > 0 and lvl > grid.get((x, y, z), 0)]
+    sky_truncated = False
+    if len(sky_cells) > 24000:
+        sky_cells.sort(key=lambda c: -c[3])
+        sky_cells = sky_cells[:24000]
+        sky_truncated = True
     return {"light": {"max": sb_core.LIGHT_MAX, "threshold": sb_core.DARK_THRESHOLD,
+                      "size": list(doc.size),
                       "emitters": emitters[:64], "emitterCount": len(emitters),
-                      "cells": cells, "survey": survey}}
+                      "cells": cells, "sky": sky_cells,
+                      "skyTruncated": sky_truncated, "survey": survey}}
 
 
 

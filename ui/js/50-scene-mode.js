@@ -482,6 +482,13 @@
       grid.querySelectorAll('[data-scene-pick]').forEach(b =>
         b.addEventListener('click', () => {
           root.classList.add('hidden');
+          // The world builder borrows this picker: when its flag is armed,
+          // the choice lands in the world instead of the scene.
+          if (window._worldPickerArmed) {
+            window._worldPickerArmed = false;
+            if (typeof worldAddAsset === 'function') worldAddAsset(b.dataset.scenePick);
+            return;
+          }
           addAssetToScene(b.dataset.scenePick);
         }));
     }
@@ -494,9 +501,11 @@
   /* The mode rail (51-automate-panel.js) carries the SCENE entry; scene
    * mode is also reachable from the command palette and the panel's EXIT. */
 
-  /* Fresh scene lists whenever the panel opens. */
+  /* Fresh scene lists whenever the panel opens; leaving scene mode
+   * disarms a world-pick that never happened. */
   const _origSetSceneMode = setSceneMode;
   setSceneMode = function (on) {
     _origSetSceneMode(on);
     if (on) { renderScenePanel(); renderSceneList(); }
+    else { window._worldPickerArmed = false; }
   };

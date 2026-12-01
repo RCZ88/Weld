@@ -128,23 +128,8 @@
 
   document.getElementById('scope-clear').addEventListener('click', () => selectPart(null));
 
-  function updateHardwarePanel() {
-    const p = getActiveProject();
-    const m = state.mesh;
-    const tris = (m && m.triangles) || 0;
-    const kb = Math.max(0, (m && m.positions ? m.positions.length * 4 * 2 / 1024 : 0));
-    const mb = kb / 1024;
-    const pct = Math.max(0, Math.min(1, mb / 128));
-    const lit = Math.round(pct * 12);
-    document.getElementById('hw-tris').textContent = tris ? tris.toLocaleString() : '—';
-    document.getElementById('hw-queue').textContent = p ? String(commitCountOf(p)) : '—';
-    document.getElementById('hw-vram').textContent = `${mb.toFixed(2)} / 128 MB`;
-    document.getElementById('hw-bus').textContent = `${(kb / Math.max(1, frameMs) * 1.2).toFixed(1)} MB/s BUS`;
-    const segs = document.getElementById('hw-segments');
-    segs.innerHTML = Array.from({ length: 12 }, (_, i) =>
-      i < Math.max(1, lit)
-        ? `<div class="h-2 rounded-sm bg-emerald-400 shadow-[0_0_6px_#10b981]"></div>`
-        : `<div class="h-2 rounded-sm bg-white/10"></div>`
-    ).join('');
-  }
+  /* The hardware panel's numbers are measured live by 62-hw-stats.js
+   * (renderer.info, the render loop's own clock, the WebGL renderer
+   * string); nothing is painted from here any more. updateHardwarePanel
+   * still exists - defined by that module - for this file's callers. */
 

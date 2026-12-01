@@ -1465,17 +1465,61 @@ def parse_model(text, doc=None):
         if head in ("key", "keyframe") or (cur_anim is not None and head in doc.bones):
             # forms:  key bone=arm t=0.2 rot=(-90,0,0)
             #         key arm t=0.2 rot=(...)      (bone as first word)
+            #         key arm 0.2 rot=(...)        (bare time after the bone)
+            #         key 0.2 arm rot=(...)        (time first - the order
+            #                                     half the models write)
             #         arm t=0.2 rot=(...)          (bone as the statement head)
             if cur_anim is None:
                 doc.err(ln, "keyframe outside an animation",
                         'put it under:  animation "name"', "ORDER"); continue
-            bone = kw.get("bone") or (words[0] if words and head in ("key", "keyframe") else head)
+
+            def _is_time_token(tok):
+                """A bare number (or 12s / 0.2s) that is NOT a bone name."""
+                if not tok or tok in doc.bones:
+                    return False
+                try:
+                    _time(tok)
+                    return True
+                except (ValueError, TypeError):
+                    return False
+
+            bone = kw.get("bone") or None
+            t_tok = kw.get("t") or kw.get("at") or kw.get("time") or None
+            if head in ("key", "keyframe"):
+                # Sort the bare words into bone and time, in either order.
+                for w in words[:2]:
+                    if bone and t_tok:
+                        break
+                    if not bone and w in doc.bones:
+                        bone = w
+                    elif not t_tok and _is_time_token(w):
+                        t_tok = w
+                if not bone and words and words[0] not in doc.bones and not _is_time_token(words[0]):
+                    bone = words[0]          # near-miss name: let the
+                    # suggester answer it below, which is a better error
+                    # than "unknown bone '0'".
+            else:
+                bone = bone or head
+            if not bone and words:
+                bone = words[0]
             if bone not in doc.bones:
                 from_sg = _suggest_m(bone, list(doc.bones))
                 doc.err(ln, f"keyframe targets unknown bone '{bone}'",
                         f"did you mean '{from_sg}'?" if from_sg else
                         f"bones: {', '.join(doc.order)}", "REF"); continue
-            t = _time(kw.get("t", kw.get("at", "0")))
+            # frame counts become seconds through the clip's fps (12 by
+            # default), so `frame=6` and `t=0.5` agree.
+            _fps = cur_anim.fps or 12.0
+            if t_tok is None and "frame" in kw:
+                try:
+                    t_tok = str(float(kw["frame"]) / _fps)
+                except (TypeError, ValueError):
+                    t_tok = "0"
+            try:
+                t = _time(t_tok if t_tok is not None else "0")
+            except (ValueError, TypeError):
+                doc.err(ln, f"key time '{t_tok}' is not a number",
+                        "t=0.25 (seconds) or frame=6 (frames)", "NUM"); continue
             rot = _tuple(kw.get("rot", "")) if "rot" in kw else None
             pos = _tuple(kw.get("pos", "")) if "pos" in kw else None
             scale = _tuple(kw.get("scale", "")) if "scale" in kw else None

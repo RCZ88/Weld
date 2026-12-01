@@ -238,12 +238,29 @@
   document.getElementById('left-sort-btn').addEventListener('click', e => {
     const r = e.currentTarget.getBoundingClientRect();
     const cur = state.settings.assetSort || 'name';
-    openCtxMenu(r.left - 120, r.bottom + 6,
-      Object.entries(ASSET_SORTS).map(([k, [label]]) => ({
+    openCtxMenu(r.left - 120, r.bottom + 6, [
+      ...Object.entries(ASSET_SORTS).map(([k, [label]]) => ({
         label, icon: k === cur ? 'check' : 'sort',
         hint: k === cur ? 'current' : '',
         run: () => { state.settings.assetSort = k; syncSettings({ assetSort: k }); renderAll(); },
-      })), 'SORT BY');
+      })),
+      '-',
+      {
+        label: state.settings.showDates ? 'HIDE DATES ON CARDS' : 'SHOW DATES ON CARDS',
+        icon: 'schedule',
+        run: () => {
+          state.settings.showDates = !state.settings.showDates;
+          syncSettings({ showDates: state.settings.showDates });
+          renderAll();
+        },
+      },
+      {
+        label: 'FILTER BY DATE…',
+        icon: 'calendar_month',
+        hint: (typeof dateFilter !== 'undefined' && dateFilter.mode !== 'all') ? 'on' : '',
+        run: () => openDateFilterMenu(r.left - 120, r.bottom + 6),
+      },
+    ], 'SORT BY');
   });
   document.getElementById('left-find-btn').addEventListener('click', () => openFind());
   document.getElementById('find-close').addEventListener('click', closeFind);

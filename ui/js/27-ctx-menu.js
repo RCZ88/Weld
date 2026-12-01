@@ -183,6 +183,9 @@
           },
         })),
       },
+      { label: `What can a ${TRACK_LABELS[resolvedTrack(p)] || 'build'} do?`, icon: 'fact_check',
+        hint: 'feature matrix',
+        run: () => openFeatureMatrix(resolvedTrack(p)) },
       {
         label: 'Export', icon: 'download', children: [
           { label: 'Head revision', icon: 'bolt', children: EXPORT_FORMATS.map(f => ({ label: f.label, icon: 'download', run: () => exportAssets([pid], f.fmt, 'head') })) },
@@ -213,6 +216,10 @@
     const ids = assetsUnder(path);
     const n = ids.length;
     const leaf = path.split('/').pop();
+    // Does this folder carry its own art direction? The chip on the menu
+    // row answers before it is opened, from the same list the SETUP card
+    // reads, so the two can never disagree.
+    const folderLock = ((state.locks || []).find(l => l.scope === 'dir:' + path) || {}).body || '';
     return [
       { label: `Select all ${n} inside`, icon: 'checklist', disabled: !n,
         run: () => { state.selectMode = true; state.selection = ids; renderAll(); } },
@@ -236,6 +243,24 @@
       { label: 'Undo', icon: 'undo', run: () => CLIPBOARD.undo() },
       { label: 'Redo', icon: 'redo', run: () => CLIPBOARD.redo() },
       '-',
+      {
+        /* The style palette of a folder is its dir:-scoped style lock —
+         * the same thing the LOCKS page edits, reached from the folder
+         * itself so "this folder looks wrong" never has to become a
+         * hunt through the SETUP tab. */
+        label: 'Style palette for this folder…', icon: 'palette',
+        hint: folderLock.trim() ? 'locked' : '',
+        children: [
+          { label: 'Open this folder’s style config', icon: 'tune', hint: 'locks page',
+            run: () => openLocksPage('dir:' + path) },
+          { label: 'Edit the style lock text…', icon: 'edit_note',
+            run: () => quickFolderStyleLock(path) },
+          { label: 'Clear this folder’s style lock', icon: 'lock_open', danger: true,
+            disabled: !folderLock.trim(),
+            hint: folderLock.trim() ? '' : 'nothing set',
+            run: () => quickFolderStyleLock(path, true) },
+        ],
+      },
       { label: 'New sub-folder here…', icon: 'create_new_folder', run: () => newFolder(path) },
       { label: 'New asset here', icon: 'add', run: () => openNewDesign(path) },
       { label: 'New batch here', icon: 'playlist_add', run: () => { openBulk(); presetFolder('bulk-folder-select', 'bulk-folder', path); } },
@@ -251,6 +276,59 @@
       { label: treeOpen(path) ? 'Collapse' : 'Expand', icon: 'unfold_less', run: () => treeToggle(path) },
     ];
   }
+
+  /** The folder's own art direction, from the right-click: the current
+   *  dir:-scoped lock prefilled, saved back to the same scope. Passing
+   *  `clearing` swaps the dialog into a confirm-and-wipe. */
+  async function quickFolderStyleLock(path, clearing) {
+    if (!requireServer()) return;
+    const scope = 'dir:' + path;
+    let current = '';
+    try {
+      const r = await apiCall('/api/locks', { method: 'POST', body: JSON.stringify({}) });
+      current = ((r.locks || []).find(l => l.scope === scope) || {}).body || '';
+      state.locks = r.locks || [];          // keeps the SETUP card honest too
+    } catch {}
+    if (clearing) {
+      if (!current.trim()) return;
+      if (!await askConfirm({
+        title: 'CLEAR THIS FOLDER’S STYLE LOCK', danger: true,
+        body: `${path}/ goes back to whatever the project and studio locks say. Assets are not touched.`,
+        confirmLabel: 'CLEAR',
+      })) return;
+    } else {
+      const typed = await askText({
+        icon: 'palette',
+        title: `STYLE PALETTE — ${path}/`,
+        body: `${n_Assets(path)} asset(s) inside. This lock layers ON TOP of the project and studio locks, for everything in this folder and anything nested under it.`,
+        label: 'Palette and art direction for this folder',
+        help: 'Name each colour, e.g.  base #2d323f, accent #ef4444 — the names reach the AI as a table on every prompt.',
+        value: current, multiline: true,
+        placeholder: 'Palette: #2d323f base, #1e222b shadow, #ef4444 accent only.\nEverything in this folder is weathered stone and faded cloth.',
+        confirmLabel: 'SAVE FOLDER LOCK',
+        actions: [
+          { label: 'OPEN THE FULL LOCKS PAGE', icon: 'tune',
+            title: 'Style lock, animation lock and scoped defaults for this folder, on one page',
+            run: () => { askClose(null); openLocksPage(scope); } },
+        ],
+      });
+      if (typed === null) return;
+      current = String(typed);
+    }
+    try {
+      await apiCall('/api/locks/set', { method: 'POST',
+        body: JSON.stringify({ scope, body: clearing ? '' : current }) });
+      try {
+        const r = await apiCall('/api/locks', { method: 'POST', body: JSON.stringify({}) });
+        state.locks = r.locks || [];
+      } catch {}
+      await refreshPromptPreview();
+      toast(clearing || !current.trim() ? 'FOLDER LOCK CLEARED' : 'FOLDER LOCK SAVED',
+        `${path}/ ${clearing || !current.trim() ? 'follows the broader locks again' : 'has its own style now'}`, 'ok');
+    } catch (err) { toast('SAVE FAILED', err.message, 'err'); }
+  }
+
+  function n_Assets(path) { return assetsUnder(path).length; }
 
   /** A new-thing modal opened from a folder should already be pointed at it. */
   function presetFolder(selectId, inputId, path) {

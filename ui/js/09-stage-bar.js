@@ -287,12 +287,11 @@
     const dt = Math.min((now - lastFrame) / 1000, 0.05);
     frameMs = (now - lastFrame);
     lastFrame = now; frames++;
+    if (window.HW) { try { HW.tick(now, frameMs); } catch {} }
     if (now - fpsLast >= 750) {
       const fps = Math.round((frames * 1000) / (now - fpsLast));
       const el = document.getElementById('hud-fps');
       if (el) el.textContent = fps.toFixed(1);
-      const lat = document.getElementById('hw-latency');
-      if (lat) lat.textContent = frameMs.toFixed(2) + ' ms';
       frames = 0; fpsLast = now;
     }
     if (isPlaying && !scrubbing && animDuration > 0 && Object.keys(clipsOf()).length) {

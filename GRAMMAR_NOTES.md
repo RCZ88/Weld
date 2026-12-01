@@ -36,6 +36,10 @@ problem disappears entirely.** `dbcheck.py` warns when it does not.
 
 ## Keyframes
 
+- The bone and the time arrive in either order and the compiler sorts them
+  out: `key arm_r t=0.25`, `key arm_r 0.25`, and `key 0.25 arm_r` all parse.
+  `time=` and `at=` are aliases of `t=`; `frame=6` becomes seconds through
+  the clip's `fps` (12 when unset). Measured: all three orders compile.
 - Two keys for the same bone at the same `t` are **not merged**. Write one key
   carrying both `rot=` and `pos=`.
 - Keys interpolate linearly between the times given — **unless a key carries

@@ -49,7 +49,7 @@ SCRIPT_DIR = Path(__file__).resolve().parent.parent
 # shows it in the header (#build-stamp) and /api/health reports it, so
 # "which build is running?" always has a one-glance answer. Keep it in
 # sync with the stamp in ui/index.html when you bump it.
-BUILD_ID = "2026.12.1-1"
+BUILD_ID = "2026.12.2-1"
 
 
 
@@ -124,6 +124,10 @@ def query_state(storage: StudioStorage, params: dict) -> dict:
     name = one("name").strip()
     folder = one("folder").strip().rstrip("/")
     track = one("track").strip().lower()
+    after = one("after").strip()      # 2026-12-01 or full ISO stamp
+    before = one("before").strip()
+    day = one("day").strip()          # one specific date
+    order = one("order", "").strip().lower()   # newest | oldest
 
     # An agent may send the whole question as one JSON blob:
     #   /api/query?q={"what":"assets","folder":"mobs"}
@@ -136,8 +140,25 @@ def query_state(storage: StudioStorage, params: dict) -> dict:
                 name = str(blob.get("name") or name)
                 folder = str(blob.get("folder") or folder).rstrip("/")
                 track = str(blob.get("track") or track).lower()
+                after = str(blob.get("after") or after)
+                before = str(blob.get("before") or before)
+                day = str(blob.get("day") or day)
+                order = str(blob.get("order") or order).lower()
         except Exception:
             pass
+
+    def _date_ok(stamp):
+        """Does a created/updated stamp pass the date filters?"""
+        if not stamp:
+            return not (after or before or day)
+        d = str(stamp)[:10]
+        if day and d != day:
+            return False
+        if after and d < after[:10]:
+            return False
+        if before and d > before[:10]:
+            return False
+        return True
 
     boot = storage.get_bootstrap_state()
     projects = boot.get("projects") or {}
@@ -148,6 +169,7 @@ def query_state(storage: StudioStorage, params: dict) -> dict:
             "id": pid, "name": p.get("name") or pid,
             "folder": p.get("folder") or "", "track": p.get("track") or "auto",
             "head": p.get("headCommitId") or "", "updated": p.get("updated") or "",
+            "created": p.get("createdAt") or "",
         }
 
     out = {"ok": True, "what": what, "build": BUILD_ID}
@@ -162,10 +184,21 @@ def query_state(storage: StudioStorage, params: dict) -> dict:
                 continue
             if name and name.lower() not in r["name"].lower():
                 continue
+            # Date selection: created stamps answer "what did I make
+            # that day"; updated stamps answer "what is fresh right now".
+            stamp = r["created"] if day else (r["updated"] or r["created"])
+            if not _date_ok(stamp):
+                continue
             rows.append(r)
-        rows.sort(key=lambda r: (r["folder"], r["name"].lower()))
+        if order in ("newest", "oldest"):
+            key = lambda r: (r.get("created") or "")
+            rows.sort(key=key, reverse=(order == "newest"))
+        else:
+            rows.sort(key=lambda r: (r["folder"], r["name"].lower()))
         out["assets"] = rows
         out["count"] = len(rows)
+        out["filters"] = {k: v for k, v in (("after", after), ("before", before),
+                                             ("day", day), ("order", order)) if v}
 
     elif what in ("tree", "folders", "arrangement", "placement"):
         # The folder arrangement: every folder with the assets inside it,
@@ -228,6 +261,19 @@ def query_state(storage: StudioStorage, params: dict) -> dict:
     elif what in ("scenes", "scene", "placements"):
         out["scenes"] = storage.list_scenes()
 
+    elif what in ("worlds", "world"):
+        out["worlds"] = storage.list_worlds()
+        if name:
+            try:
+                out["world"] = storage.load_world({"name": name}).get("world")
+            except Exception as exc:
+                out["world"] = None
+                out["error"] = str(exc)
+
+    elif what in ("stats", "statistics"):
+        from studio.stats import studio_stats
+        out["stats"] = studio_stats(storage)
+
     elif what in ("sources", "provenance"):
         out.update(storage.sources_overview())
 
@@ -241,7 +287,8 @@ def query_state(storage: StudioStorage, params: dict) -> dict:
     else:
         return {"ok": False,
                 "error": f"Unknown what={what!r}. Use: assets, tree, asset,"
-                         " textures, locks, scenes, sources, automation."}
+                         " textures, locks, scenes, worlds, sources, automation,"
+                         " stats."}
     return out
 
 
@@ -406,10 +453,15 @@ def make_handler(storage: StudioStorage, html_path: Path):
 
                 if path == "/api/query":
                     # The read side, as a GET: assets, the folder tree, one
-                    # asset, textures, locks, scenes, sources, the automation
-                    # history. A question, never an action.
+                    # asset, textures, locks, scenes, worlds, sources, the
+                    # automation history, stats. A question, never an action.
                     from urllib.parse import parse_qs as _pq
                     return self._send_json(query_state(storage, _pq(parsed.query)))
+
+                if path == "/api/stats":
+                    from studio.stats import studio_stats
+                    return self._send_json({"ok": True, "build": BUILD_ID,
+                                            "stats": studio_stats(storage)})
 
                 if path == "/api/automation/history":
                     from urllib.parse import parse_qs as _pq
@@ -468,6 +520,20 @@ def make_handler(storage: StudioStorage, html_path: Path):
                 if path == "/api/context":
                     return self._send_json({"ok": True, "context": SYSTEM_CONTEXT,
                                              "length": len(SYSTEM_CONTEXT)})
+
+                # The briefings, GET like every other prompt: the feature
+                # brief (what every build type can do) and the tools brief
+                # (every JSON the studio accepts).
+                if path == "/api/featurebrief":
+                    from studio.prompts import feature_brief
+                    txt = feature_brief(storage)
+                    return self._send_json({"ok": True, "prompt": txt,
+                                             "length": len(txt)})
+                if path == "/api/toolsprompt":
+                    from studio.prompts import tools_prompt
+                    txt = tools_prompt(storage)
+                    return self._send_json({"ok": True, "prompt": txt,
+                                             "length": len(txt)})
 
                 if path.startswith("/ui/"):
                     # The Studio UI now lives as real files under ui/ (index.html
@@ -728,6 +794,49 @@ def make_handler(storage: StudioStorage, html_path: Path):
                     return self._send_json(storage.save_scene(body))
                 if path == "/api/scenes/delete":
                     return self._send_json(storage.delete_scene(body))
+
+                # ---- block worlds (the Minecraft-style scene builder) ----
+                if path == "/api/world":
+                    action = str(body.get("action") or "list").lower()
+                    if action == "list":
+                        return self._send_json({"ok": True,
+                                                "worlds": storage.list_worlds()})
+                    if action == "load":
+                        return self._send_json(storage.load_world(body))
+                    if action == "delete":
+                        return self._send_json(storage.delete_world(body))
+                    if action == "save":
+                        return self._send_json(storage.save_world(body))
+                    return self._send_json({"ok": False,
+                                            "error": "action is list, load, save or delete"}, 400)
+                if path == "/api/world/apply":
+                    # PREVIEW (apply=false) and APPLY (apply=true) run the
+                    # same validation, so the dialog and the plan runner can
+                    # never disagree about what a fill does.
+                    return self._send_json(storage.apply_world_ops(
+                        body, apply=str(body.get("apply", "true")).lower() not in
+                        ("false", "0", "no")))
+                if path == "/api/world/prompt":
+                    from studio.prompts import world_prompt
+                    return self._send_json({
+                        "ok": True, "prompt": world_prompt(storage),
+                        "length": len(world_prompt(storage))})
+
+                # ---- library cleanup: scan (read-only) and apply -------
+                if path == "/api/cleanup":
+                    action = str(body.get("action") or "scan").lower()
+                    if action == "scan":
+                        return self._send_json(storage.scan_cleanup(body))
+                    if action == "apply":
+                        return self._send_json(storage.apply_cleanup(body))
+                    return self._send_json({"ok": False,
+                                            "error": "action is scan or apply"}, 400)
+
+                # ---- statistics: the studio, counted -------------------
+                if path == "/api/stats":
+                    from studio.stats import studio_stats
+                    return self._send_json({"ok": True,
+                                            "stats": studio_stats(storage)})
 
                 if path == "/api/scopes":
                     # Scoped configuration: every project/folder level default

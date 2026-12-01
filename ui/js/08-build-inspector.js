@@ -138,27 +138,29 @@
   function applyBuildHeat() {
     if (!HAS3D || !assetRoot) return;
     const L = (state.mesh && state.mesh.light) || null;
-    const grid = L ? lightGrid(L) : null;
+    // Same reading as LIT mode: block light or daylight, whichever is
+    // brighter, so the LEVELS view stops painting the outdoors blue.
+    const grids = L ? { block: lightGrid(L), sky: skyGrid(L), max: L.max || 15,
+                        size: L.size || null } : null;
     const mn = (state.mesh && state.mesh.min) || [0, 0, 0];
     assetRoot.traverse(o => {
       const geo = o.geometry;
       if (!geo || !geo.attributes || !geo.attributes.color || !o.userData.part) return;
       const col = geo.attributes.color.array, pos = geo.attributes.position.array;
-      if (!buildHeat || !grid) return;
+      if (!buildHeat || !grids) return;
       for (let i = 0; i < col.length; i += 3) {
         const cx = Math.floor(pos[i] - mn[0]);
         const cy = Math.floor(pos[i + 1] - mn[1]);
         const cz = Math.floor(pos[i + 2] - mn[2]);
-        let lvl = grid.get(`${cx},${cy},${cz}`);
-        if (lvl === undefined) {
-          lvl = 0;
+        let lvl = cellLightLevel(grids, cx, cy, cz);
+        if (lvl <= 0) {
           for (let dx = -1; dx <= 0; dx++) for (let dy = -1; dy <= 0; dy++) for (let dz = -1; dz <= 0; dz++) {
-            const v = grid.get(`${cx + dx},${cy + dy},${cz + dz}`);
-            if (v !== undefined && v > lvl) lvl = v;
+            const v = cellLightLevel(grids, cx + dx, cy + dy, cz + dz);
+            if (v > lvl) lvl = v;
           }
         }
         // dark blue at 0 through to pale yellow at 15
-        const f = lvl / L.max;
+        const f = lvl / grids.max;
         col[i] = 0.08 + 0.92 * Math.pow(f, 0.8);
         col[i + 1] = 0.10 + 0.80 * Math.pow(f, 1.1);
         col[i + 2] = 0.35 + 0.25 * (1 - f);

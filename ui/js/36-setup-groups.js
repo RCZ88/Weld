@@ -82,6 +82,8 @@
         renderSetupGroups();
       }));
     renderSetupGroups();
+    // With every card in its group, give each one its own minimize toggle.
+    buildCardMinimizes();
   }
 
   /** Open/closed, and how many controls each group is currently hiding. */
@@ -101,6 +103,78 @@
       // A group whose every card is hidden for this track is itself noise.
       const wrap = document.getElementById(`setup-group-${g.id}`);
       if (wrap) wrap.classList.toggle('hidden', live.length === 0);
+    });
+  }
+
+  /* =====================================================================
+   * PER-CARD MINIMIZE
+   * The groups fold as a whole, but the STYLE LOCK and STYLE SPEC cards
+   * carry long bodies — the lock text itself, then the parsed palette and
+   * rules under it — that are worth hiding on their own without folding
+   * the whole ART DIRECTION group away. Every setup card gets a "–" in
+   * its header; the folded state persists in settings like the group
+   * state does, so the panel opens the way you left it.
+   * =================================================================== */
+  const CARD_MIN_KEYS = [
+    'palette-card', 'lock-card', 'defaults-card', 'style-spec-card', 'shape-card',
+    'track-card', 'blockshape-card', 'texintent-card', 'slots-card', 'forms-card',
+    'reuse-card',
+  ];
+
+  function setupCardsFolded() {
+    const raw = state.settings.setupCards;
+    if (raw && typeof raw === 'object') return raw;
+    return {};
+  }
+
+  function buildCardMinimizes() {
+    CARD_MIN_KEYS.forEach(cid => {
+      const card = document.getElementById(cid);
+      // Re-run safe: the wrapper and the button are added exactly once.
+      if (!card || card.dataset.minWired === '1') return;
+      const head = card.firstElementChild;
+      if (!head || head.tagName !== 'DIV') return;
+      // Everything after the header moves into one body div, so folding
+      // the card is a single class toggle however many controls it holds.
+      // Ids do not change, so every render function keeps finding its
+      // elements — they are only re-parented, exactly like the group
+      // collector re-parents the cards themselves.
+      const body = document.createElement('div');
+      body.className = 'flex flex-col gap-2.5';
+      body.dataset.cardBody = cid;
+      while (card.children.length > 1) body.appendChild(card.children[1]);
+      card.appendChild(body);
+      const btn = document.createElement('button');
+      btn.className = 'w-5 h-5 shrink-0 rounded-md bg-white/[0.05] hover:bg-white/[0.14] border border-white/10 flex items-center justify-center text-zinc-500 hover:text-white tactile-btn';
+      btn.dataset.cardMin = cid;
+      btn.title = 'Minimize this card';
+      btn.innerHTML = '<span class="material-symbols-outlined text-[13px]">remove</span>';
+      btn.addEventListener('click', () => {
+        const now = setupCardsFolded();
+        now[cid] = !now[cid];
+        state.settings.setupCards = now;
+        syncSettings({ setupCards: now });
+        renderCardMinimizes();
+      });
+      head.appendChild(btn);
+      card.dataset.minWired = '1';
+    });
+    renderCardMinimizes();
+  }
+
+  function renderCardMinimizes() {
+    const folded = setupCardsFolded();
+    CARD_MIN_KEYS.forEach(cid => {
+      const card = document.getElementById(cid);
+      if (!card || card.dataset.minWired !== '1') return;
+      const body = card.querySelector(`[data-card-body="${cid}"]`);
+      const btn = card.querySelector(`[data-card-min="${cid}"]`);
+      if (body) body.classList.toggle('hidden', !!folded[cid]);
+      if (btn) {
+        const ic = btn.querySelector('span');
+        if (ic) ic.textContent = folded[cid] ? 'add' : 'remove';
+        btn.title = folded[cid] ? 'Show this card\'s details' : 'Minimize this card';
+      }
     });
   }
 

@@ -46,23 +46,31 @@
   }
 
   (function buildBulkBar() {
-    // The bar is injected into the step-2 card, above the copy buttons -
-    // the prompt's own surface, not a separate screen.
+    // The bar sits INSIDE the prompt's own card, as its own full-width row
+    // ABOVE the PEEK / COPY / RUN buttons. It used to be injected into the
+    // button row itself, where four chips plus a folder picker plus a
+    // growing note pushed COPY FULL and RUN AI right out of the card -
+    // buttons you cannot click are worse than no batch mode at all.
     const host = document.getElementById('copy-dsl-btn');
     if (!host || !host.parentElement) return;
+    const btnRow = host.parentElement;
+    const card = btnRow.parentElement;
     const bar = document.createElement('div');
     bar.id = 'bulk-bar';
-    bar.className = 'flex items-center gap-1.5 flex-wrap px-2 py-1.5 rounded-xl bg-black/30 border border-white/[0.07]';
+    // Fixed two-line shape, chosen once: the chips row never changes height
+    // and the note never grows the card, so switching THIS ASSET / SELECTED
+    // / AI PICKS / FOLDER cannot push anything else around.
+    bar.className = 'flex flex-col gap-1 px-2 py-1.5 rounded-xl bg-black/30 border border-white/[0.07]';
     bar.innerHTML = `
-      <span class="font-mono text-[9.5px] text-zinc-500 uppercase tracking-wider shrink-0 flex items-center gap-1">
-        <span class="material-symbols-outlined text-[12px]">layers</span>BULK
-      </span>
-      <div class="flex items-center gap-1 flex-wrap" id="bulk-chips"></div>
-      <select id="bulk-folder-pick" class="hidden bg-black/60 border border-white/[0.1] rounded-full px-2 py-0.5 font-mono text-[9.5px] text-zinc-200 max-w-[180px]"></select>
-      <span class="font-mono text-[9px] text-zinc-500 truncate flex-1 min-w-[80px]" id="bulk-note"></span>`;
-    host.parentElement.insertBefore(bar, host);
+      <div class="flex items-center gap-1.5 min-w-0">
+        <span class="font-mono text-[9.5px] text-zinc-500 uppercase tracking-wider shrink-0">BULK</span>
+        <div class="flex items-center gap-1 min-w-0 overflow-x-auto" id="bulk-chips"></div>
+        <select id="bulk-folder-pick" class="hidden bg-black/60 border border-white/[0.1] rounded-full px-2 py-0.5 font-mono text-[9.5px] text-zinc-200 max-w-[130px] shrink-0"></select>
+      </div>
+      <div class="font-mono text-[9px] text-zinc-500 truncate leading-snug min-h-[12px]" id="bulk-note"></div>`;
+    card.insertBefore(bar, btnRow);
     bar.querySelector('#bulk-chips').innerHTML = ['one', 'selected', 'ai', 'folder']
-      .map(m => `<button class="px-2 py-0.5 rounded-full font-mono text-[9.5px] font-semibold border tactile-btn" data-bulk-mode="${m}"></button>`)
+      .map(m => `<button class="px-2 py-0.5 rounded-full font-mono text-[9.5px] font-semibold border tactile-btn whitespace-nowrap shrink-0" data-bulk-mode="${m}"></button>`)
       .join('');
     bar.querySelectorAll('[data-bulk-mode]').forEach(b =>
       b.addEventListener('click', () => { setBulkMode(b.dataset.bulkMode); }));
@@ -92,14 +100,17 @@
     bar.querySelectorAll('[data-bulk-mode]').forEach(b => {
       const m = b.dataset.bulkMode;
       const on = m === bulkMode;
-      b.className = `px-2 py-0.5 rounded-full font-mono text-[9.5px] font-semibold border tactile-btn ${
+      b.className = `px-2 py-0.5 rounded-full font-mono text-[9.5px] font-semibold border tactile-btn whitespace-nowrap shrink-0 ${
         on ? 'bg-white text-zinc-950 border-white' : 'bg-white/[0.05] text-zinc-300 border-white/10 hover:bg-white/[0.12]'}`;
       b.title = BULK_TITLES[m];
+      // The count is the only text that changes as you tick assets, so it
+      // gets a tabular figure and a fixed width: SELECTED (1) and
+      // SELECTED (12) occupy the same pixels, and nothing downstream
+      // shifts a millimetre when the selection changes.
       b.textContent = m === 'selected'
-        ? (sel.length ? `SELECTED (${sel.length})` : 'SELECTED (none)')
+        ? `SELECTED (${sel.length || 0})`
         : BULK_LABELS[m];
-      if (m === 'selected' && !sel.length) b.style.opacity = '.5';
-      else b.style.opacity = '';
+      b.style.opacity = (m === 'selected' && !sel.length) ? '.5' : '';
     });
     const pick = bar.querySelector('#bulk-folder-pick');
     pick.classList.toggle('hidden', bulkMode !== 'folder');

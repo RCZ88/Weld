@@ -40,6 +40,37 @@
     return g;
   }
 
+  /** The sun's channel: level 15 over open sky, seeping under eaves. */
+  function skyGrid(L) {
+    const g = new Map();
+    (L.sky || []).forEach(([x, y, z, lvl]) => g.set(`${x},${y},${z}`, lvl));
+    return g;
+  }
+
+  /** The level a cell reads at: the brighter of block light and daylight.
+   * The BRIGHT panel's SUN POWER is the day's strength here - 1.0 is the
+   * engine's full sky, 0.2 is a heavy overcast, 4 is a desert noon.
+   *
+   * A structure fills its own bounding box, so a sealed building has no
+   * exterior air cells at all: the world outside the box IS the sky. Any
+   * lookup outside the grid therefore reads full day, which is what puts
+   * light on the outside of the walls. */
+  function cellLightLevel(grids, x, y, z) {
+    const sz = grids.size || null;
+    if (sz && (x < 0 || y < 0 || z < 0 || x >= sz[0] || y >= sz[1] || z >= sz[2])) {
+      const sun = (typeof LIGHT_CFG !== 'undefined' && LIGHT_CFG)
+        ? Math.max(0.2, LIGHT_CFG.sunPower || 1) : 1;
+      return Math.min(grids.max, Math.round(grids.max * sun));
+    }
+    const key = `${x},${y},${z}`;
+    const block = grids.block.get(key) || 0;
+    const sky = grids.sky.get(key) || 0;
+    if (!sky) return block;
+    const sun = (typeof LIGHT_CFG !== 'undefined' && LIGHT_CFG)
+      ? Math.max(0.2, LIGHT_CFG.sunPower || 1) : 1;
+    return Math.max(block, Math.min(grids.max, Math.round(sky * sun)));
+  }
+
   function applyLitMode() {
     if (!HAS3D) return;
     const L = lightData();
@@ -83,9 +114,24 @@
       gameLightRoot.add(pl);
     });
 
+    // The sun IS the sky channel's display light. With the studio rig
+    // dimmed to 1.5%, a correctly-bright exterior still rendered black:
+    // the vertex colours said "level 15" and no light source was left to
+    // shine on them. In LIT mode the sun comes on (and the SUN POWER
+    // slider scales it), while the baked per-cell levels keep unlit
+    // interiors dark - the colour and the light each carry their half.
+    if (typeof sunOn !== 'undefined' && !sunOn) {
+      sunOn = true;
+      if (typeof markToggle === 'function') markToggle('sb-sun', true);
+    }
+    if (typeof applySun === 'function') applySun();
+
     // The build's own light model, written into vertex colours. A cell at
-    // level 0 goes black however close a point light happens to be.
-    const grid = lightGrid(L);
+    // level 0 goes black however close a point light happens to be. The
+    // sun has its own channel now: the exterior reads the brighter of the
+    // two, so a bright day actually lights the outside of the building.
+    const grids = { block: lightGrid(L), sky: skyGrid(L), max: L.max || 15,
+                    size: L.size || null };
     const mn = state.mesh.min || [0, 0, 0];
     // The display gain from the BRIGHT panel: floor and curve. The honest
     // report was floor 0.015 / gamma 1.6, which painted whole rooms black
@@ -106,16 +152,15 @@
         const cx = Math.floor(pos[i] - mn[0]);
         const cy = Math.floor(pos[i + 1] - mn[1]);
         const cz = Math.floor(pos[i + 2] - mn[2]);
-        let lvl = grid.get(`${cx},${cy},${cz}`);
-        if (lvl === undefined) {
+        let lvl = cellLightLevel(grids, cx, cy, cz);
+        if (lvl <= 0) {
           // A face sits on the boundary between cells; take the brightest
           // neighbour so a lit room does not get black walls.
-          lvl = 0;
           for (let dx = -1; dx <= 0; dx++) {
             for (let dy = -1; dy <= 0; dy++) {
               for (let dz = -1; dz <= 0; dz++) {
-                const v = grid.get(`${cx + dx},${cy + dy},${cz + dz}`);
-                if (v !== undefined && v > lvl) lvl = v;
+                const v = cellLightLevel(grids, cx + dx, cy + dy, cz + dz);
+                if (v > lvl) lvl = v;
               }
             }
           }
@@ -158,9 +203,11 @@
     const stand = s.standable || 0;
     const pct = stand ? Math.round(100 * dark / stand) : 0;
     const tone = dark === 0 ? 'text-emerald-300' : (pct > 40 ? 'text-red-300' : 'text-amber-300');
+    const skyNote = s.sky_lit ? `<span class="font-mono text-[10.5px] text-sky-300">${s.sky_lit} in open sun</span>` : '';
     host.innerHTML = `<div class="flex items-center gap-2 flex-wrap">
       <span class="font-mono text-[10.5px] text-zinc-400">${L.emitterCount} emitter(s), brightest ${s.brightest || 0}/${L.max}</span>
-      <span class="font-mono text-[10.5px] ${tone}">${dark} of ${stand} standable cells at or below ${L.threshold}${dark ? ` (${pct}% dark, darkest ${s.darkest})` : ' — fully lit'}</span>
+      ${skyNote}
+      <span class="font-mono text-[10.5px] ${tone}">${dark} of ${stand} standable cells at or below ${L.threshold} in block light AND daylight${dark ? ` (${pct}% dark, darkest ${s.darkest})` : ' — fully lit'}</span>
     </div>`;
     host.classList.remove('hidden');
   }

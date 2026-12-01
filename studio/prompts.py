@@ -1070,3 +1070,222 @@ def folders_block(folders: list, open_folder: str = "") -> str:
     if open_folder:
         L.append(f"  The asset this prompt is about lives in: {open_folder}/")
     return "\n".join(L)
+
+
+# ---------------------------------------------------------------------
+# The world prompt: the Minecraft-style scene builder, as one JSON doc
+# ---------------------------------------------------------------------
+def world_prompt(storage) -> str:
+    """Teach db.world.ops.v1: blocks, forms, materials, assets, the sun.
+
+    The list of real asset names is part of the prompt because a model
+    that cannot see the library invents names, and an invented name
+    places nothing.
+    """
+    idx = storage._project_index()
+    placeable = [p for p in idx.values()
+                 if (p.get("track") or "") not in ("texture",)]
+    names = [f"  - {p['name']}   [{p.get('track') or 'auto'}]"
+             for p in sorted(placeable, key=lambda p: p["name"])[:60]]
+    L = [
+        "WORLD BUILDER - the studio's scene language, answered as ONE json block.",
+        "",
+        "A world is a big canvas of blocks (the Core 12 forms) with placed",
+        "assets on top, saved by name. You never write the block map itself -",
+        "you write OPERATIONS, and the studio applies them to the named world.",
+        "",
+        "Answer with exactly this shape and nothing else:",
+        "",
+        "{",
+        '  "format": "db.world.ops.v1",',
+        '  "world": "riverside camp",        // the world to build in (made if new)',
+        '  "size": [64, 32, 64],            // optional: the canvas, once, up to 192x96x192',
+        '  "sun": {"az": 45, "el": 55, "sky": 1.0, "exposure": 1.15},   // optional',
+        '  "materials": {"mossy_wall": "#5A7A4A"},   // optional: name -> hex colour',
+        '  "ops": [',
+        '    {"op": "fill",  "from": [0,0,0],  "to": [63,0,63],  "block": {"form": "cube", "mat": "grass"}},',
+        '    {"op": "place", "at": [10,1,10],  "block": {"form": "stair", "mat": "stone", "ori": 3}},',
+        '    {"op": "erase", "at": [11,1,10]},',
+        '    {"op": "erase", "from": [4,1,4], "to": [8,3,8]},',
+        '    {"op": "paint", "at": [10,1,11], "mat": "planks"},',
+        '    {"op": "asset", "name": "watchtower", "at": [20,1,20], "rotY": 90, "scale": 1},',
+        '    {"op": "unasset", "name": "watchtower"},',
+        '    {"op": "clear"}',
+        "  ]",
+        "}",
+        "",
+        "OPS",
+        "  place   one block at [x,y,z]. block = form + mat + optional ori.",
+        "  fill    every cell in the from..to box (inclusive).",
+        "  erase   one cell (at) or a box (from..to).",
+        "  paint   recolour an existing cell (at) or box, keeping the form.",
+        "  clear   wipe every block (assets stay).",
+        "  asset   place a library asset at [x,y,z], rotY degrees, scale.",
+        "  unasset remove a placed asset by name.",
+        "",
+        "FORMS (the Core 12) - cube, slab_half, plate_quarter, stair, slope_45,",
+        "  slope_corner, chamfer_edge, column, girder, corbel_arch,",
+        "  channel_trough, trim_edge. ori rotates the form (0..11 or 0..23",
+        "  depending on the form; 0 is upright, 1-3 are the 90-degree turns).",
+        "",
+        "MATERIALS are names bound to colours. Built in: grass, dirt, stone,",
+        "  sand, wood, planks, brick, metal, glass, snow, water, lamp, slate,",
+        "  moss. Declare your own in materials; a name used but not declared",
+        "  gets a default colour and the report says so.",
+        "",
+        "RULES",
+        "  - 1 unit = 1 block = 1 metre. y=0 is the ground. Build UP.",
+        "  - Stay inside the canvas: 0..size-1 on every axis.",
+        "  - A fill is capped at 16000 cells; split bigger terrain into strips.",
+        "  - Stacked walls: fill the outline box with cube, then erase the",
+        "    interior - two ops instead of thousands of places.",
+        "  - Terrain reads better with 2-3 materials mixed by column parity.",
+        "",
+        "ASSETS YOU CAN PLACE (real names only):",
+    ]
+    L += names if names else ["  (no placeable assets yet - build with blocks only)"]
+    L += [
+        "",
+        "STYLE: follow the style lock and palette the operator gave you.",
+        "LIGHT: sun az is degrees around, el is height (0..90), sky is day",
+        "  strength (0.1..4), exposure is the display gain (0.2..3).",
+        "",
+        "If the request cannot be honoured, say so in plain words and return",
+        "no json.",
+    ]
+    return "\n".join(L)
+
+
+# ---------------------------------------------------------------------
+# The feature briefing: what every build type can do, as one prompt
+# ---------------------------------------------------------------------
+def feature_brief(storage) -> str:
+    """Brief an AI on the whole studio: the four tracks, what each can do,
+    and every door - the prompt version of the FEATURE MATRIX screen."""
+    L = [
+        "DESIGNBRIDGE STUDIO - THE FEATURE BRIEFING",
+        "",
+        "Four build types share one studio. Everything below is real, today:",
+        "",
+        "THE FOUR TYPES",
+        "  texture    a 32x32 (or 64x64) tile atlas; layers, noise, bricks,",
+        "             gradients, bevels; exports PNG + recipe.json.",
+        "  model      blocky 3D: coloured boxes on named bones with pivots,",
+        "             keyframe animation, hit/window/telegraph events, fx,",
+        "             sockets; exports GLB + OBJ + box-model JSON.",
+        "  prop       smooth parametric 3D: 2D profiles swept by extrude /",
+        "             revolve / loft, holes in profiles so parts are watertight;",
+        "             exports GLB + OBJ + STEP-ready meshes.",
+        "  structure  a building: a volume of cells, each one of the Core 12",
+        "             forms with a material and cladding; seeded ruin",
+        "             generators (collapse / rubble / damage); light levels",
+        "             0-15 with emitters AND daylight; interior zones; ASCII",
+        "             floor plans; exports the engine's 64-bit cell records.",
+        "",
+        "WHAT EVERY TYPE CAN DO (studio-wide)",
+        "  - compile on paste, with a report: errors with line numbers and a",
+        "    FIX hint, warnings, size, and (for buildings) a floor plan.",
+        "  - versions and branches: every compile is a revision; fork, merge,",
+        "    restore any point.",
+        "  - style locks by scope (studio / project / folder): locked colours",
+        "    and rules ride every prompt; animation locks name required clips.",
+        "  - material slots -> textures from the library (batch mapping by",
+        "    JSON for models and props; structures bind in their own source).",
+        "  - bulk everywhere: batch create, batch prompt, batch animate,",
+        "    batch mapping, batch rename, clipboard (ctrl+z/c/x/v) for files,",
+        "    models and folders.",
+        "  - scene mode: place many assets on one stage; save arrangements.",
+        "  - WORLD BUILDER: block-by-block scene construction on a big canvas",
+        "    (the Core 12 forms + placed assets + sun) driven by one JSON.",
+        "  - the read side: GET /api/query?what=assets|tree|asset|textures|",
+        "    locks|scenes|sources|automation - ask without changing anything.",
+        "  - plans: a whole multi-step round trip as one JSON (see the plan",
+        "    prompt), walked page by page with ask_human stops, logged with a",
+        "    history and per-asset signatures.",
+        "",
+        "WHAT ONLY SOME TYPES DO",
+        "  animation + events + fx sockets   model (and props with bones)",
+        "  one-block block shapes            model",
+        "  interior zones, light survey,     structure",
+        "    cladding, seeded ruins",
+        "  watertight by construction        prop",
+        "  texture intent (block face /      texture",
+        "    prop surface / model panel)",
+        "",
+        "THE DOORS AN OPERATOR WILL ASK YOU ABOUT",
+        "  the asset prompt, the batch prompt, the plan prompt, animate this",
+        "  revision, batch mapping, pick by JSON, bulk rename, interior zones,",
+        "  plan the blocks, world builder, the feature matrix, self-check.",
+        "  All of them live in the PROMPTS list in the app.",
+        "",
+        "SIZES: 1 cell = 1 block = 1 metre = 16 voxels. Light is 0-15.",
+        "",
+        "When you do not know which type fits, ask for the silhouette and the",
+        "scale; the answer is usually: a character or mob -> model, a machine",
+        "or container -> prop, a building -> structure, a surface -> texture.",
+    ]
+    return "\n".join(L)
+
+
+# ---------------------------------------------------------------------
+# The tools prompt: every JSON the studio accepts, in one document
+# ---------------------------------------------------------------------
+def tools_prompt(storage) -> str:
+    """Every AI-facing JSON surface in one list - the 'everything is
+    JSONable' contract. A local model with tool calls reads this and can
+    drive the whole studio without a human clicking anything."""
+    L = [
+        "DESIGNBRIDGE STUDIO - EVERY JSON YOU CAN SEND",
+        "",
+        "One studio, one rule: if a human can do it with a click, you can do",
+        "it with JSON. These are the formats, where each lands, and what it",
+        "changes. Every paste is validated first (a preview that changes",
+        "nothing) and applied on the operator's click.",
+        "",
+        "1. THE PLAN (the big one) - format strata.plan.v2",
+        "   Paste door: RUN A PLAN. Ops: folder, create, compile, slotmap,",
+        "   texture_intent, animate, move_folder, anim_lock, rename, move,",
+        "   track, blockshape, find (read-only), open, stage, note, scope,",
+        "   ask_human, style_lock, settings, world, cleanup, delete.",
+        "   A signature rides the whole plan:",
+        '   {"signature": {"by": "model name", "chat": "link", "note": "..."}}',
+        "   and is stamped onto every asset the plan touches.",
+        "",
+        "2. WORLD OPERATIONS - format db.world.ops.v1",
+        "   Paste door: WORLD mode -> PASTE JSON. place / fill / erase /",
+        "   paint / clear / asset / unasset, plus size, sun and materials.",
+        "   This is the scene builder: Minecraft-style blocks on a big canvas.",
+        "",
+        "3. SLOT MAPPING - format strata.slotmap.v2",
+        "   Paste door: BATCH MAPPING. Which colour slot wears which texture,",
+        "   for one asset or a whole set.",
+        "",
+        "4. ASSET PICKING - the download/select JSON",
+        "   Paste door: PICK BY JSON. select: [names, wildcards, folder:PATH,",
+        "   track:KIND] -> a zip or a selection.",
+        "",
+        "5. BULK RENAME - {\"map\": {\"old name\": \"new name\", ...}}",
+        "   Paste door: BULK RENAME.",
+        "",
+        "6. THE READ SIDE (GET, no paste needed)",
+        "   /api/query?what=assets|tree|asset&name=X|textures|locks|scenes|",
+        "   worlds|sources|automation  - ask anything; nothing changes.",
+        "   Date filters: &after=2026-12-01&before=2026-12-02&order=newest.",
+        "",
+        "7. SETTINGS AND LOCKS, as plan steps",
+        '   {"op": "settings", "set": {"styleLock": "...", "targetSize": "2m",',
+        '     "lightCfg": {"sunPower": 1.5, "exposure": 1.2}}}',
+        '   {"op": "style_lock", "level": "folder", "path": "village",',
+        '     "text": "muted stone, one warm accent..."}',
+        '   {"op": "anim_lock", "level": "folder", "path": "mobs",',
+        '     "clips": [{"name": "idle", "why": "slow sway"}, ...]}',
+        "",
+        "8. CLEANUP, as a plan step",
+        '   {"op": "cleanup", "what": ["blank", "emptyFolders"]}',
+        "   blank = assets that never compiled a mesh; emptyFolders = folders",
+        "   holding nothing. Both are previewed before anything is deleted.",
+        "",
+        "The compile loop stays text: a document between <<<DESIGN and >>>,",
+        "whole source every round, never a patch. Everything else is JSON.",
+    ]
+    return "\n".join(L)

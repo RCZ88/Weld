@@ -14,7 +14,7 @@ import time
 import urllib.error
 import urllib.request
 
-B = "http://127.0.0.1:8765"
+B = "http://127.0.0.1:" + (sys.argv[1] if len(sys.argv) > 1 else "8765")
 PASS, FAIL = [], []
 
 

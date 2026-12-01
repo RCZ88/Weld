@@ -533,6 +533,14 @@ THE LIGHT SCALE
   per block it travels. There is no inverse-square falloff and no colour
   bleed: the level is a count of blocks remaining.
 
+  There are TWO channels, like the engine's own model: block light from
+  emitters, and DAYLIGHT from the sky. A cell's level is the brighter of
+  the two. Daylight is 15 over every cell with open sky above it and seeps
+  sideways at one level per block, so an overhang or a doorway still gets
+  light part-way in. A build lit only by daylight is NOT dark at noon - say
+  so instead of filling every room with lamps. Places that need lamps:
+  basements, interiors behind two or more corners, anything at night.
+
       material lamp glowstone color=#FFD9A0 light=14
 
   That lamp is level 14 at its own cell, 13 one block away, 12 two blocks

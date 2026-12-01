@@ -2449,3 +2449,105 @@ front-end module: `ui/js/56-clipboard-keys.js`. The FROZEN-TAILWIND patch
 block gained the classes the new markup introduced (run
 `scripts/audit_tailwind_tokens.py` after touching markup — it caught all of
 these).
+
+## Round 41 — the world builder, the daylight channel, and the numbers made real
+
+### The compiler rejected the keyframes half the models write
+
+The grammar taught `key bone t=0.25`. Models write `key 0.25 bone` —
+time first — and the parser read the TIME as the bone name:
+"keyframe targets unknown bone '0'". The key statement now sorts its
+bare words into bone and time in either order (`key arm 0.25` works,
+`key 0.25 arm` works, `key 0.25 bone=arm` works), takes `time=` and
+`frame=` (divided by the clip's fps) as aliases, and still answers a
+near-miss bone name with the suggester instead of a number.
+
+### A building's exterior was black in the LIGHT mode, whatever the sun
+
+Three causes, stacked:
+
+1. **The light grid only carried emitter light.** There was no sky
+   channel, so anything a torch did not reach was level 0.
+2. **A structure fills its own bounding box.** The outside face of the
+   wall at x=0 IS cell (0,y,z) — solid, unlit, level 0. There is no
+   exterior air cell anywhere in the grid.
+3. **The display had nothing to shine with.** LIT mode dims the studio
+   rig to 1.5%; the vertex colours said "bright" and no light source
+   was left to illuminate them.
+
+The fix is a real Minecraft-style sky channel: the server propagates
+level 15 over every cell with open sky (column scan) and floods it
+sideways at −1 per step under eaves and through doorways
+(`structurebridge.propagate_sky`); the survey counts a standable cell
+as lit when EITHER channel lights it; the client reads the brighter of
+the two, with **any lookup outside the grid counted as full day** —
+which is what puts light on the outside of a sealed box. SUN POWER
+scales the sky channel, and entering LIT mode turns the display sun on
+by itself. The LEVELS view reads the same combined level, so the
+outdoors stops painting blue.
+
+### The BULK bar pushed the buttons out of the card
+
+It was injected INTO the PEEK / COPY / RUN row. Four chips plus a
+folder picker plus a note that grew with every tick — COPY FULL and
+RUN AI slid past the card edge and became unclickable, and every
+selection change reshaped the row. The bar is its own full-width row
+above the buttons now, with a fixed two-line shape and a reserved
+note line: switching modes or ticking assets moves nothing.
+
+### BUILD | SCENE | WORLD
+
+The third stage mode is the **world builder**: block-by-block
+construction on a big canvas (up to 192 × 96 × 192, one block = one
+metre). Click a face to place against it, right-click to erase, R
+turns the form, tools 1–5 are place / erase / paint / pick / fill
+(press-drag-release a rectangle on one layer), ctrl+Z walks back
+through the edits. All twelve Core forms render true — the slopes as
+wedges, slope_corner as a pyramid — merged into one mesh per
+material with the classic face shading baked in. Library assets stand
+on the ground (ADD ASSET, drag to move) and save with the world.
+
+The AI's door is the **world ops JSON** (`db.world.ops.v1`): fill /
+place / erase / paint / clear / asset / unasset plus size, materials
+and sun — the same validation for the paste dialog's PREVIEW, its
+APPLY, and the plan runner's `world` op, so the three can never
+disagree. The WORLD PROMPT (in the shelf) teaches it with your real
+asset names. New endpoints: `/api/world` (list / load / save /
+delete), `/api/world/apply`, `/api/world/prompt`.
+
+### The numbers, made real
+
+- **Dates.** Every card can show its age (SHOW DATES ON CARDS in the
+  sort menu; hover for the full stamps), the library filters by date
+  (today / 7 days / since / until / on), and the read side takes
+  `&after= / &before= / &day= / &order=newest|oldest`.
+- **STATISTICS** (⌘K): assets by track, revisions and pass rate,
+  blocks by form, model boxes, distinct colours, lines of source,
+  world blocks, automation runs, and the per-day series — COPY FOR AI
+  hands the same JSON to a model. `GET /api/stats`.
+- **The hardware readout is measured, not decorated.** The invented
+  "128 MB VRAM" and "MB/s BUS" are gone; the panel now shows FPS and
+  frame time from the render loop's own clock (worst frame tracked),
+  draw calls / triangles / geometries / textures / programs from
+  `renderer.info`, the GPU string from WEBGL_debug_renderer_info, and
+  the JS heap from `performance.memory`. Three sections, each folds.
+- **CLEANUP** (the broom beside sort): blank assets (still on their
+  seeded starter, or never compiled), failed-only assets, and empty
+  folders — listed with reasons, gone on your word, one ctrl+z for
+  the assets. `POST /api/cleanup` with `action: scan | apply`.
+
+### Everything is JSONable now
+
+Two new prompts in the shelf say it out loud: **THE FEATURE BRIEFING**
+(`/api/featurebrief`) — what every build type can do, every door — and
+**EVERY JSON YOU CAN SEND** (`/api/toolsprompt`) — the tool-call
+contract. Five new plan ops close the gaps: `style_lock` (per scope),
+`settings` (styleLock, targetSize, lightCfg…), `world`, `cleanup`, and
+`delete` (journaled). A local model with tool calls can now drive
+everything a human clicks.
+
+Also: the three BUILD steps fold (and remember it), the left pod ends
+above the bottom dock, and `ui/js/62-hw-stats.js`, `63-world-builder.js`
+and `64-dates-stats.js` are the new front-end modules. New tables
+(`worlds`) are created with IF NOT EXISTS on first use; nothing
+existing is altered, and the bundle still ships no database file.

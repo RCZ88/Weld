@@ -131,6 +131,9 @@
       .forEach(p => reach(String(p).split('/').map(x => x.trim()).filter(Boolean)));
     Object.values(state.projects).forEach(it => {
       if (!inScope(it.folder || '')) return;
+      // The date filter (64-dates-stats.js) is asked here, once, so the
+      // list view and the grid view can never disagree about what shows.
+      if (typeof dateFilterOk === 'function' && !dateFilterOk(it)) return;
       reach((it.folder || '').split('/').map(x => x.trim()).filter(Boolean)).items.push(it);
     });
     const countUnder = node => node.items.length
@@ -171,6 +174,7 @@
               <span class="font-mono text-xs font-semibold ${active ? 'text-white' : 'text-zinc-300'} truncate">${escapeHtml(item.name)}</span>
               <span class="font-mono text-[9.5px] text-zinc-400 uppercase tracking-wide truncate">${escapeHtml(trackLabel)} · ${escapeHtml(head.struct || '—')}</span>
             </div>
+            ${typeof dateChipFor === 'function' ? dateChipFor(item) : ''}
           </div>
           <div class="flex items-center gap-0.5 shrink-0">
             <div class="hidden group-hover:flex items-center gap-0.5">
@@ -295,6 +299,7 @@
           <div class="flex items-center gap-1.5 min-w-0">
             <span class="material-symbols-outlined text-[13px] text-zinc-500 shrink-0">${TRACK_ICONS[item.track] || 'view_in_ar'}</span>
             <span class="font-mono text-[10.5px] font-semibold ${active ? 'text-white' : 'text-zinc-300'} truncate">${escapeHtml(item.name)}</span>
+            ${typeof dateChipFor === 'function' ? dateChipFor(item) : ''}
           </div>
           <span class="font-mono text-[9px] text-zinc-500 uppercase tracking-wide truncate">${escapeHtml(trackLabel)} \u00b7 ${escapeHtml(head.struct || '\u2014')}</span>
         </div>`;

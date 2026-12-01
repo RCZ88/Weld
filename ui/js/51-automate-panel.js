@@ -230,7 +230,8 @@
     rail.id = 'mode-rail';
     rail.innerHTML = `
       <button id="rail-build" class="px-3 py-1 font-mono text-[10.5px] font-semibold text-zinc-950 bg-white tactile-btn" title="One asset, the whole workbench (default)">BUILD</button>
-      <button id="rail-scene" class="px-3 py-1 font-mono text-[10.5px] font-semibold text-zinc-300 hover:text-white tactile-btn" title="Several assets placed on one stage">SCENE</button>`;
+      <button id="rail-scene" class="px-3 py-1 font-mono text-[10.5px] font-semibold text-zinc-300 hover:text-white tactile-btn" title="Several assets placed on one stage">SCENE</button>
+      <button id="rail-world" class="px-3 py-1 font-mono text-[10.5px] font-semibold text-zinc-300 hover:text-white tactile-btn" title="The block canvas: place the twelve forms by hand, or with the AI's world JSON">WORLD</button>`;
     const auto = document.createElement('button');
     auto.id = 'automate-btn';
     auto.className = 'flex items-center gap-1.5 px-3 py-1 rounded-full glass-pod-panel text-zinc-300 hover:text-white border border-white/15 tactile-btn font-mono text-[10.5px] font-medium';
@@ -244,17 +245,24 @@
     window._paintModeRail = () => {
       const build = rail.querySelector('#rail-build');
       const scene = rail.querySelector('#rail-scene');
+      const wbtn = rail.querySelector('#rail-world');
+      // The world flag lives on window because 63-world-builder.js loads
+      // after this file: its `let` binding does not exist yet when this
+      // IIFE first paints the rail.
+      const worldOn = window.__worldModeOn === true;
       const set = (el, on) => {
         el.classList.toggle('bg-white', on);
         el.classList.toggle('text-zinc-950', on);
         el.classList.toggle('text-zinc-300', !on);
       };
-      set(build, !sceneModeOn);
+      set(build, !sceneModeOn && !worldOn);
       set(scene, sceneModeOn);
+      set(wbtn, worldOn);
     };
     window._paintModeRail();
-    rail.querySelector('#rail-build').addEventListener('click', () => setSceneMode(false));
+    rail.querySelector('#rail-build').addEventListener('click', () => { setSceneMode(false); if (window.__worldModeOn) setWorldMode(false); });
     rail.querySelector('#rail-scene').addEventListener('click', () => setSceneMode(true));
+    rail.querySelector('#rail-world').addEventListener('click', () => setWorldMode(!window.__worldModeOn));
     auto.addEventListener('click', () => setAutomateOpen(!automateOpen));
     window.addEventListener('keydown', e => {
       if (e.key.toLowerCase() === 'a' && !e.metaKey && !e.ctrlKey && !e.altKey

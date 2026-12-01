@@ -833,9 +833,14 @@
     const p = getActiveProject();
     const base = [
       { label: 'New asset', kbd: 'N', icon: 'add_box', run: openNewDesign },
+      { label: 'What each build type can do — the feature matrix', kbd: '', icon: 'fact_check', run: () => openFeatureMatrix('') },
+      { label: 'The LOCKS page — every style, animation lock & scoped default', kbd: '', icon: 'lock', run: () => openLocksPage() },
       { label: 'Run a plan (paste or link)', kbd: '', icon: 'route', run: () => openRunbook() },
       { label: 'Scene mode — place several assets together', kbd: '', icon: 'theater_comedy', run: () => setSceneMode(true) },
-      { label: 'Back to build mode (one asset)', kbd: '', icon: 'view_in_ar', run: () => setSceneMode(false) },
+      { label: 'World builder — place blocks on a big canvas', kbd: '', icon: 'deployed_code', run: () => setWorldMode(true) },
+      { label: 'Statistics — blocks, colours, lines, the day series', kbd: '', icon: 'query_stats', run: () => openStatsScreen() },
+      { label: 'Cleanup — the blank assets and empty folders', kbd: '', icon: 'cleaning_services', run: () => openCleanup() },
+      { label: 'Back to build mode (one asset)', kbd: '', icon: 'view_in_ar', run: () => { setSceneMode(false); if (worldModeOn) setWorldMode(false); } },
       { label: 'Resume the plan in progress', kbd: '', icon: 'resume', run: () => {
           const saved = planLoadSaved();
           if (!saved) { toast('NO PLAN SAVED', 'Paste one first — RUN A PLAN.', 'warn'); return; }

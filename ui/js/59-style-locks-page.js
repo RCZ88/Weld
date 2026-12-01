@@ -27,7 +27,12 @@
     if (root) return root;
     root = document.createElement('div');
     root.id = 'locks-page';
-    root.className = 'hidden fixed inset-0 z-[265] items-center justify-center bg-black/70 backdrop-blur-md p-4 md:p-8';
+    // z-[340]: the most forward layer in the app. This page was born with
+    // z-[265] — a class the precompiled Tailwind snapshot never contained —
+    // so it rendered with NO z-index and sat behind the pods it was meant
+    // to cover, its close button unreachable. The ladder now lives in
+    // studio.css and this page owns its top rung.
+    root.className = 'hidden fixed inset-0 z-[340] items-center justify-center bg-black/70 backdrop-blur-md p-4 md:p-8';
     root.innerHTML = `
       <div class="w-full max-w-5xl h-[90vh] flex flex-col rounded-[26px] bg-[#0d0f14] border border-white/[0.12] shadow-2xl overflow-hidden">
         <div class="flex items-center gap-2.5 px-5 pt-4 pb-3 border-b border-white/[0.08] shrink-0">
@@ -38,8 +43,8 @@
             <div class="font-mono text-sm font-bold text-white uppercase tracking-wide">LOCKS &amp; STYLE CONFIG</div>
             <div class="font-mono text-[9.5px] text-zinc-400" id="locks-page-sub">every style lock, animation lock and scoped default — one page, per scope</div>
           </div>
-          <button class="w-6 h-6 rounded-full bg-white/[0.06] hover:bg-white/[0.15] border border-white/10 flex items-center justify-center text-zinc-400 hover:text-white tactile-btn shrink-0" id="locks-page-close" title="Close (Esc)">
-            <span class="material-symbols-outlined text-[14px]">close</span>
+          <button class="px-3 h-8 rounded-full bg-white/[0.09] hover:bg-white/[0.2] border border-white/20 flex items-center justify-center gap-1.5 font-mono text-[10.5px] font-bold text-zinc-100 hover:text-white tactile-btn shrink-0" id="locks-page-close" title="Close the locks page (Esc)">
+            <span class="material-symbols-outlined text-[15px]">close</span><span>CLOSE</span>
           </button>
         </div>
         <div class="flex-1 min-h-0 flex">
@@ -49,10 +54,16 @@
           <!-- the editor -->
           <div class="flex-1 min-w-0 overflow-y-auto p-4 flex flex-col gap-4" id="locks-page-body"></div>
         </div>
+        <div class="flex items-center justify-between gap-3 px-5 py-3 border-t border-white/[0.08] shrink-0">
+          <div class="font-mono text-[9.5px] text-zinc-500 leading-snug">
+            A more specific scope layers ON TOP of a broader one — folder beats project beats studio.</div>
+          <button class="px-4 py-1.5 rounded-full bg-white hover:bg-zinc-100 text-zinc-950 font-mono text-[10.5px] font-bold tactile-btn shrink-0" id="locks-page-done">DONE</button>
+        </div>
       </div>`;
     document.body.appendChild(root);
     root.addEventListener('click', e => { if (e.target === root) closeLocksPage(); });
     root.querySelector('#locks-page-close').addEventListener('click', closeLocksPage);
+    root.querySelector('#locks-page-done').addEventListener('click', closeLocksPage);
     window.addEventListener('keydown', e => {
       if (e.key === 'Escape' && !root.classList.contains('hidden')) closeLocksPage();
     });

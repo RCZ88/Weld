@@ -192,6 +192,10 @@
       // The BRIGHT panel's saved values (57-light-controls.js loads before
       // this file's boot, so the hook is present).
       if (s.lightCfg && window._applyLightSettings) window._applyLightSettings(s.lightCfg);
+      // The hardware readout's folded sections (62-hw-stats.js).
+      if (s.hwSections && window._applyHwSections) window._applyHwSections(s.hwSections);
+      // The three build steps' fold state (64-dates-stats.js).
+      if (s.stepFolds && window._applyStepFolds) window._applyStepFolds(s.stepFolds);
     }
     updateEngineBadge();
   }

@@ -642,6 +642,23 @@ def build_engineered_prompt(payload):
     if payload.get("wantClips") and kind == "model":
         lvl = int(payload.get("complexity") or (payload.get("style") or {}).get("complexity") or 3)
         extra.append(clips_block(payload.get("clips") or [], lvl))
+        # The folder's animation lock turns "some clips" into a contract:
+        # every required clip by name, each with the description the folder
+        # set for it, in the same document as the geometry. That is the
+        # seamless pipeline - the asset arrives finished, and the compile
+        # report judges it against the same lock.
+        alock = payload.get("_animLock") or {}
+        if alock.get("clips"):
+            L = ["ANIMATION LOCK (" + (alock.get("fromLabel") or "folder") + ") - REQUIRED"]
+            L.append("  Every model in this scope ships with these clips. Write each one")
+            L.append("  in THIS document, after the bones, obeying its line:")
+            for c in alock["clips"]:
+                L.append("    " + c["name"] + (" - " + c["desc"] if c.get("desc") else ""))
+            if alock.get("notes"):
+                L.append("  NOTES: " + alock["notes"])
+            L.append("  The studio checks this list after compiling: a missing clip is")
+            L.append("  reported on the revision. Model AND clips in one answer.")
+            extra.append("\n".join(L))
 
     if mode == "new_take":
         extra.append(
@@ -828,6 +845,158 @@ def build_engineered_prompt(payload):
                 "dims": lock_dims_line(payload.get("style"), kind),
                 "body": style_lock,
             },
+            "lines": text.count("\n") + 1}
+
+
+def build_batch_prompt(payload):
+    """ONE prompt for several assets - the grammar is taught once.
+
+    The old batch flow asked for a full prompt per item and pasted them end
+    to end: N copies of the system briefing, the grammar, the failure
+    catalogue and the style lock, and a reply that read six "OUTPUT
+    CONTRACT" sections. This builds the batch properly: one system briefing,
+    one grammar per DISTINCT track (a mixed batch still needs each grammar,
+    but only once), one style lock, then the briefs as a numbered list, and
+    one output contract that asks for one fenced block per asset.
+
+    Items: [{"name": "...", "kind": "model", "instruction": "..."}].
+    Optional payload keys: style, styleLock, styleLockOn, folder,
+    animLock ({clips:[{name,desc}],notes}) - the folder's animation lock,
+    wantClips (bool).
+    """
+    items = [it for it in (payload.get("items") or []) if isinstance(it, dict)]
+    items = [{**it,
+              "name": str(it.get("name") or "").strip(),
+              "kind": str(it.get("kind") or it.get("track") or "model").lower(),
+              "instruction": str(it.get("instruction") or it.get("brief") or "").strip()}
+             for it in items]
+    items = [it for it in items if it["name"] or it["instruction"]]
+    if not items:
+        raise ValueError("A batch prompt needs at least one item: name + description.")
+    if len(items) > 40:
+        raise ValueError("40 items is the batch limit - split the round.")
+    for it in items:
+        if it["kind"] not in TRACK_KINDS:
+            it["kind"] = "model"
+
+    style = payload.get("style") or {}
+    style_lock = payload.get("styleLock", "") if payload.get("styleLockOn", True) is not False else ""
+
+    # ---- one grammar block per distinct track ---------------------------
+    def grammar_for(kind):
+        """The track's teaching text with THE BRIEF and the contract cut out,
+        so the briefs can be listed together later and the batch contract
+        replaces the single-asset one."""
+        try:
+            base = db_core.prompt_for(kind, "(the briefs are listed below)",
+                                      runnable=bool(payload.get("runnable", False)))
+        except Exception:
+            return f"[{kind} grammar unavailable]"
+        # Cut "THE BRIEF" section (heading to the next all-caps heading).
+        m = re.search(r"(?m)^THE BRIEF\n.*?(?=\n\n[A-Z][A-Z0-9 _/&-]{3,}\n)", base, re.S)
+        if m:
+            base = base[:m.start()] + base[m.end():]
+        # Everything from OUTPUT CONTRACT on is replaced by the batch one.
+        i = base.find("OUTPUT CONTRACT")
+        if i >= 0:
+            base = base[:i]
+        # The examples still carry the <<<DESIGN >>> sentinels; show fences,
+        # the same conversion the single prompt does.
+        base = re.sub(r"(?m)^([ \t]*)<<<[ \t]*DESIGN[ \t]*$", r"\1```", base)
+        base = re.sub(r"(?m)^([ \t]*)>>>[ \t]*$", r"\1```", base)
+        return base.rstrip()
+
+    kinds = []
+    for it in items:
+        if it["kind"] not in kinds:
+            kinds.append(it["kind"])
+
+    P = []
+    if payload.get("context", True) is not False:
+        P.append(SYSTEM_CONTEXT.rstrip())
+        P.append("=" * 70)
+    P.append(f"A BATCH OF {len(items)} ASSET(S) - {', '.join(kinds)}")
+    P.append(
+        "Every asset in this batch is designed in ONE reply. The grammar for each\n"
+        "kind appears once; the briefs are listed after it. Answer with one fenced\n"
+        "block per asset, in the order listed, each block one complete document\n"
+        "whose first line names the asset. Do not merge two assets into one\n"
+        "document, and do not leave one out - a missing fence is a missing asset.")
+
+    for kind in kinds:
+        P.append("")
+        P.append("=" * 70)
+        P.append(f"THE {kind.upper()} GRAMMAR - applies to every {kind} below")
+        P.append(grammar_for(kind))
+        if kind == "structure":
+            P.append(STRUCTURE_GRAMMAR)
+        if GOTCHAS.get(kind):
+            P.append(GOTCHAS[kind])
+
+    # ---- one style lock, one shape budget -------------------------------
+    lock_block = style_lock_text(style_lock, style, kinds[0])
+    if lock_block:
+        P.append("")
+        P.append(lock_block)
+    folder = str(payload.get("folder") or "").strip()
+    if folder:
+        P.append("")
+        P.append(f"DESTINATION FOLDER: {folder}/ - new assets are filed there.")
+
+    # ---- the animation lock, once, for model items ----------------------
+    anim_lock = payload.get("animLock") or {}
+    lock_clips = anim_lock.get("clips") or []
+    want_clips = bool(payload.get("wantClips")) or bool(lock_clips)
+    if want_clips and "model" in kinds:
+        lvl = int((style or {}).get("complexity") or 3)
+        P.append("")
+        P.append(clips_block([c["name"] for c in lock_clips], lvl))
+        if lock_clips:
+            sc = anim_lock.get("fromLabel") or "folder"
+            P.append("REQUIRED ANIMATION LOCK (" + sc + ") - every model in this")
+            P.append("batch carries these clips, each doing what its line says:")
+            for c in lock_clips:
+                P.append(f"  {c['name']}" + (f" - {c['desc']}" if c.get("desc") else ""))
+            if anim_lock.get("notes"):
+                P.append("  NOTES: " + anim_lock["notes"])
+            P.append("Model AND clips in the same document, one fence per asset - that is")
+            P.append("the whole point of a batch: the asset arrives finished.")
+
+    # ---- the briefs ------------------------------------------------------
+    P.append("")
+    P.append("THE BRIEFS - one asset per number, in answer order")
+    for i, it in enumerate(items, 1):
+        label = it["name"] or f"(name it yourself, asset {i})"
+        P.append(f"{i}. {label}  [{it['kind']}]")
+        if it["instruction"]:
+            P.append("   " + it["instruction"].replace("\n", "\n   "))
+
+    # ---- budgets and folders --------------------------------------------
+    P.append("")
+    P.append(style_constraints_text(kinds[0], style, 0, "a batch of assets"))
+    size_note = size_budget_note(kinds[0], style, "a batch of assets")
+    if size_note:
+        P.append(size_note.rstrip())
+    folders = payload.get("_folders")
+    if folders is not None:
+        P.append(folders_block(folders, folder))
+
+    P.append("")
+    P.append(
+        "OUTPUT CONTRACT - the batch version, follow exactly\n"
+        "  1. One fenced code block per asset, in the order of THE BRIEFS, each\n"
+        "     starting with its first keyword line (model \"name\" / design \"name\" /\n"
+        "     texture \"name\" / structure \"name\").\n"
+        "  2. Before each fence, one line:  ## <asset name>\n"
+        "  3. At most one short plan line per asset, above its fence. Nothing else\n"
+        "     between the fences. No patch, no fragment - complete documents only.\n"
+        "  4. If an asset had to depart from its brief, one 'deviations:' line after\n"
+        "     its fence. Nothing else after the last fence."
+    )
+    text = "\n".join(P)
+    return {"ok": True, "prompt": text, "length": len(text),
+            "items": [{"name": it["name"], "kind": it["kind"]} for it in items],
+            "kinds": kinds,
             "lines": text.count("\n") + 1}
 
 

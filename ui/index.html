@@ -453,22 +453,31 @@
 
       <!-- STYLE LOCK WARNING - why the AI keeps returning the same look.
            A lock is invisible by nature: it lives in SETUP, it is restated on
-           every prompt, and nothing in the round mentions it. So the one place
-           it has to be visible is here, above the request box, where someone
-           wondering "why does it keep making the same thing" is looking. -->
-      <div class="hidden mt-2.5 px-3 py-2 rounded-xl border border-amber-400/25 bg-amber-400/[0.07] flex items-start gap-2" id="lock-warn">
-        <span class="material-symbols-outlined text-[13px] text-amber-300/90 shrink-0 mt-px">lock</span>
-        <div class="flex-1 min-w-0">
-          <div class="font-mono text-[10.5px] font-bold text-amber-200/95 uppercase tracking-wide">Style lock is on</div>
-          <p class="font-mono text-[10px] text-amber-100/70 leading-snug mt-0.5" id="lock-warn-body">—</p>
-          <p class="font-mono text-[9.5px] text-amber-100/45 leading-snug mt-1">
+           every prompt, and nothing in the round mentions it. But the old
+           banner said all of that at once, all of the time, and ate the
+           workbench. So the note is now ONE line that names what is locked;
+           the explanation, the edit and the off switch live behind its
+           chevron, and DISMISS hides it until the lock text actually
+           changes. Visible enough to explain the sameness, small enough to
+           ignore. -->
+      <div class="hidden mt-2 rounded-xl border border-amber-400/25 bg-amber-400/[0.06] overflow-hidden" id="lock-warn">
+        <button type="button" class="w-full flex items-center gap-2 px-3 py-1.5 text-left" id="lock-warn-head" title="Style lock is on — click to expand / collapse">
+          <span class="material-symbols-outlined text-[13px] text-amber-300/90 shrink-0">lock</span>
+          <span class="font-mono text-[10px] font-bold text-amber-200/90 uppercase tracking-wide shrink-0" id="lock-warn-title">STYLE LOCK ON</span>
+          <span class="font-mono text-[9.5px] text-amber-100/50 truncate flex-1 min-w-0" id="lock-warn-sub"></span>
+          <span class="material-symbols-outlined text-[15px] text-amber-200/60 shrink-0" id="lock-warn-chev">expand_more</span>
+        </button>
+        <div class="hidden px-3 pb-2.5 pt-0.5 flex-col gap-1.5" id="lock-warn-body-wrap">
+          <p class="font-mono text-[9.5px] text-amber-100/70 leading-snug" id="lock-warn-body">—</p>
+          <p class="font-mono text-[9px] text-amber-100/40 leading-snug">
             Every prompt restates this, so replies stay on-style even when your request
             says nothing about it. For a deliberately different look, turn it off or edit it.
           </p>
-        </div>
-        <div class="flex flex-col gap-1 shrink-0">
-          <button class="px-2 py-0.5 rounded-lg bg-white/[0.08] hover:bg-white/[0.18] border border-white/15 font-mono text-[9.5px] font-semibold text-zinc-100 tactile-btn" id="lock-warn-edit">EDIT</button>
-          <button class="px-2 py-0.5 rounded-lg bg-white/[0.08] hover:bg-white/[0.18] border border-white/15 font-mono text-[9.5px] font-semibold text-zinc-100 tactile-btn" id="lock-warn-off" title="Stop sending the standing art direction. Your lock text is kept.">TURN OFF</button>
+          <div class="flex items-center gap-1.5 flex-wrap">
+            <button class="px-2 py-0.5 rounded-lg bg-white/[0.08] hover:bg-white/[0.18] border border-white/15 font-mono text-[9.5px] font-semibold text-zinc-100 tactile-btn" id="lock-warn-edit">EDIT</button>
+            <button class="px-2 py-0.5 rounded-lg bg-white/[0.08] hover:bg-white/[0.18] border border-white/15 font-mono text-[9.5px] font-semibold text-zinc-100 tactile-btn" id="lock-warn-off" title="Stop sending the standing art direction. Your lock text is kept.">TURN OFF</button>
+            <button class="px-2 py-0.5 rounded-lg bg-white/[0.04] hover:bg-white/[0.12] border border-white/10 font-mono text-[9.5px] font-semibold text-amber-100/70 hover:text-amber-100 tactile-btn" id="lock-warn-dismiss" title="Hide this note until the lock text changes">DISMISS</button>
+          </div>
         </div>
       </div>
 
@@ -1486,6 +1495,16 @@
         <span id="anim-name-label">static</span>
         <select class="hidden bg-transparent font-mono text-[11px] text-zinc-200 focus:outline-none cursor-pointer" id="anim-clip-select" title="Which clip to play"></select>
       </div>
+      <div class="flex items-center gap-1 px-1.5 py-0.5 rounded-full bg-black/50 border border-white/[0.08] font-mono text-[10.5px] text-zinc-400 shadow-glass-well shrink-0" title="Playback speed — events, fx and hit-stop scale with it, so an attack-speed upgrade is a setting, not a re-author">
+        <span class="material-symbols-outlined text-[13px] text-zinc-500">speed</span>
+        <select class="bg-transparent font-mono text-[10.5px] text-zinc-300 focus:outline-none cursor-pointer" id="anim-speed-select">
+          <option value="0.25">0.25x</option>
+          <option value="0.5">0.5x</option>
+          <option value="1" selected>1x</option>
+          <option value="1.5">1.5x</option>
+          <option value="2">2x</option>
+        </select>
+      </div>
       <button class="w-7 h-7 rounded-full bg-white/[0.08] hover:bg-white/[0.16] border border-white/15 flex items-center justify-center text-zinc-400 hover:text-white tactile-btn" id="vfx-fx-btn" title="Toggle particle FX (events still fire and export)">
         <span class="material-symbols-outlined text-[14px]">blur_on</span>
       </button>
@@ -1834,44 +1853,24 @@
 </div>
 
 <!-- Context menu — one component, different action sets per target -->
-<!-- ANIMATE THIS REVISION -->
+<!-- ANIMATE: one rig or a whole folder, with the folder's animation lock -->
 <div class="fixed inset-0 z-[120] hidden items-center justify-center bg-black/70 backdrop-blur-sm" id="animate-modal">
-  <div class="w-[680px] max-w-[94vw] max-h-[90vh] flex flex-col rounded-3xl bg-[#0d0f14] border border-white/[0.1] shadow-2xl overflow-hidden" style="animation:modalIn .16s ease-out">
+  <div class="w-[760px] max-w-[94vw] max-h-[90vh] flex flex-col rounded-3xl bg-[#0d0f14] border border-white/[0.1] shadow-2xl overflow-hidden" style="animation:modalIn .16s ease-out">
     <div class="px-5 pt-4 pb-3 border-b border-white/[0.08] flex items-center gap-2">
       <span class="material-symbols-outlined text-[16px] text-zinc-300">animation</span>
       <div class="min-w-0">
-        <div class="font-mono text-[11px] font-bold text-white">ANIMATE THIS REVISION</div>
+        <div class="font-mono text-[11px] font-bold text-white" id="animate-title">ANIMATE THIS REVISION</div>
         <div class="font-mono text-[10px] text-zinc-400 truncate" id="animate-rig">&mdash;</div>
       </div>
-      <button class="ml-auto p-1 rounded-lg hover:bg-white/10 tactile-btn" id="animate-close">
+      <div class="ml-auto flex items-center rounded-full recessed-well border border-white/10 overflow-hidden tactile-btn shrink-0">
+        <button class="px-3 py-1 font-mono text-[10px] font-bold tactile-btn" id="animate-mode-single">SINGLE</button>
+        <button class="px-3 py-1 font-mono text-[10px] font-bold tactile-btn" id="animate-mode-batch">BATCH</button>
+      </div>
+      <button class="p-1 rounded-lg hover:bg-white/10 tactile-btn shrink-0" id="animate-close">
         <span class="material-symbols-outlined text-[16px] text-zinc-400">close</span>
       </button>
     </div>
-    <div class="flex-1 overflow-y-auto px-5 py-4 space-y-3 min-h-0">
-      <p class="font-mono text-[10px] text-zinc-400 leading-snug">
-        The clips arrive on their own and are merged into the geometry you already approved,
-        so the model never re-sends the boxes. A clip name you send again replaces that clip;
-        the ones you leave out are kept. Events (hit, telegraph, sfx, camera…) and fx
-        definitions ride along — they fire on the stage and export with the asset.
-      </p>
-      <div>
-        <label class="font-mono text-[11px] text-zinc-400 uppercase block mb-1">Clips wanted</label>
-        <div class="flex flex-wrap gap-1.5 mb-1.5" id="animate-chips"></div>
-        <input class="w-full px-3 py-2 rounded-xl recessed-well font-mono text-[10.5px] text-zinc-100 placeholder-zinc-500 focus:outline-none focus:border-white/30" id="animate-clips" type="text" placeholder="idle, run, lunge_attack, hit, death"/>
-        <p class="font-mono text-[9.5px] text-zinc-500 mt-1" id="animate-clip-hint"></p>
-      </div>
-      <button class="w-full flex items-center justify-center gap-1.5 py-1.5 rounded-full bg-white/[0.07] hover:bg-white/[0.16] border border-white/[0.08] font-mono text-[10.5px] font-semibold text-zinc-200 hover:text-white tactile-btn" id="animate-copy">
-        <span class="material-symbols-outlined text-[12px]">content_copy</span>
-        <span>COPY THE CLIPS-ONLY PROMPT</span>
-      </button>
-      <div>
-        <label class="font-mono text-[11px] text-zinc-400 uppercase block mb-1">Paste the clips back</label>
-        <textarea id="animate-input" spellcheck="false" rows="9"
-          class="w-full px-3 py-2.5 rounded-xl bg-black/50 border border-white/[0.1] font-mono text-[11px] text-zinc-100 resize-y focus:outline-none focus:border-white/30"
-          placeholder='fx hit_spark spark color=#ffd34d count=16&#10;animation "lunge_attack" loop=false&#10;  key arm_r t=0 rot=(0,0,0)&#10;  key arm_r t=0.25 rot=(-110,0,0) ease=out_back&#10;  key arm_r t=0.6 rot=(0,0,0)&#10;  event hit "impact" t=0.25 bone=arm_r&#10;  event fx "sparks" t=0.25 bone=arm_r fx=hit_spark'></textarea>
-      </div>
-      <div id="animate-report" class="hidden rounded-xl border border-white/[0.09] bg-black/40 p-3 font-mono text-[10.5px] leading-relaxed"></div>
-    </div>
+    <div class="flex-1 overflow-y-auto px-5 py-4 space-y-3 min-h-0" id="animate-body"></div>
     <div class="px-5 py-3 border-t border-white/[0.08] flex items-center gap-2">
       <span class="font-mono text-[10.5px] text-zinc-500" id="animate-tally">no clips pasted</span>
       <div class="flex-1"></div>
@@ -2502,6 +2501,7 @@
 <script src="ui/js/52-vfx.js"></script>
 <script src="ui/js/53-prompt-palette.js"></script>
 <script src="ui/js/54-batch-mapping.js"></script>
+<script src="ui/js/56-clipboard-keys.js"></script>
 <script src="ui/js/45-boot.js"></script>
 </body>
 </html>

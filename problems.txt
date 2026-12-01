@@ -1,0 +1,26 @@
+30/11/2026
+- style warning too big, covering the entire thing. it should be collapsible and like ignored or like put somewhere else.
+- batch input has repeated prompt, should be a differnt propmt andp arsing systme for the batch so thay it can handle iwhtout duplicating prompts
+- batch on everything including the animate
+- lock on like the required animations for all of hte characthers or model in a certai ndir
+- move and change dir path etc create dir  from json
+- ctrl z c v x for the files models folders.
+- descirption for each of hte required animation n shit to be saved as the style lock too
+- how would we be able ot combine the animatino and hte models in to like one seemless process.
+- inputting a model that alreayd exist is garanteed to replace the current one wherever it is (not supposed to). it supposed to maybe jut warn first if its either gogn to create a new copy or to replace.
+- it should highlight the bathc stuff asset and stuff htat we just inserted, temporarily (hte icon on the navigation of list of asset.
+
+31/11/2026
+- ai json find and like test if the asset is there or not.
+- sort or a retrieval and not jsut a post request but also a get request where the systme should return like what the json requested for example the list of items or like the placement file folder ararngement.
+- ai ability to move and arrange file locations and creating folders withing hte json
+- ability to adjust hte lighting. and like the light mode on hte building system feature, when the lights are set to realitic, evrything is so dark. like to the opoin t hwerits black. and the light from the "sun" light hting is NO where near sufficient. amke sure theres a feature to adjust the brightness and the illumination of the light source.
+- wheres the ability for me to see the mapping properly direclty amnd the block type properly? why is there no abbility for me to like view the blocks by clicking hte eixitng feature button that show numberof bloc ktype? and like the block shape too and like basically refering to which model which texutre and im able to ctrl click or like midle click to navigate to that texture or model
+- bulk version of everything like
+- batch texture mapping close button doens towrk, its stukc there im unable to close it
+- wheres all the feature of the  automate feature? why is none of them htere? why isi t gone now?
+- the scene feature doesnt work,  adding a item or any asset causes an error.  tihsould also show liek the model preview isnteado fh tjsut text of nameso fh te model.
+- run a plan feature only has the slot to paste but odesnt have hteo rompt to geenerate hte promtp isnide of the popup conversation popu thing.
+- i think u got the batch bulk feature wrong. tishoud be that all the fprompt fjjson parsing feature should have their batch toggle INSIDE of  each of them. not like a seprate. all the feature needs to have the ability to do thignsi n bulk .and like the bulk feature should have these featuhre; huamn select, json select by the ai, aand liike or like sleecting a spceific scope of folder or files. whih all can be conifgured from the json.
+- trademark changes. ai should be able to give like their signature, their words o mark that its theier change. and so that we can identify differnet surce, thers menus(new feature to add) to see like which asset comes from which source. it housld like ocntian the ai chat link for exmaple.
+- changelog of the added features and like the version of changes of features and shit liek that. subversions and etc.

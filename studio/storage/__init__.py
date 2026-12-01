@@ -7,6 +7,7 @@ artdir (palettes/locks), meta (plans/animation), exports, backups
 """
 
 from studio.storage.base import StorageBase
+from studio.storage.clipboard import ClipboardMixin
 from studio.storage.compile import CompileMixin
 from studio.storage.intake import IntakeMixin
 from studio.storage.projects import ProjectMixin
@@ -20,7 +21,7 @@ from studio.storage.backup import BackupMixin
 
 class StudioStorage(StorageBase, CompileMixin, IntakeMixin, ProjectMixin,
                     TextureMixin, ArtDirMixin, MetaMixin, ExportMixin,
-                    ScopeMixin, SceneMixin, BackupMixin):
+                    ScopeMixin, SceneMixin, BackupMixin, ClipboardMixin):
     """SQLite + Disk Artifact Storage Engine for DesignBridge Studio v2."""
 
     pass

@@ -72,8 +72,131 @@
       ? `Every document becomes the next version of ${p ? p.name : 'the open asset'}, in the order pasted — that is how you compare three takes on one thing. A document that does not compile is still filed, with its diagnostics.`
       : mode === 'assets'
         ? 'Every document becomes its own new asset, even when its name matches something you already have. A document that does not compile is still filed, with its diagnostics.'
-        : 'AUTO files a document under the asset whose name it carries, and starts a new asset when it recognises none. A document that does not compile is still filed, with its diagnostics.';
+        : 'AUTO asks what to do when a document names an asset that already exists — add it as a new version, file it as a new copy, or skip it — and files everything else as new. Nothing is replaced without a choice.';
   }
+
+  /* =====================================================================
+   * DUPLICATE NAMES - the decision dialog.
+   *
+   * A document whose model name matches an existing asset used to become
+   * that asset's next version silently - replacing the head wherever the
+   * asset was, without asking. Now the intake comes back carrying the
+   * collisions and NOTHING is written until each one is decided: ADD AS
+   * NEW VERSION, CREATE A COPY, or SKIP, per name or all at once.
+   * ===================================================================== */
+  function askIntakeDuplicates(collisions, message) {
+    return new Promise(resolve => {
+      let root = document.getElementById('dup-decide-modal');
+      if (root) root.remove();
+      root = document.createElement('div');
+      root.id = 'dup-decide-modal';
+      root.className = 'fixed inset-0 z-[130] hidden items-center justify-center bg-black/70 backdrop-blur-sm';
+      const choice = {};          // name -> 'version' | 'copy' | 'skip'
+      root.innerHTML = `
+        <div class="w-[560px] max-w-[94vw] max-h-[86vh] flex flex-col rounded-3xl bg-[#0d0f14] border border-amber-400/25 shadow-2xl overflow-hidden" style="animation:modalIn .16s ease-out">
+          <div class="px-5 pt-4 pb-3 border-b border-white/[0.08] flex items-center gap-2">
+            <span class="material-symbols-outlined text-[16px] text-amber-300">warning</span>
+            <div class="min-w-0">
+              <div class="font-mono text-[11px] font-bold text-white">NAME${collisions.length === 1 ? '' : 'S'} ALREADY EXIST${collisions.length === 1 ? 'S' : ''}</div>
+              <div class="font-mono text-[10px] text-zinc-400">nothing has been written yet</div>
+            </div>
+            <button class="ml-auto p-1 rounded-lg hover:bg-white/10 tactile-btn" id="dup-close">
+              <span class="material-symbols-outlined text-[16px] text-zinc-400">close</span>
+            </button>
+          </div>
+          <div class="px-5 py-3 border-b border-white/[0.06] font-mono text-[10px] text-zinc-400 leading-snug">
+            ${escapeHtml(message || '')}
+          </div>
+          <div class="flex-1 overflow-y-auto px-5 py-3 flex flex-col gap-2">
+            ${collisions.map(c => `
+              <div class="p-2.5 rounded-xl bg-white/[0.03] border border-white/[0.08] flex items-center gap-2 flex-wrap" data-dup-row="${escapeHtml(c.name)}">
+                <div class="flex flex-col min-w-0 flex-1">
+                  <span class="font-mono text-[10.5px] font-semibold text-zinc-100 truncate">${escapeHtml(c.name)}</span>
+                  <span class="font-mono text-[9px] text-zinc-500">exists · ${c.revisions || 0} revision(s) on file</span>
+                </div>
+                <div class="flex items-center gap-1 shrink-0" data-dup-choice="${escapeHtml(c.name)}">
+                  ${[['version', 'NEW VERSION'], ['copy', 'NEW COPY'], ['skip', 'SKIP']].map(([v, lab]) => `
+                    <button class="px-2 py-1 rounded-lg font-mono text-[9.5px] font-bold border tactile-btn"
+                            data-dup-pick="${escapeHtml(c.name)}" data-dup-val="${v}"
+                            title="${v === 'version' ? 'Compile this document as the asset\u2019s next revision — the head moves to it' : v === 'copy' ? 'File it as a NEW asset; the original is untouched' : 'File nothing for this name'}">${lab}</button>`).join('')}
+                </div>
+              </div>`).join('')}
+          </div>
+          <div class="px-5 py-3 border-t border-white/[0.08] flex items-center gap-2 flex-wrap">
+            <span class="font-mono text-[9.5px] text-zinc-500 flex-1">apply one choice to all:</span>
+            <button class="px-2 py-1 rounded-lg bg-white/[0.06] hover:bg-white/[0.14] border border-white/10 font-mono text-[9.5px] font-semibold text-zinc-200 tactile-btn" id="dup-all-version">ALL: NEW VERSION</button>
+            <button class="px-2 py-1 rounded-lg bg-white/[0.06] hover:bg-white/[0.14] border border-white/10 font-mono text-[9.5px] font-semibold text-zinc-200 tactile-btn" id="dup-all-copy">ALL: NEW COPY</button>
+            <button class="px-2 py-1 rounded-lg bg-white/[0.06] hover:bg-white/[0.14] border border-white/10 font-mono text-[9.5px] font-semibold text-zinc-200 tactile-btn" id="dup-all-skip">ALL: SKIP</button>
+          </div>
+          <div class="px-5 py-3 border-t border-white/[0.08] flex items-center gap-2">
+            <span class="font-mono text-[9.5px] text-zinc-500" id="dup-note">pick for every name</span>
+            <div class="flex-1"></div>
+            <button class="px-3 py-1.5 rounded-full bg-white/[0.07] hover:bg-white/[0.16] border border-white/[0.08] font-mono text-[10.5px] font-semibold text-zinc-200 tactile-btn" id="dup-cancel">CANCEL</button>
+            <button class="px-3.5 py-1.5 rounded-full bg-amber-400/90 hover:bg-amber-300 font-mono text-[10.5px] font-bold text-black tactile-btn" id="dup-file" disabled>FILE EVERYTHING</button>
+          </div>
+        </div>`;
+      document.body.appendChild(root);
+      root.classList.remove('hidden'); root.classList.add('flex');
+
+      const paint = () => {
+        collisions.forEach(c => {
+          const picked = choice[c.name];
+          root.querySelectorAll(`[data-dup-pick="${CSS.escape(c.name)}"]`).forEach(b => {
+            const on = b.dataset.dupVal === picked;
+            b.className = 'px-2 py-1 rounded-lg font-mono text-[9.5px] font-bold border tactile-btn '
+              + (on ? (picked === 'skip'
+                  ? 'bg-zinc-500/30 border-zinc-400/50 text-zinc-200'
+                  : picked === 'copy'
+                    ? 'bg-sky-400/20 border-sky-400/50 text-sky-200'
+                    : 'bg-amber-400/20 border-amber-400/50 text-amber-200')
+                : 'bg-white/[0.04] border-white/10 text-zinc-400 hover:text-zinc-200');
+          });
+        });
+        const done = collisions.every(c => choice[c.name]);
+        const btn = root.querySelector('#dup-file');
+        btn.disabled = !done;
+        btn.classList.toggle('opacity-40', !done);
+        root.querySelector('#dup-note').textContent = done
+          ? 'ready to file'
+          : `pick for every name (${collisions.length - Object.keys(choice).filter(k => choice[k]).length} left)`;
+      };
+      root.querySelectorAll('[data-dup-pick]').forEach(b =>
+        b.addEventListener('click', () => {
+          choice[b.dataset.dupPick] = b.dataset.dupVal;
+          paint();
+        }));
+      [['#dup-all-version', 'version'], ['#dup-all-copy', 'copy'], ['#dup-all-skip', 'skip']]
+        .forEach(([sel, val]) => root.querySelector(sel).addEventListener('click', () => {
+          collisions.forEach(c => { choice[c.name] = val; });
+          paint();
+        }));
+      const finish = v => { root.remove(); resolve(v); };
+      root.querySelector('#dup-close').addEventListener('click', () => finish(null));
+      root.querySelector('#dup-cancel').addEventListener('click', () => finish(null));
+      root.addEventListener('click', e => { if (e.target === root) finish(null); });
+      root.querySelector('#dup-file').addEventListener('click', () => {
+        if (collisions.every(c => choice[c.name])) finish(choice);
+      });
+      paint();
+    });
+  }
+
+  /** File an intake, asking about duplicate names on the way.
+   *  Resolves to {boot} when filed, or null when cancelled. */
+  async function fileIntake(payload) {
+    let boot = await apiCall('/api/intake', { method: 'POST', body: JSON.stringify(payload) });
+    let guard = 0;
+    while (boot && boot.needsDecision && guard++ < 4) {
+      const decisions = await askIntakeDuplicates(boot.collisions || [], boot.message);
+      if (!decisions) return null;
+      boot = await apiCall('/api/intake', {
+        method: 'POST',
+        body: JSON.stringify(Object.assign({}, payload, { decisions })),
+      });
+    }
+    return boot;
+  }
+  window.fileIntake = fileIntake;
 
   function openIntake() {
     intakeModal.classList.remove('hidden'); intakeModal.classList.add('flex');
@@ -124,21 +247,20 @@
     const btn = document.getElementById('confirm-intake-btn');
     btn.disabled = true; btn.textContent = 'COMPILING…';
     try {
-      const boot = await apiCall('/api/intake', {
-        method: 'POST',
-        body: JSON.stringify({
-          text, mode, folder,
-          track: document.getElementById('intake-track').value,
-          projectId: mode === 'versions' ? p.id : '',
-          style: activeStyle(),
-        }),
+      const boot = await fileIntake({
+        text, mode, folder,
+        track: document.getElementById('intake-track').value,
+        projectId: mode === 'versions' ? p.id : '',
+        style: activeStyle(),
       });
+      if (boot === null) { toast('INTAKE CANCELLED', 'Nothing was written.', 'warn'); return; }
       renderIntakeResults(boot.intake || []);
       const rows = boot.intake || [];
       const pass = rows.filter(r => r.status === 'PASS').length;
       const failed = rows.filter(r => r.status !== 'PASS').length;
       document.getElementById('intake-input').value = '';
       renderIntakeDetect();
+      markFresh(rows.filter(r => r.projectId).map(r => r.projectId));
       await afterMutation(boot, 'INTAKE FILED',
         `${rows.length} document${rows.length === 1 ? '' : 's'} · ${pass} compiling${failed ? ` · ${failed} with errors` : ''}`,
         failed ? 'warn' : 'ok');

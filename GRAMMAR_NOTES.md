@@ -126,3 +126,56 @@ exists on the **prop** track (`part` takes `at`, `rot`, `rotate`, `scale`,
 boxes. Symmetric parts must be written out twice, which is where hand-copy
 mistakes come from. A macro pass that expands `mirror=` and `repeat` into plain
 boxes before compiling is planned; see `ROADMAP.md`.
+
+## Animation — the v2.3 additions, measured
+
+Everything below is what the guide asked to be settled, and how it actually
+behaves in this build:
+
+- **Keys are PER BONE.** Up to 8 per bone per clip is the taught budget; the
+  compiler itself has no hard cap and warns past a 10-second clip. A walk with
+  arms, legs, body and head fits without anyone counting clip totals.
+- **The ease on a key shapes the segment it STARTS.** `in_back` on the rest
+  key curves the wind-up; `out_back` on the wind-up key snaps the strike with
+  free overshoot. The old worked example disagreed with this rule and models
+  copied it; both now say the same thing.
+- **The model faces -Z.** The default camera sees the front. +X rotation
+  swings a limb hanging at rest forward (toward -Z); -X swings it back.
+- **New eases:** `in_out_back` (tell AND overshoot), `out_elastic` /
+  `in_elastic` (springy settle), `step` (hold then snap — animating on twos).
+- **Sockets:** `socket fist_r bone=arm_r offset=(0,-12,0)` is a named tip
+  point; events fire `socket=fist_r` so the spark lands at the fist, not the
+  shoulder pivot. A one-off nudge is `offset=(x,y,z)` directly on the event.
+  Both ride the exports (box JSON `sockets`, glTF extras).
+- **Hit data passes through:** `dur=` (active time), `radius=`, `dmg=`,
+  `knock=`, `hitstop=`. The compiler does not judge gameplay numbers; it
+  carries them, the report prints them, and the viewport plays `hitstop=`
+  as a real freeze of the clock.
+- **`shake <bone> amp= freq=`** is procedural tremor with no keys (idle
+  tremble, damaged machinery). **`spin <bone> axis= rate=`** is constant
+  deg/s rotation that cannot fail to close its loop; a pure spin bakes to
+  two linear keys in the GLB so every engine turns the turbine.
+- **`mirror=true`** reflects the half of a symmetric loop you wrote into the
+  half you did not (t=0 lands on T for free). **`close=true dur=`** appends a
+  final key equal to the t=0 pose, and **`fps=12`** plays stepped — the pose
+  snaps on frames while the clock and the events stay smooth.
+- **Colour and visibility are keys:** `key head t=0.3 color=#ff5555` flashes
+  a bone, `key shield t=0 visible=false` pops it out. They ride the box JSON
+  and the glTF extras; the viewport plays them as a material tint.
+- **Footsteps name the leg.** There are no foot bones; `leg_l` / `leg_r` are
+  the legal targets and the compiler says so when a footstep lands elsewhere.
+- **Loop closure is checked.** A looping clip that ends in a different pose
+  than it started warns, naming the bone and channel — after mirror/close
+  run, so those helpers genuinely silence it.
+
+## The animation report
+
+`designbridge.py check` (and the studio's REPORT tab) now reads motion back
+the way a combat designer argues about it, per clip: the event timeline as a
+drawn bar (`T` telegraph, `H` hit, `F` fx, `S` sfx, `C` camera, `P` footstep,
+`>` shot), the telegraph-to-hit dodge window with a fairness verdict, the
+active time and hit params, the recovery (punish) window, the biggest joint
+angle, keys-per-bone against the budget, the pose at every key, whether the
+loop closes, and - for anything that walks - the ground speed the stride
+actually produces (`speed ~ 4 * L * sin(a) / T`) so rigid legs can be matched
+to move speed before anyone sees them slide.

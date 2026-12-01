@@ -377,16 +377,18 @@ class ProjectMixin:
 
 
 
-    def rename_project(self, project_id: str, new_name: str, folder=None) -> dict:
+    def rename_project(self, project_id: str, new_name: str, folder=None,
+                       journal: bool = True) -> dict:
         ts = now_iso()
         remember = ""
-        was_name, was_texture = "", False
+        was_name, was_texture, was_folder = "", False, ""
         try:
             with self._connect() as conn:
                 row = conn.execute(
-                    "SELECT name, head_commit_id FROM projects WHERE id=?", (project_id,)).fetchone()
+                    "SELECT name, folder, head_commit_id FROM projects WHERE id=?", (project_id,)).fetchone()
                 if row:
                     was_name = row["name"]
+                    was_folder = row["folder"] or ""
                     hc = conn.execute("SELECT dsl FROM commits WHERE id=?",
                                       (row["head_commit_id"],)).fetchone()
                     was_texture = bool(hc) and detect_kind_from_source(hc["dsl"] or "") == "texture"
@@ -405,6 +407,17 @@ class ProjectMixin:
         if folder is not None and remember:
             self._remember_folder(remember)
         self._write_project_manifest(project_id)
+        # A rename is one keystroke to do and one Ctrl+Z to undo: the entry
+        # carries the old name AND the old folder, so a combined
+        # rename-and-move goes back in one step too.
+        if journal and was_name:
+            new_is = safe_slug(new_name) if new_name else was_name
+            if new_is != was_name or (folder is not None and folder != was_folder):
+                self.journal("rename", f"rename {was_name} -> {new_is}",
+                             {"op": "rename_project", "id": project_id,
+                              "name": was_name, "folder": was_folder},
+                             {"op": "rename_project", "id": project_id,
+                              "name": new_is, "folder": folder})
         # A renamed texture is followed into every building that binds to it,
         # so a rename cannot leave a dangling reference that still compiles.
         retargeted = []
@@ -417,7 +430,12 @@ class ProjectMixin:
 
 
 
-    def duplicate_project(self, project_id: str) -> dict:
+    def duplicate_project(self, project_id: str, folder=None, journal: bool = True) -> dict:
+        """Copy an asset with its whole revision history.
+
+        folder= files the copy somewhere specific (the paste target);
+        journal=False is for the clipboard ops that manage their own undo.
+        """
         ts = now_iso()
         with self._connect() as conn:
             p = conn.execute("SELECT * FROM projects WHERE id=?", (project_id,)).fetchone()
@@ -430,10 +448,13 @@ class ProjectMixin:
 
             id_map = {c["id"]: "c" + uuid.uuid4().hex[:6] for c in commits}
             new_head = id_map.get(p["head_commit_id"], p["head_commit_id"])
+            # A paste says where the copy lands; a plain duplicate stays
+            # beside its original.
+            new_folder = normalize_folder(folder) if folder is not None else (p["folder"] or "")
             conn.execute(
-                """INSERT INTO projects (id, name, track, icon, active_branch, head_commit_id, created_at, updated_at)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
-                (new_pid, f"{p['name']}_copy", p["track"], p["icon"], p["active_branch"], new_head, ts, ts),
+                """INSERT INTO projects (id, name, track, icon, active_branch, head_commit_id, created_at, updated_at, folder)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                (new_pid, f"{p['name']}_copy", p["track"], p["icon"], p["active_branch"], new_head, ts, ts, new_folder),
             )
             for b in branches:
                 conn.execute(
@@ -468,26 +489,41 @@ class ProjectMixin:
                 )
 
         self.update_settings({"activeProjectId": new_pid})
+        if new_folder:
+            try:
+                self._remember_folder(new_folder)
+            except Exception:
+                pass
         self._write_project_manifest(new_pid)
-        return self.get_bootstrap_state(full_ids=[new_pid])
+        # Undo removes the copy; redo makes it again. The copy is brand new
+        # data, so removing it again on undo destroys nothing the operator
+        # made by hand.
+        if journal:
+            self.journal("copy", f"copy {p['name']}",
+                         {"op": "delete_projects", "ids": [new_pid]},
+                         {"op": "duplicate_project", "id": project_id,
+                          "folder": folder})
+        boot = self.get_bootstrap_state(full_ids=[new_pid])
+        # The new id, said plainly, so a caller never has to guess which of
+        # the projects in the boot is the copy.
+        boot["newId"] = new_pid
+        return boot
 
 
 
     def delete_project(self, project_id: str) -> dict:
+        """Delete an asset - captured first, so Ctrl+Z brings it back.
+
+        The rows are snapshotted into the undo journal (a file, never a DB
+        table) and the artifacts move to workspace/trash/ instead of being
+        destroyed. The one hard limit stays: the last remaining asset cannot
+        be deleted at all.
+        """
         with self._connect() as conn:
             cnt = conn.execute("SELECT COUNT(*) AS cnt FROM projects").fetchone()["cnt"]
             if cnt <= 1:
                 raise ValueError("Cannot delete the last remaining project")
-            conn.execute("DELETE FROM projects WHERE id=?", (project_id,))
-            next_p = conn.execute("SELECT id FROM projects ORDER BY updated_at DESC LIMIT 1").fetchone()
-            next_pid = next_p["id"] if next_p else ""
-
-        pdir = self.projects_dir / project_id
-        if pdir.exists():
-            shutil.rmtree(pdir, ignore_errors=True)
-        if next_pid:
-            self.update_settings({"activeProjectId": next_pid})
-        return self.get_bootstrap_state(full_ids=[next_pid])
+        return self.delete_project_journaled(project_id)
 
 
 

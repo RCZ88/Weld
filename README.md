@@ -880,3 +880,85 @@ No `LICENSE` file is present in this repository yet. That means the code is curr
 [Report a bug](https://github.com/RCZ88/Weld/issues) · [Request a feature](https://github.com/RCZ88/Weld/issues) · [Read the geometry guide](GEOMETRY_GUIDE.md)
 
 </div>
+
+
+## v2.3 — the animation round
+
+Everything in this release answers the STRATA animation review and the
+operator's batch wishlist. **Your data is untouched**: no schema changes, no
+migrations, and the delivery zip still carries no database files - new
+features store their settings in the tables that already exist, and the undo
+history lives in `workspace/undo.json`, a file, never a table.
+
+### The grammar grew (backwards compatible)
+
+`socket fist_r bone=arm_r offset=(0,-12,0)` names tip points, so hits and fx
+land at the fist instead of the shoulder. `shake <bone> amp= freq=` is
+procedural tremor; `spin <bone> axis= rate=` is loop-safe constant rotation.
+Animation lines take `mirror=true` (write half a symmetric loop, get the
+other half), `close=true dur=` (end on the rest pose, guaranteed), and
+`fps=12` (stepped playback - animating on twos). Keys gained `color=#hex`
+tint flashes and `visible=false` pops. Events take `socket=`, `offset=`, and
+the hit params `dur= radius= dmg= knock= hitstop=`. New eases:
+`in_out_back`, `out_elastic`, `in_elastic`, `step`.
+
+### The report has eyes for motion
+
+Every clip now reads back as: a drawn event timeline, the dodge window with
+a fairness verdict (TIGHT / FAIR / HEAVY / BOSS), active time and hit
+params, the punish window, the biggest joint angle, keys-per-bone against
+the budget, the pose at every key, loop-closure status, and - for gaits -
+the ground speed the stride actually produces, so feet do not slide.
+
+### The animation lock (folder-scoped, like the style lock)
+
+Say once, on a folder: every model here ships with `idle - low twitchy
+breathing`, `walk - quick gait, stride matched to speed`, `death - deflate
+and collapse`... The lock is stated in every build prompt for assets in
+scope (the model AND its clips arrive in one answer - the seamless
+pipeline), restated in every ANIMATE round, and the compile report judges
+each revision against it: `[have] idle`, `[MISSING] walk`. Set it in the
+ANIMATE dialog, or with the runbook op
+`{"op":"anim_lock","level":"folder","path":"mobs","clips":[{"name":"idle","desc":"..."}]}`.
+
+### Batch on everything, including animate
+
+- **One batch prompt, not N.** BATCH NEW ASSETS now builds a single prompt:
+  the grammar is stated once per distinct track, the style lock once, the
+  briefs as a numbered list. No more N copies of the system briefing.
+- **Batch animate.** The ANIMATE dialog has a SINGLE / BATCH toggle. Pick
+  the rigs (or a whole folder), copy ONE prompt that teaches the grammar
+  once and lists every rig, and paste ONE answer back - each group starts
+  with `@asset <name>` and is merged into its own asset. A COVERAGE panel
+  reports which rigs are missing which required clips.
+- **Duplicate names ask.** Pasting a document whose name matches an existing
+  asset used to silently replace its head. Now nothing is written until you
+  choose per name: ADD AS NEW VERSION, CREATE A COPY, or SKIP - or apply
+  one choice to the whole batch.
+
+### Ctrl+Z / C / X / V for the library
+
+Copy/cut a selection, an asset, or a whole folder (right-click); paste into
+the folder with the green ring. Delete, rename, move, copy and folder
+renames are all journaled - one Ctrl+Z undoes the whole action, redo
+re-applies it. Deleted assets move to `workspace/trash/` with every row
+captured, so undo restores them complete with their revision history. The
+journal is a JSON file in the workspace; **studio.db is never restructured
+by an undo**.
+
+### Feel upgrades in the viewport
+
+Playback speed (0.25x-2x, persisted) scales the clock, the events and the
+fx. `hitstop=` freezes the attacker on the frame for a beat - the biggest
+feel booster there is. Trails and beams follow the bone they were fired
+from. sfx cues are synthesized per NAME now: `sfx_slam_heavy` is a low
+frequency drop with a noise thump, `sfx_swing_heavy` a filtered noise
+sweep, `sfx_footstep_a` a short thud - ten voices keyed off the cue's name,
+zero audio files. The style-lock note in BUILD collapsed to one line with a
+chevron and a DISMISS that remembers what it dismissed.
+
+### Runbook ops
+
+`move_folder` (rename/move a folder, everything under it follows, keeping
+sub-paths), `anim_lock` (set the required-clip lock for a scope), and
+`animate` now takes `assets` (many rigs, `@asset` groups in one step).

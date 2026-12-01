@@ -203,6 +203,12 @@ for pid in probe_ids:
     req("DELETE", f"/api/projects/{pid}")
 jreq("POST", "/api/scopes/clear", {"scope": "dir:verify/plan", "key": "slot_bindings"})
 jreq("POST", "/api/scopes/clear", {"scope": "dir:verify/plan", "key": "blockshape"})
+# v2.3 added the animation lock as a scoped setting; a workspace that ever
+# used one carries it, so clear every scope row that exists before
+# asserting the table is clean.
+code, r = jreq("POST", "/api/scopes", {"projectId": "stalker_mob"})
+for s in (r.get("settings") or []):
+    jreq("POST", "/api/scopes/clear", {"scope": s.get("scope"), "key": s.get("key")})
 code, r = jreq("POST", "/api/scopes", {"projectId": "stalker_mob"})
 check("scopes empty after cleanup", not r["settings"])
 code, boot = jreq("GET", "/api/bootstrap")

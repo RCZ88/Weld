@@ -354,9 +354,28 @@
   /* The warning lives in BUILD, next to the request box, because that is
      where the confusion happens: the lock is restated on every prompt but
      never mentioned in the round, so a model that keeps returning the same
-     silhouette looks broken rather than obedient. It names what is locked -
-     the written rules AND the form rules, which are the half a palette
-     misses - and offers the off switch in the same breath. */
+     silhouette looks broken rather than obedient. It is deliberately ONE
+     line - the title says it is on, the sub says how much is locked - and
+     the preview, the explanation, EDIT and TURN OFF all fold out behind
+     the chevron. DISMISS remembers a fingerprint of the lock body, so the
+     note stays gone until the lock text actually changes. */
+  function lockFingerprint(body) {
+    let h = 0;
+    for (let i = 0; i < body.length; i++) h = ((h << 5) - h + body.charCodeAt(i)) | 0;
+    return String(h);
+  }
+  let lockWarnOpen = false;
+  try { lockWarnOpen = localStorage.getItem('lockWarnOpen') === '1'; } catch {}
+
+  function paintLockWarnChev() {
+    const chev = document.getElementById('lock-warn-chev');
+    const wrap = document.getElementById('lock-warn-body-wrap');
+    if (!chev || !wrap) return;
+    chev.textContent = lockWarnOpen ? 'expand_less' : 'expand_more';
+    wrap.classList.toggle('hidden', !lockWarnOpen);
+    wrap.classList.toggle('flex', lockWarnOpen);
+  }
+
   function renderLockWarning(manifest) {
     const warn = document.getElementById('lock-warn');
     const offNote = document.getElementById('lock-off-note');
@@ -366,13 +385,41 @@
     if (!body) { warn.classList.add('hidden'); offNote.classList.add('hidden'); return; }
     if (!on) { warn.classList.add('hidden'); offNote.classList.remove('hidden'); return; }
     offNote.classList.add('hidden');
+    let dismissedFor = '';
+    try { dismissedFor = localStorage.getItem('lockWarnDismissed') || ''; } catch {}
+    if (dismissedFor && dismissedFor === lockFingerprint(body)) {
+      warn.classList.add('hidden');
+      return;
+    }
     warn.classList.remove('hidden');
     const rules = body.split('\n').map(l => l.trim()).filter(Boolean);
-    const shown = rules.slice(0, 2).join(' · ');
-    const more = rules.length > 2 ? ` · +${rules.length - 2} more` : '';
-    document.getElementById('lock-warn-body').textContent =
-      `${shown}${more} — plus ${dims}.`;
+    document.getElementById('lock-warn-title').textContent =
+      `STYLE LOCK ON · ${rules.length} rule${rules.length === 1 ? '' : 's'}`;
+    document.getElementById('lock-warn-sub').textContent =
+      `restated with every prompt · ${dims}`;
+    const shown = rules.slice(0, 3).join(' · ');
+    const more = rules.length > 3 ? ` · +${rules.length - 3} more` : '';
+    document.getElementById('lock-warn-body').textContent = `${shown}${more}`;
+    paintLockWarnChev();
   }
+
+  (function wireLockWarnHead() {
+    const head = document.getElementById('lock-warn-head');
+    if (head) head.addEventListener('click', () => {
+      lockWarnOpen = !lockWarnOpen;
+      try { localStorage.setItem('lockWarnOpen', lockWarnOpen ? '1' : '0'); } catch {}
+      paintLockWarnChev();
+    });
+    const dismiss = document.getElementById('lock-warn-dismiss');
+    if (dismiss) dismiss.addEventListener('click', () => {
+      try {
+        localStorage.setItem('lockWarnDismissed',
+          lockFingerprint((state.settings.styleLock || '').trim()));
+      } catch {}
+      document.getElementById('lock-warn').classList.add('hidden');
+      toast('NOTE DISMISSED', 'It comes back if the lock text changes.', 'ok');
+    });
+  })();
 
   function activeStyleDims() {
     const t = activeStyle();

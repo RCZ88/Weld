@@ -293,15 +293,23 @@
     }
     if (isPlaying && !scrubbing && animDuration > 0 && Object.keys(clipsOf()).length) {
       const clip = clipsOf()[activeClip];
-      const prevT = animTime;
-      animTime += dt;
-      if (animTime > animDuration) animTime = (clip && clip.loop === false) ? animDuration : 0;
-      updateScrubberUI();
-      poseBones();
-      // The combat layer: every event the playhead crossed fires once -
-      // fx spawn, camera shake, a cue blip, a log chip. Loop wraps fire
-      // the tail then the head, so a looping clip never eats an event.
-      advanceEvents(prevT, animTime);
+      // Hit-stop: the clock freezes for the beat the hit asked for. Only
+      // the POSE freezes - particles, shake and the log keep breathing, so
+      // the impact lands while the attacker hangs on the frame.
+      if (hitstopLeft > 0) {
+        hitstopLeft = Math.max(0, hitstopLeft - dt);
+        poseBones();
+      } else {
+        const prevT = animTime;
+        animTime += dt * animSpeed;
+        if (animTime > animDuration) animTime = (clip && clip.loop === false) ? animDuration : 0;
+        updateScrubberUI();
+        poseBones();
+        // The combat layer: every event the playhead crossed fires once -
+        // fx spawn, camera shake, a cue blip, a log chip. Loop wraps fire
+        // the tail then the head, so a looping clip never eats an event.
+        advanceEvents(prevT, animTime);
+      }
     }
     if (window.VFX) { try { VFX.tick(dt); } catch {} }
     if (autoRotate) { orb.az += dt * 0.45; applyCamera(); }

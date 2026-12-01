@@ -257,6 +257,36 @@ document arrives, so a document that fails here fails there too.
                             report += f"  [{sev}] {msg}\n         WHY: {fix}\n"
                 except Exception as exc:
                     report = report.rstrip() + f"\n\nSTUDIO STYLE CHECK\n  could not run: {exc}\n"
+
+                # The animation lock is only a lock if the report judges
+                # against it: which required clips this revision carries and
+                # which are still missing, straight off the compiled doc.
+                try:
+                    if result.ok and result.kind == "model":
+                        lock = self.resolved_anim_lock(project_id)
+                        if lock.get("clips"):
+                            have = set((getattr(result.doc, "anims", None) or {}).keys())
+                            want = [c["name"] for c in lock["clips"]]
+                            missing = [c for c in want if c not in have]
+                            lines = [f"\nSTUDIO ANIMATION LOCK ({lock.get('fromLabel') or 'folder'})",
+                                     f"  required: {', '.join(want)}"]
+                            for c in lock["clips"]:
+                                mark = "have" if c["name"] in have else "MISSING"
+                                if c.get("desc"):
+                                    lines.append(f"  [{mark}] {c['name']} - {c['desc']}")
+                                else:
+                                    lines.append(f"  [{mark}] {c['name']}")
+                            if lock.get("notes"):
+                                lines.append("  NOTES: " + lock["notes"])
+                            if missing:
+                                lines.append(f"  {len(missing)} of {len(want)} required clip(s) still missing -"
+                                             " ANIMATE the asset to finish it (the lock's"
+                                             " descriptions are already in that prompt).")
+                            else:
+                                lines.append("  all required clips present.")
+                            report = report.rstrip() + "\n" + "\n".join(lines) + "\n"
+                except Exception:
+                    pass
             except Exception as exc:
                 status, errors = "FAIL", 1
                 bounds, struct, anim = "-", "-", "static"

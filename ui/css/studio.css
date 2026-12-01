@@ -721,3 +721,67 @@
     #ortho-svg-strip span.text-emerald-400,
     #ortho-svg-strip span.font-mono.text-\[7px\] { display: none; }
   }
+
+/* ===================================================================
+   JUST-INSERTED (batch results) — which rows were the batch.
+   A glow ring plus a NEW dot on freshly created or animated assets,
+   fading out on its own after half a minute. Purely visual.
+   =================================================================== */
+.proj-card.just-in {
+  outline: 1.5px solid rgba(52, 211, 153, 0.75);
+  outline-offset: -1.5px;
+  box-shadow: 0 0 0 1px rgba(52, 211, 153, 0.25),
+              0 0 18px rgba(52, 211, 153, 0.22);
+  animation: justInPulse 2.2s ease-in-out infinite;
+}
+.proj-card.just-in .just-in-dot {
+  position: absolute;
+  top: -5px;
+  right: 8px;
+  z-index: 5;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 8px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  color: #052e16;
+  background: #34d399;
+  border: 1px solid rgba(255, 255, 255, 0.55);
+  border-radius: 9999px;
+  padding: 1px 6px;
+  pointer-events: none;
+}
+@keyframes justInPulse {
+  0%, 100% { box-shadow: 0 0 0 1px rgba(52, 211, 153, 0.22), 0 0 10px rgba(52, 211, 153, 0.14); }
+  50%      { box-shadow: 0 0 0 1px rgba(52, 211, 153, 0.34), 0 0 22px rgba(52, 211, 153, 0.30); }
+}
+
+/* The folder a paste will land in (Ctrl+V target), same green read. */
+.tree-folder.folder-paste-target,
+.grid-folder-head.folder-paste-target {
+  background: rgba(52, 211, 153, 0.08);
+  border-radius: 8px;
+  box-shadow: inset 0 0 0 1px rgba(52, 211, 153, 0.35);
+}
+
+  /* --- v2.3 animation round: classes the new markup introduced --------- */
+  .z-\[130\] { z-index: 130; }
+  .max-h-\[86vh\] { max-height: 86vh; }
+  .w-\[760px\] { width: 760px; }
+  .w-\[560px\] { width: 560px; }
+  .w-32 { width: 8rem; }
+  .bg-amber-400\/90 { background-color: rgba(251, 191, 36, 0.9); }
+  .hover\:bg-amber-300:hover { background-color: #fcd34d; }
+  .bg-amber-400\/\[0\.06\] { background-color: rgba(251, 191, 36, 0.06); }
+  .bg-white\/\[0\.02\] { background-color: rgba(255, 255, 255, 0.02); }
+  .bg-white\/\[0\.04\] { background-color: rgba(255, 255, 255, 0.04); }
+  .text-amber-100\/40 { color: rgba(254, 243, 199, 0.4); }
+  .text-amber-100\/50 { color: rgba(254, 243, 199, 0.5); }
+  .text-amber-200\/60 { color: rgba(253, 230, 138, 0.6); }
+  .text-amber-200\/90 { color: rgba(253, 230, 138, 0.9); }
+  .hover\:text-amber-100:hover { color: #fef3c7; }
+  .text-sky-200\/90 { color: rgba(186, 230, 253, 0.9); }
+  .text-sky-300\/80 { color: rgba(125, 211, 252, 0.8); }
+  .bg-sky-400\/90 { background-color: rgba(56, 189, 248, 0.9); }
+  .hover\:bg-sky-300:hover { background-color: #7dd3fc; }
+  .bg-sky-400\/\[0\.07\] { background-color: rgba(56, 189, 248, 0.07); }
+  .bg-emerald-400\/\[0\.07\] { background-color: rgba(52, 211, 153, 0.07); }

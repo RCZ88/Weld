@@ -663,7 +663,10 @@
   }
 
   /** The same ease curves the GLB exporter bakes. ease= on a key shapes
-   *  the segment it starts, so what the viewport plays is what ships. */
+   *  the segment it starts, so what the viewport plays is what ships.
+   *  The four newcomers match the compiler: in_out_back (tell AND
+   *  overshoot), out_elastic (springy settle), in_elastic, step (hold then
+   *  snap - animating on twos). */
   const EASE = {
     linear: f => f,
     smooth: f => f * f * (3 - 2 * f),
@@ -672,6 +675,25 @@
     in_out: f => (f < 0.5) ? 2 * f * f : 1 - 2 * (1 - f) ** 2,
     in_back: f => 2.70158 * f ** 3 - 1.70158 * f * f,
     out_back: f => 1 + 2.70158 * (f - 1) ** 3 + 1.70158 * (f - 1) ** 2,
+    in_out_back: f => {
+      const c = 1.70158 * 1.525, g = f * 2;
+      return g < 1
+        ? (g * g * ((c + 1) * g - c)) / 2
+        : ((g - 2) * (g - 2) * ((c + 1) * (g - 2) + c)) / 2 + 1;
+    },
+    out_elastic: f => {
+      if (f <= 0) return 0;
+      if (f >= 1) return 1;
+      const c = (2 * Math.PI) / 3;
+      return 2 ** (-10 * f) * Math.sin((f * 10 - 0.75) * c) + 1;
+    },
+    in_elastic: f => {
+      if (f <= 0) return 0;
+      if (f >= 1) return 1;
+      const c = (2 * Math.PI) / 3;
+      return -(2 ** (10 * f - 10)) * Math.sin((f * 10 - 0.75) * c);
+    },
+    step: f => (f < 1 ? 0 : 1),
     bounce: f => {
       const n1 = 7.5625, d1 = 2.75;
       if (f < 1 / d1) return n1 * f * f;
@@ -709,22 +731,31 @@
     const names = Object.keys(boneSubs);
     if (!names.length) return;
     // Back to rest first, so a bone the clip never mentions does not keep a
-    // pose left over from the clip before it.
+    // pose left over from the clip before it. Rest also means: visible, and
+    // no tint left over from the last colour flash.
     names.forEach(n => {
       const sub = boneSubs[n];
       sub.rotation.set(0, 0, 0);
       sub.scale.set(1, 1, 1);
       if (sub.userData.basePos) sub.position.copy(sub.userData.basePos);
+      sub.visible = true;
+      sub.traverse(o => {
+        if (o.material && o.material.color) o.material.color.set(0xffffff);
+      });
     });
     const clip = clipsOf()[activeClip];
     if (!clip || !clip.keys || !clip.keys.length) return;
+    // Stepped playback (fps=12): the POSE snaps on frames - animating on
+    // twos - while the clock, the scrubber and the events stay smooth.
+    let t = animTime;
+    if (clip.fps) t = Math.floor(t * clip.fps + 1e-6) / clip.fps;
     const byBone = {};
     clip.keys.forEach(k => { (byBone[k.bone] = byBone[k.bone] || []).push(k); });
     Object.keys(byBone).forEach(bn => {
       const sub = boneSubs[bn];
       if (!sub) return;
       const keys = byBone[bn].slice().sort((a, b) => a.t - b.t);
-      const { rot, pos, scale } = sampleBone(keys, animTime);
+      const { rot, pos, scale } = sampleBone(keys, t);
       if (rot) {
         sub.rotation.set(rot[0] * Math.PI / 180, rot[1] * Math.PI / 180, rot[2] * Math.PI / 180);
       }
@@ -736,6 +767,36 @@
       // Scale is a multiplier about the bone's pivot (the group's origin),
       // so squash and stretch bends children with it.
       if (scale) sub.scale.set(scale[0], scale[1], scale[2]);
+      // Visual tracks step to the last key at or before t: a colour flash
+      // holds until a later key changes it, the same way an engine reads it.
+      let color = null, visible = null;
+      keys.forEach(k => {
+        if (k.t <= t + 1e-6) {
+          if (k.color) color = k.color;
+          if (k.visible != null) visible = k.visible;
+        }
+      });
+      if (color) sub.traverse(o => {
+        if (o.material && o.material.color) o.material.color.set(color);
+      });
+      if (visible != null) sub.visible = visible;
+    });
+    // Procedural tracks on top of the keys: tremor without keys (shake)
+    // and constant rotation that can never fail to close its loop (spin).
+    (clip.shake || []).forEach(sh => {
+      const sub = boneSubs[sh.bone];
+      if (!sub) return;
+      const ph = t * (sh.freq || 8) * Math.PI * 2 + sh.bone.length * 1.7;
+      sub.rotation.x += Math.sin(ph) * (sh.amp || 1) * Math.PI / 180;
+      sub.rotation.z += Math.cos(ph * 0.63) * (sh.amp || 1) * 0.6 * Math.PI / 180;
+    });
+    (clip.spin || []).forEach(sp => {
+      const sub = boneSubs[sp.bone];
+      if (!sub) return;
+      const a = ((sp.rate || 0) * t % 360) * Math.PI / 180;
+      if (sp.axis === 'x') sub.rotation.x += a;
+      else if (sp.axis === 'z') sub.rotation.z += a;
+      else sub.rotation.y += a;
     });
   }
 
@@ -745,6 +806,10 @@
    * fx, shakes the camera and blips a cue; the engine gets the same moments
    * through the GLB extras and the _cues.json export. */
   const firedLog = [];
+  /* Playback speed, 0.25x to 2x. The clock, the events and the fx all
+   * scale with it, so an attack-speed upgrade is a slider, not a re-author. */
+  let animSpeed = 1;
+  let hitstopLeft = 0;            // seconds of frozen-clock left (hit-stop)
   function eventsOfClip(name) {
     const c = clipsOf()[name || activeClip];
     return (c && c.events) || [];
@@ -758,14 +823,64 @@
       return v;
     } catch { return null; }
   }
+  function socketsOf() {
+    return (state.mesh && state.mesh.sockets) || {};
+  }
+  /** A socket is bone + local offset, so it rides the limb: the fist
+   *  socket stays at the fist through the whole swing. */
+  function socketWorldPos(name) {
+    const s = socketsOf()[name];
+    if (!s) return null;
+    const sub = boneSubs[s.bone];
+    if (!sub) return null;
+    try {
+      const q = new THREE.Quaternion();
+      sub.getWorldQuaternion(q);
+      const off = new THREE.Vector3(s.offset[0] || 0, s.offset[1] || 0,
+                                    s.offset[2] || 0).applyQuaternion(q);
+      const v = new THREE.Vector3();
+      sub.getWorldPosition(v);
+      return v.add(off);
+    } catch { return null; }
+  }
+  /** WHERE an event lands: the socket it names, else its bone, nudged by
+   *  the event's own offset= when it has one. */
+  function eventWorldPos(ev) {
+    if (ev.socket) {
+      const p = socketWorldPos(ev.socket);
+      if (p) return p;
+    }
+    const base = ev.bone ? boneWorldPos(ev.bone) : null;
+    const off = ev.params && ev.params.offset;
+    if (base && off && off.length === 3) {
+      const sub = boneSubs[ev.bone];
+      try {
+        const q = new THREE.Quaternion();
+        sub.getWorldQuaternion(q);
+        const o = new THREE.Vector3(off[0] || 0, off[1] || 0, off[2] || 0)
+          .applyQuaternion(q);
+        return base.clone().add(o);
+      } catch { return base; }
+    }
+    return base;
+  }
   function fireStudioEvent(ev) {
     firedLog.push(Object.assign({}, ev, { clip: activeClip, at: animTime }));
     if (firedLog.length > 200) firedLog.shift();
+    // Hit-stop: freeze the animation clock for a beat at the moment of
+    // contact. The single biggest feel upgrade, and it costs one number.
+    const p = ev.params || {};
+    if (ev.type === 'hit' && p.hitstop) {
+      hitstopLeft = Math.max(hitstopLeft, Math.max(0.02, Math.min(0.25, +p.hitstop)));
+    }
     if (window.VFX) {
       try {
         VFX.fireEvent(ev, {
-          bonePos: ev.bone ? boneWorldPos(ev.bone) : null,
+          bonePos: eventWorldPos(ev),
+          getPos: () => eventWorldPos(ev),
           radius: modelRadius || 20,
+          speed: animSpeed,
+          sfxName: String(p.sfx || ev.name || ''),
         });
       } catch {}
     }
@@ -814,6 +929,25 @@
     poseBones();
     renderEventMarkers();
   });
+
+  /* Playback speed: the whole clip scales, events included, so what a
+   * round-trip at 1.5x feels like is what the engine gets at 1.5x. */
+  (function wireSpeedSelect() {
+    const sel = document.getElementById('anim-speed-select');
+    if (!sel) return;
+    try {
+      const saved = localStorage.getItem('animSpeed');
+      if (saved && [+0.25, +0.5, +1, +1.5, +2].includes(+saved)) {
+        animSpeed = +saved;
+        sel.value = String(saved);
+      }
+    } catch {}
+    sel.addEventListener('change', () => {
+      animSpeed = Math.max(0.25, Math.min(2, +sel.value || 1));
+      try { localStorage.setItem('animSpeed', String(animSpeed)); } catch {}
+      toast(`PLAYBACK ${animSpeed}x`, 'Events, fx and hit-stop scale with the clock.', 'ok');
+    });
+  })();
 
   /* A small read-only window onto the running viewport. Handy for inspecting
    * a rig from the browser console, and it gives the browser tests something

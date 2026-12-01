@@ -447,6 +447,92 @@
       } catch { /* audio blocked or unavailable - timing is still visible */ }
     }
 
+    /* ---- named SFX synthesis --------------------------------------------
+     * A cue named sfx_swing_heavy should not sound like sfx_footstep. The
+     * name is a recipe hint: keywords pick a voice (thump, noise sweep,
+     * rising charge, death fall), so a clip's sound reads like its motion
+     * with zero audio assets. Still a timing preview - the engine wires the
+     * real bank from the cue sheet - but now it is a preview with character. */
+    function noiseBuffer() {
+      const len = Math.floor(actx.sampleRate * 0.5);
+      const buf = actx.createBuffer(1, len, actx.sampleRate);
+      const d = buf.getChannelData(0);
+      for (let i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
+      return buf;
+    }
+    function playNoise(dur, freq, q, gain, sweepTo) {
+      const src = actx.createBufferSource();
+      src.buffer = noiseBuffer();
+      const f = actx.createBiquadFilter();
+      f.type = 'bandpass';
+      f.frequency.setValueAtTime(freq, actx.currentTime);
+      if (sweepTo) f.frequency.exponentialRampToValueAtTime(sweepTo, actx.currentTime + dur);
+      f.Q.value = q || 1;
+      const g = actx.createGain();
+      g.gain.setValueAtTime(gain, actx.currentTime);
+      g.gain.exponentialRampToValueAtTime(0.0001, actx.currentTime + dur);
+      src.connect(f); f.connect(g); g.connect(actx.destination);
+      src.start(); src.stop(actx.currentTime + dur + 0.05);
+    }
+    function playTone(type, f0, f1, dur, gain) {
+      const o = actx.createOscillator(), g = actx.createGain();
+      const t0 = actx.currentTime;
+      o.type = type;
+      o.frequency.setValueAtTime(f0, t0);
+      if (f1 && f1 !== f0) o.frequency.exponentialRampToValueAtTime(Math.max(30, f1), t0 + dur);
+      g.gain.setValueAtTime(0.0001, t0);
+      g.gain.exponentialRampToValueAtTime(gain, t0 + 0.012);
+      g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+      o.connect(g); g.connect(actx.destination);
+      o.start(t0); o.stop(t0 + dur + 0.03);
+    }
+    const SFX_VOICES = [
+      [/slam|boom|impact|thud|quake/, () => {
+        playTone('sine', 130, 38, 0.30, 0.22); playNoise(0.18, 90, 0.8, 0.16);
+      }],
+      [/swing|whoosh|swoosh|whip/, () => {
+        playNoise(0.22, 500, 1.6, 0.13, 2600);
+      }],
+      [/hit|strike|punch|clash|block/, () => {
+        playTone('square', 210, 90, 0.09, 0.15); playNoise(0.10, 2200, 2, 0.10);
+      }],
+      [/step|foot|walk|scuff/, () => {
+        playTone('sine', 120, 60, 0.06, 0.09);
+      }],
+      [/shoot|fire|gun|shot|cannon|blast/, () => {
+        playNoise(0.14, 1400, 0.7, 0.17, 300); playTone('square', 660, 140, 0.10, 0.07);
+      }],
+      [/charge|wind|power|rev/, () => {
+        playTone('triangle', 160, 640, 0.34, 0.10);
+      }],
+      [/death|die|break|shatter|destroy/, () => {
+        playTone('sawtooth', 420, 60, 0.42, 0.12); playNoise(0.30, 500, 1, 0.08, 120);
+      }],
+      [/spawn|emerge|rise|summon/, () => {
+        playTone('sine', 90, 380, 0.30, 0.10);
+      }],
+      [/land|jump|dash|dodge/, () => {
+        playTone('sine', 150, 70, 0.10, 0.12);
+      }],
+      [/beep|click|ui|tick/, () => {
+        playTone('square', 880, 880, 0.05, 0.06);
+      }],
+    ];
+    function playCue(type, name, speed) {
+      if (!sfxOn) return;
+      try {
+        actx = actx || new (window.AudioContext || window.webkitAudioContext)();
+        if (actx.state === 'suspended') actx.resume();
+        const nm = String(name || '').toLowerCase();
+        const hit = SFX_VOICES.find(([re]) => re.test(nm));
+        if (hit) {
+          hit[1]();
+        } else {
+          blip(type);
+        }
+      } catch { /* no audio - the log chip still shows the moment */ }
+    }
+
     /* ---- the event log ---------------------------------------------------
      * A chip per fired event, top centre of the viewport. The operator
      * should never have to wonder whether the hit frame actually fired. */
@@ -489,6 +575,7 @@
     }
 
     /* ---- what a fired event does ---------------------------------------- */
+    const followBeams = [];       // beams that ride their bone while alive
     function fireEvent(ev, ctx) {
       ctx = ctx || {};
       logEvent(ev);
@@ -497,9 +584,26 @@
       const def = params.fx ? fxDefs[params.fx] : null;
       const pos = (ctx.bonePos && ctx.bonePos.clone ? ctx.bonePos.clone()
         : new THREE.Vector3(0, (ctx.radius || 20) * 0.35, 0));
+      // A live position callback means the effect can FOLLOW: trails and
+      // beams redrawn from the bone each frame read as attached to the
+      // limb instead of left behind wherever it fired.
+      const getPos = ctx.getPos || null;
       switch (ev.type) {
         case 'fx':
-          if (def) spawnFx(def, pos, params.dir);
+          if (def) {
+            if (def.kind === 'trail' && getPos) {
+              emitters.push({
+                def, getPos, fixed: pos.clone(),
+                rate: Math.max(8, (def.count || 3) * 9),
+                ttl: def.life || 0.25, elapsed: 0, spread: def.spread || 0,
+              });
+            } else if (def.kind === 'beam' && getPos) {
+              followBeams.push({ def, getPos, dir: params.dir || def.dir || [0, 0, -1],
+                                 ttl: def.life || 0.25, elapsed: 0 });
+            } else {
+              spawnFx(def, pos, params.dir);
+            }
+          }
           break;
         case 'projectile': {
           const pdef = def || { kind: 'projectile', color: '#fca5a5', color2: '#fef08a',
@@ -516,7 +620,42 @@
         default:
           break;
       }
-      if (ev.type !== 'message' || def) blip(ev.type);
+      // The sound: a named cue gets the voice its name asks for, everything
+      // else keeps the per-type blip.
+      if (ev.type === 'sfx' || (ev.type !== 'message' && params.sfx)) {
+        playCue(ev.type, params.sfx || ev.name, ctx.speed);
+      } else if (ev.type !== 'message' || def) {
+        blip(ev.type);
+      }
+    }
+
+    /* A following beam is redrawn from its bone every frame: motes along
+     * the direction, fading with its remaining life. */
+    function updateFollowBeams(dt) {
+      for (let i = followBeams.length - 1; i >= 0; i--) {
+        const b = followBeams[i];
+        b.elapsed += dt;
+        if (b.elapsed >= b.ttl) { followBeams.splice(i, 1); continue; }
+        const pos = b.getPos ? b.getPos() : null;
+        if (!pos) continue;
+        const dir = new THREE.Vector3(b.dir[0] || 0, b.dir[1] || 0, b.dir[2] || 0);
+        if (dir.lengthSq() < 1e-6) dir.set(0, 0, -1);
+        dir.normalize();
+        const len = Math.max(8, (b.def.size || 1.2) * 10);
+        const steps = 8;
+        const fade = 1 - b.elapsed / b.ttl;
+        for (let s = 0; s <= steps; s++) {
+          const f = s / steps;
+          const p = baseParticle(b.def, {
+            x: pos.x + dir.x * len * f,
+            y: pos.y + dir.y * len * f,
+            z: pos.z + dir.z * len * f,
+          }, f);
+          p.size = (b.def.size || 1.2) * (1.4 - f * 0.6) * fade;
+          p.life = 0.06; p.a = 0.9 * fade; p.aBase = p.a;
+          add(p);
+        }
+      }
     }
 
     /* ---- frame lifecycle ------------------------------------------------ */
@@ -525,6 +664,7 @@
       updateParticles(dt);
       updateEmitters(dt);
       updateShots(dt);
+      updateFollowBeams(dt);
       writeBuffers();
       if (shakeAmt > 0 && typeof camera !== 'undefined' && camera) {
         camBase = camera.position.clone();
@@ -545,6 +685,7 @@
 
     function clear() {
       parts.length = 0; emitters.length = 0; shots.length = 0;
+      followBeams.length = 0;
       shakeAmt = 0;
       if (inited) { geo.setDrawRange(0, 0); points.visible = false; }
       if (logHost) logHost.innerHTML = '';

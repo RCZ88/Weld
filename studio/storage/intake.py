@@ -345,32 +345,14 @@ class IntakeMixin:
                 raise ValueError("No folder to rename.")
             if not dst:
                 raise ValueError("A folder needs a name. Move assets to Unfiled instead.")
-            moved, clashes = [], []
-            with self._connect() as conn:
-                rows = conn.execute("SELECT id, folder FROM projects").fetchall()
-            for r in rows:
-                cur = (r["folder"] or "").strip().strip("/")
-                if cur != src and not cur.startswith(src + "/"):
-                    continue
-                nxt = dst + cur[len(src):]
-                try:
-                    self.rename_project(r["id"], "", folder=nxt)
-                    moved.append(r["id"])
-                except Exception as exc:
-                    clashes.append(f"{r['id']}: {exc}")
-            with self._connect() as conn:
-                rows = conn.execute("SELECT path FROM folders").fetchall()
-                for r in rows:
-                    cur = r["path"]
-                    if cur != src and not cur.startswith(src + "/"):
-                        continue
-                    conn.execute("DELETE FROM folders WHERE path=?", (cur,))
-                    conn.execute(
-                        "INSERT OR IGNORE INTO folders (path, created_at) VALUES (?, ?)",
-                        (dst + cur[len(src):], now_iso()))
-            boot = self.get_bootstrap_state(full_ids=list(done))
-            boot["done"] = moved
-            boot["failed"] = clashes
+            # One journaled move: the whole folder is one Ctrl+Z, not one per
+            # asset inside it.
+            out = self.move_folder(src, dst)
+            boot = self.get_bootstrap_state()
+            boot["done"] = [p for p, x in (boot.get("projects") or {}).items()
+                            if (x.get("folder") or "") == dst
+                            or (x.get("folder") or "").startswith(dst + "/")]
+            boot["failed"] = []
             return boot
 
         if not ids:
@@ -384,11 +366,14 @@ class IntakeMixin:
                     f"That would delete every asset in the workspace ({total}). "
                     "Leave at least one behind."
                 )
+            # A selection delete is ONE undoable step, not one per asset.
+            boot = self.delete_projects_journaled(ids)
+            boot["done"] = ids
+            boot["failed"] = []
+            return boot
         for pid in ids:
             try:
-                if action == "delete":
-                    self.delete_project(pid)
-                elif action == "move":
+                if action == "move":
                     self.rename_project(pid, "", folder=(payload.get("folder") or ""))
                 elif action == "track":
                     self.set_project_track({"projectId": pid, "track": payload.get("track")})
@@ -462,16 +447,37 @@ class IntakeMixin:
         diagnostics rather than dropped - a failed revision is information.
 
         Routing, by `mode`:
-          auto     - a document whose name matches an existing asset becomes a
-                     new version of it; anything else becomes a new asset.
+          auto     - a document whose name matches an existing asset needs a
+                     DECISION (below); anything else becomes a new asset.
           versions - every document becomes a successive version of one asset,
                      in the order pasted. Several takes on the same thing.
           assets   - every document becomes its own new asset.
+
+        DUPLICATE NAMES, mode=auto. A name that matches an existing asset used
+        to silently become its next version - replacing the head wherever the
+        asset was, without asking. Not any more. `dup` says what to do:
+          ask     - (the default) nothing is written; the response carries
+                    needsDecision + the collisions, and the UI asks:
+                    new version (replace the head), a new copy, or skip.
+          version - every collision becomes a new version of the asset.
+          copy    - every collision becomes a NEW asset named <name>_2,
+                    <name>_3 ... - the original is never touched.
+          skip    - collisions are reported and not filed.
+        `decisions` overrides per document: {"<name>": "version"|"copy"|"skip"}.
+        The same decision can be applied to the whole batch in one re-send.
         """
         text = payload.get("text") or ""
         mode = (payload.get("mode") or "auto").lower()
         if mode not in ("auto", "versions", "assets"):
             mode = "auto"
+        dup = str(payload.get("dup") or "ask").strip().lower()
+        if dup not in ("ask", "version", "copy", "skip"):
+            dup = "ask"
+        decisions = payload.get("decisions") or {}
+        if not isinstance(decisions, dict):
+            decisions = {}
+        decisions = {str(k).lower(): str(v).lower() for k, v in decisions.items()
+                     if str(v).lower() in ("version", "copy", "skip")}
         folder = normalize_folder(payload.get("folder"))
         # One import, one dated folder, so a batch stays together instead of
         # scattering into whatever folder happened to be selected.
@@ -500,6 +506,54 @@ class IntakeMixin:
             by_name[r["name"]] = r["id"]
             by_name[r["id"]] = r["id"]
 
+        # ---- the ask gate: no decision, no write --------------------------
+        # Collisions an explicit decision (or an explicit dup policy) does not
+        # cover stop the whole intake. Better one more click than a replaced
+        # asset nobody asked about.
+        if mode == "auto" and dup == "ask":
+            collisions = []
+            for i, doc in enumerate(docs, 1):
+                name = document_name(doc)
+                pid = by_name.get(name, "")
+                if not pid:
+                    continue
+                if name.lower() in decisions:
+                    continue
+                with self._connect() as conn:
+                    c = conn.execute(
+                        "SELECT COUNT(*) AS n FROM commits WHERE project_id=?",
+                        (pid,)).fetchone()
+                collisions.append({
+                    "index": i, "name": name, "existingId": pid,
+                    "revisions": c["n"] if c else 0,
+                })
+            if collisions:
+                boot = self.get_bootstrap_state()
+                return {
+                    # ok:true because the CALL succeeded - the UI's apiCall
+                    # treats ok:false as a thrown error. needsDecision is a
+                    # normal, successful outcome of this route.
+                    "ok": True, "needsDecision": True,
+                    "collisions": collisions,
+                    "message": (
+                        f"{len(collisions)} document(s) name an asset that already exists. "
+                        "Nothing has been written. Choose per name - ADD AS NEW VERSION "
+                        "(replaces the head revision), CREATE A COPY (new asset, the "
+                        "original untouched), or SKIP - or apply one choice to all, "
+                        "then file again."),
+                    "projects": boot.get("projects"), "folders": boot.get("folders"),
+                }
+
+        def _free_copy_name(name: str) -> str:
+            taken = set(by_name.keys())
+            base = f"{name}_copy"
+            if base not in taken:
+                return base
+            n = 2
+            while f"{name}_{n}" in taken:
+                n += 1
+            return f"{name}_{n}"
+
         results = []
         for i, doc in enumerate(docs, 1):
             name = document_name(doc)
@@ -519,6 +573,22 @@ class IntakeMixin:
                 else:
                     pid = by_name.get(name, "")
                     route = "version" if pid else "asset"
+                    if pid:
+                        # The duplicate decision: explicit per-name wins, then
+                        # the batch-wide policy. copy re-routes to a new asset
+                        # under a fresh name; skip files nothing at all.
+                        how = decisions.get(name.lower(), dup)
+                        if how == "copy":
+                            pid, route = "", "asset"
+                            name = _free_copy_name(name)
+                        elif how == "skip":
+                            results.append({
+                                "index": i, "name": name, "projectId": "", "kind": kind,
+                                "route": "skipped", "tag": "", "status": "SKIP",
+                                "errors": 0, "error": "skipped by duplicate choice",
+                            })
+                            continue
+                        # how == "version" (or the ask gate already returned)
 
                 if route == "asset":
                     pid = self._insert_project({
@@ -553,7 +623,7 @@ class IntakeMixin:
                             (pid,)).fetchone()
                 results.append({
                     "index": i, "name": name or pid, "projectId": pid, "kind": kind,
-                    "route": route, "tag": c["tag"] if c else "", 
+                    "route": route, "tag": c["tag"] if c else "",
                     "status": c["status"] if c else "FAIL",
                     "errors": c["errors"] if c else 1, "error": "",
                 })

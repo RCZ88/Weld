@@ -2305,3 +2305,81 @@ errors at 1280/1440/1600/1920, NEW_ASSET on screen at every width,
 pixel-identical grid cards, folder fold/unfold in both views, the AUTOMATE
 handover both ways, and LIT mode on a real `light=14` structure showing
 the survey pill and a glowing lamp (emissive `#ffd9a0` at intensity 1.16).
+
+## Round 38 — the animation round: sockets, the report, the lock, and Ctrl+Z
+
+Everything in this round answers the STRATA animation review and the
+operator's batch wishlist. The standing rule held: **no schema changes, no
+migrations, no database files in the zip.** New settings live in the tables
+that already exist (`scope_settings` gained an `anim_lock` key), and the undo
+history lives in `workspace/undo.json` — a file, never a table.
+
+**The grammar grew, backwards compatibly** (designbridge.py): `socket <name>
+bone= offset=` names tip points so hits and fx land at the fist instead of
+the shoulder; events take `socket=` and `offset=`; the hit params `dur=
+radius= dmg= knock= hitstop=` pass through and print in the report;
+`shake <bone> amp= freq=` is procedural tremor; `spin <bone> axis= rate=`
+is loop-safe constant rotation (a pure spin bakes to two linear keys in the
+GLB); animation lines take `mirror=true`, `close=true dur=`, `fps=12`
+(stepped playback); keys gained `color=` tint flashes and `visible=` pops;
+new eases `in_out_back`, `out_elastic`, `in_elastic`, `step`. The prompt
+teaching was corrected against the review: the key budget is PER BONE (8),
+the ease rule is stated and the worked example now obeys it (the old one
+curved the wrong segments — models copied it), the facing/sign convention
+is explicit (faces -Z, +X swings a resting limb forward), footsteps name
+the leg (there are no foot bones), and the timing tables / walk formula /
+VFX recipes ride every animate prompt.
+
+**The compile report has eyes for motion.** Each clip reads back as: a drawn
+event timeline (T/H/F/S/C/P/>), the telegraph-to-hit dodge window with a
+fairness verdict, active time and hit params, the punish window, the biggest
+joint angle, keys-per-bone against budget, the pose at every key, loop
+closure, and — for gaits — the ground speed the stride produces
+(`speed ~ 4·L·sin(a)/T`) so rigid legs are matched to move speed before
+anyone sees them slide.
+
+**The animation lock** is folder-scoped like the style lock: a required clip
+set, each clip with the description the AI must obey. It is stated in every
+build prompt for assets in scope (model AND clips in ONE answer — the
+seamless pipeline), restated in every ANIMATE round, and the compile report
+judges each revision against it (`[have] idle`, `[MISSING] walk`). Edited in
+the ANIMATE dialog or set by the runbook's `anim_lock` op.
+
+**Batch on everything, including animate.** BATCH NEW ASSETS builds ONE
+prompt (grammar once per distinct track, style lock once, briefs listed) —
+the old flow pasted N full prompts end to end. The ANIMATE dialog gained a
+SINGLE/BATCH toggle: pick the rigs or a folder, copy one prompt, paste one
+answer where each group starts with `@asset <name>`; every group merges
+into its own asset and a COVERAGE panel reports who is missing what.
+
+**Duplicate names ask.** A pasted document naming an existing asset used to
+silently become its next version. The intake now stops with nothing written
+and a per-name dialog: ADD AS NEW VERSION / CREATE A COPY / SKIP, with
+apply-to-all. The bulk-create step-3 path and the intake door share it.
+
+**Ctrl+Z / C / X / V for the library.** Copy/cut selections, assets or whole
+folders (right-click menu), paste into the folder with the green ring (the
+last-clicked folder). Delete (single or selection), rename, move, copy and
+folder renames are journaled as single undoable steps; deleted assets go to
+`workspace/trash/` with every DB row captured, so undo restores the whole
+asset with its revision history. The journal is a file — studio.db is never
+restructured by an undo.
+
+**Viewport feel:** playback speed 0.25x–2x (persisted, scales clock, events
+and fx), `hitstop=` freezes the attacker on the frame, trails and beams
+follow the bone they fired from, and sfx cues are synthesized per NAME —
+ten voices (slam thump, swing sweep, shot pop, charge rise, death fall…)
+keyed off the cue's own words, zero audio files. The style-lock note in
+BUILD collapsed to one line + chevron + a DISMISS that remembers what it
+dismissed until the lock text changes. New assets from any batch glow with
+a NEW dot for half a minute so a batch is findable in a long list.
+
+**New endpoints:** `/api/prompt/batch`, `/api/animate/prompt-batch`,
+`/api/animate/apply-batch`, `/api/animate/coverage`, `/api/anim-lock`
+(+`/set`, `/clear`), `/api/undo` (+`/redo`, `/state`), `/api/assets/copy`,
+`/api/assets/move`, `/api/folders/move`. New runbook ops: `move_folder`,
+`anim_lock`; `animate` now accepts `assets` with `@asset` groups. New
+front-end module: `ui/js/56-clipboard-keys.js`. The FROZEN-TAILWIND patch
+block gained the classes the new markup introduced (run
+`scripts/audit_tailwind_tokens.py` after touching markup — it caught all of
+these).

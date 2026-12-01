@@ -229,6 +229,174 @@ class MetaMixin:
 
 
 
+    # ---- the animation teaching text, shared by single and batch ---------
+    #
+    # Everything the guide asked the prompt to settle, settled: the key
+    # budget is PER BONE, the ease rule is stated and the example obeys it,
+    # the facing/sign convention is explicit, event params are documented,
+    # and the timing tables are the ones playtests argue with.
+
+    ANIM_SYNTAX = [
+        "SYNTAX",
+        '  animation "<name>" [loop=true|false] [dur=<s>] [mirror=true] [close=true] [fps=12]',
+        "    key <bone> t=<seconds> rot=(rx,ry,rz)     # degrees, XYZ, about the pivot",
+        "    key <bone> t=<seconds> pos=(dx,dy,dz)     # offset in pixels",
+        "    key <bone> t=<seconds> scale=(sx,sy,sz)   # multiplier, 1 = rest",
+        "    key <bone> t=<seconds> color=#rrggbb      # tint flash (charge glow, hit-white)",
+        "    key <bone> t=<seconds> visible=false      # pop a part in/out (shields)",
+        "    key <bone> t=<seconds> ... ease=<curve>   # curve INTO the next key",
+        "    shake <bone> amp=1.2 freq=8               # procedural tremor, no keys",
+        "    spin <bone> axis=y rate=360               # constant deg/s, loop-safe",
+        '    event <type> "<name>" t=<seconds> [bone=|socket=] [params]',
+        "  socket <name> bone=<bone> offset=(x,y,z)    # a tip point: fist, muzzle",
+        "  fx <name> <kind> [color=] [count=] [size=] [life=] [speed=]",
+        "",
+        "EASES  linear smooth in out in_out in_back out_back in_out_back out_elastic in_elastic step bounce",
+        "  The ease on a key shapes THE SEGMENT IT STARTS (the move to the NEXT",
+        "  key). Put in_back on the rest key to curve the wind-up; put out_back",
+        "  on the wind-up key to snap the strike with free overshoot; step holds",
+        "  then snaps (animating on twos).",
+        "",
+        "ORIENTATION - the model faces -Z; the camera sees its front.",
+        "  +X rotation swings a limb hanging at rest FORWARD (toward -Z).",
+        "  -X swings it backward. Toes, face and weapon tips point -Z.",
+        "",
+        "KEY BUDGET - up to 8 keys PER BONE PER CLIP. 3-5 is plenty for a limb;",
+        "  secondary bones (turbines, shields) want 3. Keys are per bone, not per",
+        "  clip, so a walk with arms, legs and body fits easily. Clips under 10s.",
+        "",
+        "EVENTS - the combat layer. A marker that fires the moment it names:",
+        '  hit        damage goes active        event hit "impact" t=0.36 socket=fist_r \\',
+        "             dur=0.1 radius=2.5 dmg=12 knock=8 hitstop=0.06",
+        "             (dur = active time; hitstop freezes the attacker a beat -",
+        "              the biggest feel booster there is. Extra params pass through.)",
+        '  telegraph  the wind-up tell          event telegraph "windup" t=0.05 bone=arm_r',
+        '  window     cancel / invuln window    event window "cancel" t=0.55',
+        '  fx         spawn an effect           event fx "sparks" t=0.36 socket=fist_r fx=hit_spark',
+        '  sfx        sound cue                 event sfx "whoosh" t=0.2 sfx="sfx_swing_heavy"',
+        '  camera     camera shake              event camera "shake_s" t=0.36 strength=0.4',
+        '  footstep   foot lands                event footstep "step" t=0.25 bone=leg_l',
+        "             (name the LEG - leg_l / leg_r. There are no foot bones.)",
+        '  projectile spawn a shot              event projectile "fire" t=0.4 socket=muzzle dir=(0,0,-1)',
+        '  message    free-form note            event message "aim" t=0.1 text="locks on"',
+        "",
+        "SOCKETS: hits and fx spawn at the bone pivot by default - a shoulder,",
+        "  which looks wrong. Declare socket fist_r bone=arm_r offset=(0,-12,0)",
+        "  once, then fire at socket=fist_r so the spark lands at the fist.",
+        "  A one-off nudge: offset=(x,y,z) directly on the event.",
+        "",
+        "FX KINDS  spark burst ring flash smoke trail muzzle beam projectile aura debris",
+        "  Each kind has sane defaults; colour/size/count tune it. An fx line",
+        "  redefines an existing fx of the same name. Fire one with an event.",
+        "  Layer three small effects on every big hit, not one big one: a flash",
+        "  (0.05-0.08s), a spark/burst (0.2s, 8-14 particles), a ground ring or",
+        "  debris (0.4-0.5s). Pick ONE telegraph colour and ONE hit colour and",
+        "  keep the code consistent across every enemy.",
+        "",
+        "TIMING (seconds - tune in playtest, these are the rules of thumb)",
+        "  Small fast enemy   windup 0.30-0.45  strike 0.08  recover 0.4",
+        "  Pack enemy         windup 0.25-0.40  strike 0.08  recover 0.3",
+        "  Heavy              windup 0.60-0.90  strike 0.10  recover 0.8-1.2",
+        "  Boss big attack    windup 0.80-1.20  strike 0.10-0.15  recover 0.7-1.0",
+        "  A telegraph under ~0.35s reads unfair unless the enemy is small and fast.",
+        "  Long recovery after a big attack is what makes a fight fair and fun.",
+        "  Player: light attack startup 0.08-0.13; dodge total 0.4-0.5 with the",
+        "  invuln window in the middle (mark it with a window event).",
+        "",
+        "WALK CYCLES WITHOUT FOOT SLIDE (rigid legs, no IK)",
+        "  The planted foot only stays planted if swing matches move speed:",
+        "    speed ~ 4 * L * sin(a) / T      L = hip height (leg pivot y),",
+        "                                    a = swing angle, T = cycle time",
+        "  Example: L=21px, a=25deg, T=1.2s -> ~1.85 m/s. Match it or it slides.",
+        "  3-5 key walk: contact A, passing, contact B (t=T/2), passing, home.",
+        "  Arms opposite legs; head counter-rotates a few degrees; a body bob",
+        "  (lowest at contact) hides the rigid-foot lift. footstep on leg_l/leg_r.",
+        "",
+        "CLIP SET - a fight feels stiff with only idle/walk/attack. Each enemy",
+        "  also wants: hit_react (light flinch), stagger (heavy, opens the",
+        "  weakpoint), death, spawn/emerge, and a telegraph_only feint for",
+        "  bosses. Give each enemy a motion personality in the poses: the",
+        "  stalker low and twitchy, the warden slow and heavy.",
+    ]
+
+    ANIM_EXAMPLE = [
+        "WORKED EXAMPLE - an overhead slam, combat-complete. The ease sits on",
+        "the key that STARTS the segment it curves: in_back on t=0 curves the",
+        "rise to the wind-up; out_back on t=0.25 snaps the strike and",
+        "overshoots past it for free; the t=0.42 hold is a cheap hit-stop.",
+        'fx slam_dust ring color=#d8c9a3 size=3 count=22 life=0.5',
+        'animation "slam" loop=false',
+        "  key arm_r t=0 rot=(0,0,0) ease=in_back",
+        "  key arm_r t=0.25 rot=(150,0,0) ease=out_back",
+        "  key arm_r t=0.36 rot=(30,0,0)",
+        "  key arm_r t=0.42 rot=(30,0,0)",
+        "  key arm_r t=0.9 rot=(0,0,0) ease=in_out",
+        '  event telegraph "windup" t=0.05 bone=arm_r',
+        '  event hit "impact" t=0.36 socket=fist_r dur=0.1 radius=2.5 dmg=12 knock=8 hitstop=0.06',
+        '  event fx "dust" t=0.36 socket=fist_r fx=slam_dust',
+        '  event camera "shake" t=0.36 strength=0.5',
+        '  event sfx "boom" t=0.36 sfx="sfx_slam_heavy"',
+        "The arm swings UP to +150 (the tell), then DOWN through the front to",
+        "+30 (the strike lands), then recovers. Wind-up and strike poses are",
+        "very different silhouettes - blocky rigs live or die on that.",
+    ]
+
+    def _anim_rig_rows(self, doc) -> list:
+        rows = []
+        for name in (getattr(doc, "order", None) or list(doc.bones.keys())):
+            b = doc.bones.get(name)
+            if not b:
+                continue
+            pv = getattr(b, "pivot", (0, 0, 0)) or (0, 0, 0)
+            par = getattr(b, "parent", None)
+            rows.append(f"  {name:<16} pivot=({pv[0]:g},{pv[1]:g},{pv[2]:g})"
+                        + (f"  parent={par}" if par else "  (root)"))
+        return rows
+
+    def _compiled_head_model(self, project_id: str, boot: dict):
+        """The compiled model doc of an asset's head revision, or None."""
+        proj = (boot.get("projects") or {}).get(project_id)
+        if not proj:
+            return None
+        commit = self._commit_row(project_id, proj["headCommitId"])
+        dsl = (commit["dsl"] or "").strip()
+        if not dsl:
+            return None
+        result = compile_source(dsl)
+        if not result.ok or result.kind != "model":
+            return None
+        return result.doc
+
+    def anim_lock_prompt_block(self, project_id: str, wanted: list = None) -> tuple:
+        """The folder/project animation lock as prompt lines + the wanted list.
+
+        The lock is the standing requirement - which clips every model in
+        this folder carries, each with its description - so a round can be
+        asked for the whole required set without anyone retyping it. The
+        operator's explicit list wins per clip; the lock fills the rest.
+        """
+        lock = self.resolved_anim_lock(project_id)
+        lines, names = [], []
+        if lock.get("clips"):
+            sc = lock.get("fromLabel") or "folder"
+            lines.append("")
+            lines.append(f"REQUIRED ANIMATION LOCK ({sc}) - every model in this scope "
+                         "carries these clips:")
+            for c in lock["clips"]:
+                nm = c["name"]
+                names.append(nm)
+                if c.get("desc"):
+                    lines.append(f"  {nm} - {c['desc']}")
+                else:
+                    lines.append(f"  {nm}")
+            if lock.get("notes"):
+                lines.append("  NOTES: " + lock["notes"])
+        if wanted:
+            for w in wanted:
+                if w and w not in names:
+                    names.append(w)
+        return lines, names
+
     def animation_brief(self, project_id: str, clips: str = "") -> dict:
         """The prompt that asks for clips only, for the rig as it stands."""
         boot = self.get_bootstrap_state()
@@ -246,82 +414,28 @@ class MetaMixin:
                 if result.ok else "This revision does not compile, so there is no rig to animate."
             )
         doc = result.doc
-        rows = []
-        for name in (getattr(doc, "order", None) or list(doc.bones.keys())):
-            b = doc.bones.get(name)
-            if not b:
-                continue
-            pv = getattr(b, "pivot", (0, 0, 0)) or (0, 0, 0)
-            par = getattr(b, "parent", None)
-            rows.append(f"  {name:<16} pivot=({pv[0]:g},{pv[1]:g},{pv[2]:g})"
-                        + (f"  parent={par}" if par else "  (root)"))
+        rows = self._anim_rig_rows(doc)
         existing = sorted((getattr(doc, "anims", None) or {}).keys())
         existing_fx = sorted((getattr(doc, "fx", None) or {}).keys())
         wanted = [c.strip() for c in re.split(r"[,\n]", clips or "") if c.strip()]
-        if not wanted:
-            wanted = ["idle", "walk", "attack", "hit", "death"]
+        lock_lines, locked_names = self.anim_lock_prompt_block(project_id, wanted)
+        wanted = locked_names or ["idle", "walk", "attack", "hit", "death"]
 
         P = [
             f'Write keyframe animation for an existing rig named "{doc.name}".',
             "",
-            "Return ONLY `animation` blocks (plus optional `fx` lines). Do NOT repeat the",
-            "model, the bones or the boxes - the geometry is already approved and will be",
-            "reused exactly as it is. Anything else you send for it will be ignored.",
+            "Return ONLY `animation` blocks (plus optional `fx` and `socket` lines).",
+            "Do NOT repeat the model, the bones or the boxes - the geometry is",
+            "already approved and will be reused exactly as it is. Anything else",
+            "you send for it will be ignored.",
             "",
             "THE RIG YOU ARE ANIMATING - these bone names are the only legal targets:",
             *rows,
             "",
             "A bone rotates about its own pivot and carries its children with it.",
-            "",
-            "SYNTAX",
-            '  animation "<name>" [loop=true|false]',
-            "    key <bone> t=<seconds> rot=(rx,ry,rz)     # degrees, XYZ, about the pivot",
-            "    key <bone> t=<seconds> pos=(dx,dy,dz)     # offset in pixels",
-            "    key <bone> t=<seconds> scale=(sx,sy,sz)   # multiplier, 1 = rest",
-            "    key <bone> t=<seconds> ... ease=<curve>   # curve INTO the next key",
-            "    event <type> \"<name>\" t=<seconds> [bone=] [params]",
-            "  fx <name> <kind> [color=] [count=] [size=] [life=] [speed=]",
-            "",
-            "EASES  linear smooth in out in_out in_back out_back bounce",
-            "  ease=in_back overshoots backwards first - free anticipation.",
-            "  ease=out is fast-then-settle - the strike itself.",
-            "",
-            "EVENTS - the combat layer. A marker that fires the moment it names:",
-            "  hit        damage goes active          event hit \"impact\" t=0.32 bone=arm_r",
-            "  telegraph  the wind-up tell            event telegraph \"windup\" t=0.05 bone=arm_r",
-            "  window     cancel / invuln window      event window \"cancel\" t=0.55",
-            "  fx         spawn an effect             event fx \"sparks\" t=0.32 bone=arm_r fx=hit_spark",
-            "  sfx        sound cue                   event sfx \"whoosh\" t=0.2 sfx=\"sfx_swing_heavy\"",
-            "  camera     camera shake                event camera \"shake_s\" t=0.32 strength=0.4",
-            "  footstep   foot lands                  event footstep \"step\" t=0.25 bone=foot_l",
-            "  projectile spawn a shot                event projectile \"fire\" t=0.4 bone=muzzle dir=(0,0,-1)",
-            "  message    free-form note              event message \"aim\" t=0.1 text=\"locks on\"",
-            "",
-            "FX KINDS  spark burst ring flash smoke trail muzzle beam projectile aura debris",
-            "  Each kind has sane defaults; colour/size/count tune it. An fx line",
-            "  redefines an existing fx of the same name. Fire one with an event.",
-            "",
-            "RULES",
-            "  - t starts at 0 and increases. Give every clip a key at t=0.",
-            "  - A looping clip must end in the same pose it started, or it will jump.",
-            "  - One bone per key line. Several bones at the same t is several lines.",
-            "  - 3 to 5 keys per clip. Interpolation between them is free,",
-            "    so do not write a key per frame.",
-            "  - Rotate rather than translate wherever a joint would really rotate.",
-            "",
-            "HOW A GOOD ATTACK READS (use this shape for attack/boss clips)",
-            "  anticipation -> strike -> follow-through -> recover",
-            "  - Wind the limb BACK past rest with ease=in_back (anticipation).",
-            "  - Snap forward fast with ease=out; put event hit at the moment of",
-            "    contact, plus the fx and the sfx on the same t.",
-            "  - Boss attacks: telegraph during the windup, hit later - the gap",
-            "    between them IS the dodge window the player gets.",
-            "  - Recover home slowly. Heavy things recover slower than they strike.",
-            "  - Hit reactions recoil AWAY from the impact; death can use scale",
-            "    deflate or a bounce ease.",
-            "",
-            "CLIPS WANTED: " + ", ".join(wanted),
         ]
+        P += [""] + self.ANIM_SYNTAX
+        P += lock_lines
         if existing_fx:
             P.append("")
             P.append("FX ALREADY DEFINED on this asset (reuse before defining new): "
@@ -331,21 +445,215 @@ class MetaMixin:
             P.append("This rig already has: " + ", ".join(existing)
                      + ". Re-sending one of those names replaces it; any you leave out are kept.")
         P.append("")
-        P.append("WORKED EXAMPLE - a boss slam, combat-complete")
-        P.append('fx slam_dust ring color=#d8c9a3 size=3 count=22 life=0.5')
-        P.append('animation "slam" loop=false')
-        P.append("  key arm_r t=0 rot=(0,0,0)")
-        P.append("  key arm_r t=0.25 rot=(-140,0,0) ease=in_back")
-        P.append("  key arm_r t=0.35 rot=(-160,0,0) ease=out")
-        P.append("  key arm_r t=0.75 rot=(0,0,0) ease=in_out")
-        P.append("  event telegraph \"windup\" t=0.05 bone=arm_r")
-        P.append('  event hit "impact" t=0.36 bone=arm_r')
-        P.append('  event fx "dust" t=0.36 bone=arm_r fx=slam_dust')
-        P.append('  event camera "shake" t=0.36 strength=0.5')
-        P.append('  event sfx "boom" t=0.36 sfx="sfx_slam_heavy"')
+        P.append("CLIPS WANTED: " + ", ".join(wanted))
+        P.append("")
+        P += self.ANIM_EXAMPLE
         return {"ok": True, "prompt": "\n".join(P),
                 "bones": [r.strip().split()[0] for r in rows], "existing": existing,
-                "existingFx": existing_fx}
+                "existingFx": existing_fx,
+                "lock": {"clips": (self.resolved_anim_lock(project_id) or {}).get("clips") or [],
+                         "from": (self.resolved_anim_lock(project_id) or {}).get("fromLabel") or ""}}
+
+    # ---- batch animate: one prompt, one paste, many rigs ------------------
+
+    @staticmethod
+    def split_animation_by_asset(text: str) -> list:
+        """Split a pasted answer into per-asset chunks.
+
+        The batch prompt asks for a line `@asset <name>` before each asset's
+        clips. Everything before the first marker belongs to no asset (or,
+        when there are no markers at all, to the single asset the caller
+        had in mind). Markers are matched tolerantly: @asset, ## asset,
+        ASSET:, === name === all work, because models improvise headers.
+        """
+        body = text or ""
+        fence = re.search(r"```[A-Za-z]*\s*(.*?)```", body, re.S)
+        if fence:
+            body = fence.group(1)
+        body = body.replace("<<<DESIGN", "").replace(">>>", "")
+        marker = re.compile(
+            r"^\s*(?:@asset|@@|asset)\s*[:\s]\s*[\"']?([A-Za-z0-9_\- ]{1,48})[\"']?\s*$"
+            r"|^\s*##\s*[\"']?([A-Za-z0-9_\- ]{1,48})[\"']?\s*$"
+            r"|^\s*={2,}\s*([A-Za-z0-9_\- ]{1,48})\s*={2,}\s*$",
+            re.I | re.M)
+        cuts = [(m.start(), (m.group(1) or m.group(2) or m.group(3) or "").strip())
+                for m in marker.finditer(body)]
+        if not cuts:
+            return [(None, body)]
+        out = []
+        head = body[:cuts[0][0]]
+        if head.strip():
+            out.append((None, head.strip()))
+        for i, (pos, name) in enumerate(cuts):
+            end = cuts[i + 1][0] if i + 1 < len(cuts) else len(body)
+            chunk = body[pos:end]
+            # Drop the marker line itself from the chunk.
+            chunk = chunk[chunk.find("\n") + 1:] if "\n" in chunk else ""
+            if chunk.strip():
+                out.append((name, chunk.strip()))
+        return out
+
+    def animation_brief_batch(self, payload: dict) -> dict:
+        """ONE prompt that animates several rigs, stated once.
+
+        The batch prompt teaches the grammar once, lists each rig compactly,
+        and asks for a `@asset <name>` separator so the paste can be split
+        again. This is what a folder of mobs needs: one round trip, not one
+        per enemy.
+        """
+        boot = self.get_bootstrap_state()
+        ids = [str(x).strip() for x in (payload.get("assets") or [])
+               if str(x).strip() and (boot.get("projects") or {}).get(str(x).strip())]
+        if not ids:
+            raise ValueError("Pick at least one model to animate.")
+        if len(ids) > 16:
+            raise ValueError("16 rigs is the batch limit - split the round.")
+        rigs, lock_names = [], []
+        for pid in ids:
+            proj = boot["projects"][pid]
+            doc = self._compiled_head_model(pid, boot)
+            if doc is None:
+                raise ValueError(f"'{proj['name']}' has no compiling model revision yet.")
+            rows = self._anim_rig_rows(doc)
+            existing = sorted((getattr(doc, "anims", None) or {}).keys())
+            existing_fx = sorted((getattr(doc, "fx", None) or {}).keys())
+            lock_lines, wanted = self.anim_lock_prompt_block(pid)
+            if not wanted:
+                wanted = ["idle", "walk", "attack", "hit", "death"]
+            rigs.append({"id": pid, "name": proj["name"], "rows": rows,
+                         "existing": existing, "existingFx": existing_fx,
+                         "lockLines": lock_lines, "wanted": wanted})
+            lock_names += wanted
+
+        P = [
+            f"Write keyframe animation for {len(rigs)} existing rig(s), in one answer.",
+            "",
+            "Return ONLY `animation` blocks (plus optional `fx` and `socket` lines),",
+            "grouped per asset. Before each group, write a line exactly like",
+            '    @asset <asset name>',
+            "so the studio can file each group under the right rig. Do NOT repeat",
+            "any model, bone or box - the geometry is approved and will be reused.",
+            "",
+        ]
+        P += self.ANIM_SYNTAX
+        P.append("")
+        P.append("THE RIGS - these bone names are the only legal targets:")
+        for r in rigs:
+            P.append("")
+            P.append(f'@asset {r["name"]}')
+            P.extend(r["rows"])
+            if r["lockLines"]:
+                P.extend(r["lockLines"])
+            P.append("  CLIPS WANTED: " + ", ".join(r["wanted"]))
+            if r["existing"]:
+                P.append("  already has (re-sending a name replaces it): " + ", ".join(r["existing"]))
+            if r["existingFx"]:
+                P.append("  fx already defined (reuse first): " + ", ".join(r["existingFx"]))
+        P.append("")
+        P.append("HOW TO ANSWER")
+        P.append("  @asset <name>")
+        P.append('  animation "clip" ...')
+        P.append("  ...its keys and events...")
+        P.append("  @asset <next name>")
+        P.append("  ...")
+        P.append("  Every clip of every rig, one answer, nothing else.")
+        P.append("")
+        P += self.ANIM_EXAMPLE
+        return {"ok": True, "prompt": "\n".join(P),
+                "assets": [{"id": r["id"], "name": r["name"], "clips": r["wanted"]}
+                           for r in rigs]}
+
+    def apply_animation_batch(self, payload: dict) -> dict:
+        """Merge a multi-asset animation answer into each named rig.
+
+        Chunks are matched to assets by name (fuzzy: case/space/underscore
+        insensitive), then by order for the ones left over. A chunk naming no
+        known asset is reported, never guessed onto a rig silently.
+        """
+        boot = self.get_bootstrap_state()
+        text = payload.get("text") or ""
+        parts = self.split_animation_by_asset(text)
+        ids = [str(x).strip() for x in (payload.get("assets") or [])
+               if str(x).strip() and (boot.get("projects") or {}).get(str(x).strip())]
+        if not ids:
+            raise ValueError("Pick at least one model to animate.")
+        by_key = {}
+        for pid in ids:
+            p = boot["projects"][pid]
+            by_key[re.sub(r"[^a-z0-9]", "", p["name"].lower())] = pid
+            by_key[re.sub(r"[^a-z0-9]", "", pid.lower())] = pid
+
+        rows, touched = [], []
+        for name, chunk in parts:
+            pid = by_key.get(re.sub(r"[^a-z0-9]", "", (name or "").lower())) if name else None
+            if pid is None and name is None:
+                # A single-asset answer pasted into the batch door belongs to
+                # the first selected rig; several unmarked chunks cannot be
+                # filed and are reported instead of guessed.
+                if len(parts) == 1:
+                    pid = ids[0]
+                else:
+                    rows.append({"name": "(no name)", "projectId": "",
+                                 "status": "FAIL", "error": "no @asset marker - "
+                                 "the studio cannot tell which rig this belongs to"})
+                    continue
+            if pid is None:
+                rows.append({"name": name, "projectId": "", "status": "FAIL",
+                             "error": f"no asset called {name!r} in this batch"})
+                continue
+            try:
+                out = self.apply_animation({
+                    "projectId": pid, "text": chunk,
+                    "note": (payload.get("note") or "Batch animation")})
+                proj = (out.get("projects") or {}).get(pid) or {}
+                commits = proj.get("commits") or []
+                head = commits[-1] if commits else {}
+                rows.append({"name": boot["projects"][pid]["name"], "projectId": pid,
+                             "status": head.get("status", "?"),
+                             "tag": head.get("tag", ""), "error": ""})
+                touched.append(pid)
+            except Exception as exc:
+                rows.append({"name": boot["projects"][pid]["name"], "projectId": pid,
+                             "status": "FAIL", "tag": "", "error": str(exc)})
+        boot = self.get_bootstrap_state(full_ids=sorted(set(touched)) or None)
+        boot["intake"] = rows
+        return boot
+
+    def anim_coverage(self, payload: dict) -> dict:
+        """Which required clips each asset has, and which are missing.
+
+        The lock is only a lock if something reports against it. This is the
+        checklist a folder of mobs is judged by: every required clip, per
+        asset, present or missing, straight off the head revisions.
+        """
+        boot = self.get_bootstrap_state()
+        scope = (payload.get("scope") or "").strip()
+        ids = [str(x).strip() for x in (payload.get("assets") or []) if str(x).strip()]
+        if not ids and scope.startswith("dir:"):
+            path = scope[4:]
+            ids = [pid for pid, p in (boot.get("projects") or {}).items()
+                   if (p.get("folder") or "") == path
+                   or (p.get("folder") or "").startswith(path + "/")]
+        if not ids:
+            pid = (payload.get("projectId") or "").strip()
+            if pid and pid in (boot.get("projects") or {}):
+                ids = [pid]
+        out = []
+        for pid in ids:
+            p = boot["projects"][pid]
+            lock = self.resolved_anim_lock(pid)
+            doc = self._compiled_head_model(pid, boot)
+            have = sorted((getattr(doc, "anims", None) or {}).keys()) if doc else []
+            req = [c["name"] for c in lock.get("clips") or []]
+            missing = [c for c in req if c not in have]
+            out.append({
+                "id": pid, "name": p["name"],
+                "required": req, "have": have, "missing": missing,
+                "lockedFrom": lock.get("fromLabel") or "",
+                "complete": bool(req) and not missing,
+                "compiles": doc is not None,
+            })
+        return {"ok": True, "assets": out}
 
 
 

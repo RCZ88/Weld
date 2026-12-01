@@ -43,7 +43,69 @@ SCOPE_KEYS = {
         "kind": "string",
         "what": "preferred voxel budget for new assets in scope",
     },
+    # The animation lock: which clips every model/prop in scope must carry,
+    # with a description of each. Stored like the other scoped settings and
+    # layered the same way (folder beats project beats studio), so
+    # "everything in mobs/ needs idle, walk, hit_react, stagger, death" is
+    # said once at the folder instead of once per asset.
+    "anim_lock": {
+        "kind": "object",
+        "what": "required animation clips (name + description each) for models in scope",
+    },
 }
+
+
+def _clean_anim_lock(value):
+    """Normalise an animation lock: {clips: [{name, desc}], notes}.
+
+    Accepts the loose shapes a pasted JSON or a runbook step might carry -
+    a bare list of names, a list of dicts, name -> description pairs - so
+    saving one never fails on shape.
+    """
+    if value is None:
+        return {}
+    if isinstance(value, str):
+        try:
+            value = json.loads(value)
+        except Exception:
+            value = [c.strip() for c in value.split(",") if c.strip()]
+    clips = []
+    if isinstance(value, dict):
+        raw = value.get("clips")
+        notes = str(value.get("notes") or "").strip()
+    elif isinstance(value, list):
+        raw, notes = value, ""
+    else:
+        return {}
+    if isinstance(raw, dict):
+        raw = [{"name": k, "desc": v} for k, v in raw.items()]
+    if isinstance(raw, list):
+        for item in raw:
+            if isinstance(item, str):
+                name, desc = item.strip(), ""
+            elif isinstance(item, dict):
+                name = str(item.get("name") or item.get("clip") or "").strip()
+                desc = str(item.get("desc") or item.get("description")
+                           or item.get("note") or "").strip()
+            else:
+                continue
+            if not name:
+                continue
+            clips.append({"name": name, "desc": desc})
+    # Dedupe by name, keep order.
+    seen, out = set(), []
+    for c in clips:
+        if c["name"].lower() in seen:
+            continue
+        seen.add(c["name"].lower())
+        out.append(c)
+    out = out[:24]
+    if not out and not notes:
+        return {}
+    lock = {"clips": out}
+    if notes:
+        lock["notes"] = notes[:2000]
+    return lock
 
 
 class ScopeMixin:
@@ -85,6 +147,8 @@ class ScopeMixin:
             value = {str(k).upper(): str(v) for k, v in value.items() if str(v).strip()}
         elif key == "blockshape":
             value = {"on": bool((value or {}).get("on", True))}
+        elif key == "anim_lock":
+            value = _clean_anim_lock(value)
         else:
             value = str(value or "").strip()
         with self._connect() as conn:
@@ -176,6 +240,47 @@ class ScopeMixin:
             if isinstance(v, str) and v.strip():
                 return v.strip()
         return ""
+
+    def resolved_anim_lock(self, project_id: str) -> dict:
+        """The animation lock that covers one asset, most specific wins.
+
+        Returns {"clips": [{name, desc}], "notes": str, "from": scope,
+        "fromLabel": str} or {"clips": []} when nothing is locked.
+        """
+        rows = self._scope_rows()
+        chain = self.scopes_for_asset(project_id)      # general -> specific
+        for sc in reversed(chain):
+            v = rows.get(sc, {}).get("anim_lock")
+            if isinstance(v, dict) and v.get("clips"):
+                return {"clips": v["clips"],
+                        "notes": v.get("notes") or "",
+                        "from": sc,
+                        "fromLabel": self.lock_label(sc)}
+        return {"clips": [], "notes": "", "from": None, "fromLabel": ""}
+
+    def anim_lock_for_folder(self, folder: str) -> dict:
+        """The animation lock that covers a FOLDER (for assets not yet made).
+
+        Walks the same chain the per-asset resolution would: the studio-wide
+        lock, then each directory from the root down to the folder itself.
+        The most specific one wins, so a sub-folder can demand a longer clip
+        set than its parent without restating the shared clips.
+        """
+        rows = self._scope_rows()
+        folder = (folder or "").strip().strip("/")
+        chain = [""]
+        acc = []
+        for seg in [s for s in folder.split("/") if s.strip()]:
+            acc.append(seg)
+            chain.append("dir:" + "/".join(acc))
+        for sc in reversed(chain):
+            v = rows.get(sc, {}).get("anim_lock")
+            if isinstance(v, dict) and v.get("clips"):
+                return {"clips": v["clips"],
+                        "notes": v.get("notes") or "",
+                        "from": sc,
+                        "fromLabel": self.lock_label(sc)}
+        return {"clips": [], "notes": "", "from": None, "fromLabel": ""}
 
 
 def _parse_value(raw):

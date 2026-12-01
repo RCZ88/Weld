@@ -87,8 +87,16 @@ RUNBOOK_OPS = {
         "does": "say what a texture is FOR (block / model / prop / any) - it changes how it must tile",
     },
     "animate": {
-        "fields": "asset, clips",
-        "does": "merge animation clips (with events and fx) into the asset's current revision - geometry untouched",
+        "fields": "asset (or assets), clips",
+        "does": "merge animation clips (with events and fx) into the asset's current revision - geometry untouched. Several assets in one step: put @asset <name> lines between the clip groups",
+    },
+    "move_folder": {
+        "fields": "from, to",
+        "does": "rename or move a folder - every asset under it moves with it, keeping its sub-path",
+    },
+    "anim_lock": {
+        "fields": "level (global/project/folder), path?, clips",
+        "does": "set the required-animation lock for a scope: every clip name + its description, so models in that folder arrive with the whole set",
     },
     "rename": {
         "fields": "map",
@@ -527,33 +535,96 @@ def _check_step(storage, sim, step, op, title, notes):
         return _mkrow(op, title, True, f"{entry['name']!r} is for {target} surfaces")
 
     elif op == "animate":
-        asset = str(step.get("asset") or "").strip()
+        # One asset or many. Many means an @asset <name> line between each
+        # rig's clips - the same separator the batch prompt asks for.
+        assets = step.get("assets") or ([step.get("asset")] if step.get("asset") else [])
+        if isinstance(assets, str):
+            assets = [assets]
+        assets = [str(a).strip() for a in assets if str(a).strip()]
         clips = str(step.get("clips") or step.get("text") or "").strip()
-        entry = sim.resolve(asset)
-        if not entry:
-            return _mkrow(op, title, False, f"no asset called {asset!r}")
-        if entry["id"].startswith("(new)") and not entry.get("compiled"):
-            return _mkrow(op, title, False, f"{entry['name']!r} has no revision yet - add a compile step for it before the animate step")
-        blocks = storage.extract_animation_blocks(clips)
-        if not blocks:
+        if not assets:
+            return _mkrow(op, title, False, 'an animate step needs "asset" or "assets"')
+        entries = []
+        for a in assets:
+            e = sim.resolve(a)
+            if not e:
+                return _mkrow(op, title, False, f"no asset called {a!r}")
+            if e["id"].startswith("(new)") and not e.get("compiled"):
+                return _mkrow(op, title, False, f"{e['name']!r} has no revision yet - add a compile step for it before the animate step")
+            entries.append(e)
+        if not clips:
             return _mkrow(op, title, False, 'no animation blocks in "clips" - each starts with animation "name"')
-        names, fxnames = [], []
-        for b in blocks:
-            for ln in b.splitlines():
-                head = ln.strip().split()[0].lower() if ln.strip().split() else ""
-                if head == "animation":
-                    nm = storage._anim_block_name(ln)
-                    if nm:
-                        names.append(nm)
-                elif head == "fx":
-                    nm = storage._fx_line_name(ln)
-                    if nm:
-                        fxnames.append(nm)
-        bits = [f"clips {', '.join(names)}"] if names else []
-        if fxnames:
-            bits.append(f"fx {', '.join(fxnames)}")
+        if len(assets) == 1:
+            blocks = storage.extract_animation_blocks(clips)
+            if not blocks:
+                return _mkrow(op, title, False, 'no animation blocks in "clips" - each starts with animation "name"')
+            names, fxnames = [], []
+            for b in blocks:
+                for ln in b.splitlines():
+                    head = ln.strip().split()[0].lower() if ln.strip().split() else ""
+                    if head == "animation":
+                        nm = storage._anim_block_name(ln)
+                        if nm:
+                            names.append(nm)
+                    elif head == "fx":
+                        nm = storage._fx_line_name(ln)
+                        if nm:
+                            fxnames.append(nm)
+            bits = [f"clips {', '.join(names)}"] if names else []
+            if fxnames:
+                bits.append(f"fx {', '.join(fxnames)}")
+            return _mkrow(op, title, True,
+                          f"merge {' + '.join(bits) if bits else 'clips'} into {entries[0]['name']!r}")
+        # Multi-asset: split on @asset markers and name which rig gets what.
+        parts = storage.split_animation_by_asset(clips)
+        per = {}
+        for name, chunk in parts:
+            if name is None:
+                continue
+            hit = next((e for e in entries
+                        if name.lower().replace(" ", "_") == e["name"].lower()), None)
+            if not hit:
+                return _mkrow(op, title, False,
+                              f"clip group '@asset {name}' matches none of: "
+                              + ", ".join(repr(e["name"]) for e in entries))
+            per.setdefault(hit["name"], []).append(name)
+        if not per:
+            return _mkrow(op, title, False,
+                          "multi-asset animate needs '@asset <name>' lines between the clip groups")
         return _mkrow(op, title, True,
-                      f"merge {' + '.join(bits) if bits else 'clips'} into {entry['name']!r}")
+                      f"merge clips into {len(per)} rig(s): "
+                      + ", ".join(sorted(per)))
+
+    elif op == "move_folder":
+        frm = normalize_folder(step.get("from"))
+        to = normalize_folder(step.get("to"))
+        if not frm:
+            return _mkrow(op, title, False, 'a move_folder step needs "from"')
+        if not to:
+            return _mkrow(op, title, False, 'a move_folder step needs "to"')
+        if to == frm or to.startswith(frm + "/"):
+            return _mkrow(op, title, False, f"a folder cannot move inside itself ({frm} -> {to})")
+        under = [p for p in sim.projects.values() if (p.get("folder") or "") == frm
+                 or (p.get("folder") or "").startswith(frm + "/")]
+        for p in under:
+            p["folder"] = (to + p["folder"][len(frm):]) if p["folder"] != frm else to
+        sim.folders.discard(frm)
+        sim.folders.add(to)
+        return _mkrow(op, title, True,
+                      f"folder {frm!r} -> {to!r}" + (f" ({len(under)} asset(s) move with it)" if under else ""))
+
+    elif op == "anim_lock":
+        scope, label = _scope_of_step(storage, sim, step)
+        if scope is None:
+            return _mkrow(op, title, False, label)
+        clips = step.get("clips")
+        if not isinstance(clips, list) or not clips:
+            return _mkrow(op, title, False,
+                          'an anim_lock step needs "clips": [{"name": "idle", "desc": "..."}] '
+                          '(or just ["idle", "walk"])')
+        n = len([c for c in clips if isinstance(c, (str, dict)) and c])
+        return _mkrow(op, title, True,
+                      f"lock {n} required clip(s) for {label}")
 
     elif op == "rename":
         mapping = step.get("map")
@@ -794,18 +865,69 @@ def _exec_step(storage, sim, step, op, row, title, notes):
         row(op, title, True, f"{entry['name']!r} is for {target} surfaces")
 
     elif op == "animate":
-        entry = sim.resolve(str(step.get("asset") or ""))
-        if not entry:
-            raise ValueError(f"no asset called {step.get('asset')!r}")
-        out = storage.apply_animation({
-            "projectId": entry["id"], "text": str(step.get("clips") or step.get("text") or ""),
-            "note": str(step.get("note") or "").strip() or "Runbook animation"})
-        sim.touched.add(entry["id"])
-        proj = (out.get("projects") or {}).get(entry["id"]) or {}
-        commits = proj.get("commits") or []
-        head = commits[-1] if commits else {}
-        row(op, title, head.get("status") == "PASS",
-            f"animated revision {head.get('tag', '?')} filed as {head.get('status', '?')}")
+        # One asset or many - the many case reuses the batch door, so a
+        # runbook and a paste can never disagree about @asset markers.
+        assets = step.get("assets") or ([step.get("asset")] if step.get("asset") else [])
+        if isinstance(assets, str):
+            assets = [assets]
+        assets = [str(a).strip() for a in assets if str(a).strip()]
+        clips_text = str(step.get("clips") or step.get("text") or "")
+        if len(assets) <= 1:
+            entry = sim.resolve(assets[0] if assets else "")
+            if not entry:
+                who = assets[0] if assets else ""
+                raise ValueError(f"no asset called {who!r}")
+            out = storage.apply_animation({
+                "projectId": entry["id"], "text": clips_text,
+                "note": str(step.get("note") or "").strip() or "Runbook animation"})
+            sim.touched.add(entry["id"])
+            proj = (out.get("projects") or {}).get(entry["id"]) or {}
+            commits = proj.get("commits") or []
+            head = commits[-1] if commits else {}
+            row(op, title, head.get("status") == "PASS",
+                f"animated revision {head.get('tag', '?')} filed as {head.get('status', '?')}")
+        else:
+            ids = []
+            for a in assets:
+                e = sim.resolve(a)
+                if not e:
+                    raise ValueError(f"no asset called {a!r}")
+                ids.append(e["id"])
+            out = storage.apply_animation_batch({
+                "assets": ids, "text": clips_text,
+                "note": str(step.get("note") or "").strip() or "Runbook animation"})
+            sim.touched.update(ids)
+            rows = out.get("intake") or []
+            good = [r for r in rows if r.get("status") == "PASS"]
+            bad = [r for r in rows if r.get("status") != "PASS"]
+            detail = f"{len(good)} of {len(ids)} rig(s) animated"
+            if bad:
+                detail += "; " + "; ".join(f"{r['name']}: {r.get('error') or r.get('status')}"
+                                           for r in bad[:4])
+            row(op, title, not bad, detail)
+
+    elif op == "move_folder":
+        out = storage.move_folder(str(step.get("from") or ""), str(step.get("to") or ""))
+        frm = normalize_folder(step.get("from"))
+        to = normalize_folder(step.get("to"))
+        sim.folders.discard(frm)
+        sim.folders.add(to)
+        for p in sim.projects.values():
+            f = p.get("folder") or ""
+            if f == frm or f.startswith(frm + "/"):
+                p["folder"] = (to + f[len(frm):]) if f != frm else to
+        row(op, title, True,
+            f"folder {frm!r} -> {to!r}, {out.get('movedCount', 0)} asset(s) moved")
+
+    elif op == "anim_lock":
+        scope, label = _scope_of_step(storage, sim, step)
+        if scope is None:
+            raise ValueError(label)
+        lock = {"clips": step.get("clips") or [],
+                "notes": str(step.get("notes") or "")[:2000]}
+        storage.set_scope_setting(scope, "anim_lock", lock)
+        n = len(lock["clips"])
+        row(op, title, True, f"locked {n} required clip(s) for {label}")
 
     elif op == "rename":
         mapping = step.get("map") or {}

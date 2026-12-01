@@ -1,0 +1,325 @@
+/* =====================================================================
+ * DesignBridge Studio - 58-automate-extras.js
+ * AUTOMATION HISTORY + SOURCES - "what has been done, by whom".
+ *
+ * Two views over the same record:
+ *   HISTORY - every executed plan page, newest first, with the progress
+ *             numbers and every step's outcome, copyable for the AI.
+ *   SOURCES - the trademark view: which asset came from which AI, with
+ *             the chat link the plan signed itself with.
+ *
+ * The data is server-side (studio/storage/autolog.py), so it survives
+ * reloads and covers plans run from curl or an agent, not just the UI.
+ *
+ * Part of the ordered ui/js/*.js chain: these files share one global
+ * scope, so anything defined in an earlier file is visible here.
+ * ===================================================================== */
+
+'use strict';
+
+  /* ------------------------------------------------------------------ *
+   * The little summary the AUTOMATE panel carries.
+   * ------------------------------------------------------------------ */
+  async function renderAutoHistorySummary() {
+    const total = document.getElementById('auto-hist-total');
+    const summary = document.getElementById('auto-hist-summary');
+    const rows = document.getElementById('auto-hist-rows');
+    if (!total || !summary) return;
+    try {
+      const r = await apiCall('/api/automation/history?limit=6', { method: 'GET' }, true);
+      const t = r.totals || {};
+      total.textContent = `${t.automations || 0} run(s)`;
+      summary.textContent = t.steps
+        ? `${t.stepsDone}/${t.steps} machine step(s) ran across ${t.automations} automation(s) — ${t.progress}% complete.`
+        : 'Nothing automated yet. RUN A PLAN to start.';
+      if (rows) {
+        rows.innerHTML = (r.entries || []).slice(0, 5).map(e => {
+          const tone = e.progress >= 100 ? 'bg-emerald-400/70'
+            : e.progress > 0 ? 'bg-amber-300/80' : 'bg-red-400/70';
+          return `<div class="flex items-center gap-1.5 min-w-0">
+            <span class="font-mono text-[8.5px] text-zinc-600 shrink-0">${escapeHtml((e.at || '').slice(5, 16))}</span>
+            <span class="h-1 flex-1 rounded-full bg-white/[0.07] overflow-hidden min-w-0">
+              <span class="block h-full ${tone}" style="width:${Math.max(3, e.progress)}%"></span>
+            </span>
+            <span class="font-mono text-[8.5px] text-zinc-400 shrink-0">${e.stepDone}/${e.stepCount}</span>
+            <span class="font-mono text-[8.5px] ${e.signature && e.signature.by ? 'text-sky-300' : 'text-zinc-600'} truncate max-w-[70px] shrink-0" title="${escapeHtml(e.signature && e.signature.by || '')}">${escapeHtml((e.signature && e.signature.by) || 'unsigned')}</span>
+          </div>`;
+        }).join('');
+      }
+    } catch {
+      summary.textContent = 'history unavailable (server off?)';
+    }
+  }
+
+  /* ------------------------------------------------------------------ *
+   * The full history modal.
+   * ------------------------------------------------------------------ */
+  function autoHistDom() {
+    let root = document.getElementById('autohist-modal');
+    if (root) return root;
+    root = document.createElement('div');
+    root.id = 'autohist-modal';
+    root.className = 'hidden fixed inset-0 z-[270] items-center justify-center bg-black/70 backdrop-blur-md p-6';
+    root.innerHTML = `
+      <div class="w-full max-w-3xl max-h-[86vh] flex flex-col rounded-[24px] bg-[#0d0f14] border border-white/[0.12] shadow-2xl overflow-hidden">
+        <div class="flex items-center gap-2.5 px-5 pt-4 pb-3 border-b border-white/[0.08] shrink-0">
+          <div class="w-7 h-7 rounded-lg bg-white/10 border border-white/20 flex items-center justify-center shrink-0">
+            <span class="material-symbols-outlined text-[15px] text-zinc-100">history</span>
+          </div>
+          <div class="min-w-0 flex-1">
+            <div class="font-mono text-xs font-bold text-white uppercase tracking-wide">AUTOMATION HISTORY</div>
+            <div class="font-mono text-[9.5px] text-zinc-400" id="autohist-sub">what has been done, and how much of it</div>
+          </div>
+          <button class="px-3 py-1.5 rounded-full bg-white/[0.07] hover:bg-white/[0.16] border border-white/[0.12] font-mono text-[10px] font-semibold text-zinc-200 tactile-btn shrink-0" id="autohist-refresh">REFRESH</button>
+          <button class="px-3 py-1.5 rounded-full bg-red-400/10 hover:bg-red-400/20 border border-red-400/25 font-mono text-[10px] font-semibold text-red-200 tactile-btn shrink-0" id="autohist-clear" title="Wipe the history log">CLEAR</button>
+          <button class="w-6 h-6 rounded-full bg-white/[0.06] hover:bg-white/[0.15] border border-white/10 flex items-center justify-center text-zinc-400 hover:text-white tactile-btn shrink-0" id="autohist-close">
+            <span class="material-symbols-outlined text-[14px]">close</span>
+          </button>
+        </div>
+        <div class="px-5 py-3 border-b border-white/[0.06] shrink-0" id="autohist-totals"></div>
+        <div class="flex-1 min-h-0 overflow-y-auto px-5 py-3 flex flex-col gap-2" id="autohist-body"></div>
+      </div>`;
+    document.body.appendChild(root);
+    root.addEventListener('click', e => { if (e.target === root) root.classList.add('hidden'); });
+    root.querySelector('#autohist-close').addEventListener('click', () => root.classList.add('hidden'));
+    root.querySelector('#autohist-refresh').addEventListener('click', () => paintAutomationHistory());
+    root.querySelector('#autohist-clear').addEventListener('click', async () => {
+      if (!await askConfirm({
+        title: 'CLEAR THE HISTORY', danger: true, confirmLabel: 'CLEAR',
+        body: 'The automation log is wiped. Your assets are not touched - only the record of what ran.',
+      })) return;
+      try {
+        await apiCall('/api/automation/history', { method: 'POST',
+          body: JSON.stringify({ action: 'clear' }) });
+        paintAutomationHistory();
+      } catch (err) { toast('CLEAR FAILED', err.message, 'err'); }
+    });
+    return root;
+  }
+
+  let _autoHistData = null;
+
+  async function paintAutomationHistory() {
+    const root = autoHistDom();
+    root.classList.remove('hidden');
+    root.classList.add('flex');
+    const body = root.querySelector('#autohist-body');
+    const totals = root.querySelector('#autohist-totals');
+    body.innerHTML = '<div class="font-mono text-[10.5px] text-zinc-500 py-6 text-center">reading the history…</div>';
+    let r;
+    try {
+      r = await apiCall('/api/automation/history?limit=120', { method: 'GET' }, true);
+    } catch (err) {
+      body.innerHTML = `<div class="font-mono text-[10.5px] text-red-300 py-6 text-center">${escapeHtml(err.message)}</div>`;
+      return;
+    }
+    _autoHistData = r;
+    const t = r.totals || {};
+    root.querySelector('#autohist-sub').textContent =
+      `${t.automations || 0} automation(s) · ${t.stepsDone}/${t.steps} step(s) ran · ${t.progress}% complete`;
+    totals.innerHTML = `
+      <div class="flex items-center gap-2">
+        <span class="h-1.5 flex-1 rounded-full bg-white/[0.07] overflow-hidden">
+          <span class="block h-full bg-emerald-400/80" style="width:${Math.max(2, t.progress || 0)}%"></span>
+        </span>
+        <span class="font-mono text-[10px] text-zinc-300 shrink-0">${t.stepsDone}/${t.steps} steps</span>
+        <button class="px-2.5 py-1 rounded-full bg-white/[0.07] hover:bg-white/[0.16] border border-white/[0.12] font-mono text-[9.5px] font-semibold text-zinc-200 tactile-btn shrink-0" id="autohist-copy" title="Copy the whole history as JSON for your AI">COPY FOR THE AI</button>
+      </div>`;
+    totals.querySelector('#autohist-copy').addEventListener('click', async () => {
+      try {
+        await navigator.clipboard.writeText(JSON.stringify(r, null, 2));
+        toast('HISTORY COPIED', 'Paste it to your AI; it sees every automation and its outcome.', 'ok');
+      } catch (err) { toast('COPY FAILED', err.message, 'err'); }
+    });
+
+    if (!(r.entries || []).length) {
+      body.innerHTML = '<div class="font-mono text-[10.5px] text-zinc-500 py-6 text-center">Nothing has been automated yet.<br/>RUN A PLAN, and every executed page lands here.</div>';
+      return;
+    }
+    body.innerHTML = r.entries.map(e => {
+      const sig = e.signature || {};
+      const bad = (e.steps || []).filter(s => s.ok === false).length;
+      return `<div class="rounded-2xl border ${bad ? 'border-red-400/25 bg-red-400/[0.04]' : 'border-white/[0.08] bg-white/[0.03]'} p-3 flex flex-col gap-1.5" data-autohist-entry="${e.id}">
+        <div class="flex items-center gap-2 min-w-0 flex-wrap">
+          <span class="font-mono text-[9px] px-1.5 py-0.5 rounded-full ${bad ? 'bg-red-400/15 text-red-200' : 'bg-emerald-400/10 text-emerald-300'} border ${bad ? 'border-red-400/25' : 'border-emerald-400/25'} shrink-0">${bad ? bad + ' FAILED' : 'OK'}</span>
+          <span class="font-mono text-[10px] text-zinc-200 truncate">${escapeHtml(e.summary || e.kind)}</span>
+          <span class="font-mono text-[9px] text-zinc-600 shrink-0">${escapeHtml(e.at)}</span>
+          <div class="flex-1"></div>
+          ${sig.by ? `<a href="${escapeHtml(sig.chat || '#')}" target="_blank" rel="noopener" class="font-mono text-[9px] px-1.5 py-0.5 rounded-full bg-sky-400/10 text-sky-200 border border-sky-400/25 shrink-0 hover:bg-sky-400/20 tactile-btn ${sig.chat ? '' : 'pointer-events-none opacity-60'}" title="${escapeHtml(sig.note || '')}">${escapeHtml(sig.by)}${sig.chat ? ' ↗' : ''}</a>` : ''}
+        </div>
+        <div class="flex items-center gap-2">
+          <span class="h-1 flex-1 rounded-full bg-white/[0.07] overflow-hidden">
+            <span class="block h-full ${e.progress >= 100 ? 'bg-emerald-400/70' : 'bg-amber-300/80'}" style="width:${Math.max(3, e.progress)}%"></span>
+          </span>
+          <span class="font-mono text-[9px] text-zinc-400 shrink-0">${e.stepDone}/${e.stepCount} steps · ${e.progress}%</span>
+        </div>
+        <details class="group">
+          <summary class="font-mono text-[9.5px] text-zinc-500 hover:text-zinc-300 cursor-pointer select-none">the steps</summary>
+          <div class="mt-1 flex flex-col gap-0.5">
+            ${(e.steps || []).map(s => `
+              <div class="flex items-start gap-1.5 px-2 py-1 rounded-lg bg-black/25">
+                <span class="font-mono text-[8.5px] mt-0.5 ${s.ok ? 'text-emerald-300' : 'text-red-300'} shrink-0">${s.ok ? '✓' : '✗'}</span>
+                <span class="font-mono text-[9.5px] text-zinc-300 break-words min-w-0 leading-snug">${escapeHtml((s.title || s.op || '') + ' :: ' + (s.detail || ''))}</span>
+              </div>`).join('')}
+          </div>
+        </details>
+      </div>`;
+    }).join('');
+  }
+
+  function openAutomationHistory() { paintAutomationHistory(); }
+
+  /* ------------------------------------------------------------------ *
+   * SOURCES - the trademark view.
+   * ------------------------------------------------------------------ */
+  function sourcesDom() {
+    let root = document.getElementById('sources-modal');
+    if (root) return root;
+    root = document.createElement('div');
+    root.id = 'sources-modal';
+    root.className = 'hidden fixed inset-0 z-[270] items-center justify-center bg-black/70 backdrop-blur-md p-6';
+    root.innerHTML = `
+      <div class="w-full max-w-2xl max-h-[86vh] flex flex-col rounded-[24px] bg-[#0d0f14] border border-white/[0.12] shadow-2xl overflow-hidden">
+        <div class="flex items-center gap-2.5 px-5 pt-4 pb-3 border-b border-white/[0.08] shrink-0">
+          <div class="w-7 h-7 rounded-lg bg-white/10 border border-white/20 flex items-center justify-center shrink-0">
+            <span class="material-symbols-outlined text-[15px] text-zinc-100">fingerprint</span>
+          </div>
+          <div class="min-w-0 flex-1">
+            <div class="font-mono text-xs font-bold text-white uppercase tracking-wide">SOURCES</div>
+            <div class="font-mono text-[9.5px] text-zinc-400">which asset came from which AI — the signatures plans left behind</div>
+          </div>
+          <button class="w-6 h-6 rounded-full bg-white/[0.06] hover:bg-white/[0.15] border border-white/10 flex items-center justify-center text-zinc-400 hover:text-white tactile-btn shrink-0" id="sources-close">
+            <span class="material-symbols-outlined text-[14px]">close</span>
+          </button>
+        </div>
+        <div class="flex-1 min-h-0 overflow-y-auto px-5 py-3 flex flex-col gap-3" id="sources-body"></div>
+      </div>`;
+    document.body.appendChild(root);
+    root.addEventListener('click', e => { if (e.target === root) root.classList.add('hidden'); });
+    root.querySelector('#sources-close').addEventListener('click', () => root.classList.add('hidden'));
+    return root;
+  }
+
+  async function paintSourcesView() {
+    const root = sourcesDom();
+    root.classList.remove('hidden');
+    root.classList.add('flex');
+    const body = root.querySelector('#sources-body');
+    body.innerHTML = '<div class="font-mono text-[10.5px] text-zinc-500 py-6 text-center">reading the signatures…</div>';
+    let r;
+    try {
+      r = await apiCall('/api/sources', { method: 'GET' }, true);
+    } catch (err) {
+      body.innerHTML = `<div class="font-mono text-[10.5px] text-red-300 py-6 text-center">${escapeHtml(err.message)}</div>`;
+      return;
+    }
+    const groups = r.sources || [];
+    if (!groups.length) {
+      body.innerHTML = `<div class="font-mono text-[10.5px] text-zinc-500 py-8 text-center leading-relaxed">
+        No signed assets yet. When a plan carries a signature —
+        {"signature":{"by":"model name","chat":"link","note":"…"}} —
+        every asset it touched is stamped with it, and that stamp shows up here.</div>`;
+      return;
+    }
+    body.innerHTML = groups.map(g => `
+      <div class="rounded-2xl border border-white/[0.08] bg-white/[0.03] p-3 flex flex-col gap-1.5">
+        <div class="flex items-center gap-2">
+          <span class="font-mono text-[11px] font-bold text-sky-200">${escapeHtml(g.by)}</span>
+          <span class="font-mono text-[9px] px-1.5 py-0.5 rounded-full bg-white/[0.07] text-zinc-400 border border-white/10">${g.count} asset(s)</span>
+        </div>
+        <div class="flex flex-wrap gap-1">
+          ${g.assets.slice(0, 40).map(nm => {
+            const hit = (r.assets || []).find(a => a.name === nm && a.lastChat);
+            const chat = hit ? hit.lastChat : '';
+            return chat
+              ? `<a href="${escapeHtml(chat)}" target="_blank" rel="noopener" class="font-mono text-[9.5px] px-2 py-0.5 rounded-lg bg-sky-400/10 hover:bg-sky-400/20 text-sky-100 border border-sky-400/25 tactile-btn" title="open the chat this came from">${escapeHtml(nm)} ↗</a>`
+              : `<span class="font-mono text-[9.5px] px-2 py-0.5 rounded-lg bg-white/[0.06] text-zinc-300 border border-white/[0.08]">${escapeHtml(nm)}</span>`;
+          }).join('')}
+        </div>
+      </div>`).join('');
+  }
+
+  function openSourcesView() { paintSourcesView(); }
+
+  /* ------------------------------------------------------------------ *
+   * CHANGELOG - the version history, one click from the build stamp.
+   * ------------------------------------------------------------------ */
+  function changelogDom() {
+    let root = document.getElementById('changelog-modal');
+    if (root) return root;
+    root = document.createElement('div');
+    root.id = 'changelog-modal';
+    root.className = 'hidden fixed inset-0 z-[270] items-center justify-center bg-black/70 backdrop-blur-md p-6';
+    root.innerHTML = `
+      <div class="w-full max-w-2xl max-h-[86vh] flex flex-col rounded-[24px] bg-[#0d0f14] border border-white/[0.12] shadow-2xl overflow-hidden">
+        <div class="flex items-center gap-2.5 px-5 pt-4 pb-3 border-b border-white/[0.08] shrink-0">
+          <div class="w-7 h-7 rounded-lg bg-white/10 border border-white/20 flex items-center justify-center shrink-0">
+            <span class="material-symbols-outlined text-[15px] text-zinc-100">receipt_long</span>
+          </div>
+          <div class="min-w-0 flex-1">
+            <div class="font-mono text-xs font-bold text-white uppercase tracking-wide">CHANGELOG</div>
+            <div class="font-mono text-[9.5px] text-zinc-400" id="changelog-sub">what changed, version by version</div>
+          </div>
+          <button class="w-6 h-6 rounded-full bg-white/[0.06] hover:bg-white/[0.15] border border-white/10 flex items-center justify-center text-zinc-400 hover:text-white tactile-btn shrink-0" id="changelog-close">
+            <span class="material-symbols-outlined text-[14px]">close</span>
+          </button>
+        </div>
+        <div class="flex-1 min-h-0 overflow-y-auto px-5 py-3" id="changelog-body"></div>
+      </div>`;
+    document.body.appendChild(root);
+    root.addEventListener('click', e => { if (e.target === root) root.classList.add('hidden'); });
+    root.querySelector('#changelog-close').addEventListener('click', () => root.classList.add('hidden'));
+    return root;
+  }
+
+  /* A small, safe markdown-to-HTML: headings, bullets, bold, code spans.
+   * Nothing general — the changelog is our own file. */
+  function miniMarkdown(md) {
+    const esc = escapeHtml(md);
+    return esc
+      .replace(/^### (.*)$/gm, '<div class="font-mono text-[11px] font-bold text-white mt-3 mb-1">$1</div>')
+      .replace(/^## (.*)$/gm, '<div class="font-mono text-[12.5px] font-bold text-emerald-300 mt-4 mb-1.5 pb-1 border-b border-white/[0.1]">$1</div>')
+      .replace(/^# (.*)$/gm, '<div class="font-mono text-[14px] font-bold text-white mt-2 mb-2">$1</div>')
+      .replace(/^- \*\*(.+?):\*\* (.*)$/gm,
+        '<div class="mt-1.5"><span class="font-mono text-[10.5px] font-bold text-zinc-100">$1:</span> <span class="font-mono text-[10.5px] text-zinc-300">$2</span></div>')
+      .replace(/^- (.*)$/gm, '<div class="font-mono text-[10.5px] text-zinc-300 pl-3 mt-0.5">• $1</div>')
+      .replace(/^  - (.*)$/gm, '<div class="font-mono text-[10px] text-zinc-400 pl-6 mt-0.5">– $1</div>')
+      .replace(/\*\*(.+?)\*\*/g, '<span class="font-bold text-zinc-100">$1</span>')
+      .replace(/`([^`]+)`/g, '<code class="px-1 py-0.5 rounded bg-black/50 text-amber-200 text-[10px]">$1</code>')
+      .replace(/\n{2,}/g, '<div class="h-1"></div>');
+  }
+
+  async function openChangelog() {
+    const root = changelogDom();
+    const body = root.querySelector('#changelog-body');
+    root.classList.remove('hidden');
+    root.classList.add('flex');
+    body.innerHTML = '<div class="font-mono text-[10.5px] text-zinc-500 py-6 text-center">reading the changelog…</div>';
+    try {
+      const r = await apiCall('/api/changelog', { method: 'GET' }, true);
+      root.querySelector('#changelog-sub').textContent =
+        `this build: ${r.build} · versions and subversions`;
+      body.innerHTML = `<div class="max-w-none">${miniMarkdown(r.changelog || '')}</div>`;
+    } catch (err) {
+      body.innerHTML = `<div class="font-mono text-[10.5px] text-red-300 py-6 text-center">${escapeHtml(err.message)}</div>`;
+    }
+  }
+
+  /* The build stamp in the header is the door. */
+  (function wireChangelogEntry() {
+    const stamp = document.getElementById('build-stamp');
+    if (stamp) {
+      stamp.style.cursor = 'pointer';
+      stamp.title = 'What changed in this build — click for the changelog';
+      stamp.addEventListener('click', () => openChangelog());
+    }
+  })();
+
+  /* Modals: Esc closes, like every other dialog. */
+  window.addEventListener('keydown', e => {
+    if (e.key !== 'Escape') return;
+    ['autohist-modal', 'sources-modal', 'changelog-modal'].forEach(id => {
+      const m = document.getElementById(id);
+      if (m && !m.classList.contains('hidden')) { m.classList.add('hidden'); m.classList.remove('flex'); }
+    });
+  });

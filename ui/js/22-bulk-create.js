@@ -186,33 +186,41 @@
       }));
   }
 
-  /** The prompt for every item, built without creating a thing. */
+  /** The prompt for every item - ONE prompt, the grammar taught once.
+   *
+   * The old version asked for a full prompt per item and pasted them end
+   * to end: N copies of the system briefing, the grammar and the style
+   * lock, and an answer that read N output contracts. The batch builder
+   * states each distinct track's grammar once, the style lock once, lists
+   * the briefs, and asks for one fenced block per asset. */
   async function buildBulkPrompt() {
     const body = document.getElementById('bulk-prompt-body');
     if (!bulkItems.length) { body.textContent = ''; return; }
     body.textContent = 'building…';
     try {
-      const parts = [];
-      for (let i = 0; i < bulkItems.length; i++) {
-        const it = bulkItems[i];
-        const r = await apiCall('/api/prompt', {
-          method: 'POST',
-          body: JSON.stringify({
+      const fsel = document.getElementById('bulk-folder-select');
+      const folder = fsel.value === '__new__'
+        ? document.getElementById('bulk-folder').value.trim() : fsel.value.trim();
+      const r = await withBusy('BUILDING ONE BATCH PROMPT…', () => apiCall('/api/prompt/batch', {
+        method: 'POST',
+        body: JSON.stringify({
+          items: bulkItems.map(it => ({
             name: it.name || '', kind: it.track, instruction: it.brief,
-            mode: 'new_take', style: activeStyle(),
-            styleLock: state.settings.styleLock || '',
-          }),
-        });
-        const txt = r.prompt || r.brief || '';
-        parts.push(`=== ASSET ${i + 1} OF ${bulkItems.length}`
-          + `${it.name ? ` — ${it.name}` : ''} (${it.track}) ===\n\n${txt}`);
-      }
-      const all = parts.join('\n\n' + '-'.repeat(60) + '\n\n');
+          })),
+          folder,
+          style: activeStyle(),
+          styleLock: state.settings.styleLock || '',
+          styleLockOn: true,
+          wantClips: true,
+        }),
+      }));
+      const all = r.prompt || '';
       body.textContent = all;
-      document.getElementById('bulk-prompt-meta').textContent =
-        `${bulkItems.length} prompt(s) · ${all.length.toLocaleString()} chars`;
+      const meta = document.getElementById('bulk-prompt-meta');
+      meta.textContent = `ONE prompt · ${bulkItems.length} item(s) · ${all.length.toLocaleString()} chars`
+        + ` · grammar stated ${r.kinds ? r.kinds.length : 1}x`; 
     } catch (err) {
-      body.textContent = 'Could not build the prompts: ' + err.message;
+      body.textContent = 'Could not build the prompt: ' + err.message;
     }
   }
 
@@ -385,18 +393,18 @@
       btn.disabled = true; btn.textContent = 'COMPILING…';
       busyOn(`COMPILING ${docs.length} DOCUMENT${docs.length === 1 ? '' : 'S'}…`);
       try {
-        const boot = await apiCall('/api/intake', {
-          method: 'POST',
-          body: JSON.stringify({ text: raw, mode: 'auto', folder, track, style: activeStyle(),
-            groupBatch: createMode.batch && document.getElementById('bulk-group').checked,
-            batchLabel: '' }),
-        });
+        const boot = await fileIntake({
+          text: raw, mode: 'auto', folder, track, style: activeStyle(),
+          groupBatch: createMode.batch && document.getElementById('bulk-group').checked,
+          batchLabel: '' });
+        if (boot === null) { toast('INTAKE CANCELLED', 'Nothing was written.', 'warn'); return; }
         const rows = boot.intake || [];
         const pass = rows.filter(r => r.status === 'PASS').length;
         document.getElementById('bulk-input').value = '';
         renderBulkTally();
         closeBulk();
         renderIntakeResults(rows);
+        markFresh(rows.filter(r => r.projectId).map(r => r.projectId));
         await afterMutation(boot, 'DOCUMENTS FILED',
           `${rows.length} document${rows.length === 1 ? '' : 's'} · ${pass} compiling`
           + (rows.length - pass ? ` · ${rows.length - pass} with errors` : ''),
@@ -438,13 +446,13 @@
     try {
       const briefs = {};
       bulkItems.forEach(it => { if (it.name) briefs[it.name] = it.brief; });
-      const boot = await apiCall('/api/intake', {
-        method: 'POST',
-        body: JSON.stringify({ text: out, mode: 'auto', folder, track, style: activeStyle(),
-          briefs,
-          groupBatch: createMode.batch && document.getElementById('bulk-group').checked,
-          batchLabel: '' }),
+      const boot = await fileIntake({
+        text: out, mode: 'auto', folder, track, style: activeStyle(),
+        briefs,
+        groupBatch: createMode.batch && document.getElementById('bulk-group').checked,
+        batchLabel: '',
       });
+      if (boot === null) { toast('INTAKE CANCELLED', 'Nothing was written.', 'warn'); return; }
       const rows = boot.intake || [];
       const pass = rows.filter(r => r.status === 'PASS').length;
       document.getElementById('bulk-input').value = '';
@@ -454,6 +462,7 @@
       renderCreateMode();
       closeBulk();
       renderIntakeResults(rows);
+      markFresh(rows.filter(r => r.projectId).map(r => r.projectId));
       await afterMutation(boot, 'BATCH FILED',
         `${rows.length} asset${rows.length === 1 ? '' : 's'} \u00b7 ${pass} compiling`
         + (rows.length - pass ? ` \u00b7 ${rows.length - pass} with errors` : ''),

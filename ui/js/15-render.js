@@ -12,6 +12,39 @@
   /* =====================================================================
    * I. MAIN RENDER
    * ===================================================================== */
+  /* =====================================================================
+   * JUST-INSERTED HIGHLIGHT
+   * A batch lands and fifteen new rows appear among two hundred old ones -
+   * which fifteen were the batch? Every freshly created/animated asset is
+   * marked for a while: a glow ring and a NEW dot on its card, fading out
+   * on its own. Purely visual, driven by markFresh(ids).
+   * ===================================================================== */
+  const freshUntil = new Map();          // id -> expiry timestamp
+  let freshTimer = null;
+  function markFresh(ids, ms = 30000) {
+    let added = 0;
+    (ids || []).forEach(id => {
+      if (!id) return;
+      if (!freshUntil.has(id)) added++;
+      freshUntil.set(id, Date.now() + ms);
+    });
+    const now = Date.now();
+    [...freshUntil.keys()].forEach(k => { if (freshUntil.get(k) < now) freshUntil.delete(k); });
+    if (added) renderAll();
+    clearTimeout(freshTimer);
+    freshTimer = setTimeout(() => {
+      const before = freshUntil.size;
+      const t = Date.now();
+      [...freshUntil.keys()].forEach(k => { if (freshUntil.get(k) < t) freshUntil.delete(k); });
+      if (freshUntil.size !== before) renderAll();
+    }, ms + 100);
+  }
+  window.markFresh = markFresh;
+  function isFresh(id) {
+    const t = freshUntil.get(id);
+    return t != null && t > Date.now();
+  }
+
   function renderAll() {
     const p = getActiveProject();
     const c = getActiveCommit();
@@ -120,8 +153,10 @@
         ? `<img src="${shot}" alt="" class="w-full h-full object-cover" loading="lazy" onerror="this.remove()"/>`
         : `<span class="material-symbols-outlined text-[15px]">${escapeHtml(item.icon || 'view_in_ar')}</span>`;
       const trackLabel = item.track === 'auto' ? `auto · ${eff}` : item.track;
+      const fresh = isFresh(item.id);
       return `
-        <div class="proj-card group relative flex items-center justify-between gap-1 p-2.5 rounded-xl glass-card-item ${active ? 'glass-card-active' : ''} ${(depth || 0) > 0 ? 'nested-card' : ''} cursor-pointer tactile-btn" data-proj="${escapeHtml(item.id)}" data-depth="${depth || 0}">
+        <div class="proj-card group relative flex items-center justify-between gap-1 p-2.5 rounded-xl glass-card-item ${active ? 'glass-card-active' : ''} ${(depth || 0) > 0 ? 'nested-card' : ''} ${fresh ? 'just-in' : ''} cursor-pointer tactile-btn" data-proj="${escapeHtml(item.id)}" data-depth="${depth || 0}">
+          ${fresh ? '<span class="just-in-dot">NEW</span>' : ''}
           <div class="flex items-center gap-2.5 min-w-0">
             <button class="tree-caret w-3.5 h-3.5 rounded flex items-center justify-center text-zinc-500 hover:text-white shrink-0" data-node="asset:${escapeHtml(item.id)}" title="${open ? 'Hide' : 'Show'} ${commitCountOf(item)} revision${commitCountOf(item) === 1 ? '' : 's'}">
               <span class="material-symbols-outlined text-[13px]">${open ? 'expand_more' : 'chevron_right'}</span>
@@ -240,8 +275,10 @@
         ? `<img src="${shot}" alt="" class="w-full h-full object-cover" loading="lazy" onerror="this.remove()"/>`
         : `<span class="material-symbols-outlined text-[26px] ${active ? 'text-white' : 'text-zinc-500'}">${escapeHtml(item.icon || 'view_in_ar')}</span>`;
       const trackLabel = item.track === 'auto' ? `auto \u00b7 ${eff}` : item.track;
+      const fresh = isFresh(item.id);
       return `
-        <div class="proj-card group relative flex flex-col gap-1.5 p-2 rounded-xl glass-card-item ${active ? 'glass-card-active' : ''} cursor-pointer tactile-btn" data-proj="${escapeHtml(item.id)}" data-depth="0">
+        <div class="proj-card group relative flex flex-col gap-1.5 p-2 rounded-xl glass-card-item ${active ? 'glass-card-active' : ''} ${fresh ? 'just-in' : ''} cursor-pointer tactile-btn" data-proj="${escapeHtml(item.id)}" data-depth="0">
+          ${fresh ? '<span class="just-in-dot">NEW</span>' : ''}
           <div class="relative aspect-square rounded-lg overflow-hidden bg-black/45 border ${active ? 'border-white/25' : 'border-white/[0.08]'} flex items-center justify-center">
             ${face}
             <span class="absolute top-1.5 left-1.5 w-2 h-2 rounded-full ${head.status === 'PASS' ? 'bg-emerald-400 shadow-glow-emerald' : 'bg-red-400/80'}"></span>
@@ -374,8 +411,15 @@
       treeToggle(node);
     }));
     slot.querySelectorAll('.tree-folder').forEach(row => {
+      // The paste target follows the folder you last touched, so Ctrl+V
+      // lands somewhere deliberate instead of wherever the tree happened
+      // to be. The caret still just folds.
+      row.classList.toggle('folder-paste-target', row.dataset.path === (state.folderTarget || ''));
       row.addEventListener('click', e => {
         if (e.target.closest('.tree-caret')) return;
+        state.folderTarget = row.dataset.path || '';
+        slot.querySelectorAll('.tree-folder').forEach(r =>
+          r.classList.toggle('folder-paste-target', r.dataset.path === state.folderTarget));
         treeToggle(row.dataset.path);
       });
       row.addEventListener('contextmenu', e => {

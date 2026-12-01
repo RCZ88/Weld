@@ -795,3 +795,47 @@ against the per-form count and `claddingMask` against the rotated
 
 **Our shape names map 1:1 onto these ids**, so the earlier six-shape table is
 superseded: use the form names above.
+
+## The animation wishlist — answered (v2.3)
+
+From "Animating in designbridge: Techniques and Feature Wishlist", what is
+now BUILT and what is deliberately left:
+
+**Built**
+- Animation report in the compile output: event timeline, telegraph→hit gap
+  with verdict, active time, loop closure, biggest joint angle, pose at each
+  key, foot-slide (gait speed) estimate. (P1)
+- Sockets and event offsets: `socket name bone= offset=`, `socket=` on
+  events, `offset=` nudge. (P1)
+- Hit data: `dur= radius= dmg= knock= hitstop=`; hitstop plays in the
+  viewport. (P1)
+- Key limit clarified and raised: per bone, 8 taught, no hard cap. (P1)
+- Playback speed at runtime, events scale. (P1)
+- Loop helpers: `spin axis= rate=`, `mirror=true`, `close=true`. (P2)
+- More eases: `out_elastic`, `in_elastic`, `in_out_back`, `step`. (P2)
+- Shake/noise track: `shake bone amp= freq=`. (P2)
+- Tool and item sockets: same socket statement serves held tools. (P1)
+- Colour and visible tracks per bone: `key ... color=`, `visible=`. (P1)
+- fx attach and follow: trails and beams follow their bone in the viewport;
+  the events carry the spawn point. (P1)
+- Weapon trail: `trail` kind + a socket + follow = a swing arc that reads.
+  (P1)
+- Style switch: `fps=12` stepped playback. (P3)
+- Named-clip contract per folder: the animation lock (scoped, with
+  descriptions), judged in the report. (operator's ask)
+- Batch everything, including animate — one prompt, one paste, `@asset`
+  groups. (operator's ask)
+- SFX features: name-keyed synthesized voices (slam/swing/hit/step/shot/
+  charge/death/spawn/land/ui), zero audio files. (operator's ask)
+
+**Left deliberately** (engine-side or large; see the notes in the guide)
+- Layers and bone masks with blend times (L) — the biggest one left.
+- Root motion track, look-at/aim constraints, combo graph in data, clip
+  variants with weights, procedural gait, foot planting IK, secondary
+  follow-motion.
+- Richer rigs (knee/foot/jaw/tail bones, first-person viewmodel).
+- fx colour/size over life, light emission, ground danger decals, slow-mo
+  and FOV events, voxel-aware debris, surface-aware footsteps.
+These stay in the engine's half of the contract: the event/fx data and
+sockets they need are all exported, so the game can build them without the
+studio's involvement.

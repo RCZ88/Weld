@@ -211,6 +211,8 @@ def mesh_payload(result: CompileResult) -> dict:
                    "name": getattr(ev, "name", "") or ""}
             if getattr(ev, "bone", None):
                 row["bone"] = ev.bone
+            if getattr(ev, "socket", None):
+                row["socket"] = ev.socket
             params = getattr(ev, "params", None) or {}
             if params:
                 row["params"] = {k: (list(v) if isinstance(v, (tuple, list)) else v)
@@ -231,19 +233,44 @@ def mesh_payload(result: CompileResult) -> dict:
                     row["scale"] = [float(x) for x in (k.scale or ())][:3]
                 if getattr(k, "ease", None):
                     row["ease"] = k.ease
+                # Visual tracks: tint and visibility ride the same keys.
+                if getattr(k, "color", None):
+                    row["color"] = k.color
+                if getattr(k, "visible", None) is not None:
+                    row["visible"] = bool(k.visible)
                 keys.append(row)
             keys.sort(key=lambda d: d["t"])
             events = sorted((getattr(anim, "events", None) or []),
                             key=lambda e: float(getattr(e, "t", 0.0) or 0.0))
-            clips[aname] = {
+            clip = {
                 "loop": bool(getattr(anim, "loop", False)),
                 "duration": max([d["t"] for d in keys] +
-                                [float(getattr(e, "t", 0.0) or 0.0) for e in events],
+                                [float(getattr(e, "t", 0.0) or 0.0) for e in events] +
+                                # A pure-spin clip has almost no keys; give it
+                                # a real second so the scrubber can scrub it.
+                                ([1.0] if getattr(anim, "spins", None) else []),
                                 default=0.0),
                 "keys": keys,
                 "events": [_event_json(e) for e in events],
             }
+            # Procedural tracks the player applies on top of the keys.
+            if getattr(anim, "shakes", None):
+                clip["shake"] = [{"bone": s.bone, "amp": s.amp, "freq": s.freq}
+                                 for s in anim.shakes]
+            if getattr(anim, "spins", None):
+                clip["spin"] = [{"bone": s.bone, "axis": s.axis, "rate": s.rate}
+                                 for s in anim.spins]
+            if getattr(anim, "fps", None):
+                clip["fps"] = anim.fps
+            clips[aname] = clip
         extra["animations"] = clips
+        # Sockets: tip points the player resolves to world positions, so fx
+        # and hit markers land at the fist / muzzle instead of the pivot.
+        sockets = getattr(doc, "sockets", None) or {}
+        if sockets:
+            extra["sockets"] = {n: {"bone": s.bone,
+                                    "offset": [float(x) for x in (s.offset or (0, 0, 0))][:3]}
+                                 for n, s in sockets.items()}
         fx_defs = getattr(doc, "fx", None) or {}
         if fx_defs:
             try:

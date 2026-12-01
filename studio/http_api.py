@@ -29,7 +29,8 @@ from studio.blockshape import blockshape_report
 from studio.compile_bridge import HAS_DESIGNBRIDGE, compile_source
 from studio.extract import extract_json, extract_json_block, extract_zone_lines, merge_zones
 from studio.guides import BRIEF_GUIDE, LIGHTING_GUIDE, STYLE_SPEC_PROMPT, SYSTEM_CONTEXT
-from studio.prompts import (blockplan_prompt, build_engineered_prompt,
+from studio.prompts import (blockplan_prompt, build_batch_prompt,
+                          build_engineered_prompt,
                           folders_block, jsonpick_prompt, style_spec_to_lock,
                           zones_prompt)
 from studio.prompts_batch import blockshapes_prompt, slotmap_prompt_batch
@@ -859,6 +860,71 @@ def make_handler(storage: StudioStorage, html_path: Path):
                 if path == "/api/animate/apply":
                     return self._send_json(storage.apply_animation(body))
 
+                # ---- batch animate: one prompt, one paste, many rigs -------
+                if path == "/api/animate/prompt-batch":
+                    return self._send_json(storage.animation_brief_batch(body))
+
+                if path == "/api/animate/apply-batch":
+                    return self._send_json(storage.apply_animation_batch(body))
+
+                if path == "/api/animate/coverage":
+                    return self._send_json(storage.anim_coverage(body))
+
+                # ---- the animation lock (scoped, like the style lock) ------
+                if path == "/api/anim-lock":
+                    # The lock as it applies to one asset, one folder, or the
+                    # whole studio, plus every scope that carries one.
+                    folder = (body.get("folder") or "").strip()
+                    project_id = (body.get("projectId") or "").strip()
+                    if project_id:
+                        lock = storage.resolved_anim_lock(project_id)
+                    else:
+                        lock = storage.anim_lock_for_folder(folder)
+                    locks = [s for s in storage.list_scope_settings()
+                             if s.get("key") == "anim_lock"]
+                    return self._send_json({"ok": True, "lock": lock,
+                                            "scopes": locks,
+                                            "folders": storage.list_folders()})
+
+                if path == "/api/anim-lock/set":
+                    scope = (body.get("scope") or "").strip()
+                    if scope in ("global", "*"):
+                        scope = ""
+                    lock = {"clips": body.get("clips") or [],
+                            "notes": body.get("notes") or ""}
+                    r = storage.set_scope_setting(scope, "anim_lock", lock)
+                    r["lock"] = storage.anim_lock_for_folder(
+                        scope[4:] if scope.startswith("dir:") else "")
+                    return self._send_json(r)
+
+                if path == "/api/anim-lock/clear":
+                    return self._send_json(storage.clear_scope_setting(
+                        (body.get("scope") or "").strip(), "anim_lock"))
+
+                # ---- the batch model prompt: grammar once ------------------
+                if path == "/api/prompt/batch":
+                    body["_folders"] = storage.list_folders()
+                    folder = (body.get("folder") or "").strip()
+                    body["animLock"] = storage.anim_lock_for_folder(folder)
+                    return self._send_json(build_batch_prompt(body))
+
+                # ---- clipboard + undo --------------------------------------
+                if path == "/api/undo":
+                    return self._send_json(storage.undo())
+                if path == "/api/redo":
+                    return self._send_json(storage.redo())
+                if path == "/api/undo/state":
+                    return self._send_json({"ok": True,
+                                            **storage.undo_state()})
+                if path == "/api/assets/copy":
+                    return self._send_json(storage.copy_assets(body))
+                if path == "/api/assets/move":
+                    return self._send_json(storage.move_assets(
+                        body.get("ids") or [], body.get("folder") or ""))
+                if path == "/api/folders/move":
+                    return self._send_json(storage.move_folder(
+                        body.get("from") or "", body.get("to") or ""))
+
                 if path == "/api/compile":
                     return self._send_json(storage.compile_and_save(body))
                 if path == "/api/llm/run":
@@ -878,6 +944,24 @@ def make_handler(storage: StudioStorage, html_path: Path):
                     if pid:
                         boot = storage.get_bootstrap_state()
                         body["_openFolder"] = ((boot.get("projects") or {}).get(pid) or {}).get("folder") or ""
+                        # A folder animation lock means the model is expected
+                        # to arrive WITH its clips: force the clips section on
+                        # and let the prompt state the required set + each
+                        # description. The compile report judges the answer
+                        # against the same lock - one round, finished asset.
+                        try:
+                            alock = storage.resolved_anim_lock(pid)
+                        except Exception:
+                            alock = {"clips": []}
+                        if alock.get("clips"):
+                            body["_animLock"] = alock
+                            body["wantClips"] = True
+                            names = [c["name"] for c in alock["clips"]]
+                            asked = [c for c in (
+                                body.get("clips") if isinstance(body.get("clips"), list)
+                                else [s.strip() for s in re.split(r"[,\n]", body.get("clips") or "") if s.strip()]
+                            ) if c and c not in names]
+                            body["clips"] = names + asked
                     return self._send_json(build_engineered_prompt(body))
                 if path == "/api/style-parse":
                     spec, err = extract_json(body.get("text", ""))

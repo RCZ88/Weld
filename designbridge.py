@@ -659,6 +659,36 @@ def _ease_bounce(f):
     return n1 * f * f + 0.984375
 
 
+def _ease_out_elastic(f):
+    """Springy settle: overshoots and wobbles home. Fuses, jelly hits."""
+    if f <= 0.0: return 0.0
+    if f >= 1.0: return 1.0
+    c = (2.0 * math.pi) / 3.0
+    return 2.0 ** (-10.0 * f) * math.sin((f * 10.0 - 0.75) * c) + 1.0
+
+
+def _ease_in_elastic(f):
+    if f <= 0.0: return 0.0
+    if f >= 1.0: return 1.0
+    c = (2.0 * math.pi) / 3.0
+    return -(2.0 ** (10.0 * f - 10.0)) * math.sin((f * 10.0 - 0.75) * c)
+
+
+def _ease_in_out_back(f):
+    """Anticipation on the way in AND overshoot on the way out."""
+    c2 = 1.70158 * 1.525
+    g = f * 2.0
+    if g < 1.0:
+        return (g * g * ((c2 + 1.0) * g - c2)) / 2.0
+    g -= 2.0
+    return (g * g * ((c2 + 1.0) * g + c2)) / 2.0 + 1.0
+
+
+def _ease_step(f):
+    """Hold the start pose, then snap: animating on twos. Chunky and snappy."""
+    return 0.0 if f < 1.0 else 1.0
+
+
 EASES = {
     "linear":   lambda f: f,
     "smooth":   lambda f: f * f * (3.0 - 2.0 * f),
@@ -667,6 +697,10 @@ EASES = {
     "in_out":   lambda f: 2 * f * f if f < 0.5 else 1 - 2 * (1 - f) ** 2,
     "in_back":  lambda f: 2.70158 * f ** 3 - 1.70158 * f * f,   # anticipation
     "out_back": lambda f: 1 + 2.70158 * (f - 1) ** 3 + 1.70158 * (f - 1) ** 2,  # settle
+    "in_out_back": _ease_in_out_back,      # tell AND overshoot, one ease
+    "out_elastic": _ease_out_elastic,      # springy settle
+    "in_elastic":  _ease_in_elastic,
+    "step":     _ease_step,                 # hold then snap - stepped feel
     "bounce":   _ease_bounce,
 }
 
@@ -737,10 +771,43 @@ class Bone:
         self.boxes = []
 
 
+class Socket:
+    """A named point on a bone - a tool tip, a muzzle, a fist.
+
+    Hits and fx used to spawn at the bone's pivot, which is a shoulder or a
+    hip: the spark appeared inside the body. A socket is pivot + offset in
+    the bone's local space, so it rides the limb wherever the clip swings
+    it. Events pick one with at=<socket>.
+    """
+    def __init__(self, name, bone, offset, line):
+        self.name, self.bone, self.offset, self.line = name, bone, offset, line
+
+
 class Keyframe:
-    def __init__(self, t, bone, rot=None, pos=None, scale=None, ease=None):
+    def __init__(self, t, bone, rot=None, pos=None, scale=None, ease=None,
+                 color=None, visible=None, line=0):
         self.t, self.bone, self.rot, self.pos = t, bone, rot, pos
         self.scale, self.ease = scale, ease
+        # Visual tracks: a colour tint (flash white on hit, glow while
+        # charging) and visibility (shield pops in and out) - telegraph and
+        # emphasis without touching the geometry.
+        self.color, self.visible = color, visible
+        self.line = line
+
+
+class Shake:
+    """Procedural tremor on a bone: idle tremble, damaged machinery, jittery
+    lurkers - motion with no keys at all.
+    amp is in degrees, freq in hertz."""
+    def __init__(self, bone, amp, freq, line):
+        self.bone, self.amp, self.freq, self.line = bone, amp, freq, line
+
+
+class Spin:
+    """Constant rotation: turbines, drills, wheels. rate is deg/s about one
+    axis, so a 360-degree loop is automatic and never jumps."""
+    def __init__(self, bone, axis, rate, line):
+        self.bone, self.axis, self.rate, self.line = bone, axis, rate, line
 
 
 class AnimEvent:
@@ -749,10 +816,12 @@ class AnimEvent:
 
     The tool never decides what a hit MEANS; it names the moment so the
     engine, the sound bank and the VFX can all land on the same frame.
+    at=<socket> (or bone= plus offset=) says WHERE it lands.
     """
-    def __init__(self, type_, name, t, bone, params, line):
+    def __init__(self, type_, name, t, bone, params, line, socket=None):
         self.type, self.name, self.t = type_, name, t
         self.bone, self.params, self.line = bone, params, line
+        self.socket = socket
 
 
 class FXDef:
@@ -765,10 +834,17 @@ class FXDef:
 
 
 class Anim:
-    def __init__(self, name, loop, line):
+    def __init__(self, name, loop, line, dur=None, mirror=False, close=False, fps=None):
         self.name, self.loop, self.line = name, loop, line
         self.keys = []
         self.events = []
+        # Loop helpers. mirror=true time-mirrors the half you wrote into the
+        # half you did not (write half a walk, get the other half). close=true
+        # appends a final key equal to the t=0 pose at t=dur, so a loop cannot
+        # jump. fps= plays back stepped (fps=12 is animating on twos).
+        self.dur, self.mirror, self.close, self.fps = dur, mirror, close, fps
+        self.shakes = []
+        self.spins = []
 
 
 class ModelDoc:
@@ -778,6 +854,7 @@ class ModelDoc:
         self.order = []
         self.anims = {}
         self.fx = {}               # name -> FXDef
+        self.sockets = {}          # name -> Socket (tip points on bones)
         self.diags, self.repairs = [], []
 
     def err(self, line, msg, fix="", code=""):
@@ -964,6 +1041,25 @@ def export_glb(doc, path):
         by_bone = {}
         for k in anim.keys:
             by_bone.setdefault(k.bone, []).append(k)
+        span = max([k.t for k in anim.keys]
+                   + [e.t for e in anim.events], default=0.0)
+        # A pure spin (a bone with a spin= but no authored rot keys in this
+        # clip) bakes to two linear keys: 0 -> rate*span about one axis.
+        # Linear interpolation is a constant turn, so the loop is exact and
+        # every glTF consumer plays the turbine the way the studio does.
+        for sp in getattr(anim, "spins", []) or []:
+            if sp.bone in by_bone and any(k.rot is not None for k in by_bone[sp.bone]):
+                continue      # authored keys + spin stays procedural (extras)
+            axis = sp.axis.lower()
+            if axis not in ("x", "y", "z"):
+                continue
+            idx = ("x", "y", "z").index(axis)
+            span = max(span, 1e-3)
+            r0 = [0.0, 0.0, 0.0]
+            r1 = [0.0, 0.0, 0.0]
+            r1[idx] = sp.rate * span
+            by_bone.setdefault(sp.bone, []).append(Keyframe(0.0, sp.bone, tuple(r0), None, None, "linear"))
+            by_bone[sp.bone].append(Keyframe(round(span, 5), sp.bone, tuple(r1), None, None, "linear"))
         channels, samplers = [], []
         for bname, keys in by_bone.items():
             if bname not in name_to_node: continue
@@ -1042,14 +1138,54 @@ def _event_row(ev):
     row = {"t": round(float(ev.t), 4), "type": ev.type, "name": ev.name}
     if ev.bone:
         row["bone"] = ev.bone
+    if getattr(ev, "socket", None):
+        row["socket"] = ev.socket
     if ev.params:
         row["params"] = {k: _plain(v) for k, v in ev.params.items()}
     return row
 
 
+def _sockets_json(doc):
+    """Sockets as engine-readable JSON: where the tip points are."""
+    return {n: {"bone": s.bone, "offset": list(s.offset)}
+            for n, s in (getattr(doc, "sockets", None) or {}).items()}
+
+
+def _anim_extras(anim):
+    """The runtime-only tracks (shake, spin, stepped fps) as JSON, so an
+    engine that reads extras can play exactly what the studio plays."""
+    out = {}
+    if anim.shakes:
+        out["shake"] = [{"bone": s.bone, "amp": s.amp, "freq": s.freq}
+                        for s in anim.shakes]
+    if anim.spins:
+        out["spin"] = [{"bone": s.bone, "axis": s.axis, "rate": s.rate}
+                       for s in anim.spins]
+    if anim.fps:
+        out["fps"] = anim.fps
+    return out
+
+
 def _extras_payload(doc, anim):
     """Events + the fx they reference, JSON-safe for glTF extras."""
     out = {"events": [_event_row(ev) for ev in sorted(anim.events, key=lambda e: e.t)]}
+    out.update(_anim_extras(anim) or {})
+    if getattr(doc, "sockets", None):
+        out["sockets"] = _sockets_json(doc)
+    # Visual tracks (colour tint / visibility per key) ride along too: glTF
+    # has no channel for them, but the engine that reads extras gets the
+    # same flashes the studio plays.
+    visual = []
+    for k in sorted(anim.keys, key=lambda k: k.t):
+        if getattr(k, "color", None) or getattr(k, "visible", None) is not None:
+            row = {"t": round(float(k.t), 4), "bone": k.bone}
+            if getattr(k, "color", None):
+                row["color"] = k.color
+            if getattr(k, "visible", None) is not None:
+                row["visible"] = bool(k.visible)
+            visual.append(row)
+    if visual:
+        out["visual"] = visual
     used = {str(ev.params.get("fx")) for ev in anim.events
             if ev.params.get("fx") is not None}
     if doc.fx:
@@ -1093,12 +1229,17 @@ def export_strata_json(doc, path):
                  **({"rot": list(k.rot)} if k.rot else {}),
                  **({"pos": list(k.pos)} if k.pos else {}),
                  **({"scale": list(k.scale)} if k.scale else {}),
-                 **({"ease": k.ease} if k.ease else {})}
+                 **({"ease": k.ease} if k.ease else {}),
+                 **({"color": k.color} if k.color else {}),
+                 **({"visible": k.visible} if k.visible is not None else {})}
                 for k in anim.keys]}
             if anim.events:
                 entry["events"] = [_event_row(ev)
                                    for ev in sorted(anim.events, key=lambda e: e.t)]
+            entry.update(_anim_extras(anim) or {})
             out["animations"][aname] = entry
+    if getattr(doc, "sockets", None):
+        out["sockets"] = _sockets_json(doc)
     if doc.fx:
         out["fx"] = {n: {"kind": f.kind,
                          **{k: _plain(v) for k, v in f.params.items()}}
@@ -1243,8 +1384,83 @@ def parse_model(text, doc=None):
                 doc.err(ln, "animation needs a name", 'animation "attack" loop=false', "NAME"); continue
             nm = words[0].strip("\"'")
             loop = str(kw.get("loop", "false")).lower() in ("true", "yes", "1", "on", "loop")
-            a = Anim(nm, loop, ln); doc.anims[nm] = a
+            dur = _time(kw.get("dur")) if kw.get("dur") else None
+            mirror = str(kw.get("mirror", "false")).lower() in ("true", "yes", "1", "on")
+            close = str(kw.get("close", "false")).lower() in ("true", "yes", "1", "on")
+            fps = None
+            if kw.get("fps"):
+                try:
+                    fps = max(1.0, min(60.0, float(kw.get("fps"))))
+                except ValueError:
+                    doc.warn(ln, f"fps={kw.get('fps')} is not a number", "fps=12", "NUM")
+            a = Anim(nm, loop, ln, dur=dur, mirror=mirror, close=close, fps=fps)
+            doc.anims[nm] = a
             cur_anim, cur_bone = a, None
+            continue
+        if head == "socket":
+            # socket fist_r bone=arm_r offset=(0,-14,0) - a named tip point
+            # events can spawn at (at=fist_r) so hits land at the fist, not
+            # the shoulder pivot.
+            if not words:
+                doc.err(ln, "socket needs a name", "socket fist_r bone=arm_r offset=(0,-14,0)", "NAME"); continue
+            snm = words[0].strip("\"'")
+            if snm in doc.sockets:
+                doc.err(ln, f"socket '{snm}' already defined", "use a different name", "DUP"); continue
+            sbone = (kw.get("bone") or "").strip()
+            if not sbone:
+                doc.err(ln, f"socket '{snm}' needs bone=", "socket muzzle bone=cannon offset=(0,0,-10)", "REF"); continue
+            if sbone not in doc.bones:
+                alt = _suggest_m(sbone, list(doc.bones))
+                doc.err(ln, f"socket '{snm}' targets unknown bone '{sbone}'",
+                        f"did you mean '{alt}'?" if alt else
+                        f"bones: {', '.join(doc.order)}", "REF"); continue
+            off = _tuple(kw.get("offset", "(0,0,0)")) or (0, 0, 0)
+            off = tuple(list(off) + [0.0] * (3 - len(off)))[:3]
+            doc.sockets[snm] = Socket(snm, sbone, off, ln)
+            cur_bone = cur_anim = None
+            continue
+        if head in ("shake", "tremor"):
+            # shake body amp=1.2 freq=7 - procedural jitter, no keys needed.
+            if cur_anim is None:
+                doc.err(ln, "shake outside an animation", 'put it under:  animation "name"', "ORDER"); continue
+            if not words:
+                doc.err(ln, "shake needs a bone", "shake body amp=1.2 freq=7", "NAME"); continue
+            shb = words[0].strip("\"'")
+            if shb not in doc.bones:
+                alt = _suggest_m(shb, list(doc.bones))
+                doc.err(ln, f"shake targets unknown bone '{shb}'",
+                        f"did you mean '{alt}'?" if alt else
+                        f"bones: {', '.join(doc.order)}", "REF"); continue
+            try:
+                amp = float(kw.get("amp", 1.0))
+            except ValueError:
+                doc.err(ln, f"shake amp={kw.get('amp')} is not a number", "amp=1.2", "NUM"); continue
+            try:
+                freq = max(0.1, float(kw.get("freq", 8)))
+            except ValueError:
+                doc.err(ln, f"shake freq={kw.get('freq')} is not a number", "freq=8", "NUM"); continue
+            cur_anim.shakes.append(Shake(shb, amp, freq, ln))
+            continue
+        if head == "spin":
+            # spin turbine axis=y rate=360 - constant rotation, loop-safe.
+            if cur_anim is None:
+                doc.err(ln, "spin outside an animation", 'put it under:  animation "name"', "ORDER"); continue
+            if not words:
+                doc.err(ln, "spin needs a bone", "spin turbine axis=y rate=360", "NAME"); continue
+            spb = words[0].strip("\"'")
+            if spb not in doc.bones:
+                alt = _suggest_m(spb, list(doc.bones))
+                doc.err(ln, f"spin targets unknown bone '{spb}'",
+                        f"did you mean '{alt}'?" if alt else
+                        f"bones: {', '.join(doc.order)}", "REF"); continue
+            axis = (kw.get("axis") or "y").strip().lower()
+            if axis not in ("x", "y", "z"):
+                doc.err(ln, f"spin axis={axis} is not x, y or z", "axis=y", "DIM"); continue
+            try:
+                rate = float(kw.get("rate", 360))
+            except ValueError:
+                doc.err(ln, f"spin rate={kw.get('rate')} is not a number", "rate=360 (deg/s)", "NUM"); continue
+            cur_anim.spins.append(Spin(spb, axis, rate, ln))
             continue
         if head in ("key", "keyframe") or (cur_anim is not None and head in doc.bones):
             # forms:  key bone=arm t=0.2 rot=(-90,0,0)
@@ -1276,10 +1492,21 @@ def parse_model(text, doc=None):
                 doc.err(ln, f"unknown ease '{ease}'",
                         f"did you mean '{alt}'?" if alt else "eases: " + ", ".join(EASES), "EASE")
                 ease = None
-            if rot is None and pos is None and scale is None:
-                doc.err(ln, "keyframe does nothing (no rot=, pos= or scale=)",
+            color = None
+            if "color" in kw or "tint" in kw:
+                color = parse_color(kw.get("color") or kw.get("tint") or "")
+                if color is None:
+                    doc.err(ln, f"key color={kw.get('color')} is not a colour",
+                            "color=#ffffff flashes white on that bone", "COLOR"); color = None
+                else:
+                    color = hex_of(color)
+            visible = None
+            if "visible" in kw:
+                visible = str(kw.get("visible")).lower() in ("true", "yes", "1", "on")
+            if rot is None and pos is None and scale is None and color is None and visible is None:
+                doc.err(ln, "keyframe does nothing (no rot=, pos=, scale=, color= or visible=)",
                         "key arm t=0.2 rot=(-90,0,0)", "EMPTY"); continue
-            cur_anim.keys.append(Keyframe(t, bone, rot, pos, scale, ease))
+            cur_anim.keys.append(Keyframe(t, bone, rot, pos, scale, ease, color, visible, ln))
             continue
         if head == "event":
             # event hit "impact" t=0.35 bone=arm_r fx=hit_spark sfx="sfx_impact"
@@ -1303,6 +1530,19 @@ def parse_model(text, doc=None):
                          'event hit "impact" t=0.35', "TIME")
                 t = 0.0
             bone = (kw.get("bone") or "").strip() or None
+            socket = (kw.get("socket") or "").strip() or None
+            if socket:
+                # socket=fist_r spawns the event at a named tip point, so the
+                # spark lands at the fist instead of the shoulder pivot.
+                if socket not in doc.sockets:
+                    alt = _suggest_m(socket, list(doc.sockets))
+                    doc.err(ln, f"event targets unknown socket '{socket}'",
+                            f"did you mean '{alt}'?" if alt else
+                            (f"sockets: {', '.join(doc.sockets)}" if doc.sockets
+                             else "no socket is defined - add one first:  socket fist_r bone=arm_r offset=(0,-14,0)"),
+                            "REF"); continue
+                if bone is None:
+                    bone = doc.sockets[socket].bone
             if bone and bone not in doc.bones:
                 alt = _suggest_m(bone, list(doc.bones))
                 doc.err(ln, f"event targets unknown bone '{bone}'",
@@ -1310,16 +1550,20 @@ def parse_model(text, doc=None):
                         f"bones: {', '.join(doc.order)}", "REF"); continue
             params = {}
             for k, v in kw.items():
-                if k in ("t", "at", "bone"):
+                if k in ("t", "at", "bone", "socket"):
                     continue
                 if k == "dir":
                     params["dir"] = _tuple(v) or (0, 0, 1)
+                elif k == "offset":
+                    # offset=(x,y,z) nudges the spawn point off the bone, for
+                    # when a whole socket would be overkill.
+                    params["offset"] = _tuple(v) or (0, 0, 0)
                 else:
                     try:
                         params[k] = float(v)
                     except ValueError:
                         params[k] = v.strip('"\'')
-            cur_anim.events.append(AnimEvent(etype, ename, t, bone, params, ln))
+            cur_anim.events.append(AnimEvent(etype, ename, t, bone, params, ln, socket))
             continue
         if head == "fx":
             # fx hit_spark spark color=#ffd34d count=16 life=0.35
@@ -1426,6 +1670,92 @@ def parse_model(text, doc=None):
                     doc.warn(a.line, f"'{anim.name}': bone '{bn}' rotates >200 degrees "
                              f"between t={a.t:g} and t={b.t:g} - that reads as a spin",
                              "split the swing with an extra key, or mean it and keep it", "POSE")
+
+    # --- loop helpers: mirror= and close= expand the keys you wrote -------
+    # mirror=true time-mirrors the first half of the clip into the second, so
+    # a symmetric cycle (a walk's contact-passing-contact) is written once.
+    # close=true appends a final key equal to the t=0 pose at t=dur, so a
+    # loop cannot end on a jump. Both run here, after parsing, so the
+    # expanded keys ride into every export exactly as written keys would.
+    for anim in doc.anims.values():
+        if not anim.keys:
+            continue
+        tmax = max(k.t for k in anim.keys)
+        if anim.mirror:
+            # T is the full cycle: dur= when given, else twice the half you
+            # wrote. Keys at or past the midpoint are left alone; the rest
+            # are reflected to T - t, so t=0 lands on T and the loop closes
+            # for free.
+            T = anim.dur if anim.dur else tmax * 2.0
+            fresh = []
+            for k in anim.keys:
+                if k.t >= T / 2.0 - 1e-6:
+                    continue
+                m = Keyframe(round(T - k.t, 5), k.bone, k.rot, k.pos, k.scale,
+                             k.ease, k.color, k.visible)
+                m.line = k.line
+                fresh.append(m)
+            anim.keys.extend(fresh)
+            anim.keys.sort(key=lambda k: k.t)
+            tmax = max(k.t for k in anim.keys)
+        if anim.close:
+            if not anim.dur:
+                doc.warn(anim.line, f"'{anim.name}' has close=true but no dur= - "
+                         "nothing to close onto",
+                         'animation "walk" loop=true close=true dur=1.2', "TIME")
+            else:
+                first = {}
+                for k in sorted(anim.keys, key=lambda k: k.t):
+                    if abs(k.t) < 1e-6 or k.bone not in first:
+                        if k.bone not in first:
+                            first.setdefault(k.bone, k)
+                for bn, k0 in first.items():
+                    if any(abs(k.t - anim.dur) < 1e-6 and k.bone == bn
+                           for k in anim.keys):
+                        continue
+                    m = Keyframe(anim.dur, bn, k0.rot, k0.pos, k0.scale, None,
+                                 None, k0.visible)
+                    m.line = k0.line
+                    anim.keys.append(m)
+                anim.keys.sort(key=lambda k: k.t)
+                tmax = max(tmax, anim.dur)
+        if tmax > 10.0:
+            doc.warn(anim.line, f"'{anim.name}' runs {tmax:.1f}s - clips are read in "
+                     "fractions of a second; over 10s will not read as one move",
+                     "split it into stages, or trim the recovery", "TIME")
+
+    # --- loop closure: a looping clip must end where it started ----------
+    # The one bug a player sees from across the room. Checked per bone per
+    # channel after mirror/close, so those helpers genuinely fix it.
+    for anim in doc.anims.values():
+        if not anim.loop or not anim.keys:
+            continue
+        tmax = max(k.t for k in anim.keys)
+        if tmax <= 1e-6:
+            continue
+        for field, tol, unit in (("rot", 5.0, "deg"), ("pos", 1.0, "px")):
+            by_bone = {}
+            for k in anim.keys:
+                v = getattr(k, field)
+                if v is not None:
+                    by_bone.setdefault(k.bone, []).append((k.t, v))
+            for bn, ks in by_bone.items():
+                ks.sort(key=lambda x: x[0])
+                a, b = ks[0][1], ks[-1][1]
+                if any(abs(b[i] - a[i]) > tol for i in range(len(a))):
+                    doc.warn(anim.line, f"loop '{anim.name}' does not close: bone '{bn}' "
+                             f"{field} starts {tuple(round(x,1) for x in a)} and ends "
+                             f"{tuple(round(x,1) for x in b)} ({unit}) - it will pop",
+                             "end on the t=0 pose, or add close=true dur=<tmax>", "LOOP")
+    # Footstep events name the leg bone - there are no foot bones in this
+    # rig vocabulary, and a footstep on the body reads as nothing.
+    for anim in doc.anims.values():
+        for ev in anim.events:
+            if ev.type == "footstep" and ev.bone and ("leg_l" in doc.bones or "leg_r" in doc.bones) \
+                    and not ev.bone.startswith(("leg", "foot")):
+                doc.warn(ev.line, f"footstep '{ev.name}' is on bone '{ev.bone}' - use "
+                         "leg_l / leg_r (there are no foot bones)",
+                         'event footstep "step" t=0.25 bone=leg_l', "REF")
     return doc
 
 
@@ -3495,27 +3825,47 @@ def prompt_model(brief, runnable=False):
   bone <name> [parent=<bone>] [pivot=(x,y,z)]
     box from=(x,y,z) to=(x,y,z) color=#rrggbb
     box ...                                      # a bone can hold several boxes
-  animation "<name>" [loop=true|false]
-    key <bone> t=<seconds> rot=(rx,ry,rz)        # degrees, about the pivot
+  socket <name> bone=<bone> offset=(x,y,z)       # a named tip point: fist, muzzle
+  animation "<name>" [loop=true|false] [dur=<s>] [mirror=true] [close=true] [fps=12]
+    key <bone> t=<seconds> rot=(rx,ry,rz)        # degrees, XYZ, about the pivot
     key <bone> t=<seconds> pos=(dx,dy,dz)        # offset in pixels
     key <bone> t=<seconds> scale=(sx,sy,sz)      # multiplier, 1 = rest
-    key <bone> t=<seconds> ... ease=out_back     # curve INTO the next key
-    event <type> "<name>" t=<seconds> [bone=]    # fires gameplay at a moment
+    key <bone> t=<seconds> color=#rrggbb         # tint flash (glow, hit-white)
+    key <bone> t=<seconds> visible=false         # pop a part in/out
+    key <bone> t=<seconds> ... ease=<curve>      # curve INTO the next key
+    shake <bone> amp=1.2 freq=8                  # procedural tremor, no keys
+    spin <bone> axis=y rate=360                  # constant deg/s, loop-safe
+    event <type> "<name>" t=<seconds> [bone=|socket=] [params]
   fx <name> <kind> color=#rrggbb count=16 ...    # particle effect, used by events
   pivot defaults to (0,0,0); parent defaults to none (a root bone).
-  eases: linear smooth in out in_out in_back out_back bounce
+  mirror=true writes half a symmetric loop and reflects it; close=true ends
+  a loop on its t=0 pose; fps=12 plays stepped (animating on twos).
+  eases: linear smooth in out in_out in_back out_back in_out_back
+         out_elastic in_elastic step bounce
   event types: hit window telegraph fx sfx camera footstep projectile message
-  fx kinds: spark burst ring flash smoke trail muzzle beam projectile aura debris""")
+  hit params: dur= radius= dmg= knock= hitstop= (passed through to the engine)
+  fx kinds: spark burst ring flash smoke trail muzzle beam projectile aura debris
+  ORIENTATION: the model faces -Z (the default camera sees its front).
+  +X rotation swings a limb hanging at rest FORWARD (toward the front);
+  -X swings it backward. Front of the head, toes and weapons point -Z.""")
     P.append("")
     P.append("""TIMING IS THE ANIMATION
   An attack is anticipation -> strike -> follow-through -> recover. Wind the
-  limb BACK first (ease=in_back overshoots nicely), snap it forward fast
-  (ease=out), then settle home slowly. Mark the moment it lands with
-  event hit - that is the frame damage goes active, sparks spawn and the
-  camera shakes. Boss attacks get a telegraph event during the windup so the
-  player can see it coming.""")
+  limb UP AND BACK past rest first (ease=in_back overshoots nicely), snap it
+  down and through fast (ease=out_back; the overshoot is free), then settle
+  home slowly. Mark the moment it lands with event hit - that is the frame
+  damage goes active, sparks spawn and the camera shakes. Boss attacks get a
+  telegraph event during the windup so the player can see it coming; the gap
+  between telegraph and hit IS the dodge window (0.35s minimum to feel fair;
+  0.6-0.9s for a heavy; 0.8-1.2s for a boss's big one).
+  KEY BUDGET: up to 8 keys per bone per clip; 3-5 is plenty for a limb, and
+  secondary bones (turbines, shields) want 3 at most. Keys are per bone, not
+  per clip, so a walk with arms, legs and body fits easily.
+  CLIP LENGTH: keep clips under 10 seconds; most reads are 0.3-1.2s.
+  Clips can be played back at any speed at runtime (events scale with it).""")
     P.append("")
-    P.append("""WORKED EXAMPLE - a simple boss torso with a swinging arm
+    P.append("""WORKED EXAMPLE - a boss torso with an overhead slam (arm swings UP to
+wind up, then DOWN through the front to strike; +X raises a hanging arm)
 <<<DESIGN
 model "sentinel"
 bone body pivot=(0,0,0)
@@ -3524,16 +3874,24 @@ bone head parent=body pivot=(0,16,0)
   box from=(-5,16,-5) to=(5,24,5) color=#5f6f4a
 bone arm_r parent=body pivot=(-7,15,0)
   box from=(-11,3,-3) to=(-7,15,3) color=#47553a
+socket fist_r bone=arm_r offset=(0,-12,0)
 fx slam_dust ring color=#d8c9a3 size=3 count=22 life=0.5
 animation "slam" loop=false
-  key arm_r t=0 rot=(0,0,0)
-  key arm_r t=0.3 rot=(-120,0,0) ease=in_back
-  key arm_r t=0.6 rot=(0,0,0) ease=out
+  key arm_r t=0 rot=(0,0,0) ease=in_back
+  key arm_r t=0.25 rot=(150,0,0) ease=out_back
+  key arm_r t=0.36 rot=(30,0,0)
+  key arm_r t=0.42 rot=(30,0,0)
+  key arm_r t=0.9 rot=(0,0,0) ease=in_out
   event telegraph "windup" t=0.05 bone=arm_r
-  event hit "impact" t=0.32 bone=arm_r
-  event fx "slam_dust_pop" t=0.32 bone=arm_r fx=slam_dust
+  event hit "impact" t=0.36 socket=fist_r dur=0.1 radius=2.5 dmg=12 knock=8 hitstop=0.06
+  event fx "dust" t=0.36 socket=fist_r fx=slam_dust
+  event camera "shake" t=0.36 strength=0.5
+  event sfx "boom" t=0.36 sfx="sfx_slam_heavy"
 >>>
-The arm's pivot is its shoulder (-7,15,0), so it swings from the top, not the middle.""")
+The wind-up key (t=0, ease=in_back) curves the rise to the overhead pose;
+the strike key (t=0.25, ease=out_back) curves the snap down and overshoots
+past it for free. The hold at t=0.42 is a cheap hit-stop. The hit lands at
+the fist socket, not the shoulder.""")
     P.append("")
     P.append("""READING THE VIEWS
   FRONT, SIDE, TOP are ray-cast silhouettes. Count the masses - they should equal
@@ -3677,6 +4035,174 @@ def _model_mesh(doc):
     return m
 
 
+def _anim_clip_report(doc, an, width=58):
+    """The eyes for motion: everything a combat read needs, per clip.
+
+    A compile report that only talks about geometry leaves an author writing
+    motion blind. This reads the timing back the way a designer argues about
+    it: the dodge window, the active time, the punish window, whether the
+    loop closes, how far the biggest joint swings, the pose at every key,
+    and how fast the walk actually travels (rigid legs slide if the swing
+    does not match the move speed).
+    """
+    L = []
+    span = max([k.t for k in an.keys] + [e.t for e in an.events], default=0)
+    movers = sorted({k.bone for k in an.keys})
+    tags = []
+    if an.fps:
+        tags.append(f"stepped fps={an.fps:g}")
+    if an.mirror:
+        tags.append("mirrored")
+    if an.spins:
+        tags.append("spin " + ", ".join(f"{s.bone}:{s.axis}={s.rate:g}deg/s" for s in an.spins))
+    if an.shakes:
+        tags.append("shake " + ", ".join(f"{s.bone} {s.amp:g}deg@{s.freq:g}Hz" for s in an.shakes))
+    head = (f"  {an.name}  {'loop' if an.loop else 'once'}  {span:.2f}s  "
+            f"{len(an.keys)} keys on: {', '.join(movers) or 'no bones'}")
+    if tags:
+        head += "   [" + "; ".join(tags) + "]"
+    L.append(head)
+
+    # --- the event timeline, drawn --------------------------------------
+    evs = sorted(an.events, key=lambda e: e.t)
+    if evs and span > 0:
+        marks = {}
+        glyph = {"telegraph": "T", "hit": "H", "window": "W", "fx": "F",
+                 "sfx": "S", "camera": "C", "footstep": "P", "projectile": ">"}
+        for ev in evs:
+            i = min(width - 1, max(0, int(round(ev.t / span * (width - 1)))))
+            marks.setdefault(i, []).append(glyph.get(ev.type, "*"))
+        bar = ["."] * width
+        for i, gs in marks.items():
+            bar[i] = gs[0] if len(gs) == 1 else str(min(9, len(gs)))
+        L.append("      timeline  0s " + "".join(bar) + f" {span:.2f}s")
+        L.append("                T=telegraph H=hit W=window F=fx S=sfx C=camera "
+                 "P=footstep >=shot")
+        for ev in evs:
+            bits = [f"t={ev.t:g}", ev.type, f'"{ev.name}"']
+            if ev.socket:
+                bits.append(f"socket={ev.socket}")
+            elif ev.bone:
+                bits.append(f"bone={ev.bone}")
+            for k, v in (ev.params or {}).items():
+                bits.append(f"{k}=" + (f"({','.join(str(x) for x in v)})"
+                                       if isinstance(v, tuple) else str(v)))
+            L.append("        " + "  ".join(bits))
+
+    # --- attack anatomy: the numbers a combat designer argues about ------
+    tel = [e for e in evs if e.type == "telegraph"]
+    hits = [e for e in evs if e.type == "hit"]
+    if hits:
+        first_hit = min(e.t for e in hits)
+        hit_ev = next(e for e in hits if abs(e.t - first_hit) < 1e-9)
+        p = hit_ev.params or {}
+        if tel:
+            gap = first_hit - min(e.t for e in tel)
+            verdict = ("TIGHT - fine for a small fast enemy" if gap < 0.25 else
+                       "FAIR - pack enemy pace" if gap < 0.45 else
+                       "HEAVY - big slow enemy pace" if gap < 0.9 else
+                       "BOSS - big tell, big punish")
+            L.append(f"      dodge window: telegraph {min(e.t for e in tel):.2f}s -> hit "
+                     f"{first_hit:.2f}s = {gap:.2f}s   ({verdict})")
+        dur = float(p.get("dur", 0) or 0)
+        extra = []
+        for key, lab in (("dmg", "dmg"), ("radius", "radius"), ("knock", "knock"),
+                         ("hitstop", "hitstop")):
+            if key in p:
+                extra.append(f"{lab}={p[key]:g}")
+        L.append(f"      active: hit at {first_hit:.2f}s"
+                 + (f", active {dur:.2f}s" if dur else "")
+                 + (f"   ({', '.join(extra)})" if extra else ""))
+        rec = span - first_hit - dur
+        L.append(f"      recovery: {max(0.0, rec):.2f}s punish window after the hit"
+                 + ("  (>=3x the strike reads heavy - good)" if dur and rec > 3 * dur else ""))
+
+    # --- biggest joint angle: does the swing actually travel -------------
+    biggest = (0.0, "", 0.0, 0.0, "")
+    by_bone = {}
+    for k in an.keys:
+        by_bone.setdefault(k.bone, []).append(k)
+    for bn, keys in by_bone.items():
+        rk = sorted([k for k in keys if k.rot], key=lambda k: k.t)
+        for a, b in zip(rk, rk[1:]):
+            swing = max(abs(b.rot[i] - a.rot[i]) for i in range(3))
+            if swing > biggest[0]:
+                biggest = (swing, bn, a.t, b.t, b.ease or a.ease or "linear")
+    if biggest[0] >= 5:
+        L.append(f"      biggest swing: {biggest[1]} {biggest[0]:.0f} deg "
+                 f"(t={biggest[2]:.2f} -> {biggest[3]:.2f}, ease={biggest[4]})"
+                 + ("  - under 30 deg barely reads, go bigger" if biggest[0] < 30 else ""))
+    keys_per_bone = max((len(v) for v in by_bone.values()), default=0)
+    if keys_per_bone > 8:
+        L.append(f"      {keys_per_bone} keys on one bone - 8 is the budget; "
+                 "let eases do the curving")
+
+    # --- the pose table: every key, every channel ------------------------
+    if movers:
+        L.append("      pose keys (what each bone does, when):")
+    for bn in movers:
+        ks = sorted(by_bone[bn], key=lambda k: k.t)
+        cells = []
+        for k in ks:
+            what = []
+            if k.rot is not None:
+                what.append(f"({','.join(f'{x:g}' for x in k.rot)})")
+            if k.pos is not None:
+                what.append(f"pos({','.join(f'{x:g}' for x in k.pos)})")
+            if k.scale is not None:
+                what.append(f"scale({','.join(f'{x:g}' for x in k.scale)})")
+            if k.color:
+                what.append(f"color={k.color}")
+            if k.visible is not None:
+                what.append("show" if k.visible else "hide")
+            cells.append(f"t{k.t:g} " + " ".join(what)
+                         + (f" {k.ease}" if k.ease else ""))
+        L.append(f"        {bn:<12} " + " | ".join(cells))
+
+    # --- loop closure ------------------------------------------------------
+    if an.loop:
+        open_bones = []
+        for field, tol in (("rot", 5.0), ("pos", 1.0)):
+            for bn, keys in by_bone.items():
+                ks = sorted([k for k in keys if getattr(k, field) is not None],
+                            key=lambda k: k.t)
+                if not ks:
+                    continue
+                a, b = getattr(ks[0], field), getattr(ks[-1], field)
+                if any(abs(b[i] - a[i]) > tol for i in range(3)):
+                    open_bones.append(bn)
+                    break
+        L.append("      loop: " + ("closes cleanly" if not open_bones else
+                                  "POPS on " + ", ".join(sorted(set(open_bones)))
+                                  + " - end on the t=0 pose or add close=true"))
+
+    # --- foot slide estimate ----------------------------------------------
+    # Rigid legs, no IK: the planted foot only stays planted if the swing
+    # size matches the move speed. speed ~ 4 * L * sin(a) / T with L the hip
+    # height, a the swing angle, T the cycle time.
+    leg = next((n for n in ("leg_l", "leg_r") if n in by_bone), None)
+    looks_like_gait = an.loop and (leg is not None) and any(
+        w in an.name.lower() for w in ("walk", "run", "gait", "scurry", "trot"))
+    if looks_like_gait and leg:
+        L0 = doc.bones[leg].pivot[1]
+        rk = sorted([k for k in by_bone[leg] if k.rot], key=lambda k: k.t)
+        if rk and span > 0 and L0 > 0:
+            # The swing angle is how far the leg travels from rest and
+            # between keys - the stride the foot actually sweeps.
+            a = max([abs(k.rot[0]) for k in rk]
+                    + [abs(b.rot[0] - c.rot[0]) for b, c in zip(rk, rk[1:])]
+                    + [0.0])
+            a = min(80.0, a)
+            speed = 4 * L0 * math.sin(math.radians(a)) / span
+            bob = L0 * (1 - math.cos(math.radians(a)))
+            L.append(f"      gait: {leg} pivot height {L0:.0f}px, swing ~{a:.0f} deg, "
+                     f"cycle {span:.2f}s -> ground speed ~{speed:.0f}px/s "
+                     f"({speed/16:.2f} m/s)")
+            L.append("                move the entity at that speed or the feet slide; "
+                     f"body bob ~{bob:.1f}px")
+    return L
+
+
 def model_report(doc, width=40):
     L = []
     bar = "=" * 62
@@ -3734,26 +4260,7 @@ def model_report(doc, width=40):
         L.append("")
         L.append("ANIMATIONS")
         for an in doc.anims.values():
-            span = max([k.t for k in an.keys], default=0)
-            movers = sorted({k.bone for k in an.keys})
-            L.append(f"  {an.name}  {'loop' if an.loop else 'once'}  {span:.2f}s  "
-                     f"{len(an.keys)} keys on: {', '.join(movers)}")
-            # Events are the combat layer: what fires, when, on which bone.
-            # Printed per clip so the author can check the timing reads.
-            for ev in sorted(an.events, key=lambda e: e.t):
-                bits = [f"t={ev.t:g}", ev.type, f'"{ev.name}"']
-                if ev.bone:
-                    bits.append(f"bone={ev.bone}")
-                for k, v in (ev.params or {}).items():
-                    bits.append(f"{k}=" + (f"({','.join(str(x) for x in v)})"
-                                           if isinstance(v, tuple) else str(v)))
-                L.append("      " + "  ".join(bits))
-            # Attack anatomy: windup -> active -> recover, straight from the
-            # hit events. The numbers a combat designer actually argues about.
-            hits = [ev.t for ev in an.events if ev.type == "hit"]
-            if hits:
-                L.append(f"      phases: windup 0->{min(hits):.2f}s -> active until "
-                         f"{max(hits):.2f}s -> recover to {span:.2f}s")
+            L += _anim_clip_report(doc, an)
     if doc.fx:
         L.append("")
         L.append("FX  (fired by events; kind + the params you set)")

@@ -1,5 +1,34 @@
 # DesignBridge Studio — setup & what was fixed
 
+> **v2.4 (build 2026.12.1-1), in one breath:** the automation is VISIBLE
+> and the API is ASKABLE. Every executed plan page lands in an
+> **automation history** (AUTOMATE panel → HISTORY, or
+> `GET /api/automation/history`) with per-entry progress and a COPY FOR
+> THE AI button; plans can **sign themselves** (`"signature": {"by": …,
+> "chat": …}`) and every asset they touched carries that stamp — the
+> **SOURCES** view answers "which asset came from which AI" with the chat
+> link one click away. The **read side of the API** is now GET:
+> `/api/query?what=assets|tree|asset|textures|locks|scenes|sources|automation`
+> answers questions without changing anything, and the new **`find` plan
+> op** does the same inside a plan. The plan runner got unstuck: RUN 1
+> STEP, BACK/NEXT on every page, clickable rail, and failed pages show
+> their error INSIDE the runner with COPY THE ERROR FOR YOUR AI. The
+> RUN A PLAN dialog carries the prompt that writes the plan. The
+> realistic LIGHT mode is no longer pitch black: a **BRIGHT** panel
+> (exposure, sun power, LIT lift, LIT curve) adjusts the display without
+> touching what the light model says. **Batch mapping finally closes**
+> (an ID-selector `display:flex` was beating the `.hidden` class).
+> **"New project from a folder" works again** and the scene picker is now
+> a **thumbnail grid**. The prompt card carries a **BULK bar** — THIS
+> ASSET / SELECTED / AI PICKS / FOLDER — so batch is a mode of the same
+> prompt, not a separate place. The **project palette** shows the
+> **mapping** (which model wears which texture) with clickable counts and
+> ctrl/middle-click navigation. **All locks live on one page** (ALL LOCKS
+> in SETUP): style locks, animation locks and scoped defaults, per scope,
+> with a resolver. The build stamp in the header opens the **changelog**.
+> As before: the bundle ships **no database** — this package upgrades the
+> application only.
+
 > **v2.3, in one breath:** your data cannot be lost the way it was — the
 > bundle ships no database, the boot rebuilds the index from the
 > `projects/` tree on disk, and rotating backups land in
@@ -92,6 +121,43 @@ Two files changed: `index.html` and `studio_server.py`.
   the studio after switching away from a textured asset (slot-mapped meshes
   carry material *arrays*; disposal now handles them and never disposes the
   shared texture cache).
+
+### v2.4 — the API reference for the new pieces
+
+**The read side (GET — questions, never actions):**
+
+```
+GET /api/query?what=assets[&name=…&folder=…&track=…]   the asset list
+GET /api/query?what=tree                               folder arrangement
+GET /api/query?what=asset&name=mob_a                   one asset: slots,
+                                                       bindings, locks,
+                                                       provenance, exists
+GET /api/query?what=textures|locks|scenes|sources|automation
+GET /api/query?q={"what":"assets","folder":"mobs"}     the whole question
+                                                       as one JSON blob
+GET /api/automation/history?limit=60                   what has run
+GET /api/sources                                       signatures per asset
+GET /api/changelog                                     this file, served
+```
+
+**The `find` plan op** (read-only, works in preview AND apply):
+
+```json
+{"op": "find", "assets": ["mob_a", "boss"]}   → per-name existence test
+{"op": "find", "folder": "mobs", "detail": true} → what lives there (+ slots)
+```
+
+**The signature** (top level of any plan):
+
+```json
+{"format": "strata.plan.v2",
+ "signature": {"by": "your model", "chat": "link to this conversation",
+                "note": "what this plan was for"},
+ "steps": [ … ]}
+```
+
+Rides the automation history; stamped onto every asset the plan touched;
+visible in SOURCES and `GET /api/query?what=asset&name=…`.
 
 ---
 

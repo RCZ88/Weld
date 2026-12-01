@@ -73,9 +73,12 @@
     // One real point light per emitter, brightest first. The cap is for the
     // forward renderer, not the model: the baked grid below still carries
     // every emitter's contribution, so a capped light only costs specular.
+    // The emitter strength follows the BRIGHT panel's game-light gain, so
+    // "the truth, but readable" is one slider away instead of a recompile.
+    const gameGain = (typeof LIGHT_CFG !== 'undefined' && LIGHT_CFG) ? LIGHT_CFG.gameGain : 1;
     (L.emitters || []).slice(0, 28).forEach(e => {
       const col = new THREE.Color(e.color || '#FFD9A0');
-      const pl = new THREE.PointLight(col, 1.5 * (e.level / L.max), e.level + 1.5, 1.4);
+      const pl = new THREE.PointLight(col, 1.5 * (e.level / L.max) * gameGain, e.level + 1.5, 1.4);
       pl.position.set(e.pos[0] + 0.5, e.pos[1] + 0.5, e.pos[2] + 0.5);
       gameLightRoot.add(pl);
     });
@@ -84,6 +87,12 @@
     // level 0 goes black however close a point light happens to be.
     const grid = lightGrid(L);
     const mn = state.mesh.min || [0, 0, 0];
+    // The display gain from the BRIGHT panel: floor and curve. The honest
+    // report was floor 0.015 / gamma 1.6, which painted whole rooms black
+    // and answered "is this lit?" with "you cannot see anything at all".
+    // Defaults keep it honest-but-readable, and the sliders go both ways.
+    const floor = (typeof LIGHT_CFG !== 'undefined' && LIGHT_CFG) ? LIGHT_CFG.floor : 0.04;
+    const gamma = (typeof LIGHT_CFG !== 'undefined' && LIGHT_CFG) ? LIGHT_CFG.gamma : 1.3;
     assetRoot.traverse(o => {
       const geo = o.geometry;
       if (!geo || !geo.attributes || !geo.attributes.color || !geo.attributes.position) return;
@@ -111,10 +120,9 @@
             }
           }
         }
-        // Ambient floor of 0.06 so a dark cell reads as dark, not missing.
-        // Floor of 1.5%: enough to make a silhouette out, far too little to
-        // read detail by. Level 0 is dark, not merely dimmer.
-        const f = 0.015 + 0.985 * Math.pow(lvl / L.max, 1.6);
+        // Ambient floor from the BRIGHT panel: dark stays dark, but a
+        // silhouette stays visible. Level 0 reads as dark, not missing.
+        const f = floor + (1 - floor) * Math.pow(lvl / L.max, gamma);
         col[i] = flat[i] * f;
         col[i + 1] = flat[i + 1] * f;
         col[i + 2] = flat[i + 2] * f;

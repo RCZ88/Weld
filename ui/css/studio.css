@@ -369,6 +369,14 @@
   #left-pod-content.hidden,
   #hw-body.hidden,
   #prompt-palette.hidden { display: none !important; }
+  /* Same rule, same reason, for every centred dialog that carries its own
+   * display:flex: an ID selector beats Tailwind's .hidden class, so without
+   * this the batch-mapping dialog ignored its CLOSE button and sat on the
+   * studio forever. */
+  #batch-map-modal.hidden,
+  #plan-runner.hidden,
+  #prjhist-modal.hidden,
+  #palsheet-modal.hidden { display: none !important; }
 
   /* Hardware buffer, folded to its title bar. */
   #hw-buffer-card { transition: padding .18s ease; }
@@ -415,6 +423,30 @@
   #batch-map-card {
     width: min(860px, 100%);
     max-height: min(84vh, 860px);
+    display: flex; flex-direction: column; min-height: 0;
+    background: rgba(18, 20, 26, 0.94);
+    border: 1px solid rgba(255, 255, 255, 0.16);
+    border-radius: 22px;
+    box-shadow: 0 32px 80px -12px rgba(0, 0, 0, 0.85),
+                inset 0 1px 0 rgba(255, 255, 255, 0.16);
+    overflow: hidden;
+  }
+
+  /* ===================================================================
+   * SCENE ASSET PICKER — thumbnail grid, same centred shape.
+   * =================================================================== */
+  #scene-pick-modal {
+    position: fixed; inset: 0; z-index: 250;
+    display: flex; align-items: center; justify-content: center;
+    padding: clamp(12px, 5vh, 64px) clamp(12px, 6vw, 80px);
+    background: rgba(4, 5, 8, 0.62);
+    backdrop-filter: blur(6px);
+    -webkit-backdrop-filter: blur(6px);
+  }
+  #scene-pick-modal.hidden { display: none !important; }
+  #scene-pick-card {
+    width: min(760px, 100%);
+    max-height: min(80vh, 820px);
     display: flex; flex-direction: column; min-height: 0;
     background: rgba(18, 20, 26, 0.94);
     border: 1px solid rgba(255, 255, 255, 0.16);

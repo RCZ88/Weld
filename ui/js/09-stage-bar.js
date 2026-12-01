@@ -147,9 +147,13 @@
     sunLight.position.set(Math.cos(a) * Math.cos(e) * r, Math.sin(e) * r,
                           Math.sin(a) * Math.cos(e) * r);
     // Below the horizon there is no sun, only whatever sky is left.
+    // The BRIGHT panel's power multiplier scales both the sun and the sky
+    // fill: "day" at 2.4 was honest for a light meter and hopeless as a
+    // display, so the operator decides how strong a day is.
     const above = Math.max(0, Math.sin(e));
-    sunLight.intensity = 2.4 * sky * above;
-    skyLight.intensity = 0.55 * sky * (0.25 + 0.75 * above);
+    const pow = (typeof LIGHT_CFG !== 'undefined' && LIGHT_CFG) ? LIGHT_CFG.sunPower : 1;
+    sunLight.intensity = 2.4 * sky * above * pow;
+    skyLight.intensity = 0.55 * sky * (0.25 + 0.75 * above) * (0.6 + 0.4 * pow);
     applySunMarker();
   }
 

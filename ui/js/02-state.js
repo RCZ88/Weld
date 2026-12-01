@@ -189,6 +189,9 @@
       if (gridSub) gridSub.visible = showFloor;
       if (s.cameraPreset) setCameraPreset(s.cameraPreset, true);
       if (s.activeRightTab) switchRightTab(s.activeRightTab, true);
+      // The BRIGHT panel's saved values (57-light-controls.js loads before
+      // this file's boot, so the hook is present).
+      if (s.lightCfg && window._applyLightSettings) window._applyLightSettings(s.lightCfg);
     }
     updateEngineBadge();
   }

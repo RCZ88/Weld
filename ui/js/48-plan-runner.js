@@ -187,22 +187,27 @@
     rail.innerHTML = pages.map((p, i) => {
       const done = i < cursor;
       const active = i === cursor;
+      const ran = results.slice(p.from - 1, p.to - 1).some(r => r.ok !== null);
       const icon = p.kind === 'ask' ? 'front_hand' : 'bolt';
       const tone = p.kind === 'ask'
-        ? 'text-amber-300' : (done ? 'text-emerald-300' : 'text-zinc-400');
+        ? 'text-amber-300' : (ran ? 'text-emerald-300' : done ? 'text-emerald-300' : 'text-zinc-400');
+      // Every page is clickable, including the ones ahead of the cursor:
+      // the runner is a walker, not a prison. A page that has not run yet
+      // just says so - being unable to look ahead kept operators stuck on
+      // a failed page with no way to see what was coming.
       return `<button class="w-full text-left px-2.5 py-2 rounded-xl flex items-center gap-2 tactile-btn ${
         active ? 'bg-white/[0.12] ring-1 ring-white/25' : 'hover:bg-white/[0.06]'}" data-plan-page="${i}">
-        <span class="material-symbols-outlined text-[14px] ${tone}">${done ? 'check_circle' : icon}</span>
-        <span class="flex flex-col min-w-0">
+        <span class="material-symbols-outlined text-[14px] ${tone}">${ran || done ? 'check_circle' : icon}</span>
+        <span class="flex flex-col min-w-0 flex-1">
           <span class="font-mono text-[10px] font-semibold ${active ? 'text-white' : 'text-zinc-300'} truncate">${escapeHtml(p.title || 'Run')}</span>
-          <span class="font-mono text-[8.5px] text-zinc-600 uppercase">${p.kind === 'ask' ? 'you do' : 'the machine'}</span>
+          <span class="font-mono text-[8.5px] text-zinc-600 uppercase">${p.kind === 'ask' ? 'you do' : ran ? 'ran' : i < cursor ? 'done' : 'not run yet'}</span>
         </span>
       </button>`;
     }).join('');
     rail.querySelectorAll('[data-plan-page]').forEach(b =>
       b.addEventListener('click', () => {
         const i = Number(b.dataset.planPage);
-        if (i <= planState.cursor) { planState.cursor = i; renderPlanRunner(); }
+        planState.cursor = i; planSave(); renderPlanRunner();
       }));
 
     const p = pages[cursor];
@@ -228,10 +233,59 @@
     return `<span class="font-mono text-[9px] px-1.5 py-0.5 rounded-full border shrink-0 ${tone}">${mark} ${escapeHtml(r.op)}</span>`;
   }
 
+  /* One page's outcome as text, for the clipboard and for the AI that has
+   * to fix whatever went wrong. An error you cannot copy is an error your
+   * AI never sees. */
+  function planPageReport(p) {
+    const rows = planState.results.slice(p.from - 1, p.to - 1);
+    return JSON.stringify({
+      format: 'strata.plan.page-report.v1',
+      page: p.title, steps: p.from + '-' + (p.to - 1),
+      results: rows.map(r => ({
+        op: r.op, state: r.ok === null ? 'not run' : r.ok ? 'done' : 'failed',
+        detail: r.detail })),
+      nextPage: (planState.pages[planState.cursor + 1] || {}).title || null,
+      library: Object.values((state && state.projects) || {}).slice(0, 60)
+        .map(x => `${x.name} [${x.track || 'auto'}]${x.folder ? ' in ' + x.folder + '/' : ''}`),
+    }, null, 2);
+  }
+
+  async function copyPageReport(p) {
+    try {
+      await navigator.clipboard.writeText(planPageReport(p));
+      toast('PAGE REPORT COPIED', 'Paste it to your AI; it sees exactly what ran and what failed.', 'ok');
+    } catch (err) { toast('COPY FAILED', err.message, 'err'); }
+  }
+
+  /* A failed apply is shown INSIDE the runner with a copy button, not
+   * only as a toast that vanishes and cannot be quoted. */
+  function showPlanError(p, message) {
+    planState._lastError = { page: planState.cursor, message: String(message || '') };
+    const body = document.getElementById('plan-page-body');
+    body.insertAdjacentHTML('beforeend', `
+      <div class="mt-3 p-3 rounded-xl bg-red-400/[0.08] border border-red-400/30 flex flex-col gap-2">
+        <div class="font-mono text-[10px] font-bold text-red-300 uppercase tracking-wide">The page could not run</div>
+        <div class="font-mono text-[10.5px] text-red-200 leading-relaxed break-words">${escapeHtml(String(message || ''))}</div>
+        <div class="flex gap-1.5 flex-wrap">
+          <button id="plan-copy-err" class="px-3 py-1.5 rounded-full bg-red-400/20 hover:bg-red-400/30 border border-red-400/35 font-mono text-[10px] font-bold text-red-100 tactile-btn">COPY THE ERROR FOR YOUR AI</button>
+          <button id="plan-retry-err" class="px-3 py-1.5 rounded-full bg-white/[0.08] hover:bg-white/[0.16] border border-white/15 font-mono text-[10px] font-semibold text-zinc-100 tactile-btn">RETRY THE PAGE</button>
+        </div>
+      </div>`);
+    body.querySelector('#plan-copy-err').addEventListener('click', async () => {
+      try {
+        await navigator.clipboard.writeText(planPageReport(p)
+          + '\n\nERROR: ' + planState._lastError.message);
+        toast('ERROR COPIED', 'Paste it to your AI so it can fix the plan.', 'ok');
+      } catch (err) { toast('COPY FAILED', err.message, 'err'); }
+    });
+    body.querySelector('#plan-retry-err').addEventListener('click', () => runPlanPage(p));
+  }
+
   function renderAutoPage(p, body, footer) {
     const rows = planState.results.slice(p.from - 1, p.to - 1);
     const ran = rows.some(r => r.ok !== null);
     const bad = rows.filter(r => r.ok === false).length;
+    const one = p.to - p.from === 1;
     body.innerHTML =
       (p.stageNote ? `<div class="font-mono text-[10.5px] text-zinc-400 mb-3 leading-relaxed">${escapeHtml(p.stageNote)}</div>` : '')
       + rows.map((r, i) => {
@@ -244,16 +298,38 @@
         </div>`;
       }).join('');
     footer.innerHTML = `
+      <button id="plan-prev-page" class="px-3 py-2 rounded-full bg-white/[0.07] hover:bg-white/[0.15] border border-white/[0.12] font-mono text-[10.5px] font-semibold text-zinc-200 tactile-btn ${planState.cursor === 0 ? 'opacity-40' : ''}" ${planState.cursor === 0 ? 'disabled' : ''}>
+        <span class="material-symbols-outlined text-[13px] align-middle">chevron_left</span> BACK
+      </button>
+      ${one ? '' : `<button id="plan-run-one" class="px-4 py-2 rounded-full bg-white/[0.1] hover:bg-white/[0.2] border border-white/[0.15] text-white font-mono text-xs font-bold tactile-btn ${ran ? 'opacity-50' : ''}" title="Run only the first step of this page, then stop for you">
+        ${ran ? 'STEP DONE' : 'RUN 1 STEP'}
+      </button>`}
       <button id="plan-run-page" class="px-5 py-2 rounded-full bg-white hover:bg-zinc-100 text-zinc-950 font-mono text-xs font-bold shadow-glow-white tactile-btn ${ran ? 'opacity-50' : ''}">
         ${ran ? 'RAN' : `RUN ${p.to - p.from} STEP${p.to - p.from === 1 ? '' : 'S'}`}
       </button>
       <button id="plan-run-all" class="px-4 py-2 rounded-full bg-white/[0.07] hover:bg-white/[0.15] border border-white/[0.12] font-mono text-xs font-semibold text-zinc-200 tactile-btn">RUN TO THE NEXT STOP</button>
-      ${bad ? '<span class="font-mono text-[10px] text-red-300">' + bad + ' step(s) could not run — the report says why</span>' : ''}
+      <button id="plan-next-page" class="px-3 py-2 rounded-full bg-white/[0.07] hover:bg-white/[0.15] border border-white/[0.12] font-mono text-[10.5px] font-semibold text-zinc-200 tactile-btn ${planState.cursor >= planState.pages.length - 1 ? 'opacity-40' : ''}" ${planState.cursor >= planState.pages.length - 1 ? 'disabled' : ''}">
+        NEXT <span class="material-symbols-outlined text-[13px] align-middle">chevron_right</span>
+      </button>
+      ${bad ? '<span class="font-mono text-[10px] text-red-300">' + bad + ' step(s) could not run — copy the report below for your AI</span>' : ''}
       <div class="flex-1"></div>
+      <button id="plan-copy-report" class="px-3 py-1.5 rounded-full bg-white/[0.06] hover:bg-white/[0.14] border border-white/[0.1] font-mono text-[10px] font-semibold text-zinc-300 tactile-btn" title="Copy this page's outcome as JSON, for the AI">COPY REPORT</button>
       <button id="plan-skip-page" class="px-3 py-1.5 rounded-full font-mono text-[10px] text-zinc-500 hover:text-white underline tactile-btn">SKIP PAGE</button>`;
+    const prev = footer.querySelector('#plan-prev-page');
+    if (prev && planState.cursor > 0) prev.addEventListener('click', () => {
+      planState.cursor -= 1; planSave(); renderPlanRunner();
+    });
+    const oneBtn = footer.querySelector('#plan-run-one');
+    if (oneBtn && !ran) oneBtn.addEventListener('click', () =>
+      runPlanRange(p.from, p.from + 1, p));
     const runBtn = footer.querySelector('#plan-run-page');
     if (!ran) runBtn.addEventListener('click', () => runPlanPage(p));
     footer.querySelector('#plan-run-all').addEventListener('click', () => runPlanPagesUntilAsk(p));
+    const next = footer.querySelector('#plan-next-page');
+    if (next && planState.cursor < planState.pages.length - 1) next.addEventListener('click', () => {
+      planState.cursor += 1; planSave(); renderPlanRunner();
+    });
+    footer.querySelector('#plan-copy-report').addEventListener('click', () => copyPageReport(p));
     footer.querySelector('#plan-skip-page').addEventListener('click', () => {
       planState.cursor += 1; planSave(); renderPlanRunner();
     });
@@ -281,9 +357,23 @@
         ${expect === 'confirm' ? '<div class="mt-4 font-mono text-[9.5px] text-zinc-500">read it, look at the stage if the plan opened something, then continue.</div>' : ''}
       </div>`;
     footer.innerHTML = `
+      <button id="plan-prev-page" class="px-3 py-2 rounded-full bg-white/[0.07] hover:bg-white/[0.15] border border-white/[0.12] font-mono text-[10.5px] font-semibold text-zinc-200 tactile-btn ${planState.cursor === 0 ? 'opacity-40' : ''}" ${planState.cursor === 0 ? 'disabled' : ''}>
+        <span class="material-symbols-outlined text-[13px] align-middle">chevron_left</span> BACK
+      </button>
       <button id="plan-answer-continue" class="px-5 py-2 rounded-full bg-amber-300 hover:bg-amber-200 text-zinc-950 font-mono text-xs font-bold tactile-btn">ANSWERED — CONTINUE</button>
+      <button id="plan-next-page" class="px-3 py-2 rounded-full bg-white/[0.07] hover:bg-white/[0.15] border border-white/[0.12] font-mono text-[10.5px] font-semibold text-zinc-200 tactile-btn ${planState.cursor >= planState.pages.length - 1 ? 'opacity-40' : ''}" ${planState.cursor >= planState.pages.length - 1 ? 'disabled' : ''}">
+        NEXT <span class="material-symbols-outlined text-[13px] align-middle">chevron_right</span>
+      </button>
       <div class="flex-1"></div>
       <button id="plan-answer-skip" class="px-3 py-1.5 rounded-full font-mono text-[10px] text-zinc-500 hover:text-white underline tactile-btn">SKIP THIS QUESTION</button>`;
+    const askPrev = footer.querySelector('#plan-prev-page');
+    if (askPrev && planState.cursor > 0) askPrev.addEventListener('click', () => {
+      planState.cursor -= 1; planSave(); renderPlanRunner();
+    });
+    const askNext = footer.querySelector('#plan-next-page');
+    if (askNext && planState.cursor < planState.pages.length - 1) askNext.addEventListener('click', () => {
+      planState.cursor += 1; planSave(); renderPlanRunner();
+    });
     footer.querySelector('#plan-answer-continue').addEventListener('click', () => {
       let answer = true;
       if (expect === 'checklist') {
@@ -337,13 +427,22 @@
   }
 
   /* ------------------------------------------------------------------ *
-   * Execution: a page at a time, through the same server parse.
+   * Execution: a page at a time, a STEP at a time, or to the next stop -
+   * all through the same server parse, so what ran is what was checked.
    * ------------------------------------------------------------------ */
+  async function runPlanRange(from, to, page) {
+    const r = await withBusy(`RUNNING STEP ${from}…`, () => apiCall('/api/runbook/apply', {
+      method: 'POST', body: JSON.stringify({ text: planState.text, from, to }),
+    }));
+    if (!r.ok) { showPlanError(page, r.error || 'the plan could not be run'); return; }
+    absorbPlanResult(r, { range: [from, to] });
+  }
+
   async function runPlanPage(p) {
     const r = await withBusy('RUNNING THE PAGE…', () => apiCall('/api/runbook/apply', {
       method: 'POST', body: JSON.stringify({ text: planState.text, from: p.from, to: p.to }),
     }));
-    if (!r.ok) { toast('PAGE FAILED', r.error || 'the plan could not be run', 'err'); return; }
+    if (!r.ok) { showPlanError(p, r.error || 'the plan could not be run'); return; }
     absorbPlanResult(r);
   }
 
@@ -354,7 +453,7 @@
       const r = await withBusy(`RUNNING PAGE ${i + 1}…`, () => apiCall('/api/runbook/apply', {
         method: 'POST', body: JSON.stringify({ text: planState.text, from: pages[i].from, to: pages[i].to }),
       }));
-      if (!r.ok) { toast('PAGE FAILED', r.error || 'the plan could not be run', 'err'); return; }
+      if (!r.ok) { showPlanError(pages[i], r.error || 'the plan could not be run'); return; }
       absorbPlanResult(r, { advanceTo: i + 1 });
       if (pages[i + 1] && pages[i + 1].kind === 'ask') break;
       i += 1;
@@ -387,12 +486,26 @@
       ? Object.values(state.projects).find(p => openNames.includes(p.name)) : null;
     if (target) openAsset(target.id);
 
-    if (opts.advanceTo !== undefined) planState.cursor = opts.advanceTo;
+    // A single-step run stays ON the page (so the next step is one click
+    // away, and a failed one does not strand the rest); it only advances
+    // when the page it belongs to has finished.
+    if (opts.range) {
+      const pg = page_of(planState, opts.range[0], opts.range[1]);
+      const ranAll = planState.results.slice(pg.from - 1, pg.to - 1)
+        .every(x => x.ok !== null);
+      if (ranAll) planState.cursor += 1;
+    } else if (opts.advanceTo !== undefined) planState.cursor = opts.advanceTo;
     else planState.cursor += 1;
     planSave();
     renderPlanRunner();
     const c = r.counts || {};
     if (c.failed) toast('PAGE DONE', `${c.done} ran · ${c.failed} could not — see the page`, 'warn');
+  }
+
+  /* The page a step range belongs to - used by single-step runs to know
+   * whether the whole page is finished. */
+  function page_of(ps, from, to) {
+    return (ps.pages || []).find(pg => pg.from <= from && to <= pg.to) || { from, to };
   }
 
   /* ------------------------------------------------------------------ *

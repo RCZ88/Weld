@@ -114,6 +114,11 @@ RUNBOOK_OPS = {
         "fields": "assets, on",
         "does": "turn one-block-shape mode on or off per asset",
     },
+    "find": {
+        "fields": "assets (or name/folder filter), detail?",
+        "does": "look assets up without changing anything: is each named asset there, where does it live, what track is it. Also answers folder queries (what is inside mobs/). Use it to test before you act.",
+        "read": True,
+    },
 }
 
 
@@ -301,6 +306,18 @@ def plan_runbook(storage, payload: dict, text: str, apply: bool = False,
             r = _check_ask_human(step, title)
             rows.append(r)          # never counted as done or failed
             continue
+        # find is the read-only op: it answers questions about the library
+        # (does this exist, what is in that folder) in preview AND apply
+        # identically, because it changes nothing either way.
+        if op == "find":
+            try:
+                chk = _check_find(storage, sim, step, title)
+                rows.append(chk)
+                done += 1 if chk["ok"] else 0
+                failed += 0 if chk["ok"] else 1
+            except Exception as exc:
+                row(op, title, False, f"{type(exc).__name__}: {exc}")
+            continue
         if op in ("stage", "note", "open"):
             try:
                 chk = _check_step(storage, sim, step, op, title, notes)
@@ -347,6 +364,33 @@ def plan_runbook(storage, payload: dict, text: str, apply: bool = False,
         boot = storage.get_bootstrap_state(full_ids=sorted(touched))
         out.update({k: boot[k] for k in ("projects", "folders", "batches", "workspaces")
                     if k in boot})
+        # --- the automation history + the AI's signature ---------------
+        # A plan may sign itself: {"signature": {"by": "...", "chat": "..."
+        # , "note": "..."}}. The signature rides the history entry (so
+        # "which AI did this" has an answer) and is stamped onto every
+        # asset the plan touched (so "where did THIS come from" does too).
+        sig = got.get("signature") if isinstance(got.get("signature"), dict) else {}
+        try:
+            storage.log_automation(
+                kind="plan" if any(s.get("op") in ("stage", "ask_human")
+                                   for s in steps if isinstance(s, dict)) else "runbook",
+                summary=(sig.get("note") or
+                         f"{done} step(s) ran, {failed} could not"),
+                steps=[{k: r.get(k) for k in ("op", "title", "ok", "detail")}
+                       for r in rows],
+                counts=out["counts"],
+                signature=sig,
+                ok=failed == 0)
+        except Exception:
+            pass                       # history must never break an apply
+        if sig and touched:
+            try:
+                storage.record_provenance(sorted(touched), sig,
+                                           f"plan steps {lo}-{hi - 1}")
+            except Exception:
+                pass
+        if sig:
+            out["signature"] = sig
     return out
 
 
@@ -386,6 +430,76 @@ def _check_ask_human(step, title):
             return _mkrow("ask_human", title, False,
                           'expect:"choice" needs "choices": ["option a", "option b"]')
     return out
+
+
+def _check_find(storage, sim, step, title):
+    """The read-only lookup op: "is it there?" answered from real state.
+
+    Two shapes:
+      {"op":"find","assets":["mob_a","boss"]}   - existence test per name
+      {"op":"find","folder":"mobs"}             - what lives in a folder
+    Both accept "name" as a free-text filter and "detail":true for slot
+    and lock info per asset. Nothing is written, in preview or in apply.
+    """
+    names = step.get("assets")
+    if isinstance(names, str):
+        names = [x for x in (n.strip() for n in names.split(",")) if x]
+    names = names if isinstance(names, list) else []
+    folder = str(step.get("folder") or "").strip().rstrip("/")
+    name_filter = str(step.get("name") or step.get("like") or "").strip().lower()
+    want_detail = bool(step.get("detail"))
+
+    findings = []
+    if names:
+        for nm in names:
+            e = sim.resolve(nm)
+            if e:
+                findings.append({
+                    "query": str(nm), "found": True, "asset": e["name"],
+                    "id": e["id"], "track": e["kind"], "folder": e["folder"],
+                })
+            else:
+                findings.append({"query": str(nm), "found": False})
+    else:
+        # A folder query (or, with no folder, everything) plus an optional
+        # name filter: the "what is inside" answer.
+        pre = folder + "/" if folder else ""
+        for e in sorted(sim.projects.values(), key=lambda x: x["name"].lower()):
+            if folder and not (e["folder"] == folder or e["folder"].startswith(pre)):
+                continue
+            if name_filter and name_filter not in e["name"].lower():
+                continue
+            findings.append({
+                "query": folder or "*", "found": True, "asset": e["name"],
+                "id": e["id"], "track": e["kind"], "folder": e["folder"],
+            })
+        findings = findings[:200]
+
+    if want_detail:
+        for f in findings:
+            if not f.get("found"):
+                continue
+            try:
+                slots = sim.slots_for(sim.projects.get(f["asset"].lower()) or
+                                      {"id": f["id"], "name": f["asset"],
+                                       "kind": f["track"], "folder": f["folder"]})
+                f["slots"] = [s.get("hex") for s in (slots or [])][:24]
+            except Exception:
+                pass
+
+    found_n = sum(1 for f in findings if f.get("found"))
+    if names:
+        missing = [f["query"] for f in findings if not f.get("found")]
+        detail = (f"{found_n}/{len(findings)} found"
+                  + (f" — missing: {', '.join(missing[:8])}" if missing else ""))
+        ok = True          # a lookup that says "not there" still SUCCEEDED
+    elif folder:
+        detail = f"{found_n} asset(s) in {folder}/"
+        ok = True
+    else:
+        detail = f"{found_n} asset(s)"
+        ok = True
+    return _mkrow("find", title, ok, detail, findings=findings)
 
 
 def _check_flow(storage, sim, step, op, title, notes):
@@ -1086,11 +1200,23 @@ def runbook_prompt(storage, payload: dict = None) -> str:
         "  Never ask a human to do something the studio can do in a step, and",
         "  never let many machine steps pile up with nothing shown in between.",
         "",
+        "THE LOOK-UP OP - read the studio, change nothing",
+        "",
+        "  find      {'op':'find','assets':['mob_a','boss']} - tests whether each",
+        "            named asset EXISTS. The report says where each one lives",
+        "            and what track it is, and names the ones that are missing.",
+        "  find      {'op':'find','folder':'mobs','name':'guard'} - what lives in",
+        "            a folder (optionally filtered by name). Add 'detail':true",
+        "            to also list each asset's colour slots.",
+        "  Use find FIRST when a plan depends on things you are not sure exist:",
+        "  it runs in previews too, so the operator sees the answer before",
+        "  anything runs. It never writes anything.",
+        "",
         "THE LIBRARY OPS - what the machine can do alone",
     ]
     for name, spec in RUNBOOK_OPS.items():
-        if spec.get("flow"):
-            continue
+        if spec.get("flow") or spec.get("read"):
+            continue          # find has its own section above
         L.append(f'  {name:<15} fields: {spec["fields"]}')
         L.append(f'  {"":<15} {spec["does"]}')
     L += [
@@ -1135,6 +1261,16 @@ def runbook_prompt(storage, payload: dict = None) -> str:
         '  track    {"op":"track","asset":"a","track":"prop"}',
         '  blockshape {"op":"blockshape","assets":["a"],"on":true} - only for',
         "             models/props that fit one block.",
+        "",
+        "SIGN YOUR WORK",
+        "  The plan object may carry a signature. It is kept with the",
+        "  automation history (so the operator can see which AI changed what)",
+        "  and stamped onto every asset the plan touched (so a library built",
+        "  from several sources can say where each thing came from):",
+        '    "signature": {"by": "your model name",',
+        '                  "chat": "link to this conversation, if it has one",',
+        '                  "note": "one line on what this plan was for"}',
+        "  Always include it when you can.",
         "",
         "RULES",
         "  - Reference assets by their exact name, case included.",

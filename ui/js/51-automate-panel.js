@@ -78,6 +78,42 @@
             <span>OPEN BATCH MAPPING</span>
           </button>
         </div>
+        <!-- WHAT HAS BEEN DONE: the automation history. Every plan page
+             that ran, newest first, with how much of it actually executed
+             and who signed it. The question "what did the automation do
+             while I was clicking?" finally has an answer in the UI. -->
+        <div class="p-3 rounded-2xl bg-white/[0.04] border border-white/[0.08] flex flex-col gap-2">
+          <div class="flex items-center gap-1.5">
+            <div class="font-mono text-[10px] font-bold text-zinc-300 uppercase tracking-wide">WHAT HAS RUN</div>
+            <span class="font-mono text-[9px] px-1.5 py-0.5 rounded-full bg-white/[0.07] text-zinc-400 border border-white/10" id="auto-hist-total">—</span>
+          </div>
+          <div id="auto-hist-summary" class="font-mono text-[9.5px] text-zinc-500 leading-snug">reading…</div>
+          <div id="auto-hist-rows" class="flex flex-col gap-1 max-h-40 overflow-y-auto pr-0.5"></div>
+          <div class="grid grid-cols-2 gap-1.5">
+            <button class="w-full flex items-center justify-center gap-1.5 py-2 rounded-full bg-white/[0.08] hover:bg-white/[0.16] border border-white/[0.12] font-mono text-[10px] font-bold text-zinc-100 tactile-btn" id="automate-history">
+              <span class="material-symbols-outlined text-[13px]">history</span><span>HISTORY</span>
+            </button>
+            <button class="w-full flex items-center justify-center gap-1.5 py-2 rounded-full bg-white/[0.08] hover:bg-white/[0.16] border border-white/[0.12] font-mono text-[10px] font-bold text-zinc-100 tactile-btn" id="automate-sources" title="Which asset came from which AI - the signatures plans left behind">
+              <span class="material-symbols-outlined text-[13px]">fingerprint</span><span>SOURCES</span>
+            </button>
+          </div>
+        </div>
+        <!-- THE READ-ONLY QUERY: what an AI (or curl) can ask over GET
+             without changing anything. Shown here so the door exists in
+             the UI, not only in the API. -->
+        <div class="p-3 rounded-2xl bg-white/[0.04] border border-white/[0.08] flex flex-col gap-2">
+          <div class="font-mono text-[10px] font-bold text-zinc-300 uppercase tracking-wide">ASK THE STUDIO (GET)</div>
+          <p class="font-mono text-[9.5px] text-zinc-500 leading-snug">
+            The read side of the API, for you or an agent: the asset list, the
+            folder arrangement, one asset, the locks, the scenes — as plain GETs.
+          </p>
+          <div class="grid grid-cols-2 gap-1.5">
+            <button class="flex items-center justify-center gap-1 py-1.5 rounded-xl bg-white/[0.06] hover:bg-white/[0.14] border border-white/[0.08] font-mono text-[9px] font-semibold text-zinc-200 tactile-btn" data-get-example="/api/query?what=tree">FOLDER TREE</button>
+            <button class="flex items-center justify-center gap-1 py-1.5 rounded-xl bg-white/[0.06] hover:bg-white/[0.14] border border-white/[0.08] font-mono text-[9px] font-semibold text-zinc-200 tactile-btn" data-get-example="/api/query?what=assets">ALL ASSETS</button>
+            <button class="flex items-center justify-center gap-1 py-1.5 rounded-xl bg-white/[0.06] hover:bg-white/[0.14] border border-white/[0.08] font-mono text-[9px] font-semibold text-zinc-200 tactile-btn" data-get-example="/api/query?what=locks">THE LOCKS</button>
+            <button class="flex items-center justify-center gap-1 py-1.5 rounded-xl bg-white/[0.06] hover:bg-white/[0.14] border border-white/[0.08] font-mono text-[9px] font-semibold text-zinc-200 tactile-btn" data-get-example="/api/query?what=automation">AUTOMATION</button>
+          </div>
+        </div>
       </div>`;
     const slab = document.getElementById('right-slab-content');
     slab.appendChild(root);
@@ -88,6 +124,17 @@
       openPlanRunner(saved.text, { resumeFrom: saved.cursor || 0 });
     });
     root.querySelector('#automate-batch-map').addEventListener('click', () => openBatchMapping());
+    root.querySelector('#automate-history').addEventListener('click', () => openAutomationHistory());
+    root.querySelector('#automate-sources').addEventListener('click', () => openSourcesView());
+    root.querySelectorAll('[data-get-example]').forEach(b =>
+      b.addEventListener('click', async () => {
+        const url = b.dataset.getExample;
+        try {
+          const r = await apiCall(url, { method: 'GET' }, true);
+          await navigator.clipboard.writeText(JSON.stringify(r, null, 2));
+          toast('RESULT COPIED', url + ' — the JSON is on your clipboard.', 'ok');
+        } catch (err) { toast('QUERY FAILED', err.message, 'err'); }
+      }));
     return root;
   }
 
@@ -125,6 +172,9 @@
     automateOpen = open;
     automateDom();
     renderAutomateLinks();
+    // The history summary refreshes every time the surface comes up, so
+    // "what has run" is never a stale number.
+    if (open && typeof renderAutoHistorySummary === 'function') renderAutoHistorySummary();
     const slab = document.getElementById('right-slab-content');
     slab.classList.toggle('automate-open', open);
     // The segmented control in the slab header and the top-rail key both

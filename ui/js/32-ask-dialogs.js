@@ -41,6 +41,8 @@
     askGeneration++;
     askScopePick = '';
     setAskPreview('', '');
+    const act = document.getElementById('ask-action-row');
+    if (act) { act.classList.add('hidden'); act.classList.remove('flex'); act.innerHTML = ''; }
     const fn = askResolve;
     askResolve = null;
     if (fn) fn(value);
@@ -76,10 +78,36 @@
     paint();
   }
 
+  function renderAskActions(o) {
+    /* The paste doors answer a prompt, and the prompt used to live in a
+     * different tab - so half of every round trip was navigation. A dialog
+     * can now carry its own action buttons ("COPY THE PROMPT…", "PASTE FROM
+     * CLIPBOARD") right under the field, and the whole round trip happens
+     * in the one place the reply is expected. */
+    const row = document.getElementById('ask-action-row');
+    const actions = (o && o.actions) || [];
+    if (!actions.length) { row.classList.add('hidden'); row.classList.remove('flex'); row.innerHTML = ''; return; }
+    row.classList.remove('hidden'); row.classList.add('flex');
+    row.innerHTML = actions.map((a, i) => `
+      <button type="button" class="flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-white/[0.06] hover:bg-white/[0.16] border border-white/[0.12] font-mono text-[9.5px] font-semibold text-zinc-200 hover:text-white tactile-btn"
+        data-ask-action="${i}" title="${escapeHtml(a.title || a.label || '')}">
+        ${a.icon ? `<span class="material-symbols-outlined text-[12px]">${escapeHtml(a.icon)}</span>` : ''}
+        <span>${escapeHtml(a.label)}</span>
+      </button>`).join('');
+    row.querySelectorAll('[data-ask-action]').forEach(b =>
+      b.addEventListener('click', async e => {
+        e.preventDefault();
+        e.stopPropagation();
+        try { await actions[Number(b.dataset.askAction)].run(); }
+        catch (err) { toast('ACTION FAILED', err.message, 'err'); }
+      }));
+  }
+
   /** Returns a Promise of the typed string, or null if cancelled. */
   function askText(opts) {
     const o = opts || {};
     renderAskScope(o);
+    renderAskActions(o);
     document.getElementById('ask-icon').textContent = o.icon || 'edit';
     document.getElementById('ask-title').textContent = o.title || 'Rename';
     document.getElementById('ask-body').textContent = o.body || '';
@@ -128,6 +156,7 @@
   /** Returns a Promise of true/false. */
   function askConfirm(opts) {
     const o = opts || {};
+    renderAskActions(o);
     document.getElementById('ask-icon').textContent = o.icon || (o.danger ? 'delete' : 'help');
     document.getElementById('ask-icon-wrap').className = 'w-7 h-7 rounded-lg flex items-center justify-center shrink-0 border '
       + (o.danger ? 'bg-red-500/15 border-red-400/30 text-red-300' : 'bg-white/10 border-white/20 text-zinc-100');

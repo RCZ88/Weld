@@ -102,6 +102,40 @@ class ArtDirMixin:
                              "usedBy": used})
         missing = sorted({m["texture"] for m in materials.values()
                           if m["texture"] and m["texture"] not in known})
+
+        # The colour -> texture mapping of every model and prop in scope,
+        # so "which model wears which texture" is answered from one sheet
+        # instead of opening each asset. Bindings resolve the same way the
+        # viewport does: asset own, then folder, project, studio.
+        # An AUTO track is resolved by what its head revision actually
+        # compiles to (asset_slots reports the compiled kind), because
+        # "auto" alone says nothing about colour slots.
+        mappings = []
+        for pid, p in boot["projects"].items():
+            if not inside(p.get("folder")):
+                continue
+            track = p.get("track") or ""
+            if track in ("texture", "structure"):
+                continue
+            try:
+                slot_info = self.asset_slots(pid)
+            except Exception:
+                continue
+            slots = slot_info.get("slots") or []
+            if not slots:
+                continue
+            if slot_info.get("kind") not in ("model", "prop"):
+                continue
+            binds = self.resolved_slot_bindings(pid)
+            rows = [{"hex": s.get("hex"), "count": s.get("count", 0),
+                     "name": s.get("name") or "",
+                     "texture": binds.get(str(s.get("hex") or "").upper(), "")}
+                    for s in slots]
+            mappings.append({"id": pid, "name": p["name"],
+                             "kind": slot_info.get("kind") or "model",
+                             "folder": p.get("folder") or "",
+                             "slots": rows})
+
         return {
             "ok": True, "root": root,
             "forms": sorted(forms.values(), key=lambda d: -d["cells"]),
@@ -109,6 +143,7 @@ class ArtDirMixin:
             "textures": sorted(textures, key=lambda d: d["name"]),
             "shapes": sorted(shapes, key=lambda d: d["name"]),
             "missingTextures": missing,
+            "mappings": sorted(mappings, key=lambda d: d["name"]),
         }
 
 

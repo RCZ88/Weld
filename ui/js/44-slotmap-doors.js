@@ -324,30 +324,83 @@
       const r = await apiCall('/api/palette/project', {
         method: 'POST', body: JSON.stringify({ workspaceId: w ? w.id : '' }),
       });
-      document.getElementById('palsheet-sub').textContent =
-        `${r.forms.length} block type(s) · ${r.materials.length} material(s) · `
-        + `${r.textures.length} texture(s) · ${r.shapes.length} custom shape(s)`
-        + (r.root ? ` · under ${r.root}` : ' · whole workspace');
-      const sect = (title, inner, note) => `
-        <div>
-          <div class="font-mono text-[10px] text-zinc-500 uppercase tracking-wider mb-1.5">${title}</div>
+      // The counts are buttons now: clicking one scrolls to its section and
+      // flashes it, because "N block types" is a question when you cannot
+      // see what they are.
+      document.getElementById('palsheet-sub').outerHTML = `
+        <div class="flex items-center gap-1.5 flex-wrap font-mono text-[10px]" id="palsheet-sub">
+          <button class="px-2 py-0.5 rounded-full bg-white/[0.07] hover:bg-white/[0.16] border border-white/[0.12] text-zinc-200 tactile-btn" data-pal-jump="pal-sec-forms">${r.forms.length} block type(s)</button>
+          <button class="px-2 py-0.5 rounded-full bg-white/[0.07] hover:bg-white/[0.16] border border-white/[0.12] text-zinc-200 tactile-btn" data-pal-jump="pal-sec-materials">${r.materials.length} material(s)</button>
+          <button class="px-2 py-0.5 rounded-full bg-white/[0.07] hover:bg-white/[0.16] border border-white/[0.12] text-zinc-200 tactile-btn" data-pal-jump="pal-sec-mappings">${(r.mappings || []).length} mapped model(s)</button>
+          <button class="px-2 py-0.5 rounded-full bg-white/[0.07] hover:bg-white/[0.16] border border-white/[0.12] text-zinc-200 tactile-btn" data-pal-jump="pal-sec-textures">${r.textures.length} texture(s)</button>
+          <button class="px-2 py-0.5 rounded-full bg-white/[0.07] hover:bg-white/[0.16] border border-white/[0.12] text-zinc-200 tactile-btn" data-pal-jump="pal-sec-shapes">${r.shapes.length} custom shape(s)</button>
+          <span class="text-zinc-500">${r.root ? '· under ' + escapeHtml(r.root) : '· whole workspace'}</span>
+        </div>`;
+      const sect = (title, inner, note, id) => `
+        <div id="${id || ''}">
+          <div class="font-mono text-[10px] text-zinc-500 uppercase tracking-wider mb-1.5 sticky top-0 bg-[#0d0f14] py-1 z-10">${title}</div>
           ${inner || `<div class="font-mono text-[10px] text-zinc-600">none</div>`}
           ${note ? `<div class="font-mono text-[9.5px] text-amber-300 mt-1.5">${note}</div>` : ''}
         </div>`;
 
+      /* Block types: every chip is a question ("who uses this?") with the
+       * answer built in - the assets, each clickable. Ctrl-click or
+       * middle-click opens the asset straight away. */
       const forms = r.forms.map(f => `
-        <span class="px-2 py-1 rounded-lg bg-white/[0.06] border border-white/[0.08] font-mono text-[10px] text-zinc-200">
-          ${escapeHtml(f.form)} <span class="text-zinc-500">${f.cells}</span>
-          <span class="text-zinc-600">· ${escapeHtml(f.assets.slice(0, 2).join(', '))}${f.assets.length > 2 ? ` +${f.assets.length - 2}` : ''}</span>
-        </span>`).join('');
+        <div class="px-2 py-1.5 rounded-xl bg-white/[0.05] border border-white/[0.08] flex flex-col gap-1" data-pal-form="${escapeHtml(f.form)}">
+          <div class="flex items-center gap-2 min-w-0">
+            <span class="material-symbols-outlined text-[13px] text-zinc-400 shrink-0">deployed_code</span>
+            <span class="font-mono text-[10.5px] font-semibold text-zinc-100 truncate">${escapeHtml(f.form)}</span>
+            <span class="font-mono text-[9.5px] text-zinc-500 shrink-0">${f.cells} cell(s)</span>
+            <span class="font-mono text-[9px] text-zinc-600 shrink-0">· ${f.assets.length} asset(s)</span>
+          </div>
+          <div class="flex flex-wrap gap-1">
+            ${f.assets.slice(0, 8).map(nm => {
+              const hit = Object.values(state.projects).find(p => p.name === nm);
+              return `<button class="font-mono text-[9px] px-1.5 py-0.5 rounded-lg bg-white/[0.06] hover:bg-white/[0.16] text-zinc-300 border border-white/[0.08] tactile-btn" data-pal-open="${escapeHtml(hit ? hit.id : '')}" data-pal-name="${escapeHtml(nm)}" title="open ${escapeHtml(nm)} — ctrl/middle-click too">${escapeHtml(nm)}</button>`;
+            }).join('')}${f.assets.length > 8 ? `<span class="font-mono text-[9px] text-zinc-600 self-center">+${f.assets.length - 8} more</span>` : ''}
+          </div>
+        </div>`).join('');
 
-      const mats = r.materials.map(m => `
+      const mats = r.materials.map(m => {
+        const texHit = Object.values(state.projects).find(p => p.name === m.texture);
+        return `
         <div class="px-2.5 py-1.5 rounded-lg bg-white/[0.04] border border-white/[0.07] flex items-center gap-2 min-w-0">
           <span class="w-3.5 h-3.5 rounded border border-white/25 shrink-0" style="background:${escapeHtml(m.color || '#888')}"></span>
           <span class="font-mono text-[10.5px] text-zinc-200 w-20 shrink-0 truncate">${escapeHtml(m.alias)}</span>
-          <span class="font-mono text-[10px] ${m.texture ? 'text-emerald-300' : 'text-amber-300'} truncate flex-1">${escapeHtml(m.texture || 'colour only')}</span>
+          ${m.texture
+            ? `<button class="font-mono text-[10px] text-emerald-300 hover:text-emerald-200 underline decoration-dotted truncate flex-1 text-left tactile-btn" data-pal-open="${escapeHtml(texHit ? texHit.id : '')}" data-pal-name="${escapeHtml(m.texture)}" title="the ${escapeHtml(m.texture)} texture — click to open it">${escapeHtml(m.texture)}</button>`
+            : '<span class="font-mono text-[10px] text-amber-300 truncate flex-1">colour only</span>'}
           ${m.light ? `<span class="font-mono text-[9px] text-amber-200 shrink-0">light ${m.light}</span>` : ''}
           <span class="font-mono text-[9px] text-zinc-600 shrink-0 truncate max-w-[140px]">${escapeHtml(m.assets.join(', '))}</span>
+        </div>`;
+      }).join('');
+
+      /* The mapping sheet: every model and prop with its colour slots and
+       * the texture each wears. Ctrl-click / middle-click a texture to
+       * open it; click the model name to open the model. */
+      const mappings = (r.mappings || []).map(mp => `
+        <div class="px-2.5 py-2 rounded-xl bg-white/[0.04] border border-white/[0.07] flex flex-col gap-1 min-w-0">
+          <div class="flex items-center gap-2 min-w-0">
+            <span class="material-symbols-outlined text-[13px] text-zinc-400 shrink-0">${mp.kind === 'prop' ? 'chair' : 'view_in_ar'}</span>
+            <button class="font-mono text-[10.5px] font-semibold text-zinc-100 hover:text-white truncate text-left tactile-btn" data-pal-open="${escapeHtml(mp.id)}" title="open ${escapeHtml(mp.name)}">${escapeHtml(mp.name)}</button>
+            <span class="font-mono text-[9px] text-zinc-600 shrink-0">${mp.folder ? escapeHtml(mp.folder) + '/' : ''}</span>
+          </div>
+          <div class="flex flex-col gap-0.5 pl-6">
+            ${mp.slots.map(sl => {
+              const texHit = sl.texture ? Object.values(state.projects).find(p => p.name === sl.texture) : null;
+              return `<div class="flex items-center gap-1.5 min-w-0">
+                <span class="inline-block w-3 h-3 rounded-sm border border-white/25 shrink-0" style="background:${escapeHtml(sl.hex)}"></span>
+                <span class="font-mono text-[9.5px] text-zinc-300 w-[58px] shrink-0">${escapeHtml(sl.hex)}</span>
+                <span class="font-mono text-[8.5px] text-zinc-600 w-8 shrink-0">×${sl.count}</span>
+                <span class="font-mono text-[9px] text-zinc-500 truncate w-24 shrink-0">${escapeHtml(sl.name || '')}</span>
+                <span class="font-mono text-[9px] text-zinc-600 shrink-0">→</span>
+                ${sl.texture
+                  ? `<button class="font-mono text-[9.5px] text-emerald-300 hover:text-emerald-200 underline decoration-dotted truncate tactile-btn" data-pal-open="${escapeHtml(texHit ? texHit.id : '')}" data-pal-name="${escapeHtml(sl.texture)}" title="open the ${escapeHtml(sl.texture)} texture — ctrl/middle-click works too">${escapeHtml(sl.texture)}</button>`
+                  : '<span class="font-mono text-[9.5px] text-zinc-600">flat colour</span>'}
+              </div>`;
+            }).join('')}
+          </div>
         </div>`).join('');
 
       const texs = r.textures.map(t => `
@@ -370,12 +423,40 @@
         </div>`).join('');
 
       body.innerHTML =
-        sect('Block types in use', `<div class="flex flex-wrap gap-1">${forms}</div>`)
+        sect('Block types in use', `<div class="flex flex-wrap gap-1">${forms}</div>`, '', 'pal-sec-forms')
         + sect('Materials', `<div class="flex flex-col gap-1">${mats}</div>`,
-               r.missingTextures.length ? `These materials name a texture that does not exist: ${r.missingTextures.map(escapeHtml).join(', ')}` : '')
-        + sect('Textures', `<div class="flex flex-col gap-1">${texs}</div>`)
-        + sect('Custom block shapes', `<div class="flex flex-col gap-1">${shapes}</div>`);
+               r.missingTextures.length ? `These materials name a texture that does not exist: ${r.missingTextures.map(escapeHtml).join(', ')}` : '', 'pal-sec-materials')
+        + sect('The mapping — which model wears which texture', `<div class="flex flex-col gap-1.5">${mappings || '<div class="font-mono text-[10px] text-zinc-600">no mapped models or props yet</div>'}</div>`,
+               'click a model to open it · click a texture to open the texture asset', 'pal-sec-mappings')
+        + sect('Textures', `<div class="flex flex-col gap-1">${texs}</div>`, '', 'pal-sec-textures')
+        + sect('Custom block shapes', `<div class="flex flex-col gap-1">${shapes}</div>`, '', 'pal-sec-shapes');
 
+      // The jump buttons: scroll to the section and flash it.
+      body.querySelectorAll('[data-pal-jump]').forEach(b =>
+        b.addEventListener('click', () => {
+          const el = document.getElementById(b.dataset.palJump);
+          if (!el) return;
+          el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+          el.classList.add('ring-2', 'ring-white/30', 'rounded-xl');
+          setTimeout(() => el.classList.remove('ring-2', 'ring-white/30', 'rounded-xl'), 1200);
+        }));
+
+      // Navigation: click opens, ctrl-click and middle-click open without
+      // closing the sheet (so a browse through the palette is not a
+      // series of re-opens). Names that no longer resolve still try.
+      body.querySelectorAll('[data-pal-open]').forEach(el => {
+        const open = (keepOpen) => {
+          const pid = el.dataset.palOpen;
+          if (pid && state.projects[pid]) {
+            if (!keepOpen) { modal.classList.add('hidden'); modal.classList.remove('flex'); }
+            openAsset(pid);
+          } else if (el.dataset.palName) {
+            toast('NOT IN THE LIBRARY', `${el.dataset.palName} is not an asset here (it may be an imported texture).`, 'warn');
+          }
+        };
+        el.addEventListener('click', e => open(e.ctrlKey || e.metaKey || e.shiftKey));
+        el.addEventListener('auxclick', e => { if (e.button === 1) { e.preventDefault(); open(true); } });
+      });
       body.querySelectorAll('[data-pal-tex],[data-pal-asset]').forEach(el =>
         el.addEventListener('click', () => {
           modal.classList.add('hidden'); modal.classList.remove('flex');

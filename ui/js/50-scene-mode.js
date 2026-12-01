@@ -397,17 +397,98 @@
   })();
 
   async function openSceneAssetPicker() {
-    // A compact picker: every placeable asset in the current project scope.
-    const items = Object.values(state.projects)
+    // A picker you can SEE: a thumbnail grid, not a list of names. Placing
+    // the wrong "mob_a vs mob_a_v2" was easy when every row was text; the
+    // rendered head revision tells you what you are placing at a glance.
+    // The render is the same one the library cards use, so it is always
+    // the current geometry.
+    const all = Object.values(state.projects)
       .filter(p => !['texture'].includes(resolvedTrack(p)))
-      .sort((a, b) => a.name.localeCompare(b.name))
-      .slice(0, 40);
-    if (!items.length) { toast('NOTHING TO PLACE', 'No model, prop or structure assets yet.', 'warn'); return; }
-    openCtxMenu(window.innerWidth - 300, 110, items.map(p => ({
-      label: `${p.name}   ${resolvedTrack(p)}`,
-      icon: p.icon || 'view_in_ar',
-      onPick: () => addAssetToScene(p.id),
-    })), 'PLACE AN ASSET');
+      .sort((a, b) => a.name.localeCompare(b.name));
+    if (!all.length) { toast('NOTHING TO PLACE', 'No model, prop or structure assets yet.', 'warn'); return; }
+
+    let root = document.getElementById('scene-pick-modal');
+    if (!root) {
+      root = document.createElement('div');
+      root.id = 'scene-pick-modal';
+      root.className = 'hidden';
+      root.innerHTML = `
+        <div id="scene-pick-card">
+          <div class="flex items-center gap-2.5 px-5 pt-4 pb-3 border-b border-white/[0.08] shrink-0">
+            <div class="w-7 h-7 rounded-lg bg-white/10 border border-white/20 text-zinc-100 flex items-center justify-center shrink-0">
+              <span class="material-symbols-outlined text-[15px]">add_location_alt</span>
+            </div>
+            <div class="min-w-0 flex-1">
+              <div class="font-mono text-xs font-semibold text-white tracking-wide uppercase">PLACE AN ASSET</div>
+              <div class="font-mono text-[9.5px] text-zinc-400">click a card to put it on the stage · its current head revision</div>
+            </div>
+            <input id="scene-pick-search" placeholder="filter…" spellcheck="false"
+              class="w-36 bg-black/50 border border-white/[0.1] rounded-full px-3 py-1 font-mono text-[10px] text-zinc-200 placeholder:text-zinc-600 focus:outline-none focus:border-white/25"/>
+            <button id="scene-pick-close" class="w-6 h-6 rounded-full bg-white/[0.06] hover:bg-white/[0.15] border border-white/10 flex items-center justify-center text-zinc-400 hover:text-white tactile-btn shrink-0" title="Close (Esc)">
+              <span class="material-symbols-outlined text-[14px]">close</span>
+            </button>
+          </div>
+          <div id="scene-pick-grid" class="flex-1 min-h-0 overflow-y-auto p-4 grid gap-2.5"
+               style="grid-template-columns: repeat(auto-fill, minmax(128px, 1fr));"></div>
+        </div>`;
+      document.body.appendChild(root);
+      root.addEventListener('click', e => { if (e.target === root) root.classList.add('hidden'); });
+      root.querySelector('#scene-pick-close').addEventListener('click', () => root.classList.add('hidden'));
+      window.addEventListener('keydown', e => {
+        if (e.key === 'Escape' && !root.classList.contains('hidden')) root.classList.add('hidden');
+      });
+      root.querySelector('#scene-pick-search').addEventListener('input', e =>
+        paintScenePicker(e.target.value));
+    }
+    root.classList.remove('hidden');
+
+    const headOf = p => (p.commits || []).find(c => c.id === p.headCommitId)
+      || (p.commits || []).slice(-1)[0];
+    const cards = all.map(p => {
+      const h = headOf(p);
+      return {
+        pid: p.id, name: p.name, kind: resolvedTrack(p),
+        ok: !!(h && h.status === 'PASS' && !h.noGeometry),
+        thumb: h ? `${API.BASE}/api/thumb/${encodeURIComponent(p.id)}/${encodeURIComponent(h.id)}` : '',
+        commit: h ? h.id : '',
+        folder: p.folder || '',
+      };
+    });
+    function paintScenePicker(filter) {
+      const f = String(filter || '').trim().toLowerCase();
+      const grid = root.querySelector('#scene-pick-grid');
+      const rows = f ? cards.filter(c =>
+        c.name.toLowerCase().includes(f) || c.folder.toLowerCase().includes(f)) : cards;
+      grid.innerHTML = rows.map(c => `
+        <button class="scene-pick-card relative rounded-2xl border overflow-hidden text-left tactile-btn group ${
+          c.ok ? 'border-white/[0.1] hover:border-white/35 bg-white/[0.03] hover:bg-white/[0.07]'
+               : 'border-red-400/20 bg-red-400/[0.04] opacity-60 cursor-not-allowed'}"
+          data-scene-pick="${escapeHtml(c.pid)}" ${c.ok ? '' : 'disabled'}>
+          <div class="w-full aspect-[16/10] bg-[#0a0c11] flex items-center justify-center overflow-hidden">
+            ${c.ok && c.thumb
+              ? `<img src="${escapeHtml(c.thumb)}" alt="${escapeHtml(c.name)}" loading="lazy"
+                   class="w-full h-full object-contain" style="image-rendering:auto"
+                   onerror="this.replaceWith(Object.assign(document.createElement('span'),{className:'material-symbols-outlined text-[22px] text-zinc-600',textContent:'view_in_ar'}))"/>`
+              : '<span class="material-symbols-outlined text-[22px] text-zinc-600">hide_image</span>'}
+          </div>
+          <div class="px-2.5 py-2 flex flex-col gap-0.5 min-w-0">
+            <span class="font-mono text-[10.5px] font-semibold text-zinc-100 truncate">${escapeHtml(c.name)}</span>
+            <span class="font-mono text-[8.5px] text-zinc-500 uppercase tracking-wide truncate">${escapeHtml(c.kind)}${c.folder ? ' · ' + escapeHtml(c.folder) + '/' : ''}</span>
+          </div>
+          ${c.ok ? '<span class="absolute top-1.5 right-1.5 w-5 h-5 rounded-full bg-black/60 border border-white/15 hidden group-hover:flex items-center justify-center"><span class="material-symbols-outlined text-[12px] text-white">add</span></span>'
+                 : '<span class="absolute top-1.5 right-1.5 font-mono text-[8px] px-1.5 py-0.5 rounded-full bg-red-400/15 text-red-200 border border-red-400/30">NO MESH</span>'}
+        </button>`).join('')
+        || '<div class="col-span-full text-center font-mono text-[10.5px] text-zinc-500 py-8">nothing matches that filter</div>';
+      grid.querySelectorAll('[data-scene-pick]').forEach(b =>
+        b.addEventListener('click', () => {
+          root.classList.add('hidden');
+          addAssetToScene(b.dataset.scenePick);
+        }));
+    }
+    paintScenePicker('');
+    const search = root.querySelector('#scene-pick-search');
+    search.value = '';
+    setTimeout(() => search.focus(), 50);
   }
 
   /* The mode rail (51-automate-panel.js) carries the SCENE entry; scene

@@ -49,7 +49,7 @@ SCRIPT_DIR = Path(__file__).resolve().parent.parent
 # shows it in the header (#build-stamp) and /api/health reports it, so
 # "which build is running?" always has a one-glance answer. Keep it in
 # sync with the stamp in ui/index.html when you bump it.
-BUILD_ID = "2026.11.30-3"
+BUILD_ID = "2026.12.1-1"
 
 
 
@@ -102,6 +102,147 @@ def resolve_ui_path(value=None, required=True):
             + "\nPass --ui <path> to point at it."
         )
     return SCRIPT_DIR / UI_CANDIDATES[0]
+
+
+# ---------------------------------------------------------------------- query
+# The read side of the API, as GET. Everything the studio knows can be
+# asked for without changing anything: the asset list, the folder
+# arrangement, one asset's slots, the locks, the textures, the scenes.
+# Designed for AI agents and curl alike - a GET is a question, a POST is
+# an action, and the two never meet on one route.
+def query_state(storage: StudioStorage, params: dict) -> dict:
+    """Answer a state query from real storage. params is the parsed query
+    string (values may be lists, as urllib.parse.parse_qs produces) or a
+    plain dict: what, name, folder, track, q (a JSON query for agents)."""
+    def one(key, default=""):
+        v = params.get(key)
+        if isinstance(v, list):
+            return str(v[0]) if v else default
+        return str(v if v is not None else default)
+
+    what = one("what", "assets").strip().lower()
+    name = one("name").strip()
+    folder = one("folder").strip().rstrip("/")
+    track = one("track").strip().lower()
+
+    # An agent may send the whole question as one JSON blob:
+    #   /api/query?q={"what":"assets","folder":"mobs"}
+    raw_q = one("q").strip()
+    if raw_q.startswith("{"):
+        try:
+            blob = json.loads(raw_q)
+            if isinstance(blob, dict):
+                what = str(blob.get("what") or what).lower()
+                name = str(blob.get("name") or name)
+                folder = str(blob.get("folder") or folder).rstrip("/")
+                track = str(blob.get("track") or track).lower()
+        except Exception:
+            pass
+
+    boot = storage.get_bootstrap_state()
+    projects = boot.get("projects") or {}
+
+    def _asset_row(pid, p):
+        head = (p.get("commits") or [{}])[-1] if isinstance(p.get("commits"), list) else {}
+        return {
+            "id": pid, "name": p.get("name") or pid,
+            "folder": p.get("folder") or "", "track": p.get("track") or "auto",
+            "head": p.get("headCommitId") or "", "updated": p.get("updated") or "",
+        }
+
+    out = {"ok": True, "what": what, "build": BUILD_ID}
+
+    if what in ("assets", "list", "items"):
+        rows = []
+        for pid, p in projects.items():
+            r = _asset_row(pid, p)
+            if folder and not (r["folder"] == folder or r["folder"].startswith(folder + "/")):
+                continue
+            if track and track != "any" and r["track"].lower() != track:
+                continue
+            if name and name.lower() not in r["name"].lower():
+                continue
+            rows.append(r)
+        rows.sort(key=lambda r: (r["folder"], r["name"].lower()))
+        out["assets"] = rows
+        out["count"] = len(rows)
+
+    elif what in ("tree", "folders", "arrangement", "placement"):
+        # The folder arrangement: every folder with the assets inside it,
+        # so an agent can see where things live before it moves anything.
+        tree = {}
+        for pid, p in projects.items():
+            f = p.get("folder") or ""
+            tree.setdefault(f, []).append(_asset_row(pid, p))
+        for f in (storage.list_folders() or []):
+            path = f.get("path") if isinstance(f, dict) else str(f)
+            tree.setdefault(path, [])
+        out["folders"] = sorted(tree.keys())
+        out["tree"] = {k: sorted(v, key=lambda r: r["name"].lower())
+                       for k, v in sorted(tree.items())}
+
+    elif what in ("asset", "one", "detail"):
+        if not name:
+            return {"ok": False, "error": 'Pass ?name=<asset name> (or its id)'}
+        hit = None
+        for pid, p in projects.items():
+            if (p.get("name") or "").lower() == name.lower() or pid == name:
+                hit = (pid, p)
+                break
+        if not hit:
+            for pid, p in projects.items():
+                if name.lower() in (p.get("name") or "").lower():
+                    hit = (pid, p)
+                    break
+        if not hit:
+            return {"ok": False, "error": f"No asset matching {name!r}",
+                    "exists": False}
+        pid, p = hit
+        out["asset"] = _asset_row(pid, p)
+        out["exists"] = True
+        try:
+            out["slots"] = storage.asset_slots(pid)
+        except Exception:
+            out["slots"] = {"ok": False}
+        try:
+            out["animLock"] = storage.resolved_anim_lock(pid)
+        except Exception:
+            pass
+        try:
+            out["provenance"] = storage.get_meta(pid, "provenance") or []
+        except Exception:
+            out["provenance"] = []
+
+    elif what in ("textures",):
+        rows = storage.usable_textures()
+        if name:
+            rows = [t for t in rows if name.lower() in t.get("name", "").lower()]
+        out["textures"] = rows
+
+    elif what in ("locks", "style", "locks"):
+        out["styleLocks"] = storage.list_locks()
+        out["animLocks"] = [s for s in storage.list_scope_settings()
+                            if s.get("key") == "anim_lock"]
+        out["scopes"] = storage.list_scope_settings()
+
+    elif what in ("scenes", "scene", "placements"):
+        out["scenes"] = storage.list_scenes()
+
+    elif what in ("sources", "provenance"):
+        out.update(storage.sources_overview())
+
+    elif what in ("automation", "history", "automation-history"):
+        try:
+            limit = int(one("limit", "60"))
+        except Exception:
+            limit = 60
+        out.update(storage.list_automation(limit=limit))
+
+    else:
+        return {"ok": False,
+                "error": f"Unknown what={what!r}. Use: assets, tree, asset,"
+                         " textures, locks, scenes, sources, automation."}
+    return out
 
 
 
@@ -262,6 +403,37 @@ def make_handler(storage: StudioStorage, html_path: Path):
 
                 if path == "/api/bootstrap":
                     return self._send_json(storage.get_bootstrap_state())
+
+                if path == "/api/query":
+                    # The read side, as a GET: assets, the folder tree, one
+                    # asset, textures, locks, scenes, sources, the automation
+                    # history. A question, never an action.
+                    from urllib.parse import parse_qs as _pq
+                    return self._send_json(query_state(storage, _pq(parsed.query)))
+
+                if path == "/api/automation/history":
+                    from urllib.parse import parse_qs as _pq
+                    q = _pq(parsed.query)
+                    try:
+                        limit = int((q.get("limit") or ["60"])[0])
+                    except Exception:
+                        limit = 60
+                    return self._send_json(storage.list_automation(limit=limit))
+
+                if path == "/api/sources":
+                    return self._send_json(storage.sources_overview())
+
+                if path == "/api/changelog":
+                    # The version history, from the bundle's CHANGELOG.md.
+                    # The same stamp as the UI header and /api/health, so
+                    # "what changed?" has one canonical answer.
+                    try:
+                        md = (SCRIPT_DIR / "CHANGELOG.md").read_text(encoding="utf-8")
+                    except Exception:
+                        md = "# Changelog\n\n(CHANGELOG.md was not found next to the server.)"
+                    return self._send_json({"ok": True, "build": BUILD_ID,
+                                            "changelog": md,
+                                            "length": len(md)})
 
                 if path.startswith("/api/asset/"):
                     # The lazy twin of the slim bootstrap: one asset with its
@@ -442,6 +614,15 @@ def make_handler(storage: StudioStorage, html_path: Path):
             parts = [unquote(x) for x in path.split("/") if x]
             try:
                 body = self._read_json()
+
+                # ---- AUTOMATION HISTORY ---------------------------------
+                # What has been done and how much of it: every executed
+                # plan page, newest first. POST {"action":"clear"} wipes it.
+                if path == "/api/automation/history":
+                    if str(body.get("action") or "").strip() == "clear":
+                        return self._send_json(storage.clear_automation())
+                    return self._send_json(storage.list_automation(
+                        limit=int(body.get("limit") or 60)))
 
                 # ---- BACKUPS ------------------------------------------
                 # The database is the index, the projects/ tree is the

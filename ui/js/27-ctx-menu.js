@@ -62,7 +62,13 @@
           if (it.disabled) return;
           if (it.children) { paint(it.children, it.label); return; }
           closeCtxMenu();
-          try { it.run(); } catch (err) { toast('ACTION FAILED', err.message, 'err'); }
+          // Two names for the same thing: the older callers named the
+          // callback `onPick`, the newer ones `run`. Both must work — a
+          // menu row that silently does nothing (or throws "run is not a
+          // function") is indistinguishable from a broken feature.
+          const fn = it.run || it.onPick;
+          if (typeof fn !== 'function') return;
+          try { fn(); } catch (err) { toast('ACTION FAILED', err.message, 'err'); }
         });
         ctxBody.appendChild(row);
       });

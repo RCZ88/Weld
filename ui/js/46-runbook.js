@@ -135,6 +135,33 @@
       previewLabel: 'WHAT WILL RUN',
       previewHint: '<span class="text-zinc-500">Paste the plan. Every step is checked before anything runs.</span>',
       onInput: (txt) => previewRunbook(txt),
+      // The prompt that writes the plan travels WITH the door: the round
+      // trip used to start in another tab, which made "run a plan" a
+      // two-place ritual for no reason. Copy it, or paste the reply
+      // straight from the clipboard, without leaving this popup.
+      actions: [
+        { label: 'COPY THE PLAN PROMPT', icon: 'content_copy',
+          title: 'Copy the prompt that asks an AI to write this plan (it lists your real assets, folders and locks)',
+          run: async () => {
+            try {
+              const txt = await withBusy('BUILDING THE PROMPT…', () => runbookPromptFor());
+              await navigator.clipboard.writeText(txt);
+              toast('PLAN PROMPT COPIED',
+                'Paste it to your AI, then paste its reply here and press RUN IT.', 'ok');
+            } catch (err) { toast('COPY FAILED', err.message, 'err'); }
+          } },
+        { label: 'PASTE FROM CLIPBOARD', icon: 'content_paste',
+          title: 'Paste the clipboard into the field',
+          run: async () => {
+            try {
+              const clip = await navigator.clipboard.readText();
+              if (!clip) { toast('CLIPBOARD EMPTY', 'Copy the AI reply first.', 'warn'); return; }
+              const area = document.getElementById('ask-area');
+              area.value = clip;
+              area.dispatchEvent(new Event('input', { bubbles: true }));
+            } catch (err) { toast('PASTE FAILED', err.message, 'err'); }
+          } },
+      ],
     });
     if (text === null || !String(text).trim()) return;
     if (replyIsAPlan(text)) { openPlanRunner(text); return; }

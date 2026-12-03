@@ -148,8 +148,12 @@ def coder_brief(storage, payload: dict) -> str:
         "  folder, create, compile (a full document), slotmap (colour->texture),",
         "  scope (folder/project defaults), texture_intent, animate, rename,",
         "  move, track, blockshape.",
-        "  Ask the server for the full plan prompt (POST /api/runbook/prompt) -",
+        "  Ask the server for the plan prompt (POST /api/runbook/prompt) -",
         "  it teaches every op and lists the real assets, colours and textures.",
+        "  It comes in sections: POST {\"manifest\": true} lists them with their",
+        "  sizes, then ask with {\"sections\": [...], \"folder\": \"...\", \"task\":",
+        "  \"...\"} for a prompt scoped to this round - only the asked-for parts",
+        "  are built. MCP agents: plan_manifest, then plan_prompt.",
         "  After a run, the operator can paste back a strata.plan.status.v1",
         "  block: every step's outcome plus their answers at your stops. Plan",
         "  the next round from that.",
@@ -208,7 +212,7 @@ def role_prompt(storage, role_id: str, payload: dict) -> str:
             "texture documents, colour-to-texture bindings, folder defaults.",
             "",
         ]
-        targets = storage.slotmap_targets((payload.get("workspaceId") or ""))
+        targets = storage.slotmap_targets((payload.get("workspaceId") or ""), limit=60)
         textures = storage.usable_textures()
         if targets:
             body = slotmap_prompt_batch(

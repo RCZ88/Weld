@@ -313,12 +313,20 @@ class TextureMixin:
 
 
 
-    def slotmap_targets(self, project_ids=None, workspace_id: str = "") -> list:
+    def slotmap_targets(self, project_ids=None, workspace_id: str = "",
+                        limit: int = 0) -> list:
         """The assets a colour mapping can be written to, with their slots.
 
         Models and props only: a structure binds its textures in its own
         source, so it has no slot to write and including it would invite an
         answer that cannot be applied.
+
+        `limit` bounds the walk: the prompt doors ask for a page (sorted by
+        name, so the page is stable), because a library of thousands cannot
+        be listed in one prompt and should not be COMPILED for one either.
+        The apply path passes no limit - it needs to find the named rows.
+        With the persistent slot cache the first pass is the only expensive
+        one, ever.
         """
         projects = self._project_index()
         root = ""
@@ -328,8 +336,12 @@ class TextureMixin:
                     root = w.get("root") or ""
                     break
         wanted = [str(x) for x in (project_ids or []) if str(x).strip()]
+        # Sorted by NAME before the walk, not after: with a limit the page
+        # has to be the first N alphabetically or it is a random sample.
+        ordered = sorted(projects.items(),
+                         key=lambda kv: (kv[1].get("name") or kv[0]).lower())
         out = []
-        for pid, p in projects.items():
+        for pid, p in ordered:
             if wanted and pid not in wanted:
                 continue
             if not wanted:
@@ -348,10 +360,54 @@ class TextureMixin:
                         "kind": info.get("kind"),
                         "slots": info.get("slots") or [],
                         "bindings": info.get("bindings") or {}})
-        out.sort(key=lambda d: d["name"].lower())
+            if limit and len(out) >= limit:
+                break
         return out
 
 
+
+    def _slotmap_named_ids(self, got: dict, payload: dict) -> list:
+        """The project ids a slotmap reply could possibly be about.
+
+        Every shape the parser accepts puts the asset's NAME somewhere
+        predictable; this collects them all, resolves names to ids against
+        the project index (a lookup, no compile), and always includes the
+        open asset so the nameless single-asset shape stays valid.
+        """
+        names = []
+
+        def add(x):
+            if isinstance(x, str) and x.strip():
+                names.append(x.strip())
+
+        rows = got.get("assets")
+        if isinstance(rows, dict):
+            for key, val in rows.items():
+                add(key)
+                if isinstance(val, dict):
+                    add(val.get("asset") or val.get("name") or "")
+        elif isinstance(rows, list):
+            for r in rows:
+                if isinstance(r, dict):
+                    add(r.get("asset") or r.get("name") or "")
+        add(got.get("asset") or got.get("name") or "")
+        for key, val in got.items():
+            if isinstance(val, dict):
+                add(key)
+
+        projects = self._project_index()
+        by_name = {(p.get("name") or "").lower(): k for k, p in projects.items()}
+        out = []
+        for n in names:
+            nid = by_name.get(n.lower())
+            if nid:
+                out.append(nid)
+            elif n in projects:
+                out.append(n)
+        pid = (payload.get("projectId") or "").strip()
+        if pid:
+            out.append(pid)
+        return list(dict.fromkeys(x for x in out if x))
 
     @staticmethod
     def _slotmap_rows(got: dict, targets: list) -> list:
@@ -422,7 +478,13 @@ class TextureMixin:
             return {"ok": False, "error":
                     "No JSON object in that text. Paste the whole reply, including "
                     'the {"bind": ...} or {"assets": [...]} block.'}
-        targets = self.slotmap_targets()
+        # Measure ONLY what the reply names. The whole-library scan that
+        # used to run here walked (and cold-compiled) every model in the
+        # studio to validate a reply about three of them - at a few
+        # hundred assets the paste door read as a hang. A reply cannot
+        # bind an asset it never named, so the named set is the only set
+        # that needs its slots.
+        targets = self.slotmap_targets(self._slotmap_named_ids(got, payload) or None)
         by_name = {t["name"].lower(): t for t in targets}
         by_id = {t["id"]: t for t in targets}
         rows = self._slotmap_rows(got, targets)
@@ -580,19 +642,41 @@ class TextureMixin:
         # under the scope (or be explicitly aimed at a named asset there).
         textures = self.usable_textures()
         known = {x["name"] for x in textures}
+        # The union walk is LAZY and CAPPED. A reply names a handful of
+        # colours; the assets the reply itself names are checked first
+        # (they are the intent), then the rest in name order - and the
+        # walk stops the moment every named colour has been seen. A cold
+        # scan of a thousand-asset scope to disprove one colour is not a
+        # price a paste door should pay, so the disproof stops at 300
+        # and says so.
         union_slots = set()
-        for a in assets:
-            try:
-                for sl in self.asset_slots(a["id"]).get("slots") or []:
-                    union_slots.add(str(sl.get("hex") or "").upper())
-            except Exception:
-                pass
+        wanted = set(merged)
+        named_lc = {str(n).lower() for n in named if n}
+        named_assets = [a for a in assets if (a.get("name") or "").lower() in named_lc]
+        named_ids = {a["id"] for a in named_assets}
+        rest = [a for a in assets if a["id"] not in named_ids]
+        walked = 0
+        for a in named_assets + rest:
+            if not wanted:
+                break
+            walked += 1
+            if walked > 300:
+                break
+            hexes = self._hexes_of(a["id"])
+            union_slots |= hexes
+            wanted -= hexes
         problems = list(conflicts)
         for hx, name in merged.items():
             if name not in known:
                 problems.append(f"there is no texture called {name!r}")
             if hx not in union_slots:
-                problems.append(f"no model or prop under {label} uses the colour {hx}")
+                if walked > 300:
+                    problems.append(
+                        f"the colour {hx} was not found in the first 300 assets "
+                        f"under {label} - aim it at a named asset if you are sure "
+                        "it exists")
+                else:
+                    problems.append(f"no model or prop under {label} uses the colour {hx}")
         if problems and not apply:
             return {"ok": True, "dryRun": True, "scope": scope, "scopeLabel": label,
                     "bind": merged, "assets": assets, "problems": problems,
@@ -724,6 +808,119 @@ class TextureMixin:
 
 
 
+    def _slot_cache_get(self, project_id: str, commit_id: str):
+        """The persisted slot answer for one revision, or None.
+
+        Slots are a pure function of the revision's source text, so a
+        compile only ever needs to happen ONCE per (project, commit) -
+        across restarts too. Before this table, a cold server walking the
+        slot doors (batch mapping, the plan prompt) recompiled every
+        model in the library, which at a few hundred assets read as a
+        hang. The table is keyed on the commit, so a new revision simply
+        writes a new row and an old one is never wrong.
+        """
+        try:
+            with self._connect() as conn:
+                row = conn.execute(
+                    "SELECT payload FROM slot_cache WHERE project_id=? AND commit_id=?",
+                    (project_id, commit_id)).fetchone()
+            if not row:
+                return None
+            import json as _json
+            return _json.loads(row["payload"])
+        except Exception:
+            return None
+
+    def _hexes_of(self, project_id: str) -> set:
+        """Just the colour hexes of an asset's head revision.
+
+        The bulk validation walks (a scoped mapping asking "does any asset
+        under this scope carry this colour?") do not need palettes, meta
+        or scope resolution - they need the hexes. This is the cache read
+        and nothing else, so a 300-asset disproof is 300 indexed rows
+        rather than 300 full asset_slots calls.
+        """
+        try:
+            with self._connect() as conn:
+                row = conn.execute(
+                    "SELECT head_commit_id FROM projects WHERE id=?",
+                    (project_id,)).fetchone()
+            head = (row["head_commit_id"] if row else "") or ""
+            if not head:
+                return set()
+            hit = self._slot_cache_get(project_id, head)
+            if hit is None:
+                hit = self._slots_of_revision(project_id, head)
+                self._slot_cache_put(project_id, head, hit)
+            return {str(sl.get("hex") or "").upper()
+                    for sl in (hit.get("slots") or [])}
+        except Exception:
+            return set()
+
+    def _slot_cache_put(self, project_id: str, commit_id: str, hit: dict) -> None:
+        try:
+            import json as _json
+            with self._connect() as conn:
+                conn.execute(
+                    "CREATE TABLE IF NOT EXISTS slot_cache ("
+                    " project_id TEXT NOT NULL, commit_id TEXT NOT NULL,"
+                    " payload TEXT NOT NULL, updated_at TEXT,"
+                    " PRIMARY KEY (project_id, commit_id))")
+                conn.execute(
+                    "INSERT INTO slot_cache (project_id, commit_id, payload, updated_at)"
+                    " VALUES (?,?,?,?) ON CONFLICT(project_id, commit_id)"
+                    " DO UPDATE SET payload=excluded.payload, updated_at=excluded.updated_at",
+                    (project_id, commit_id, _json.dumps(hit), now_iso()))
+        except Exception:
+            pass        # a cache that cannot write must never break the read
+
+    def _slots_of_revision(self, project_id: str, head: str) -> dict:
+        """Compile one revision and read its colour slots. The uncached
+        path - callers go through asset_slots, which caches first."""
+        commit = self._commit_row(project_id, head)
+        dsl = (commit["dsl"] or "").strip()
+        if not dsl:
+            return {"kind": "", "slots": [], "error": ""}
+        result = compile_source(dsl)
+        if not result.ok:
+            return {"kind": result.kind or "", "slots": [],
+                    "error": "This revision does not compile, so it has no slots yet."}
+        doc, kind = result.doc, result.kind
+        counts = {}
+
+        def bump(col, where):
+            if not col:
+                return
+            hx = col if isinstance(col, str) else None
+            if hx is None:
+                try:
+                    hx = "#%02X%02X%02X" % tuple(int(c) for c in col[:3])
+                except Exception:
+                    return
+            hx = hx.upper()
+            if not hx.startswith("#"):
+                hx = "#" + hx
+            e = counts.setdefault(hx, {"hex": hx, "count": 0, "where": []})
+            e["count"] += 1
+            if where and where not in e["where"]:
+                e["where"].append(where)
+
+        if kind == "model":
+            for name, bone in (doc.bones or {}).items():
+                for bx in (getattr(bone, "boxes", None) or []):
+                    bump(getattr(bx, "colorspec", None) or getattr(bx, "color", None), name)
+        elif kind == "prop":
+            for sol in (getattr(doc, "solids", None) or {}).values() if isinstance(
+                    getattr(doc, "solids", None), dict) else (getattr(doc, "solids", None) or []):
+                bump(getattr(sol, "colorspec", None) or getattr(sol, "color", None),
+                     getattr(sol, "name", ""))
+        elif kind == "structure":
+            for alias, m in (getattr(doc, "materials", None) or {}).items():
+                bump(m.get("color"), alias)
+        return {"kind": kind,
+                "slots": sorted(counts.values(), key=lambda d: -d["count"]),
+                "error": ""}
+
     def asset_slots(self, project_id: str, head: str = "") -> dict:
         """The material slots of a model or prop, keyed on colour.
 
@@ -732,6 +929,10 @@ class TextureMixin:
         model has many boxes but few distinct colours, which is why binding
         per colour answers "which part of the model" without needing a new
         grammar or a slot per box.
+
+        The answer is cached twice: in memory for the session, and in the
+        slot_cache table for good. The compile is the expensive part and
+        its result never changes for the same source text.
         """
         if not head:
             boot = self.get_bootstrap_state()
@@ -745,52 +946,10 @@ class TextureMixin:
         key = (project_id, head)
         hit = cache.get(key)
         if hit is None:
-            commit = self._commit_row(project_id, head)
-            dsl = (commit["dsl"] or "").strip()
-            if not dsl:
-                hit = {"kind": "", "slots": [], "error": ""}
-            else:
-                result = compile_source(dsl)
-                if not result.ok:
-                    hit = {"kind": result.kind or "", "slots": [],
-                           "error": "This revision does not compile, so it has no slots yet."}
-                else:
-                    doc, kind = result.doc, result.kind
-                    counts = {}
-
-                    def bump(col, where):
-                        if not col:
-                            return
-                        hx = col if isinstance(col, str) else None
-                        if hx is None:
-                            try:
-                                hx = "#%02X%02X%02X" % tuple(int(c) for c in col[:3])
-                            except Exception:
-                                return
-                        hx = hx.upper()
-                        if not hx.startswith("#"):
-                            hx = "#" + hx
-                        e = counts.setdefault(hx, {"hex": hx, "count": 0, "where": []})
-                        e["count"] += 1
-                        if where and where not in e["where"]:
-                            e["where"].append(where)
-
-                    if kind == "model":
-                        for name, bone in (doc.bones or {}).items():
-                            for bx in (getattr(bone, "boxes", None) or []):
-                                bump(getattr(bx, "colorspec", None) or getattr(bx, "color", None), name)
-                    elif kind == "prop":
-                        for sol in (getattr(doc, "solids", None) or {}).values() if isinstance(
-                                getattr(doc, "solids", None), dict) else (getattr(doc, "solids", None) or []):
-                            bump(getattr(sol, "colorspec", None) or getattr(sol, "color", None),
-                                 getattr(sol, "name", ""))
-                    elif kind == "structure":
-                        for alias, m in (getattr(doc, "materials", None) or {}).items():
-                            bump(m.get("color"), alias)
-
-                    hit = {"kind": kind,
-                           "slots": sorted(counts.values(), key=lambda d: -d["count"]),
-                           "error": ""}
+            hit = self._slot_cache_get(project_id, head)
+            if hit is None:
+                hit = self._slots_of_revision(project_id, head)
+                self._slot_cache_put(project_id, head, hit)
             if len(cache) > 256:
                 cache.clear()
             cache[key] = hit

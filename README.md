@@ -25,6 +25,42 @@ No tool calling. No API key. No third-party packages. No GPU needed to compile.
 
 ---
 
+## What's new in 2026.12.2-5 — the world, the whole library, and the batch door on the selection
+
+- **THE WORLD BUILDER'S TEXTURES RESPECT THE PAST** — clicking a texture
+  arms a BRUSH: the next blocks you place wear it, nothing already placed
+  changes. SHIFT-click binds a whole material; PAINT applies the brush to
+  blocks that exist. Blocks carry the texture they were placed with.
+- **A CANVAS YOU CAN SEE** — a glass-shell border with corner posts draws
+  the volume on stage; the panel resizes it (X/Y/Z + presets) up to
+  **320 x 160 x 320**. The ghost preview shows the actual form, rotated.
+- **MOTION IN THE WORLD** — placed assets play their clips (picker +
+  speed per asset); tool 6 drags a GROUP (a tree, a wall) and the panel
+  gives it **wind, bob, spin, pulse or an exploded view**. The ops
+  vocabulary grew `sun`, `texture`, `group`/`anim`, and the transient
+  `sfx`/`vfx`/`projectile`/`camera` cues (played once, never saved).
+- **THE WORLD PROMPT CARRIES THE WORLD** — canvas, materials, what stands
+  where, what moves — and **every placeable asset in the library**,
+  grouped by folder, no 60-name page. Applying is saving.
+- **SELECT BATCH PROCESSES** — tick assets, open the ⋯ menu: every batch
+  operation aimed at exactly the selection (fix, restyle, map textures,
+  animate, copy contents, prompt, rename, export, delete).
+- **THE ERRORS BADGE** — a red pill in the header with the studio's
+  failing heads; click it for per-folder and per-asset counts, one click
+  from the round that fixes each scope. `GET /api/errors`.
+- **NOTES THAT PARSE** — the `note` statement is in the STRUCTURE
+  grammar; pasted answers are read for the AI's own one-liners (they
+  become the revision notes), `deviations:` lines, and
+  `{"signature":{...}}` objects (provenance, per asset). Revision cards
+  show the full date and an `Ⓐ model` chip.
+- **CUSTOM SFX** — `sfx <name> <voice>` in the model grammar (thump
+  slash boom chime whoosh laser roar blip, tuned by wave/freq/dur/
+  noise/...); events fire them, the viewport synthesises them with
+  WebAudio, no audio files.
+- **TEXTURE GROUPS** — saved named groups, filter chips in the library
+  and the world brush grid, and FROM LOCK seeds a group from a folder
+  style lock's palette by colour matching. `/api/texgroups`.
+
 ## What's new in v2.3 — your data is safe, and the sidebar grew a second surface
 
 - **THE DATABASE REBUILDS ITSELF** — the projects on disk were always the

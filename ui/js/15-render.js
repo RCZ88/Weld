@@ -10,6 +10,30 @@
 'use strict';
 
   /* =====================================================================
+   * LIBRARY CHUNKING
+   * A library of thousands rendered every card at once: the first paint
+   * built thousands of DOM nodes inside one innerHTML, and every
+   * mutation built them again. Folders now show in chunks of 120 with a
+   * SHOW MORE button per folder, so the DOM stays proportional to what
+   * is actually being looked at. The count is per folder path, resets
+   * with the page, and never hides anything - the button says exactly
+   * how many more are there.
+   * ===================================================================== */
+  const LIB_CHUNK = 120;
+  const libChunks = new Map();          // 'path' -> cards shown
+  function libChunkOf(path) {
+    return libChunks.has(path) ? libChunks.get(path) : LIB_CHUNK;
+  }
+  function libMoreBtn(path, shown, total, view) {
+    const left = total - shown;
+    if (left <= 0) return '';
+    return `<button type="button" class="lib-more w-full flex items-center justify-center gap-1.5 py-1.5 my-0.5 rounded-xl bg-white/[0.04] hover:bg-white/[0.1] border border-dashed border-white/[0.12] font-mono text-[10px] font-semibold text-zinc-400 hover:text-white tactile-btn" data-more="${escapeHtml(path)}" data-more-view="${view}">
+      <span class="material-symbols-outlined text-[13px]">unfold_more</span>
+      SHOW ${Math.min(left, LIB_CHUNK)} MORE · ${left} LEFT
+    </button>`;
+  }
+
+  /* =====================================================================
    * I. MAIN RENDER
    * ===================================================================== */
   /* =====================================================================
@@ -241,10 +265,10 @@
           }
         }
       });
-      node.items
-        .slice()
-        .sort(assetSorter())
-        .forEach(it => { out += cardFor(it, depth) + versionRows(it, depth); });
+      const sorted = node.items.slice().sort(assetSorter());
+      const shown = sorted.slice(0, libChunkOf(node.path));
+      shown.forEach(it => { out += cardFor(it, depth) + versionRows(it, depth); });
+      out += libMoreBtn(node.path, shown.length, sorted.length, 'list');
       return out;
     };
 
@@ -328,7 +352,10 @@
       let inner = '';
       if (treeOpen(node.path)) {
         if (node.items.length) {
-          inner += `<div class="grid grid-cols-2 gap-2">${node.items.slice().sort(assetSorter()).map(gridCard).join('')}</div>`;
+          const sortedG = node.items.slice().sort(assetSorter());
+          const shownG = sortedG.slice(0, libChunkOf(node.path));
+          inner += `<div class="grid grid-cols-2 gap-2">${shownG.map(gridCard).join('')}</div>`;
+          inner += libMoreBtn(node.path, shownG.length, sortedG.length, 'grid');
         } else if (!node.kids.size) {
           inner += `<div class="grid-empty-folder">empty folder — drop an asset on the header to file it here</div>`;
         }
@@ -354,7 +381,10 @@
             <div class="flex-1 h-[1px] bg-white/[0.07]"></div>
           </div>`;
         }
-        out += `<div class="grid grid-cols-2 gap-2">${root.items.slice().sort(assetSorter()).map(gridCard).join('')}</div>`;
+        const sortedR = root.items.slice().sort(assetSorter());
+        const shownR = sortedR.slice(0, libChunkOf(''));
+        out += `<div class="grid grid-cols-2 gap-2">${shownR.map(gridCard).join('')}</div>`;
+        out += libMoreBtn('', shownR.length, sortedR.length, 'grid');
       }
       return out;
     };
@@ -398,6 +428,12 @@
     buildSetupGroups();
     renderSetupGroups();
 
+    slot.querySelectorAll('[data-more]').forEach(b => b.addEventListener('click', e => {
+      e.stopPropagation();
+      const path = b.dataset.more || '';
+      libChunks.set(path, libChunkOf(path) + LIB_CHUNK);
+      renderAll();
+    }));
     slot.querySelectorAll('.tree-caret').forEach(c => c.addEventListener('click', async e => {
       e.stopPropagation();
       const node = c.dataset.node || '';
@@ -553,7 +589,13 @@
             <div class="flex items-center gap-2 min-w-0">
               ${picked ? '<span class="material-symbols-outlined text-[13px] text-white shrink-0">check_circle</span>' : ''}
               <span class="font-mono text-xs font-bold ${isHead ? 'text-white bg-white/10 border-white/20' : 'text-zinc-200 bg-white/[0.06] border-white/10'} px-2 py-0.5 rounded-md border">${escapeHtml(cm.tag)}</span>
-              <span class="font-mono text-[10.5px] text-zinc-400">${escapeHtml(cm.time)}</span>
+              <span class="font-mono text-[10.5px] text-zinc-400" title="${escapeHtml((typeof fullDate === 'function' && cm.createdAt) ? fullDate(cm.createdAt) : '')}">${escapeHtml((typeof fullDate === 'function' && cm.createdAt) ? fullDate(cm.createdAt).slice(5) : cm.time)}</span>
+              ${(function () {
+                // The AI stamp active when this revision landed: which
+                // model made it, from the provenance the rounds record.
+                const prov = (typeof provenanceAt === 'function') ? provenanceAt(p.id, cm.createdAt) : null;
+                return prov ? `<span class="font-mono text-[9px] px-1.5 py-0.5 rounded-full bg-sky-400/10 text-sky-200 border border-sky-400/25 shrink-0" title="${escapeHtml(prov.note || '')}${prov.chat ? ' — ' + escapeHtml(prov.chat) : ''}">Ⓐ ${escapeHtml(prov.by)}</span>` : '';
+              })()}
               ${state.branchFilter === 'ALL' && branchNames.length > 1 ? `<span class="font-mono text-[9.5px] px-1.5 py-0.5 rounded-full border truncate" style="color:${escapeHtml(col)};border-color:${escapeHtml(col)}55;background:${escapeHtml(col)}18">${escapeHtml(cm.branch)}</span>` : ''}
             </div>
             ${ok

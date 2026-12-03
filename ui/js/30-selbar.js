@@ -121,6 +121,12 @@
   function bulkAssetMenu(ids) {
     const n = ids.length;
     return [
+      // THE BATCH DOOR, on the selection itself: every batch process the
+      // studio has, aimed at exactly what is ticked (70-selbatch.js).
+      { label: `SELECT BATCH PROCESSES…`, icon: 'checklist', disabled: !n,
+        hint: n > 1 ? `${n} ticked` : '',
+        run: () => openSelBatch(ids.slice()) },
+      '-',
       { label: `Move ${n} to folder…`, icon: 'drive_file_move', disabled: !n,
         run: () => openFolderPicker('__selection__') },
       {

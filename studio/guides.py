@@ -308,6 +308,21 @@ STRUCTURE_GRAMMAR = """THE STRUCTURE GRAMMAR - write volumes, never cells
       biased toward the top; rubble scatters broken plates on the floor;
       damage raises the crack stage on what is left. All deterministic.
 
+  clear (x0,y0,z0) (x1,y1,z1)
+      Carve a box of cells away: interior doorways between abutting rooms,
+      stairwells, mezzanines, recessed niches, skylights. The inverse of
+      fill - it removes whatever occupies the box, walls included.
+
+  zone "<name>" (x0,y0,z0) (x1,y1,z1) [kind=interior|exterior|roof]
+        [level=<n>]
+      Declare a named volume - each floor, wing and roof gets one. The
+      viewer can slice by zone, and the report counts what each holds.
+
+  light=0..15   (on a material line)
+      An emitting material: lamp glowstone color=#FFD9A0 light=14. The
+      engine propagates the level outward, one less per block. Emissive
+      materials belong in every lit interior.
+
 THE TWELVE FORMS - every cell is one of these, rotated
 
   cube           a full block                       ori 0 only
@@ -602,4 +617,168 @@ WHAT YOU DO NOT WRITE
   or watts, no falloff curves, no ambient or exposure values. The only
   lighting control is `light=0..15` on a material. The renderer and the
   engine derive everything else from the propagated levels.
+"""
+
+
+
+# ---------------------------------------------------------------------------
+# DESIGN DOCTRINE - the craft layer, optional but on by default.
+#
+# Both doctrines came in as an operator's design-guide document ("GUIDE
+# DESIGN") and were processed into this shape: one track each (architecture
+# for `structure`, industrial design for `prop`), no cross-track rules, no
+# budget metrics from another track, and every rule phrased against grammar
+# the compiler actually accepts. They slot in AFTER the grammar and BEFORE
+# the style lock, so the model reads: system -> grammar -> how to design
+# WELL with it -> your art direction -> the brief.
+# ---------------------------------------------------------------------------
+
+ARCHITECTURE_DOCTRINE = """ARCHITECTURAL DOCTRINE - how to build professional structures
+
+Avoiding compiler errors produces a watertight box, not a building. Work
+down this ladder in order before writing a single statement.
+
+1. MASSING & SILHOUETTE (60/30/10)
+  Never one box with windows punched in. Plan three mass tiers:
+  - Primary mass (~60%): the main hall, nave or workshop bay.
+  - Secondary mass (~30%): an annex, stairwell tower, loading porch or
+    side wing - ALWAYS lower or taller than the primary and offset by at
+    least 2 cells, so the footprint reads L, T or stepped.
+  - Tertiary accents (~10%): roof monitor, exhaust stack, entry canopy,
+    buttresses, gantry frame.
+  Prefer ODD widths and depths (9, 11, 13, 15, 17) on primary volumes so
+  doors, gables and trusses align on a true centreline.
+  Never end a building with a plain flat slab roof: step the roofline with
+  at least two of - a parapet rim (slab_half/plate_quarter cap), an
+  overhanging eave, a raised clerestory monitor, a slope_45 pitch, a stack.
+
+2. BASE - SHAFT - CROWN (every facade reads in three bands)
+  - BASE (y 0-1): heavier, darker material; a 1-cell foundation band or a
+    projecting slab_half water-table skirt grounds the building.
+  - SHAFT (y 2 to H-2): never more than 4 uninterrupted flat cells of one
+    material on an exterior wall. Break walls into bays every 3-5 cells
+    with corner piers, pilasters (column or a contrasting cube), belt
+    courses, lintels and sill ledges.
+  - CROWN (y H-1 to H): a contrasting trim band, overhang, corbel_arch
+    bracket row or parapet coping caps every wall top.
+
+3. LAYER THE PASSES (the compiler overwrites in document order - use it)
+  Pass 1 foundation and floor slabs -> Pass 2 shell room volumes ->
+  Pass 3 door/window openings (the floor under a door stays intact; still
+  give thresholds a contrasting material) -> Pass 4 skeleton: piers,
+  lintels over openings, slab_half sills under windows -> Pass 5 roof,
+  parapet, clerestory, canopies, stacks -> Pass 6 interior built-ins that
+  prove the room's purpose -> Pass 7 lighting -> Pass 8 a zone statement
+  per floor/wing -> Pass 9 ruins only: sculpt the missing sections first,
+  then collapse <=0.35, damage 0.2-0.45, and rubble with y= the floor
+  level plus 1 so debris lands ON the floor, not under it.
+
+4. MATERIAL DISCIPLINE (4-6 roles, wide value separation)
+  1 plinth/foundation - darkest anchor   2 primary wall infill - mid-light
+  3 frame/roof - a distinct warm or cool contrast
+  4 interior floor - distinct from walls so plans read
+  5 mechanical/accent - under 10% of cells
+  6 emissive fixtures - light=12..15
+  Pick preview colours with wide luminance separation. Three greys within
+  25 RGB units of each other blur into mud in the render.
+
+5. PLAYABLE PROPORTIONS
+  Player clearance is 2 blocks. Ceils: >=3 air cells (room height >=5, and
+  >=7 for workshops and halls). Personnel doors 2x3; industrial bays 3x4
+  or 4x4. Keep >=2-cell walkways and >=3 cells of headroom above stairs.
+
+6. BUILT-INS FROM THE CORE 12 (prove what happens inside)
+  - Workbench: a fill row of cube cabinets under a slab_half top.
+  - Drainage: a channel_trough inlaid flush in the floor, running from
+    machine to wall.
+  - Entry canopy: two column posts on a plinth step carrying a projecting
+    slab_half awning, a sconce beneath.
+  - Forge/hearth: a 3x3 hearth base with an emissive grate recessed into a
+    thickened chimney breast that rises 2-3 cells past the roofline.
+  - Clerestory: a smaller room atop the roof with continuous window strips.
+  - Work zones: hazard trim_edge strips flush in the floor around bays.
+
+7. LIGHTING ARITHMETIC
+  Light falls 1 level per block (Manhattan) and is blocked by cube,
+  slab_half, column, stair and slope forms; plate_quarter, girder,
+  corbel_arch and trim_edge pass it. Horizontal lit radius at standing
+  height: R = light_level - 8 - dy, dy = lamp height above standing level.
+  A light=15 lamp 3 cells above standing height lights radius 4 (space
+  them every 7-8 cells); a light=12 sconce at dy=2 lights radius 2.
+  Never bury an emitter in solid cells - leave a face open to the air.
+
+8. BEFORE YOU SEND - self-check
+  [ ] 2+ interlocking masses and 1+ roof/silhouette feature (no lone box)
+  [ ] exterior walls broken at least every 4 cells
+  [ ] every non-cube form uses a verified ori (0 is upright; for a
+      horizontal girder use ori=2, which runs along Z)
+  [ ] a zone per floor/wing; every interior standable cell inside a lamp's
+      radius; materials separated in value
+"""
+
+
+
+INDUSTRIAL_DOCTRINE = """INDUSTRIAL DESIGN DOCTRINE - how to build professional props
+
+Amateur props are naked primitives: sharp boxes, dead-flat barrels. Real
+manufactured objects show ergonomics, edge transitions, thickness
+hierarchy and assembly logic. This is how to get there without booleans.
+
+1. FORM HIERARCHY (70/20/10 + an area of rest)
+  - Primary form (70%): the macro silhouette, anchored to real-world
+    millimetres. It must read in all three ASCII views at a glance.
+  - Secondary forms (20%): collars, spouts, cages, handles, flanges, lids,
+    viewports, hoods, weighted bases - the functional character.
+  - Tertiary details (10%): chamfers, panel seams, grip grooves, cooling
+    slots, $m3.hole/$m4.hole fastener holes, ribs, cap bosses.
+  - AREA OF REST: keep 40-50% of primary surfaces clean. Concentrate the
+    details at functional junctions - rims, grips, mounts, vents - so the
+    eye has somewhere to land.
+
+2. THE NO-NAKED-PRIMITIVE LAW
+  No razor-sharp 90 degree edges, no featureless barrels.
+  - Every revolve path is a set of deliberate stations: (1) foot/toe-kick
+    - a 1.5-3mm recessed shadow gap or bottom chamfer; (2) main body with
+    a slight taper, belly or waist - a 2-4mm radius shift turns a tube
+    into a vessel; (3) articulation - raised bead rings 1.5-2.5mm proud,
+    or grip grooves 1.5mm deep where a hand holds it; (4) shoulder/neck -
+    a 45 degree chamfer or stepped collar; (5) a rolled or chamfered rim
+    of 3+ points, never a knife edge; (6) an inner cavity mirroring the
+    outer contour inward by $wall.std or $wall.thin, so the wall stays
+    uniform and TOP view shows a bright rim around a dim interior.
+  - Every extrude rounds its exterior corners (rect r=$fillet.md, or slot
+    / ngon) unless it mates flush at a butt joint; taper=2..6 for cast or
+    moulded housings; add hole circle/slot/rect cutouts for vents,
+    windows and screw clearance.
+
+3. BEVELS AND SEAMS WITHOUT BOOLEANS - tiered stacking and 3-stage lofts
+  - Bevelled housing: loft (w-4,d-4) to (w,d) over h=2, extrude the core
+    (w,d) for h=H-4, loft back in over h=2; stack at z=0, 2, H-2. Zero
+    interpenetration, a real chamfered housing.
+  - Recessed panel seam: a 1-2mm necked-in gasket ring (width or radius
+    reduced 1.5-2mm) between body and cap reads as a precision seam.
+  - Smooth transitions: loft an ngon n=8 grip into a circle collar, or a
+    rounded rect base into a tapered nozzle.
+
+4. ZERO-INTERPENETRATION ASSEMBLY MATH
+  Parts never share volume. Compute every placement from cumulative
+  dimensions: vertical stack z_next = z_prev + h_prev (contact) or
+  + $clear.slip (removable); concentric fit R outer, R - $clear.slip inner
+  (removable) or R - $clear.press (pressed); radial hardware on a bolt
+  circle with R_bolt - strut_r >= inner_body_r + 1.0; every base part
+  starts at z=0 and every supported part's bottom Z equals its support's
+  exact top Z.
+
+5. ERGONOMICS AND VISUAL STABILITY
+  Anchor grips and controls to hands: $grip.hand=45, $grip.finger=22, at
+  least 28mm inside clearance for gloved fingers. Base width >= 60% of the
+  widest upper section so the prop looks bottom-weighted. Give at least
+  two "how it works" tells: a fastener ring, vent slots, a carry bail,
+  knurling, a pressure collar, mounting ears.
+
+6. READ YOUR OWN VIEWS BEFORE SENDING
+  FRONT vs SIDE: unless radially symmetric they must differ meaningfully.
+  CAVITY: every hollow vessel shows a bright rim (@/#) around a dimmer
+  interior (: .) in TOP view. PROPORTION: width:depth:height against the
+  real object - never accidentally 10x too small.
 """

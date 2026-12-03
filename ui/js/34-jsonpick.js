@@ -163,7 +163,7 @@
     document.getElementById('copy-jsonpick-btn').addEventListener('click', async e => {
       try {
         const btn = e.currentTarget;
-        await navigator.clipboard.writeText(await jsonPickPrompt());
+        await copyTextRobust(await jsonPickPrompt());
         btn.classList.add('bg-emerald-400/20');
         setTimeout(() => btn.classList.remove('bg-emerald-400/20'), 700);
         toast('JSON-PICK PROMPT COPIED',

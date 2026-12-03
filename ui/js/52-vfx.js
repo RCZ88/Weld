@@ -524,6 +524,11 @@
         actx = actx || new (window.AudioContext || window.webkitAudioContext)();
         if (actx.state === 'suspended') actx.resume();
         const nm = String(name || '').toLowerCase();
+        // A CUSTOM cue (authored with the sfx statement) beats the
+        // pattern bank: it is the asset's own sound, with its own numbers.
+        const defs = (typeof state !== 'undefined' && state.mesh && state.mesh.sfx)
+                     || (typeof window !== 'undefined' && window.__worldSfxDefs) || {};
+        if (defs && defs[name]) { playSfxDef(defs[name], speed); return; }
         const hit = SFX_VOICES.find(([re]) => re.test(nm));
         if (hit) {
           hit[1]();
@@ -531,6 +536,92 @@
           blip(type);
         }
       } catch { /* no audio - the log chip still shows the moment */ }
+    }
+
+    /* ---- CUSTOM SFX: the sfx statement, synthesised ----------------------
+     * A cue authored in a model document (sfx slam boom dur=0.5 noise=0.6)
+     * arrives here as its resolved def. WebAudio builds exactly that:
+     * an oscillator sweeping freq -> freq2 over dur with an attack/decay
+     * envelope, a tuned harmonic if tune=, and a noise layer if noise=.
+     * No audio files, no loading, no licensing - numbers to sound. */
+    function playSfxDef(def, speed) {
+      if (!sfxOn || !def) return;
+      try {
+        actx = actx || new (window.AudioContext || window.webkitAudioContext)();
+        if (actx.state === 'suspended') actx.resume();
+        const sp = Math.max(0.25, Math.min(4, +speed || 1));
+        const d = def || {};
+        const dur = Math.max(0.01, Math.min(4, (+d.dur || 0.2) / sp));
+        const wave = ['sine', 'square', 'sawtooth', 'triangle'].includes(d.wave) ? d.wave : 'sine';
+        const f0 = Math.max(20, Math.min(12000, +d.freq || 440));
+        const f1 = Math.max(20, Math.min(12000, +d.freq2 || f0));
+        const gain = Math.max(0, Math.min(1, +d.gain != null ? +d.gain : 0.5)) * 0.5;
+        const atk = Math.max(0.001, Math.min(1, +d.attack || 0.004));
+        const dec = Math.max(0.01, Math.min(2, +d.decay || dur * 0.8));
+        const t0 = actx.currentTime;
+        const env = actx.createGain();
+        env.connect(actx.destination);
+        env.gain.setValueAtTime(0.0001, t0);
+        env.gain.exponentialRampToValueAtTime(Math.max(0.001, gain), t0 + atk);
+        env.gain.exponentialRampToValueAtTime(0.0001, t0 + Math.max(dur, dec));
+        if (d.wave !== 'noise') {
+          const o = actx.createOscillator();
+          o.type = wave;
+          o.frequency.setValueAtTime(f0, t0);
+          if (f1 !== f0) {
+            if (d.sweep === 'lin') o.frequency.linearRampToValueAtTime(f1, t0 + dur);
+            else o.frequency.exponentialRampToValueAtTime(f1, t0 + dur);
+          }
+          o.connect(env);
+          o.start(t0); o.stop(t0 + Math.max(dur, dec) + 0.05);
+          // tune=2 adds the octave (or any multiple): the shimmer in a
+          // chime, the body in a roar.
+          const tune = +d.tune || 0;
+          if (tune > 0 && tune !== 1) {
+            const o2 = actx.createOscillator();
+            o2.type = wave;
+            const g2 = actx.createGain();
+            g2.gain.value = 0.4;
+            o2.frequency.setValueAtTime(Math.min(12000, f0 * tune), t0);
+            if (f1 !== f0) {
+              if (d.sweep === 'lin') o2.frequency.linearRampToValueAtTime(Math.min(12000, f1 * tune), t0 + dur);
+              else o2.frequency.exponentialRampToValueAtTime(Math.min(12000, f1 * tune), t0 + dur);
+            }
+            o2.connect(g2); g2.connect(env);
+            o2.start(t0); o2.stop(t0 + Math.max(dur, dec) + 0.05);
+          }
+        }
+        const noise = Math.max(0, Math.min(1, +d.noise || 0));
+        if (noise > 0.01) {
+          const len = Math.max(64, Math.floor(actx.sampleRate * Math.max(dur, dec)));
+          const buf = actx.createBuffer(1, len, actx.sampleRate);
+          const ch = buf.getChannelData(0);
+          for (let i = 0; i < len; i++) ch[i] = Math.random() * 2 - 1;
+          const src = actx.createBufferSource();
+          src.buffer = buf;
+          const f = actx.createBiquadFilter();
+          f.type = 'bandpass';
+          f.frequency.setValueAtTime(f0, t0);
+          if (f1 !== f0) f.frequency.exponentialRampToValueAtTime(f1, t0 + dur);
+          f.Q.value = 1.1;
+          const ng = actx.createGain();
+          ng.gain.value = noise * gain;
+          src.connect(f); f.connect(ng); ng.connect(actx.destination);
+          src.start(t0); src.stop(t0 + Math.max(dur, dec) + 0.05);
+        }
+      } catch { /* no audio - the log chip still shows the moment */ }
+    }
+
+    /** Play a named cue, custom first. Public: world events and any door
+     *  can fire a sound without going through the clip machinery. */
+    function playSfx(name, opts) {
+      opts = opts || {};
+      const defs = opts.defs
+        || (typeof state !== 'undefined' && state.mesh && state.mesh.sfx) || {};
+      const def = defs && defs[name];
+      if (def) { playSfxDef(def, opts.speed); return true; }
+      playCue('sfx', name, opts.speed);
+      return false;
     }
 
     /* ---- the event log ---------------------------------------------------
@@ -696,6 +787,7 @@
 
     return {
       tick, endFrame, clear, fireEvent, spawnFx, shake, blip,
+      playSfx, playSfxDef,
       setFx, setSfx,
       get fxOn() { return fxOn; },
       get sfxOn() { return sfxOn; },

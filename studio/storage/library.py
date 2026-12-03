@@ -1,0 +1,174 @@
+"""Texture groups and the error overview.
+
+Two read-mostly library services that did not belong anywhere else:
+
+TEXGROUPS. A named set of texture names, saved so it survives the
+session. Groups can be built by hand in the UI or seeded from a folder's
+style lock (the palette entries a lock names), and the texture library +
+the world builder render their grids per group. Created with IF NOT
+EXISTS; nothing existing is touched.
+
+ERROR OVERVIEW. Every asset whose head revision fails, counted per
+folder and for the whole studio - the number the header badge shows and
+the errors panel drills into. Read-only; the fixing itself goes through
+the batch repair round that already exists.
+"""
+
+import datetime
+import json
+import uuid
+
+
+def _now() -> str:
+    return datetime.datetime.now().isoformat(timespec="seconds")
+
+
+class LibraryMixin:
+    """Mixed into StudioStorage (see studio/storage/__init__.py)."""
+
+    # ------------------------------------------------------------------
+    # Texture groups
+    # ------------------------------------------------------------------
+    def _ensure_texgroups_table(self):
+        with self._connect() as conn:
+            conn.executescript(
+                """
+                CREATE TABLE IF NOT EXISTS texgroups (
+                    id TEXT PRIMARY KEY,
+                    name TEXT NOT NULL,
+                    group_json TEXT NOT NULL,
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                );
+                """)
+
+    def list_texgroups(self) -> list:
+        """Every saved group: {id, name, textures, source, at}."""
+        self._ensure_texgroups_table()
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT id, name, group_json, updated_at FROM texgroups"
+                " ORDER BY name COLLATE NOCASE").fetchall()
+        out = []
+        known = set()
+        for r in rows:
+            try:
+                g = json.loads(r["group_json"] or "{}")
+            except Exception:
+                g = {}
+            entry = {
+                "id": r["id"], "name": r["name"],
+                "textures": [str(t) for t in (g.get("textures") or []) if t][:200],
+                "source": str(g.get("source") or "manual"),
+                "at": r["updated_at"],
+            }
+            # Two groups with the same name is a confusion, not a feature;
+            # the first (alpha) wins and the rest are shadowed.
+            if entry["name"] in known:
+                continue
+            known.add(entry["name"])
+            out.append(entry)
+        return out
+
+    def save_texgroup(self, payload: dict) -> dict:
+        """Create or update one group by name.
+
+        payload: {name, textures: [names], source?, id?}. An explicit id
+        updates that row; a name that already exists updates in place -
+        SAVE means save, not duplicate.
+        """
+        self._ensure_texgroups_table()
+        name = str(payload.get("name") or "").strip()[:48]
+        if not name:
+            raise ValueError("A group needs a name.")
+        textures = []
+        seen = set()
+        for t in (payload.get("textures") or []):
+            t = str(t or "").strip()[:48]
+            if t and t not in seen:
+                seen.add(t)
+                textures.append(t)
+        gid = (payload.get("id") or "").strip()
+        source = str(payload.get("source") or "manual")[:24]
+        doc = json.dumps({"textures": textures, "source": source})
+        with self._connect() as conn:
+            if not gid:
+                row = conn.execute(
+                    "SELECT id FROM texgroups WHERE name=?", (name,)).fetchone()
+                gid = row["id"] if row else "tg_" + uuid.uuid4().hex[:8]
+            old = conn.execute(
+                "SELECT created_at FROM texgroups WHERE id=?", (gid,)).fetchone()
+            conn.execute(
+                "INSERT INTO texgroups (id, name, group_json, created_at, updated_at)"
+                " VALUES (?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET"
+                " name=excluded.name, group_json=excluded.group_json,"
+                " updated_at=excluded.updated_at",
+                (gid, name, doc,
+                 (old["created_at"] if old else _now()) or _now(), _now()))
+        return {"ok": True, "id": gid, "groups": self.list_texgroups()}
+
+    def delete_texgroup(self, payload: dict) -> dict:
+        self._ensure_texgroups_table()
+        with self._connect() as conn:
+            conn.execute("DELETE FROM texgroups WHERE id=? OR name=?",
+                         ((payload.get("id") or "").strip(),
+                          (payload.get("name") or "").strip()))
+        return {"ok": True, "groups": self.list_texgroups()}
+
+    # ------------------------------------------------------------------
+    # The error overview
+    # ------------------------------------------------------------------
+    def error_overview(self) -> dict:
+        """Every failing head revision, counted at every scope.
+
+        Returns the studio total, per-folder rows (folders with at least
+        one failing asset), and the asset rows themselves - the same
+        error counts the repair prompt is built from, so the badge, the
+        panel and the round can never disagree.
+        """
+        broken = []
+        try:
+            boot = self.get_bootstrap_state()
+            projects = boot.get("projects") or {}
+        except Exception:
+            projects = {}
+        for pid, p in projects.items():
+            # The slim bootstrap carries the head commit of the active
+            # branch; that is exactly what "is this asset broken" means.
+            head = None
+            hid = p.get("headCommitId")
+            for c in (p.get("commits") or []):
+                if hid and c.get("id") == hid:
+                    head = c
+                    break
+                head = head or c
+            if not head:
+                continue
+            if (head.get("status") or "PASS") == "PASS" and not head.get("errors"):
+                continue
+            try:
+                errs = int(head.get("errors") or 1)
+            except (TypeError, ValueError):
+                errs = 1
+            broken.append({
+                "id": pid, "name": p.get("name") or pid,
+                "folder": (p.get("folder") or "").strip("/"),
+                "track": p.get("track") or "auto",
+                "tag": head.get("tag") or "",
+                "errors": errs,
+            })
+        broken.sort(key=lambda b: (-b["errors"], (b["folder"] or ""), b["name"].lower()))
+
+        folders = {}
+        for b in broken:
+            key = b["folder"] or "(unfiled)"
+            row = folders.setdefault(key, {"folder": key, "assets": 0, "errors": 0})
+            row["assets"] += 1
+            row["errors"] += b["errors"]
+        return {
+            "ok": True,
+            "total": sum(b["errors"] for b in broken),
+            "assets": broken,
+            "folders": sorted(folders.values(),
+                              key=lambda r: (-r["errors"], r["folder"])),
+        }

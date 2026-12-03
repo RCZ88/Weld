@@ -271,36 +271,84 @@
    * palettes use. */
   let lockScope = '';          // which scope the textarea is editing
 
+  /* Which scopes exist. The lock card used to offer exactly three chips -
+   * ALL, THIS PROJECT and "THIS FOLDER" - where THIS FOLDER was the
+   * ACTIVE ASSET's folder and nothing said which one that was. Styling
+   * "the folder" without being able to pick the folder is how the wrong
+   * art direction ends up on the wrong set. Every folder in the tree is
+   * selectable now, the chip carries its actual name, and a target line
+   * under the row says exactly what is being edited. */
   function lockScopeChoices() {
     const out = [{ id: '', label: 'ALL', title: 'Applies to every project' }];
     const w = activeWorkspace();
     if (w) out.push({ id: `prj:${w.id}`, label: 'THIS PROJECT', title: `Only ${w.name}` });
-    const p = getActiveProject();
-    const folder = (p && p.folder) || '';
-    if (folder) {
-      out.push({ id: `dir:${folder}`, label: 'THIS FOLDER', title: `${folder} and everything under it` });
-    }
     return out;
+  }
+
+  function lockScopeLabel(id) {
+    if (!id) return 'every project (the studio-wide lock)';
+    if (id.startsWith('prj:')) {
+      const w = (state.workspaces || []).find(x => `prj:${x.id}` === id);
+      return `the project ${w ? w.name : '?'}`;
+    }
+    if (id.startsWith('dir:')) return `the folder ${id.slice(4)}/ and everything below it`;
+    return id;
   }
 
   function renderLockScope() {
     const row = document.getElementById('lock-scope-row');
     if (!row) return;
     const choices = lockScopeChoices();
-    if (!choices.some(c => c.id === lockScope)) lockScope = '';
-    row.innerHTML = choices.map(c => {
+    if (!choices.some(c => c.id === lockScope) && !lockScope.startsWith('dir:')) lockScope = '';
+    const lockedScopes = new Set((state.locks || []).map(l => l.scope));
+    const p = getActiveProject();
+    const assetFolder = (p && p.folder) || '';
+
+    // The chips: the studio, the project, and the open asset's own folder
+    // (named, so "which folder" is never a mystery). Every other folder
+    // is one dropdown away - a tree of hundreds cannot be chips.
+    const chips = choices.map(c => {
       const on = c.id === lockScope;
-      const has = (state.locks || []).some(l => l.scope === c.id);
+      const has = lockedScopes.has(c.id);
       return `<button class="px-2 py-0.5 rounded-full font-mono text-[9.5px] font-semibold border tactile-btn ${
         on ? 'bg-white text-zinc-950 border-white' : 'bg-white/[0.05] text-zinc-300 border-white/[0.1]'
       }" data-lockscope="${escapeHtml(c.id)}" title="${escapeHtml(c.title)}">${c.label}${has ? ' •' : ''}</button>`;
-    }).join('');
+    });
+    if (assetFolder) {
+      const id = `dir:${assetFolder}`;
+      chips.push(`<button class="px-2 py-0.5 rounded-full font-mono text-[9.5px] font-semibold border tactile-btn max-w-[11rem] truncate ${
+        id === lockScope ? 'bg-white text-zinc-950 border-white' : 'bg-white/[0.05] text-zinc-300 border-white/[0.1]'
+      }" data-lockscope="${escapeHtml(id)}" title="${escapeHtml(assetFolder)}/ and everything below it">${
+        escapeHtml(assetFolder.split('/').pop())}${lockedScopes.has(id) ? ' •' : ''}</button>`);
+    }
+
+    // The folder dropdown: every folder in the tree, deepest last, with
+    // a • on the ones that carry a lock and the open asset's folder
+    // marked with an arrow so it is findable in a long list.
+    const folders = (typeof folderPaths === 'function' ? folderPaths() : [])
+      .slice().sort((a, b) => a.split('/').length - b.split('/').length || a.localeCompare(b));
+    const sel = folders.length ? `<select id="lock-scope-folder" class="px-1.5 py-0.5 rounded-full bg-black/50 border border-white/[0.12] font-mono text-[9.5px] text-zinc-200 focus:outline-none max-w-[13rem]" title="Style any folder in the tree">
+      <option value="">folder…</option>
+      ${folders.map(f => `<option value="${escapeHtml(f)}"${lockScope === 'dir:' + f ? ' selected' : ''}>${
+        escapeHtml(f)}/${lockedScopes.has('dir:' + f) ? ' •' : ''}${f === assetFolder ? '  ← open asset' : ''}</option>`).join('')}
+    </select>` : '';
+
+    row.innerHTML = `<div class="flex items-center gap-1 flex-wrap min-w-0">${chips.join('')}${sel}</div>`;
     row.querySelectorAll('[data-lockscope]').forEach(b =>
       b.addEventListener('click', () => { lockScope = b.dataset.lockscope; loadLockForScope(); }));
+    const dropdown = row.querySelector('#lock-scope-folder');
+    if (dropdown) dropdown.addEventListener('change', () => {
+      const f = dropdown.value;
+      if (!f) return;                      // the placeholder stays a placeholder
+      lockScope = 'dir:' + f;
+      loadLockForScope();
+    });
+
     const applied = (state.lockResolved && state.lockResolved.applied) || [];
-    document.getElementById('lock-applied').textContent = applied.length
-      ? 'Sent with this asset: ' + applied.map(a => a.label).join(' + ')
-      : 'Nothing is locked for this asset yet.';
+    document.getElementById('lock-applied').innerHTML =
+      `Editing the style lock for <span class="text-zinc-300">${escapeHtml(lockScopeLabel(lockScope))}</span>.`
+      + (applied.length ? `<br/>Sent with the open asset: ${applied.map(a => escapeHtml(a.label)).join(' + ')}`
+                       : '<br/>Nothing is locked for the open asset yet.');
   }
 
   function loadLockForScope() {
@@ -543,7 +591,7 @@
       }) || '').trim();
     try {
       const r = await apiCall('/api/style-prompt?brief=' + encodeURIComponent(brief));
-      await navigator.clipboard.writeText(r.prompt);
+      await copyTextRobust(r.prompt);
       document.getElementById('lock-json-row').classList.remove('hidden');
       document.getElementById('lock-json-row').classList.add('flex');
       toast('STYLE PROMPT COPIED',

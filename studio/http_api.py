@@ -35,7 +35,7 @@ from studio.prompts import (blockplan_prompt, build_batch_prompt,
                           zones_prompt)
 from studio.prompts_batch import blockshapes_prompt, slotmap_prompt_batch
 from studio.roles import role_prompt, roles_list
-from studio.runbook import plan_runbook, runbook_prompt
+from studio.runbook import plan_prompt_manifest, plan_runbook, runbook_prompt
 from studio.storage import StudioStorage
 
 
@@ -49,7 +49,7 @@ SCRIPT_DIR = Path(__file__).resolve().parent.parent
 # shows it in the header (#build-stamp) and /api/health reports it, so
 # "which build is running?" always has a one-glance answer. Keep it in
 # sync with the stamp in ui/index.html when you bump it.
-BUILD_ID = "2026.12.2-1"
+BUILD_ID = "2026.12.2-5"
 
 
 
@@ -113,12 +113,26 @@ def resolve_ui_path(value=None, required=True):
 def query_state(storage: StudioStorage, params: dict) -> dict:
     """Answer a state query from real storage. params is the parsed query
     string (values may be lists, as urllib.parse.parse_qs produces) or a
-    plain dict: what, name, folder, track, q (a JSON query for agents)."""
+    plain dict: what, name, folder, track, q (a JSON query for agents),
+    limit, offset, search.
+
+    PAGINATION. A library with thousands of assets used to arrive as one
+    unbounded reply: the UI read all of it, the prompts pasted all of it,
+    and a clipboard copy of it failed. The assets answer is a page now:
+    limit (default 100, max 500), offset, search (a substring of the name),
+    and the reply carries total + next so a caller can walk the whole
+    library in bounded pieces - or ask for the one page it needs."""
     def one(key, default=""):
         v = params.get(key)
         if isinstance(v, list):
             return str(v[0]) if v else default
         return str(v if v is not None else default)
+
+    def _int(key, default, lo, hi):
+        try:
+            return max(lo, min(hi, int(one(key, str(default)))))
+        except Exception:
+            return default
 
     what = one("what", "assets").strip().lower()
     name = one("name").strip()
@@ -128,9 +142,12 @@ def query_state(storage: StudioStorage, params: dict) -> dict:
     before = one("before").strip()
     day = one("day").strip()          # one specific date
     order = one("order", "").strip().lower()   # newest | oldest
+    search = one("search", one("q_name", "")).strip()   # substring of the name
+    limit = _int("limit", 100, 1, 500)
+    offset = _int("offset", 0, 0, 10_000_000)
 
     # An agent may send the whole question as one JSON blob:
-    #   /api/query?q={"what":"assets","folder":"mobs"}
+    #   /api/query?q={"what":"assets","folder":"mobs","limit":50}
     raw_q = one("q").strip()
     if raw_q.startswith("{"):
         try:
@@ -144,6 +161,9 @@ def query_state(storage: StudioStorage, params: dict) -> dict:
                 before = str(blob.get("before") or before)
                 day = str(blob.get("day") or day)
                 order = str(blob.get("order") or order).lower()
+                search = str(blob.get("search") or search).strip()
+                limit = max(1, min(500, int(blob.get("limit") or limit)))
+                offset = max(0, int(blob.get("offset") or 0))
         except Exception:
             pass
 
@@ -184,6 +204,8 @@ def query_state(storage: StudioStorage, params: dict) -> dict:
                 continue
             if name and name.lower() not in r["name"].lower():
                 continue
+            if search and search.lower() not in r["name"].lower():
+                continue
             # Date selection: created stamps answer "what did I make
             # that day"; updated stamps answer "what is fresh right now".
             stamp = r["created"] if day else (r["updated"] or r["created"])
@@ -195,10 +217,50 @@ def query_state(storage: StudioStorage, params: dict) -> dict:
             rows.sort(key=key, reverse=(order == "newest"))
         else:
             rows.sort(key=lambda r: (r["folder"], r["name"].lower()))
-        out["assets"] = rows
-        out["count"] = len(rows)
+        total = len(rows)
+        page = rows[offset:offset + limit]
+        out["assets"] = page
+        out["total"] = total
+        out["count"] = len(page)
+        out["limit"] = limit
+        out["offset"] = offset
+        out["returned"] = f"{offset + 1}-{offset + len(page)} of {total}"
+        if offset + len(page) < total:
+            out["next"] = f"/api/query?what=assets&limit={limit}&offset={offset + len(page)}"
+            for extra_k, extra_v in (("folder", folder), ("search", search),
+                                     ("track", track), ("after", after),
+                                     ("before", before), ("order", order)):
+                if extra_v:
+                    out["next"] += f"&{extra_k}={extra_v}"
+        else:
+            out["next"] = None
         out["filters"] = {k: v for k, v in (("after", after), ("before", before),
-                                             ("day", day), ("order", order)) if v}
+                                             ("day", day), ("order", order),
+                                             ("search", search)) if v}
+
+    elif what in ("catalog", "summary"):
+        # The library at a glance: counts, not names. This is the compact
+        # form that rides prompts - a model that needs the names asks for
+        # the page it wants instead of being handed thousands of lines.
+        by_track, by_folder, newest = {}, {}, ""
+        for pid, p in projects.items():
+            r = _asset_row(pid, p)
+            by_track[r["track"]] = by_track.get(r["track"], 0) + 1
+            fp = r["folder"] or "(unfiled)"
+            by_folder[fp] = by_folder.get(fp, 0) + 1
+            newest = max(newest, r["updated"] or r["created"] or "")
+        out["total"] = len(projects)
+        out["tracks"] = by_track
+        out["folders"] = [
+            {"path": k, "count": v}
+            for k, v in sorted(by_folder.items(), key=lambda kv: (-kv[1], kv[0]))
+        ]
+        out["newest"] = newest
+        out["howto"] = (
+            "Page the names with /api/query?what=assets&limit=100&offset=0"
+            " (folder=, search=, track=, order=newest all narrow it);"
+            " MCP tool list_assets takes the same arguments."
+        )
 
     elif what in ("tree", "folders", "arrangement", "placement"):
         # The folder arrangement: every folder with the assets inside it,
@@ -288,7 +350,7 @@ def query_state(storage: StudioStorage, params: dict) -> dict:
         return {"ok": False,
                 "error": f"Unknown what={what!r}. Use: assets, tree, asset,"
                          " textures, locks, scenes, worlds, sources, automation,"
-                         " stats."}
+                         " stats, catalog."}
     return out
 
 
@@ -458,6 +520,37 @@ def make_handler(storage: StudioStorage, html_path: Path):
                     from urllib.parse import parse_qs as _pq
                     return self._send_json(query_state(storage, _pq(parsed.query)))
 
+                if path == "/api/identity":
+                    # The identity card: one asset or one folder, with the
+                    # whole inheritance ladder of locks and defaults.
+                    from urllib.parse import parse_qs as _pq
+                    from studio.identity import identity_card
+                    try:
+                        return self._send_json(identity_card(storage, _pq(parsed.query)))
+                    except Exception as exc:
+                        return self._send_json({"ok": False, "error": str(exc)}, 400)
+
+                if path == "/api/blockshape/assets":
+                    # The light list of one-block shape assets (own flag on),
+                    # for the texture display-shape picker. No geometry is
+                    # compiled here - the flag says the operator already
+                    # declared it a block shape.
+                    boot = storage.get_bootstrap_state()
+                    shapes = []
+                    for pid, p in (boot.get("projects") or {}).items():
+                        if (p.get("track") or "") not in ("model", "auto"):
+                            continue
+                        try:
+                            own = storage.get_meta(pid, "block_shape") or {}
+                        except Exception:
+                            own = {}
+                        if "on" in own and own.get("on"):
+                            shapes.append({"id": pid, "name": p.get("name") or pid,
+                                           "folder": p.get("folder") or ""})
+                    shapes.sort(key=lambda s: s["name"].lower())
+                    return self._send_json({"ok": True, "shapes": shapes,
+                                            "count": len(shapes)})
+
                 if path == "/api/stats":
                     from studio.stats import studio_stats
                     return self._send_json({"ok": True, "build": BUILD_ID,
@@ -474,6 +567,17 @@ def make_handler(storage: StudioStorage, html_path: Path):
 
                 if path == "/api/sources":
                     return self._send_json(storage.sources_overview())
+
+                if path == "/api/errors":
+                    # The failing head revisions, counted at every scope:
+                    # what the header badge shows, what the errors panel
+                    # drills into, and what a repair round is built from.
+                    return self._send_json(storage.error_overview())
+
+                if path == "/api/texgroups":
+                    # Saved texture groups (the palette-grouped texture UI).
+                    return self._send_json({"ok": True,
+                                            "groups": storage.list_texgroups()})
 
                 if path == "/api/changelog":
                     # The version history, from the bundle's CHANGELOG.md.
@@ -716,6 +820,20 @@ def make_handler(storage: StudioStorage, html_path: Path):
                     n = storage.sync_disk_projects(verbose=False)
                     return self._send_json({"ok": True, "reimported": n})
 
+                if path == "/api/query":
+                    # The read side, as a POST: the SAME questions as the
+                    # GET, asked as one JSON body, for an agent whose tool
+                    # calls can only POST. A question, never an action -
+                    # both verbs share query_state and neither writes.
+                    return self._send_json(query_state(storage, body or {}))
+
+                if path == "/api/identity":
+                    from studio.identity import identity_card
+                    try:
+                        return self._send_json(identity_card(storage, body or {}))
+                    except Exception as exc:
+                        return self._send_json({"ok": False, "error": str(exc)}, 400)
+
                 if path == "/api/commits/label":
                     return self._send_json(storage.set_commit_label(body))
 
@@ -817,12 +935,74 @@ def make_handler(storage: StudioStorage, html_path: Path):
                         body, apply=str(body.get("apply", "true")).lower() not in
                         ("false", "0", "no")))
                 if path == "/api/world/prompt":
+                    # The prompt rides the CURRENT world document: the
+                    # canvas, the materials, what stands where, what moves.
+                    # Without it the AI is asked to extend a place it
+                    # cannot see.
                     from studio.prompts import world_prompt
+                    w = body.get("world")
+                    if not isinstance(w, dict):
+                        # accept the doc under "doc" too (plan steps)
+                        w = body.get("doc") if isinstance(body.get("doc"), dict) else {}
+                    txt = world_prompt(storage, w)
                     return self._send_json({
-                        "ok": True, "prompt": world_prompt(storage),
-                        "length": len(world_prompt(storage))})
+                        "ok": True, "prompt": txt, "length": len(txt)})
+                if path == "/api/world/texprompt":
+                    # The AI's texture door for the world: one JSON reply
+                    # binds each world material to a library texture. The
+                    # prompt teaches the shape and lists BOTH sides - the
+                    # materials the world declares and the textures that
+                    # exist - because an invented name on either side binds
+                    # nothing.
+                    from studio.prompts import world_tex_prompt
+                    txt = world_tex_prompt(storage, body.get("world") or "")
+                    return self._send_json({
+                        "ok": True, "prompt": txt, "length": len(txt)})
+
+                # ---- the batch repair + restyle rounds -------------------
+                if path == "/api/prompt/fixbatch":
+                    from studio.prompts import fixbatch_prompt
+                    r = fixbatch_prompt(
+                        storage,
+                        folder=(body.get("folder") or "").strip(),
+                        # An explicit empty list is an empty scope, not the
+                        # whole library - `or None` erased the difference.
+                        project_ids=body.get("projectIds"),
+                        include_source=str(body.get("includeSource", "true")).lower()
+                        not in ("false", "0", "no"),
+                        doctrine=str(body.get("doctrine", "true")).lower()
+                        not in ("false", "0", "no"))
+                    r["folders"] = storage.list_folders()
+                    return self._send_json(r)
+                if path == "/api/prompt/restyle":
+                    from studio.prompts import restyle_prompt
+                    lock = (body.get("styleLock") or "").strip()
+                    folder = (body.get("folder") or "").strip()
+                    if not lock:
+                        # No explicit lock: the folder's own ladder is the
+                        # contract, resolved exactly as an asset inside it
+                        # would resolve it.
+                        try:
+                            lock = storage.lock_chain_for_folder(folder).get("text") or ""
+                        except Exception:
+                            lock = ""
+                    r = restyle_prompt(
+                        storage, folder=folder, style_lock=lock,
+                        project_ids=body.get("projectIds"),
+                        include_source=str(body.get("includeSource", "false")).lower()
+                        not in ("false", "0", "no"),
+                        doctrine=str(body.get("doctrine", "true")).lower()
+                        not in ("false", "0", "no"))
+                    r["styleLock"] = lock
+                    r["folders"] = storage.list_folders()
+                    return self._send_json(r)
 
                 # ---- library cleanup: scan (read-only) and apply -------
+                if path == "/api/texgroups/save":
+                    return self._send_json(storage.save_texgroup(body))
+                if path == "/api/texgroups/delete":
+                    return self._send_json(storage.delete_texgroup(body))
+
                 if path == "/api/cleanup":
                     action = str(body.get("action") or "scan").lower()
                     if action == "scan":
@@ -966,8 +1146,14 @@ def make_handler(storage: StudioStorage, html_path: Path):
                     # be pasted anywhere.
                     ids = [str(x) for x in (body.get("projectIds") or []) if str(x).strip()]
                     open_pid = (body.get("projectId") or "").strip()
+                    # A whole-workspace mapping prompt lists a PAGE of
+                    # targets (60, name-sorted), not the entire library:
+                    # the batch prompt teaches find + the query side for
+                    # any asset beyond it, and the compile cost of a
+                    # thousand-model library never rides one prompt.
                     tg = storage.slotmap_targets(ids or None,
-                                                 (body.get("workspaceId") or "").strip())
+                                                 (body.get("workspaceId") or "").strip(),
+                                                 limit=0 if ids else 60)
                     if not tg:
                         return self._send_json({"ok": False, "error":
                             "No models or props with colour slots to map. A "
@@ -1038,21 +1224,35 @@ def make_handler(storage: StudioStorage, html_path: Path):
                 if path == "/api/jsonpick/prompt":
                     # Which assets to export, as one JSON block. Built here so
                     # the prompt text lives with every other prompt on the
-                    # server and the UI holds none of it.
-                    boot = storage.get_bootstrap_state()
-                    rows = [{"name": p.get("name") or pid, "id": pid,
-                             "folder": p.get("folder") or "",
-                             "kind": (p.get("track") or "").lower()}
-                            for pid, p in (boot.get("projects") or {}).items()]
-                    txt = jsonpick_prompt(rows)
+                    # server and the UI holds none of it. The catalog
+                    # contract (counts + first page + the query card) keeps
+                    # the prompt the same size at any library size.
+                    txt = jsonpick_prompt(storage)
                     return self._send_json({"ok": True, "prompt": txt, "length": len(txt)})
 
                 if path == "/api/runbook/prompt":
                     # The one prompt that turns an AI loose on the whole
                     # studio: a numbered plan of operations, pasted back once.
+                    #
+                    # `manifest` answers "which fields can go in this prompt,
+                    # and what does each cost" - the first step of the
+                    # AUTOMATE stepper, BEFORE any AI is asked to plan
+                    # anything. A payload with sections/preset/folder/project/
+                    # task/nameLimit assembles ONLY the asked-for parts, so a
+                    # slim round gets a slim prompt that always copies - and
+                    # builds fast, because the sections left out are never
+                    # built at all (the colour walk is the slow one).
+                    # No payload = the whole prompt, exactly as before.
+                    if body.get("manifest"):
+                        return self._send_json(plan_prompt_manifest(storage, body))
+                    prompt = runbook_prompt(storage, body)
+                    # built ONCE: this handler used to call runbook_prompt
+                    # twice - once for the text and once for the length -
+                    # so every plan-prompt copy paid for the whole build
+                    # two times over.
                     return self._send_json({"ok": True,
-                        "prompt": runbook_prompt(storage, body),
-                        "length": len(runbook_prompt(storage, body))})
+                                            "prompt": prompt,
+                                            "length": len(prompt)})
 
                 if path == "/api/runbook/preview":
                     # Dry-run the whole sequence: every step validated against
@@ -1164,7 +1364,15 @@ def make_handler(storage: StudioStorage, html_path: Path):
                 if path == "/api/anim-lock":
                     # The lock as it applies to one asset, one folder, or the
                     # whole studio, plus every scope that carries one.
+                    # The clients send `scope` ("dir:mobs"), the older door
+                    # sent `folder` ("mobs"); honour both - a folder lock
+                    # that reads back empty is how "where is the animation
+                    # setup for this folder" became a mystery in the first
+                    # place.
                     folder = (body.get("folder") or "").strip()
+                    scope = (body.get("scope") or "").strip()
+                    if scope.startswith("dir:"):
+                        folder = scope[4:]
                     project_id = (body.get("projectId") or "").strip()
                     if project_id:
                         lock = storage.resolved_anim_lock(project_id)
@@ -1196,7 +1404,115 @@ def make_handler(storage: StudioStorage, html_path: Path):
                     body["_folders"] = storage.list_folders()
                     folder = (body.get("folder") or "").strip()
                     body["animLock"] = storage.anim_lock_for_folder(folder)
-                    return self._send_json(build_batch_prompt(body))
+                    # The style lock for the DESTINATION FOLDER, resolved the
+                    # same way an asset inside it would resolve it. The client
+                    # used to pass the ACTIVE ASSET's lock here, so a batch
+                    # filed into another folder was styled by the wrong art
+                    # direction. An explicit styleLock still wins (the client
+                    # may have let the operator override it in the popup).
+                    if not (body.get("styleLock") or "").strip():
+                        try:
+                            chain = storage.lock_chain_for_folder(folder)
+                            body["styleLock"] = chain.get("text") or ""
+                            body["styleLockFrom"] = [
+                                {"label": c["label"]} for c in chain.get("chain", []) if c.get("set")
+                            ]
+                        except Exception:
+                            pass
+                    # The style BUDGET had the same bug as the lock: the
+                    # sidebar's budget (the open asset's) rode a batch filed
+                    # into a folder with its own config. When the client says
+                    # the folder owns the art direction (the default, unless
+                    # the operator bent the budget in the popup), the
+                    # folder's scoped budget wins - and the response says
+                    # which level set it, so the popup can confirm it.
+                    if body.get("styleFromFolder", False):
+                        try:
+                            chain = storage.style_chain_for_folder(folder)
+                            if chain.get("value"):
+                                body["style"] = chain["value"]
+                            body["styleFrom"] = {
+                                "value": chain.get("value"),
+                                "winner": chain.get("winner"),
+                                "winnerLabel": chain.get("winnerLabel") or "",
+                                "ladder": [
+                                    {"scope": r.get("scope"), "label": r.get("label"),
+                                     "set": bool(r.get("set"))}
+                                    for r in chain.get("ladder", [])
+                                ],
+                            }
+                        except Exception:
+                            pass
+                    batch_r = build_batch_prompt(body)
+                    # build_batch_prompt returns its own dict; the style
+                    # confirmation metadata rides alongside it so the popup
+                    # can say which level's budget the prompt carries.
+                    if body.get("styleFrom") is not None:
+                        batch_r["styleFrom"] = body["styleFrom"]
+                    return self._send_json(batch_r)
+
+                if path == "/api/prompt/many":
+                    # Every prompt for a set of assets, compiled in ONE round
+                    # trip. The client used to fire one /api/prompt per asset
+                    # and glue the parts: N round trips, N clipboard-sized
+                    # payloads, and a big selection took ages. The server
+                    # already had everything each call needed.
+                    ids = [str(x) for x in (body.get("projectIds") or [])]
+                    ids = [x for x in ids if x][:200]
+                    if not ids:
+                        return self._send_json(
+                            {"ok": False, "error": "Pass projectIds: [...]"}, 400)
+                    boot = storage.get_bootstrap_state()
+                    projects = boot.get("projects") or {}
+                    shared = {k: v for k, v in body.items()
+                              if k not in ("projectIds", "projectId")}
+                    parts, meta = [], []
+                    for pid in ids:
+                        p = projects.get(pid)
+                        if not p:
+                            continue
+                        payload = dict(shared)
+                        payload.update({
+                            "projectId": pid,
+                            "kind": (p.get("track") or "model"),
+                            "instruction": p.get("brief") or "",
+                            "name": p.get("name") or pid,
+                            "tag": "", "branch": "",
+                            "dsl": "", "report": "",
+                        })
+                        payload["_folders"] = storage.list_folders()
+                        payload["_openFolder"] = p.get("folder") or ""
+                        if "textures" not in payload:
+                            payload["textures"] = storage.list_textures()
+                        try:
+                            alock = storage.resolved_anim_lock(pid)
+                        except Exception:
+                            alock = {"clips": []}
+                        if alock.get("clips"):
+                            payload["_animLock"] = alock
+                            payload["wantClips"] = True
+                        try:
+                            # NOTE: build_engineered_prompt is imported at
+                            # module top. A local `from studio.prompts
+                            # import ...` here once shadowed it for the
+                            # WHOLE method, so /api/prompt raised
+                            # UnboundLocalError on every call until the
+                            # many-route happened to run first.
+                            r = build_engineered_prompt(payload)
+                        except Exception as exc:
+                            meta.append({"id": pid, "name": p.get("name") or pid,
+                                         "error": str(exc)})
+                            continue
+                        parts.append("=" * 70 + "\n"
+                                     + f"ASSET: {p.get('name') or pid}   "
+                                       f"[{p.get('track') or 'auto'}]\n"
+                                     + "=" * 70 + "\n\n" + (r.get("prompt") or ""))
+                        meta.append({"id": pid, "name": p.get("name") or pid,
+                                     "chars": len(r.get("prompt") or "")})
+                    text = "\n\n\n".join(parts)
+                    return self._send_json({"ok": True, "prompt": text,
+                                            "length": len(text), "built": len(parts),
+                                            "items": meta})
 
                 # ---- clipboard + undo --------------------------------------
                 if path == "/api/undo":

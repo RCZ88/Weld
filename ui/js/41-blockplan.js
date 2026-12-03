@@ -72,7 +72,7 @@
             style: activeStyle(),
           }),
         }));
-        await navigator.clipboard.writeText(r.prompt || '');
+        await copyTextRobust(r.prompt || '');
         btn.classList.add('bg-emerald-400/20');
         setTimeout(() => btn.classList.remove('bg-emerald-400/20'), 700);
         toast('ASK COPIED', 'It lists all twelve forms and the textures you actually have', 'ok');

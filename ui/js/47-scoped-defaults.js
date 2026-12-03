@@ -25,7 +25,7 @@
     if (w) out.push({ id: `prj:${w.id}`, label: 'THIS PROJECT', title: w.name });
     const p = getActiveProject();
     const folder = (p && p.folder) || (w && w.root) || '';
-    if (folder) out.push({ id: `dir:${folder}`, label: 'THIS FOLDER', title: `${folder} and below` });
+    if (folder) out.push({ id: `dir:${folder}`, label: (folder.split('/').pop() || folder).toUpperCase(), title: `${folder} and below` });
     return out;
   }
 
@@ -62,8 +62,25 @@
     const host = document.getElementById('defaults-body');
     if (!host) return;
     const choices = scopeDefaultChoices();
-    if (!choices.some(c => c.id === scopeDefaultsScope)) scopeDefaultsScope = '';
+    const validIds = new Set(choices.map(c => c.id));
+    // A dir: scope picked from the dropdown stays valid even though it is
+    // not one of the chips - the dropdown is how a deep folder is reached.
+    if (!validIds.has(scopeDefaultsScope) && !scopeDefaultsScope.startsWith('dir:')) scopeDefaultsScope = '';
     const editing = scopeDefaultLabel(scopeDefaultsScope);
+
+    // The folder dropdown: every folder in the tree, so defaults can be
+    // set on ANY folder, not just the one the open asset happens to live
+    // in. Same list the lock card uses, same order.
+    const folders = (typeof folderPaths === 'function' ? folderPaths() : [])
+      .slice().sort((a, b) => a.split('/').length - b.split('/').length || a.localeCompare(b));
+    const setScopes = new Set((state.scopeSettings || []).map(s => s.scope));
+    const dropdown = folders.length
+      ? `<select id="defaults-scope-folder" class="px-1.5 py-0.5 rounded-full bg-black/50 border border-white/[0.12] font-mono text-[9.5px] text-zinc-200 focus:outline-none max-w-[13rem]" title="Set defaults on any folder in the tree">
+          <option value="">folder…</option>
+          ${folders.map(f => `<option value="${escapeHtml(f)}"${scopeDefaultsScope === 'dir:' + f ? ' selected' : ''}>${
+            escapeHtml(f)}/${setScopes.has('dir:' + f) ? ' •' : ''}</option>`).join('')}
+        </select>`
+      : '';
 
     const chips = choices.map(c => `<button type="button" class="px-2 py-0.5 rounded-full font-mono text-[9.5px] font-semibold border tactile-btn ${
       c.id === scopeDefaultsScope ? 'bg-white text-zinc-950 border-white' : 'bg-white/[0.05] text-zinc-300 border-white/[0.1] hover:bg-white/[0.12]'
@@ -78,6 +95,8 @@
     }).join(' ');
     const blockRow = _scopeRowFor('blockshape');
     const sizeRow = _scopeRowFor('target_size');
+    const styleRow = _scopeRowFor('style');
+    const styleVal = (styleRow && styleRow.value) || null;
 
     // What the open asset actually gets, and from where.
     const p = getActiveProject();
@@ -97,12 +116,14 @@
         + line('bindings', 'slot_bindings', v => Object.entries(v || {}).map(([h, t]) => `${h}→${t}`).join(', ') || '—')
         + line('block shape', 'blockshape', v => v && v.on ? 'ON' : 'OFF')
         + line('target size', 'target_size', v => `${v} voxels`)
+        + line('style budget', 'style', v => `cx ${v.complexity}/5 · ${v.detail} · ${v.symmetry} · ${v.proportions}`)
         + '</div>';
     }
 
     host.innerHTML = `
-      <div class="flex items-center gap-1.5 flex-wrap">${chips}</div>
-      <div class="font-mono text-[9px] text-zinc-600 mt-1.5">editing defaults for ${escapeHtml(editing)}</div>
+      <div class="flex items-center gap-1.5 flex-wrap">${chips}${dropdown}</div>
+      <div class="font-mono text-[9px] text-zinc-600 mt-1.5">editing defaults for ${escapeHtml(editing)}${
+        scopeDefaultsScope.startsWith('dir:') ? ' - and everything below it' : ''}</div>
       <div class="mt-1.5 flex flex-col gap-2">
         <div>
           <div class="flex items-center gap-1.5">
@@ -129,11 +150,38 @@
             <button type="button" class="px-2.5 py-1 rounded-full bg-white/[0.08] hover:bg-white/[0.16] border border-white/[0.12] font-mono text-[9.5px] font-semibold text-zinc-100 tactile-btn" id="defaults-size-save">SET</button>
           </div>
         </div>
+        <div>
+          <div class="flex items-center gap-1.5">
+            <span class="font-mono text-[9.5px] text-zinc-400 uppercase tracking-wider">style budget</span>
+            <span class="font-mono text-[8.5px] text-zinc-600">the shape budget every NEW asset in this scope follows</span>
+            ${styleRow ? '<button type="button" class="font-mono text-[9px] text-zinc-600 hover:text-red-300 underline tactile-btn" id="defaults-style-clear">INHERIT</button>' : ''}
+          </div>
+          <div class="flex flex-wrap items-center gap-1.5 mt-1">
+            <span class="font-mono text-[9px] text-zinc-500">cx</span>
+            ${[1,2,3,4,5].map(n => `<button type="button" class="px-1.5 py-0.5 rounded-full font-mono text-[9px] font-semibold border tactile-btn ${
+              (styleVal ? +styleVal.complexity : 3) === n ? 'bg-white text-zinc-950 border-white' : 'bg-white/[0.05] text-zinc-300 border-white/[0.1] hover:bg-white/[0.12]'
+            }" data-defaults-cx="${n}">${n}</button>`).join('')}
+            <select id="defaults-style-detail" class="rounded-full bg-black/50 border border-white/[0.12] font-mono text-[9px] text-zinc-200 focus:outline-none">
+              ${['low','medium','high'].map(d => `<option value="${d}"${(styleVal ? styleVal.detail : 'medium') === d ? ' selected' : ''}>${d}</option>`).join('')}
+            </select>
+            <select id="defaults-style-prop" class="rounded-full bg-black/50 border border-white/[0.12] font-mono text-[9px] text-zinc-200 focus:outline-none">
+              ${['stubby','even','mixed','lanky'].map(d => `<option value="${d}"${(styleVal ? styleVal.proportions : 'mixed') === d ? ' selected' : ''}>${d}</option>`).join('')}
+            </select>
+            <button type="button" class="px-2.5 py-0.5 rounded-full bg-white/[0.08] hover:bg-white/[0.16] border border-white/[0.12] font-mono text-[9px] font-semibold text-zinc-100 tactile-btn" id="defaults-style-save">SET</button>
+          </div>
+        </div>
       </div>
       ${inherited}`;
 
     host.querySelectorAll('[data-defaults-scope]').forEach(b =>
       b.addEventListener('click', () => { scopeDefaultsScope = b.dataset.defaultsScope; renderScopedDefaults(); }));
+    const scopeDropdown = host.querySelector('#defaults-scope-folder');
+    if (scopeDropdown) scopeDropdown.addEventListener('change', () => {
+      const f = scopeDropdown.value;
+      if (!f) return;
+      scopeDefaultsScope = 'dir:' + f;
+      renderScopedDefaults();
+    });
     const mapBtn = host.querySelector('#defaults-bind-edit');
     if (mapBtn) mapBtn.addEventListener('click', async () => {
       const text = await askText({

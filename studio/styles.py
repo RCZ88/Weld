@@ -227,9 +227,18 @@ def normalize_style(raw) -> dict:
     except Exception:
         s["complexity"] = 3
     if s["symmetry"] not in ("none", "mirror-x", "mirror-z", "radial"):
-        s["symmetry"] = "none"
-    if s["proportions"] not in ASPECT_CAP:
-        s["proportions"] = "mixed"
+        # Same story as proportions: the shape controls say x/y/xy, the
+        # budget text says mirror-x/mirror-z/radial. Translate, don't drop.
+        SYM_WORDS = {"x": "mirror-x", "y": "mirror-z", "xy": "radial",
+                     "mirror-x": "mirror-x", "mirror-z": "mirror-z", "radial": "radial"}
+        s["symmetry"] = SYM_WORDS.get(s["symmetry"], "none")
+    # The shape controls say stubby/even/mixed/lanky; the budget text says
+    # cubic/mixed/elongated. Both vocabularies name the same three caps, so
+    # translate instead of silently normalising an unknown word to "mixed" -
+    # a folder that locked "stubby" was losing its whole point here.
+    PROP_WORDS = {"stubby": "cubic", "even": "mixed", "mixed": "mixed",
+                  "lanky": "elongated", "cubic": "cubic", "elongated": "elongated"}
+    s["proportions"] = PROP_WORDS.get(s["proportions"], "mixed")
     if s["detail"] not in DETAIL_NOTE:
         s["detail"] = "medium"
     s["enforce"] = bool(s["enforce"])

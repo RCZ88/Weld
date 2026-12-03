@@ -66,6 +66,68 @@
     return (n / 1048576).toFixed(1) + ' MB';
   }
 
+  /* ------------------------------------------------------------------
+   * COPY, ROBUSTLY
+   * navigator.clipboard.writeText has three quiet failure modes: it is
+   * undefined on insecure origins, it rejects when the document lost
+   * focus (a click that opened a tab), and on some browsers a string in
+   * the hundreds of kilobytes silently never lands. A prompt that took
+   * a minute to build must never be lost to any of them, so every copy
+   * in the studio goes through here:
+   *   1. the async clipboard API, when present and permitted;
+   *   2. the legacy selected-textarea + execCommand path;
+   *   3. a .txt download - the round is handed over as a file instead
+   *      of dying.
+   * Returns 'clipboard' | 'execCommand' | 'download' so callers can say
+   * which one happened; THROWS only when all three failed.
+   * ------------------------------------------------------------------ */
+  async function copyTextRobust(text) {
+    const s = String(text ?? '');
+    if (navigator.clipboard && window.isSecureContext) {
+      try { await copyTextRobust(s); return 'clipboard'; } catch {}
+    }
+    try {
+      const ta = document.createElement('textarea');
+      ta.value = s;
+      ta.setAttribute('readonly', '');
+      ta.style.cssText = 'position:fixed;left:-9999px;top:0;opacity:0;pointer-events:none';
+      document.body.appendChild(ta);
+      ta.focus();
+      const sel = document.getSelection();
+      const range = document.createRange();
+      range.selectNodeContents(ta);
+      sel.removeAllRanges(); sel.addRange(range);
+      ta.setSelectionRange(0, s.length);
+      const ok = document.execCommand('copy');
+      sel.removeAllRanges();
+      ta.remove();
+      if (ok) return 'execCommand';
+    } catch {}
+    try {
+      const blob = new Blob([s], { type: 'text/plain;charset=utf-8' });
+      const href = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = href;
+      a.download = 'designbridge-prompt-' + new Date().toISOString()
+        .replace(/[:T]/g, '-').slice(0, 19) + '.txt';
+      document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(href), 8000);
+      return 'download';
+    } catch {}
+    throw new Error('No copy method worked - select the text by hand.');
+  }
+
+  /** The one-line report every copy site shares. */
+  function copyResultToast(how, what = 'PROMPT COPIED', detail = '') {
+    if (how === 'download') {
+      toast('TOO BIG FOR THE CLIPBOARD',
+        (detail ? detail + ' — ' : '') + 'saved as a .txt download instead. '
+        + 'The file has everything; open it and paste from there.', 'warn');
+      return;
+    }
+    toast(what, detail, 'ok');
+  }
+
   function toast(title, detail = '', tone = 'neutral') {
     const stack = document.getElementById('toast-stack');
     const tones = {

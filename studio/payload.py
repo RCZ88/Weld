@@ -130,6 +130,10 @@ def mesh_payload(result: CompileResult) -> dict:
     # asks of a building.
     if result.kind == "structure" and sb_core is not None:
         doc = result.doc
+        # The author's notes ride the payload like the prop grammar's
+        # always have - "what this building is" is data, not decoration.
+        if getattr(doc, "notes", None):
+            extra["notes"] = [str(n)[:300] for n in doc.notes[:24]]
         bymat = {}
         for (x, y, z), c in doc.cells.items():
             bymat.setdefault(c.mat, []).append((x, y, z, c))
@@ -291,6 +295,16 @@ def mesh_payload(result: CompileResult) -> dict:
                                for n, f in fx_defs.items()}
             except Exception:
                 extra["fx"] = {}
+        # Custom sound cues, resolved with their voice's defaults - what the
+        # viewport synthesises from (WebAudio, no files) and what an engine
+        # renders from. sfx= on an event resolves against these first.
+        sfx_defs = getattr(doc, "sfx", None) or {}
+        if sfx_defs:
+            try:
+                extra["sfx"] = {n: db_core.sfx_resolved(s)
+                                for n, s in sfx_defs.items()}
+            except Exception:
+                extra["sfx"] = {}
 
     elif result.kind == "prop":
         for part in getattr(result.doc, "parts", []) or []:

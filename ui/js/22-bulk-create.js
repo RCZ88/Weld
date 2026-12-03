@@ -186,21 +186,312 @@
       }));
   }
 
+  /* =====================================================================
+   * ART DIRECTION, IN THE BATCH ITSELF
+   *
+   * The style budget, the palette and the style lock lived only on the
+   * right sidebar - i.e. on the ACTIVE asset - while the batch popup is
+   * where a new set usually starts. Worse, the lock the batch prompt
+   * carried was the active asset's, which is the wrong art direction
+   * whenever the batch files into another folder. The panel states the
+   * direction FOR THE DESTINATION FOLDER (the same ladder the server
+   * resolves), shows the palette that will ride it, and lets the operator
+   * bend any of it for this one batch without touching the saved setup.
+   * =================================================================== */
+  const bulkArt = {
+    open: false,
+    style: null,          // null = follow the DESTINATION FOLDER's own budget
+    lockOverride: null,   // null = use the destination folder's own lock
+    folderLock: '',       // what the destination folder resolves to (display)
+    lockChain: [],        // the ladder: [{scope,label,set}] innermost last
+    folderStyle: null,    // the folder's scoped shape budget (or null)
+    folderStyleLabel: '', // which level set it
+  };
+
+  const ART_DETAIL = ['low', 'medium', 'high'];
+  const ART_SYMM = ['none', 'x', 'y', 'xy'];
+  const ART_PROP = ['stubby', 'even', 'mixed', 'lanky'];
+
+  /* The include switches, mirroring the sidebar's leave-out row. A batch
+   * is a round trip of its own, so it owns the same toggles: untick what
+   * the chat already carries. ANIM is off by default (clips are asked for
+   * when the folder's animation lock demands them, or when ticked). */
+  const bulkCtx = { brief: true, spec: true, anim: false, doctrine: true, lock: true };
+
+  function bulkArtStyle() {
+    // Following means following the FOLDER: its scoped budget over the
+    // studio default - never the open asset's budget, which was the
+    // wrong-style bug (the lock was folder-resolved, the budget was not).
+    if (bulkArt.style) return bulkArt.style;
+    return { ...STYLE_DEFAULT, ...(bulkArt.folderStyle || {}), enforce: true };
+  }
+
+  function bulkDestinationFolder() {
+    const fsel = document.getElementById('bulk-folder-select');
+    if (!fsel) return '';
+    return fsel.value === '__new__'
+      ? document.getElementById('bulk-folder').value.trim() : fsel.value.trim();
+  }
+
+  async function loadBulkFolderLock() {
+    const folder = bulkDestinationFolder();
+    bulkArt.folderLock = '';
+    bulkArt.lockChain = [];
+    bulkArt.folderStyle = null;
+    bulkArt.folderStyleLabel = '';
+    if (!API.LIVE) { renderBulkArt(); renderBulkStyleBanner(); return; }
+    try {
+      // The identity card's lock ladder IS the answer: everything that
+      // covers the destination folder, innermost last. The same call
+      // carries the scoped-defaults ladder, which now includes the style
+      // BUDGET - so the banner can confirm BOTH halves of the art
+      // direction, not just the lock text.
+      const r = await apiCall('/api/identity?folder=' + encodeURIComponent(folder), { method: 'GET' }, true);
+      if (r && r.ok && r.locks) {
+        bulkArt.folderLock = r.locks.text || '';
+        bulkArt.lockChain = (r.locks.chain || []).map(c => ({
+          scope: c.scope, label: c.label, set: !!c.set }));
+      }
+      const styleChain = (r && r.defaults && r.defaults.style) || null;
+      if (styleChain && styleChain.value) {
+        bulkArt.folderStyle = styleChain.value;
+        bulkArt.folderStyleLabel = styleChain.winnerLabel || 'the folder';
+      }
+    } catch { /* offline: the row just says it cannot see it */ }
+    renderBulkArt();
+    renderBulkStyleBanner();
+  }
+
+  function artChip(label, on, attrs, title = '') {
+    return `<button type="button" class="px-2 py-0.5 rounded-full font-mono text-[9.5px] font-semibold border tactile-btn ${
+      on ? 'bg-white text-zinc-950 border-white' : 'bg-white/[0.05] text-zinc-300 border-white/[0.1] hover:bg-white/[0.12]'
+    }" ${attrs} title="${escapeHtml(title)}">${label}</button>`;
+  }
+
+  /** THE STYLE CONFIRMATION. The folder is selected, so the style that
+   * will ride this batch is already decided - the lock ladder (inner over
+   * outer) and the folder's scoped budget. Painted in BOTH stages so it
+   * is in view when the folder is picked and again when the prompt is
+   * copied. This is the answer to "the batch applied the wrong style even
+   * though the folder has its config": the exact ladder, on screen,
+   * before anything is asked of the AI. */
+  function renderBulkStyleBanner() {
+    const folder = bulkDestinationFolder();
+    const lab = document.getElementById('bulk-style-folder-label');
+    if (lab) lab.textContent = folder ? folder + '/' : 'no folder — the studio lock';
+
+    // The lock ladder: one chip per level that covers this folder, the
+    // ones that actually SET a lock highlighted, the innermost winner
+    // marked. Inner overrides outer, and now that is visible.
+    const lockHost = document.getElementById('bulk-style-lock');
+    if (lockHost) {
+      const chain = bulkArt.lockChain.length ? bulkArt.lockChain
+        : [{ scope: '', label: 'studio', set: !!(bulkArt.folderLock || '').trim() }];
+      const setOnes = chain.filter(c => c.set);
+      lockHost.innerHTML = chain.length
+        ? `<div class="flex items-center gap-1 flex-wrap">${chain.map(c => {
+            const winner = c.set && c === setOnes[setOnes.length - 1];
+            return `<span class="px-1.5 py-0.5 rounded-full font-mono text-[9px] font-semibold border ${
+              winner ? 'bg-amber-400/20 text-amber-200 border-amber-400/40'
+                     : c.set ? 'bg-white/[0.08] text-zinc-200 border-white/[0.18]'
+                             : 'bg-white/[0.02] text-zinc-600 border-white/[0.06]'}" ${
+              winner ? 'title="this is the level that wins"' : c.set ? 'title="layers on top of the outer ones"' : 'title="sets nothing here"'
+            }>${escapeHtml(c.label)}${c.set ? ' •' : ''}</span>`;
+          }).join('<span class="material-symbols-outlined text-[11px] text-zinc-600">chevron_right</span>')}</div>`
+          + (setOnes.length
+              ? `<div class="font-mono text-[9px] text-zinc-400 leading-snug pt-0.5 truncate" title="${escapeHtml(bulkArt.folderLock)}">${
+                  escapeHtml(bulkArt.folderLock.split('\n')[0].slice(0, 110))}${
+                  bulkArt.folderLock.split('\n')[0].length > 110 ? '…' : ''}</div>`
+              : '<div class="font-mono text-[9px] text-zinc-600 leading-snug">nothing is locked for this folder — style is free unless bent in step 2</div>')
+        : '<div class="font-mono text-[9px] text-zinc-500">reading the folder…</div>';
+    }
+
+    const st = bulkArtStyle();
+    const budget = document.getElementById('bulk-style-budget');
+    if (budget) {
+      budget.innerHTML = bulkArt.style
+        ? `cx ${st.complexity}/5 · ${st.detail} detail · ${st.symmetry} symmetry · ${st.proportions} <span class="text-amber-300">(bent for this batch)</span>`
+        : `cx ${st.complexity}/5 · ${st.detail} detail · ${st.symmetry} symmetry · ${st.proportions}`
+          + (bulkArt.folderStyle
+              ? ` <span class="text-zinc-500">— from ${escapeHtml(bulkArt.folderStyleLabel)}</span>`
+              : ' <span class="text-zinc-500">— the studio default (this folder sets no budget)</span>');
+    }
+
+    const palHost = document.getElementById('bulk-style-palette');
+    if (palHost) {
+      const pal = (state.palettes || []).find(p => p.active);
+      palHost.innerHTML = pal && pal.colours && pal.colours.length
+        ? pal.colours.slice(0, 12).map(c => {
+            const hx = typeof c === 'string' ? c : (c.hex || c.colour || '');
+            return /^#[0-9A-Fa-f]{6}$/.test(hx)
+              ? `<span class="inline-block w-4 h-4 rounded-md border border-white/25" style="background:${escapeHtml(hx)}" title="${escapeHtml(hx)}"></span>` : '';
+          }).join('') + `<span class="font-mono text-[9px] text-zinc-500 ml-1">${escapeHtml(pal.name || '')}</span>`
+        : '<span class="font-mono text-[9.5px] text-zinc-600">none active — colours are free</span>';
+    }
+
+    // The step-2 one-liner: what the prompt is ABOUT to carry.
+    const applying = document.getElementById('bulk-style-applying');
+    const applyingSub = document.getElementById('bulk-style-applying-sub');
+    if (applying) {
+      const lockBits = bulkCtx.lock
+        ? ((bulkArt.lockOverride !== null ? 'lock (overridden)' : 'folder lock') + (bulkArt.folderLock ? '' : ' — none set'))
+        : 'no lock';
+      applying.textContent = `${folder || 'no folder'} · ${lockBits} · cx ${st.complexity}/5 ${st.detail}`
+        + (bulkCtx.doctrine ? ' · doctrine' : '') + (bulkCtx.spec ? ' · grammar' : '');
+      if (applyingSub) applyingSub.textContent = bulkArt.style ? 'bent for this batch' : 'from the folder';
+    }
+  }
+
+  function renderBulkArt() {
+    const host = document.getElementById('bulk-art-body');
+    if (!host) return;
+    const st = bulkArtStyle();
+    const chev = document.getElementById('bulk-art-chev');
+    const summary = document.getElementById('bulk-art-summary');
+    host.classList.toggle('hidden', !bulkArt.open);
+    host.classList.toggle('flex', !!bulkArt.open);
+    if (chev) chev.textContent = bulkArt.open ? 'expand_less' : 'expand_more';
+    const overridden = bulkArt.style !== null;
+    if (summary) summary.textContent = (overridden ? 'custom for this batch · '
+      : (bulkArt.folderStyle ? `following ${bulkArt.folderStyleLabel} · ` : 'following the folder default · '))
+      + `cx ${st.complexity}/5 · ${st.detail} detail`
+      + (bulkArt.lockOverride !== null ? ' · lock overridden' : '');
+
+    // The palette that rides the prompt, as swatches - the operator sees
+    // the colours the answers are being held to.
+    const pal = (state.palettes || []).find(p => p.active);
+    const swatches = pal && pal.colours && pal.colours.length
+      ? pal.colours.slice(0, 12).map(c => {
+          const hx = typeof c === 'string' ? c : (c.hex || c.colour || '');
+          return /^#[0-9A-Fa-f]{6}$/.test(hx)
+            ? `<span class="inline-block w-4 h-4 rounded-md border border-white/25" style="background:${escapeHtml(hx)}" title="${escapeHtml(hx)}"></span>` : '';
+        }).join('') : '';
+
+    const lockText = bulkArt.lockOverride !== null ? bulkArt.lockOverride : bulkArt.folderLock;
+    const lockFrom = bulkArt.lockOverride !== null ? 'this batch (override)'
+      : (bulkDestinationFolder() || 'the whole studio');
+
+    host.innerHTML = `
+      <div class="flex flex-wrap items-center gap-x-3 gap-y-1.5">
+        <span class="font-mono text-[9px] text-zinc-500 uppercase tracking-wider w-16 shrink-0">Budget</span>
+        <div class="flex items-center gap-1">${[1,2,3,4,5].map(n =>
+          artChip(String(n), +st.complexity === n, `data-art-cx="${n}"`, 'How elaborate each asset may be')).join('')}</div>
+        <span class="font-mono text-[9px] text-zinc-600">complexity</span>
+      </div>
+      <div class="flex flex-wrap items-center gap-x-3 gap-y-1.5">
+        <span class="font-mono text-[9px] text-zinc-500 uppercase tracking-wider w-16 shrink-0">Detail</span>
+        <div class="flex items-center gap-1">${ART_DETAIL.map(d =>
+          artChip(d.toUpperCase(), st.detail === d, `data-art-detail="${d}"`)).join('')}</div>
+      </div>
+      <div class="flex flex-wrap items-center gap-x-3 gap-y-1.5">
+        <span class="font-mono text-[9px] text-zinc-500 uppercase tracking-wider w-16 shrink-0">Symmetry</span>
+        <div class="flex items-center gap-1">${ART_SYMM.map(s =>
+          artChip(s.toUpperCase(), st.symmetry === s, `data-art-symm="${s}"`)).join('')}</div>
+        <span class="font-mono text-[9px] text-zinc-500 uppercase tracking-wider w-14 shrink-0 ml-2">Shape</span>
+        <div class="flex items-center gap-1">${ART_PROP.map(p =>
+          artChip(p.toUpperCase(), st.proportions === p, `data-art-prop="${p}"`)).join('')}</div>
+      </div>
+      <div class="flex items-center gap-2 min-w-0 pt-1 border-t border-white/[0.06]">
+        <span class="font-mono text-[9px] text-zinc-500 uppercase tracking-wider w-16 shrink-0">Palette</span>
+        ${swatches || '<span class="font-mono text-[9.5px] text-zinc-600">none active — colours are free</span>'}
+        ${pal ? `<span class="font-mono text-[9px] text-zinc-500 truncate">${escapeHtml(pal.name || '')}</span>` : ''}
+      </div>
+      <div class="flex flex-col gap-1 pt-1 border-t border-white/[0.06]">
+        <div class="flex items-center gap-2">
+          <span class="font-mono text-[9px] text-zinc-500 uppercase tracking-wider w-16 shrink-0">Lock</span>
+          <span class="font-mono text-[9.5px] ${lockText ? 'text-zinc-300' : 'text-zinc-600'} truncate flex-1" title="${escapeHtml(lockText)}">${
+            lockText ? escapeHtml(lockText.split('\n')[0].slice(0, 90)) : 'nothing set for ' + escapeHtml(lockFrom)}</span>
+          <button type="button" class="font-mono text-[9px] text-zinc-500 hover:text-white underline tactile-btn shrink-0" id="bulk-art-lock-edit">${bulkArt.lockOverride !== null ? 'CLEAR' : 'OVERRIDE…'}</button>
+        </div>
+        <div class="font-mono text-[8.5px] text-zinc-600 pl-[4.4rem]">applies from ${escapeHtml(lockFrom)}</div>
+      </div>
+      ${overridden || bulkArt.lockOverride !== null ? `
+      <div class="flex items-center gap-2 pt-1">
+        <button type="button" class="font-mono text-[9px] text-zinc-500 hover:text-white underline tactile-btn" id="bulk-art-reset">BACK TO THE SAVED SETUP</button>
+      </div>` : ''}`;
+
+    const bend = fn => { fn(); renderBulkArt(); renderBulkStyleBanner(); buildBulkPrompt(); };
+    host.querySelectorAll('[data-art-cx]').forEach(b => b.addEventListener('click', () =>
+      bend(() => { bulkArt.style = { ...bulkArtStyle(), complexity: +b.dataset.artCx }; })));
+    host.querySelectorAll('[data-art-detail]').forEach(b => b.addEventListener('click', () =>
+      bend(() => { bulkArt.style = { ...bulkArtStyle(), detail: b.dataset.artDetail }; })));
+    host.querySelectorAll('[data-art-symm]').forEach(b => b.addEventListener('click', () =>
+      bend(() => { bulkArt.style = { ...bulkArtStyle(), symmetry: b.dataset.artSymm }; })));
+    host.querySelectorAll('[data-art-prop]').forEach(b => b.addEventListener('click', () =>
+      bend(() => { bulkArt.style = { ...bulkArtStyle(), proportions: b.dataset.artProp }; })));
+    const edit = host.querySelector('#bulk-art-lock-edit');
+    if (edit) edit.addEventListener('click', async () => {
+      if (bulkArt.lockOverride !== null) {
+        bulkArt.lockOverride = null;
+        renderBulkArt(); renderBulkStyleBanner(); buildBulkPrompt();
+        return;
+      }
+      const text = await askText({
+        title: 'STYLE LOCK FOR THIS BATCH',
+        label: 'One rule per line. It overrides the folder lock for this round only.',
+        value: bulkArt.folderLock || '', multiline: true, confirmLabel: 'USE IT',
+      });
+      if (text === null) return;
+      bulkArt.lockOverride = text.trim();
+      renderBulkArt(); renderBulkStyleBanner(); buildBulkPrompt();
+    });
+    const reset = host.querySelector('#bulk-art-reset');
+    if (reset) reset.addEventListener('click', () => {
+      bulkArt.style = null; bulkArt.lockOverride = null;
+      renderBulkArt(); renderBulkStyleBanner(); buildBulkPrompt();
+    });
+  }
+
+  (function wireBulkArt() {
+    const head = document.getElementById('bulk-art-head');
+    if (head) head.addEventListener('click', () => {
+      bulkArt.open = !bulkArt.open;
+      renderBulkArt();
+    });
+    const fsel = document.getElementById('bulk-folder-select');
+    if (fsel) fsel.addEventListener('change', async () => {
+      // A different destination folder means a different lock ladder AND
+      // a different folder line in the prompt: refresh the display, then
+      // rebuild the prompt against the new folder.
+      await loadBulkFolderLock();
+      buildBulkPrompt();
+    });
+    // A typed new-folder name changes the banner too (the ladder of the
+    // folder being typed, live).
+    const fnew = document.getElementById('bulk-folder');
+    if (fnew) fnew.addEventListener('input', () => renderBulkStyleBanner());
+    // The include switches: every change repaints the confirmation line
+    // and rebuilds the prompt, so what it says is always what it carries.
+    [['bulk-ctx-brief', 'brief'], ['bulk-ctx-spec', 'spec'], ['bulk-ctx-anim', 'anim'],
+     ['bulk-ctx-doctrine', 'doctrine'], ['bulk-ctx-lock', 'lock']].forEach(([id, key]) => {
+      const el = document.getElementById(id);
+      if (el) el.addEventListener('change', () => {
+        bulkCtx[key] = el.checked;
+        renderBulkStyleBanner();
+        buildBulkPrompt();
+      });
+    });
+  })();
+
   /** The prompt for every item - ONE prompt, the grammar taught once.
    *
    * The old version asked for a full prompt per item and pasted them end
    * to end: N copies of the system briefing, the grammar and the style
    * lock, and an answer that read N output contracts. The batch builder
    * states each distinct track's grammar once, the style lock once, lists
-   * the briefs, and asks for one fenced block per asset. */
+   * the briefs, and asks for one fenced block per asset.
+   *
+   * The style and the lock come from the ART DIRECTION panel when it has
+   * been bent; otherwise BOTH resolve from the DESTINATION folder - the
+   * lock via the folder's ladder, the budget from the folder's scoped
+   * style (styleFromFolder asks the server to do the resolving, so the
+   * prompt and the banner can never disagree). */
   async function buildBulkPrompt() {
     const body = document.getElementById('bulk-prompt-body');
     if (!bulkItems.length) { body.textContent = ''; return; }
     body.textContent = 'building…';
     try {
-      const fsel = document.getElementById('bulk-folder-select');
-      const folder = fsel.value === '__new__'
-        ? document.getElementById('bulk-folder').value.trim() : fsel.value.trim();
+      const folder = bulkDestinationFolder();
       const r = await withBusy('BUILDING ONE BATCH PROMPT…', () => apiCall('/api/prompt/batch', {
         method: 'POST',
         body: JSON.stringify({
@@ -208,17 +499,28 @@
             name: it.name || '', kind: it.track, instruction: it.brief,
           })),
           folder,
-          style: activeStyle(),
-          styleLock: state.settings.styleLock || '',
-          styleLockOn: true,
-          wantClips: true,
+          style: bulkArtStyle(),
+          // Not bent? The folder owns the budget: the server resolves it
+          // from the folder's scoped style and tells us which level set it.
+          styleFromFolder: bulkArt.style === null,
+          // An empty lock means "the server resolves the destination
+          // folder's own ladder" - which is the honest default. Only an
+          // explicit override in the panel rides as text.
+          styleLock: bulkArt.lockOverride || '',
+          styleLockOn: bulkCtx.lock,
+          // The include switches, the same leave-out row the sidebar owns.
+          context: bulkCtx.brief,
+          fullDsl: bulkCtx.spec,
+          wantClips: bulkCtx.anim,
+          doctrine: bulkCtx.doctrine,
         }),
       }));
       const all = r.prompt || '';
       body.textContent = all;
       const meta = document.getElementById('bulk-prompt-meta');
       meta.textContent = `ONE prompt · ${bulkItems.length} item(s) · ${all.length.toLocaleString()} chars`
-        + ` · grammar stated ${r.kinds ? r.kinds.length : 1}x`; 
+        + ` · grammar stated ${r.kinds ? r.kinds.length : 1}x`
+        + (bulkCtx.spec ? '' : ' · grammar skipped (already in chat)');
     } catch (err) {
       body.textContent = 'Could not build the prompt: ' + err.message;
     }
@@ -260,7 +562,7 @@
     bulkStage = n;
     if (n >= 2) { parseBulkItems(); renderBulkItems(); }
     renderCreateMode();
-    if (n === 2) buildBulkPrompt();
+    if (n === 2) { loadBulkFolderLock(); buildBulkPrompt(); renderBulkStyleBanner(); }
     if (n === 3) { renderBulkMatch(); document.getElementById('bulk-results').focus(); }
   }
 
@@ -340,7 +642,16 @@
     if (opts && typeof opts.batch === 'boolean') createMode.batch = opts.batch;
     // A reopened modal starts at the beginning unless it is being resumed.
     if (!opts || !opts.keepStage) { bulkStage = 1; bulkItems = []; }
+    // Each batch starts from the saved setup: no leftover bends from the
+    // last round, same as the style card on the sidebar.
+    bulkArt.style = null; bulkArt.lockOverride = null; bulkArt.folderLock = '';
+    bulkArt.lockChain = []; bulkArt.folderStyle = null; bulkArt.folderStyleLabel = '';
     renderCreateMode();
+    renderBulkStyleBanner();
+    // The banner states the style for the folder that is SELECTED the
+    // moment the popup opens - not only after a change. That is the whole
+    // point of a confirmation: it is there before you look for it.
+    loadBulkFolderLock();
     document.getElementById('bulk-input').focus();
   }
   function closeBulk() { bulkModal.classList.add('hidden'); bulkModal.classList.remove('flex'); }
@@ -488,8 +799,8 @@
     const txt = document.getElementById('bulk-prompt-body').textContent || '';
     if (!txt.trim()) return;
     try {
-      await navigator.clipboard.writeText(txt);
-      toast('PROMPTS COPIED', `${bulkItems.length} item(s) in one copy`, 'ok');
+      copyResultToast(await copyTextRobust(txt), 'PROMPTS COPIED',
+        `${bulkItems.length} item(s) in one copy`);
       setBulkStage(3);
     } catch { toast('COPY FAILED', 'Select the text and copy it by hand.', 'warn'); }
   });

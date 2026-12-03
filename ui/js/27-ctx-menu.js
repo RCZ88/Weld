@@ -161,6 +161,9 @@
     }
     return [
       { label: 'Open', icon: 'open_in_new', run: () => openAsset(pid) },
+      { label: 'Identity card', icon: 'badge',
+        hint: 'who it is',
+        run: () => openIdentityCard({ asset: p.name }) },
       { label: 'New version', icon: 'add', hint: 'blank', run: () => { openAsset(pid); setTimeout(() => startFresh({ from: '', mode: 'edit' }), 300); } },
       '-',
       { label: 'Copy', icon: 'content_copy', run: () => CLIPBOARD.copyAssets([pid]) },
@@ -223,6 +226,9 @@
     return [
       { label: `Select all ${n} inside`, icon: 'checklist', disabled: !n,
         run: () => { state.selectMode = true; state.selection = ids; renderAll(); } },
+      { label: 'Folder card', icon: 'badge',
+        hint: folderLock ? 'art direction set' : 'identity + overrides',
+        run: () => openIdentityCard({ folder: path }) },
       {
         label: `Export all ${n}`, icon: 'download', disabled: !n, children: [
           { label: 'Latest revision of each', icon: 'bolt', children: EXPORT_FORMATS.map(f => ({
@@ -260,6 +266,10 @@
             hint: folderLock.trim() ? '' : 'nothing set',
             run: () => quickFolderStyleLock(path, true) },
         ],
+      },
+      {
+        label: 'Batch rounds', icon: 'build_circle',
+        children: bwFolderMenuItems(path),
       },
       { label: 'New sub-folder here…', icon: 'create_new_folder', run: () => newFolder(path) },
       { label: 'New asset here', icon: 'add', run: () => openNewDesign(path) },

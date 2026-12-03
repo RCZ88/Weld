@@ -280,6 +280,76 @@ _KIND_HINTS = {
 
 
 
+# ----------------------------------------------------------------------
+# Reading the AI's OWN commentary out of a pasted answer.
+#
+# The output contract asks for '## <asset name>' headers, one short line
+# per asset, optional 'deviations:' notes and - when the AI signs its
+# work - a {"signature": {...}} object. None of that is part of any
+# document, so before this it evaporated on filing: the revision said
+# "Intake 3 of 4" no matter what the model actually said about its work,
+# and a signed answer left no trace of who signed it.
+# ----------------------------------------------------------------------
+
+def parse_ai_signature(text: str):
+    """The {"signature": {...}} object from a pasted answer, if any.
+
+    Fenced or bare, anywhere in the text; one level of nesting is enough
+    for the shape the contract teaches. Unknown fields ride along as-is
+    (a source can say anything about itself).
+    """
+    for m in re.finditer(r"\{[^{}]*(?:\{[^{}]*\}[^{}]*)*\}", text or "", re.S):
+        try:
+            obj = json.loads(m.group(0))
+        except Exception:
+            continue
+        if isinstance(obj, dict) and isinstance(obj.get("signature"), dict):
+            sig = obj["signature"]
+            if not (sig.get("by") or sig.get("model") or sig.get("note")):
+                continue
+            return {k: (v if isinstance(v, (str, int, float)) else str(v))
+                    for k, v in sig.items() if v is not None}
+    return None
+
+
+def parse_asset_notes(text: str) -> dict:
+    """{'<asset name>': note} from the '## name' headers and their lines.
+
+    The first short prose line under a header is the summary the output
+    contract asks for; 'deviations:' lines append to it. Fenced document
+    bodies are skipped - they are the assets, not the commentary.
+    """
+    out, cur, in_fence = {}, None, False
+    for raw in (text or "").replace("\r\n", "\n").split("\n"):
+        s = raw.strip()
+        if s.startswith("```"):
+            in_fence = not in_fence
+            continue
+        if in_fence:
+            continue
+        m = re.match(r"^#{1,4}\s+(.+?)\s*$", s)
+        if m:
+            cur = m.group(1).strip()
+            out.setdefault(cur.lower(), "")
+            continue
+        if not s or not cur:
+            continue
+        low = s.lower()
+        if low.startswith("deviations"):
+            note = s.split(":", 1)[-1].strip()
+            prev = out.get(cur.lower(), "")
+            out[cur.lower()] = (prev + " " if prev else "") + "deviations: " + note
+            continue
+        if out.get(cur.lower()):
+            continue
+        # Not a summary: grammar lines, fences of other kinds, huge blobs.
+        first = s.split()[0].lower().strip('"\'')
+        if len(s) > 240 or first in TOP_KEYWORDS or first in BODY_KEYWORDS:
+            continue
+        out[cur.lower()] = s
+    return {k: v for k, v in out.items() if v}
+
+
 def normalize_folder(folder) -> str:
     """One canonical spelling for a folder path.
 

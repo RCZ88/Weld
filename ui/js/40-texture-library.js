@@ -227,11 +227,21 @@
     };
     const grid = list => `<div class="grid grid-cols-6 gap-2">${list.map(tile).join('')}</div>`;
 
+    // THE GROUPS BAR: palette groups (saved, or seeded from a folder's
+    // style lock), the filter chips, and assign mode (72-texgroups.js).
+    const groupsBar = `<div class="flex flex-col gap-1.5" id="texlib-groups-bar">${texGroupsBarHtml()}</div>`;
+
     body.innerHTML = bindBlock
-      + sect('YOUR IMPORTED TEXTURES', mine.length ? grid(mine) : '',
-             mine.length ? '' : 'Drop a PNG above. Re-importing the same name replaces the image everywhere it is bound.')
-      + sect('AUTHORED IN THE TEXTURE DSL', grid(all.filter(t => t.source !== 'imported')),
-             'These are generated, so they stay consistent and can be re-tinted from a palette.');
+      + sect('GROUPS — the palette arrangement', groupsBar,
+             'Groups hold related textures (a folder lock palette, a set you name). FROM LOCK seeds one from a style lock colours.')
+      + (texGroupFilter
+          ? sect(`TEXTURES — ${texGroupFilter === '__ungrouped' ? 'UNGROUPED' : escapeHtml(texGroupFilter)}`,
+                 grid(texGroupFiltered(all)),
+                 texGroupFilter === '__ungrouped' ? 'Everything no group holds.' : '')
+          : sect('YOUR IMPORTED TEXTURES', mine.length ? grid(mine) : '',
+                 mine.length ? '' : 'Drop a PNG above. Re-importing the same name replaces the image everywhere it is bound.')
+            + sect('AUTHORED IN THE TEXTURE DSL', grid(all.filter(t => t.source !== 'imported')),
+                   'These are generated, so they stay consistent and can be re-tinted from a palette.'));
 
     body.querySelectorAll('[data-texlib-slot]').forEach(el => el.addEventListener('click', ev => {
       if (ev.target.closest('[data-texlib-clear]')) return;
@@ -248,7 +258,12 @@
       ev.stopPropagation();
       deleteImportedTexture(el.dataset.texlibDel, el.dataset.texlibName);
     }));
+    const gbar = body.querySelector('#texlib-groups-bar');
+    if (gbar) wireTexGroupsBar(gbar, renderTexLib);
     body.querySelectorAll('[data-texlib-tex]').forEach(el => el.addEventListener('click', async () => {
+      // Assign mode first: clicking a texture while a group is being
+      // built edits the group, not the model's colours.
+      if (texGroupClickToggle(el.dataset.texlibTex)) { renderTexLib(); return; }
       if (!slots.length) {
         toast('NOTHING TO PAINT', 'Choose an asset in PAINT above first.', 'warn');
         return;
@@ -278,6 +293,7 @@
     await loadTexlibTargets();
     await loadTexlibInfo();
     await loadTextureList();
+    await loadTexGroups();
     renderSlots();
     renderTexLib();
   }

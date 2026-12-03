@@ -92,7 +92,7 @@
       const b = (state.blocks || []).find(x => x.id === el.dataset.id);
       if (!b) return;
       if (el.dataset.act === 'copy') {
-        try { await navigator.clipboard.writeText(b.source); toast('BLOCK COPIED', b.name, 'ok'); }
+        try { await copyTextRobust(b.source); toast('BLOCK COPIED', b.name, 'ok'); }
         catch { toast('COPY BLOCKED', 'The browser refused clipboard access.', 'warn'); }
         return;
       }

@@ -145,6 +145,31 @@ def main():
 
     handler = make_handler(storage, html_path)
 
+    # Warm the slot cache in the background: every asset's colour slots
+    # compiled once, ever (they are cached per revision in the slot_cache
+    # table). Without this, the first slot-mapping door a big library
+    # touches pays the whole compile bill in one request; with it, the
+    # server fills the cache while the operator is still opening the UI.
+    # Low priority, small sleeps, one pass - it never blocks a request.
+    def _warm_slots():
+        import time as _t
+        try:
+            boot = storage.get_bootstrap_state()
+            ordered = sorted((boot.get("projects") or {}).items(),
+                             key=lambda kv: (kv[1].get("name") or kv[0]).lower())
+            for pid, p in ordered:
+                if (p.get("track") or "") in ("texture", "structure", ""):
+                    continue
+                try:
+                    storage.asset_slots(pid)
+                except Exception:
+                    pass
+                _t.sleep(0.02)
+        except Exception:
+            pass
+    import threading
+    threading.Thread(target=_warm_slots, name="slot-cache-warmup", daemon=True).start()
+
     server = ThreadingHTTPServer((args.host, args.port), handler)
     print("============================================================")
     print(f"DesignBridge Studio v2 -> http://{args.host}:{args.port}")

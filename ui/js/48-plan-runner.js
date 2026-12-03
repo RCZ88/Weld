@@ -252,7 +252,7 @@
 
   async function copyPageReport(p) {
     try {
-      await navigator.clipboard.writeText(planPageReport(p));
+      await copyTextRobust(planPageReport(p));
       toast('PAGE REPORT COPIED', 'Paste it to your AI; it sees exactly what ran and what failed.', 'ok');
     } catch (err) { toast('COPY FAILED', err.message, 'err'); }
   }
@@ -273,7 +273,7 @@
       </div>`);
     body.querySelector('#plan-copy-err').addEventListener('click', async () => {
       try {
-        await navigator.clipboard.writeText(planPageReport(p)
+        await copyTextRobust(planPageReport(p)
           + '\n\nERROR: ' + planState._lastError.message);
         toast('ERROR COPIED', 'Paste it to your AI so it can fix the plan.', 'ok');
       } catch (err) { toast('COPY FAILED', err.message, 'err'); }
@@ -531,7 +531,7 @@
   async function copyPlanStatus() {
     if (!planState) return;
     try {
-      await navigator.clipboard.writeText(planStatusJson());
+      await copyTextRobust(planStatusJson());
       toast('STATUS COPIED', 'Paste it to the AI; it knows exactly where the plan stopped', 'ok');
     } catch (err) { toast('COPY FAILED', err.message, 'err'); }
   }
@@ -597,7 +597,7 @@
     if (!planState) return;
     try {
       const url = await planRunLink(planState.text);
-      await navigator.clipboard.writeText(url);
+      await copyTextRobust(url);
       toast('LINK COPIED', 'Anyone (or any tab) that opens it gets this plan in the runner', 'ok');
     } catch (err) { toast('LINK FAILED', err.message, 'err'); }
   }

@@ -61,6 +61,23 @@
     set('sb-sunpow', LIGHT_CFG.sunPower, 'sb-sunpow-label', v => (+v).toFixed(1) + '×');
     set('sb-litfloor', LIGHT_CFG.floor, 'sb-litfloor-label', v => (+v).toFixed(2));
     set('sb-litgamma', LIGHT_CFG.gamma, 'sb-litgamma-label', v => (+v).toFixed(1));
+    // Each slider shows only where it has something to configure:
+    //   - exposure is the display itself, always;
+    //   - sun power multiplies the SUN, which only the 3D kinds have;
+    //   - the LIT lift and curve shape the LIT mode's baked colours,
+    //     which only a structure with light data carries.
+    // The row hides, not just the label: a control that does nothing
+    // for the thing on stage is a control that should not be seen.
+    const kind = (state.mesh && state.mesh.kind) || '';
+    const hasLight = !!(state.mesh && state.mesh.ok && state.mesh.light);
+    const is3D = kind === 'model' || kind === 'prop' || kind === 'structure';
+    const sunpow = document.getElementById('sb-sunpow');
+    [sunpow, document.getElementById('sb-litfloor'), document.getElementById('sb-litgamma')]
+      .forEach(el => {
+        if (!el || !el.parentElement) return;
+        const visible = el === sunpow ? is3D : hasLight;
+        el.parentElement.classList.toggle('hidden', !visible);
+      });
     const row = document.getElementById('sb-bright-row');
     if (row) {
       row.classList.toggle('hidden', !LIGHT_CFG.open);

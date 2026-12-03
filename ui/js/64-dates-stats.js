@@ -177,7 +177,7 @@
       root.querySelector('#stats-copy').addEventListener('click', async () => {
         try {
           const r = await apiCall('/api/stats');
-          await navigator.clipboard.writeText(JSON.stringify(r.stats, null, 2));
+          await copyTextRobust(JSON.stringify(r.stats, null, 2));
           toast('STATS COPIED', 'The same numbers as one JSON block.', 'ok');
         } catch (err) { toast('COPY FAILED', err.message, 'err'); }
       });

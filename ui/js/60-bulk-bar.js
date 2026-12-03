@@ -170,6 +170,10 @@
     ids = ids.filter(id => state.projects[id]);
     if (!ids.length) throw new Error('Nothing in that scope — tick assets or pick a folder.');
     const p = getActiveProject();
+    // No styleLock rides the call any more: the server resolves the lock
+    // for the DESTINATION FOLDER (bulkFolder when a folder is picked), the
+    // same ladder an asset inside it would get. The active asset's lock
+    // was the wrong art direction whenever the batch filed elsewhere.
     const r = await apiCall('/api/prompt/batch', {
       method: 'POST',
       body: JSON.stringify({
@@ -179,8 +183,6 @@
                    instruction: q.brief || q.lastInstruction || '' };
         }),
         style: activeStyle(),
-        styleLock: (state.lockResolved && state.lockResolved.text)
-                   || state.settings.styleLock || '',
         styleLockOn: true,
         folder: bulkMode === 'folder' ? bulkFolder : (p && p.folder) || '',
       }),
@@ -201,20 +203,19 @@
         try {
           const text = state.promptText || await buildEngineeredPrompt();
           if (!text) return;
-          await navigator.clipboard.writeText(text);
-          toast('PROMPT COPIED', `${text.length.toLocaleString()} chars — paste into your AI, then drop the reply in Step 3`, 'ok');
+          copyResultToast(await copyTextRobust(text), 'PROMPT COPIED',
+            `${text.length.toLocaleString()} chars — paste into your AI, then drop the reply in Step 3`);
         } catch (err) { toast('COPY FAILED', err.message, 'err'); }
         return;
       }
       try {
         const txt = await withBusy(`BUILDING THE ${bulkMode === 'ai' ? 'PLAN' : 'BATCH'} PROMPT…`,
           () => promptForBulkMode());
-        await navigator.clipboard.writeText(txt);
-        toast(bulkMode === 'ai' ? 'PLAN PROMPT COPIED' : 'BATCH PROMPT COPIED',
+        copyResultToast(await copyTextRobust(txt),
+          bulkMode === 'ai' ? 'PLAN PROMPT COPIED' : 'BATCH PROMPT COPIED',
           bulkMode === 'ai'
             ? 'The AI answers with a plan; paste it into RUN A PLAN.'
-            : 'One prompt, many assets — the reply names each one. Paste it into the intake door.',
-          'ok');
+            : 'One prompt, many assets — the reply names each one. Paste it into the intake door.');
       } catch (err) { toast('COPY FAILED', err.message, 'err'); }
     });
   })();

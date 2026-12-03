@@ -176,7 +176,7 @@
         const b2 = await shelfText('briefguide');
         return `${a}\n\n${'='.repeat(70)}\n\n${b2}`;
       });
-      await navigator.clipboard.writeText(txt);
+      await copyTextRobust(txt);
       btn.classList.add('ring-2', 'ring-white/60');
       setTimeout(() => btn.classList.remove('ring-2', 'ring-white/60'), 700);
       toast('BOTH COPIED', `${txt.length.toLocaleString()} chars — paste at the top of a new AI chat`, 'ok');
@@ -206,7 +206,7 @@
     if (!requireServer()) return;
     try {
       const r = await apiCall('/api/context');
-      await navigator.clipboard.writeText(r.context);
+      await copyTextRobust(r.context);
       toast('BRIEFING COPIED',
         `${r.length.toLocaleString()} chars. This has NO grammar — paste it first, then send a full prompt (COPY FULL) for the AI to work from.`, 'warn');
     } catch (err) { toast('COPY FAILED', err.message, 'err'); }
@@ -219,7 +219,7 @@
   });
   document.getElementById('copy-dsl-btn').addEventListener('click', async () => {
     const text = state.promptText || await buildEngineeredPrompt();
-    try { await navigator.clipboard.writeText(text); } catch {}
+    try { await copyTextRobust(text); } catch {}
     toast('PROMPT COPIED', `${text.length.toLocaleString()} chars — paste into your AI, then drop the reply in Step 2`, 'ok');
   });
 
@@ -350,7 +350,7 @@
     compileAndCommit(document.getElementById('ai-cassette-input').value, document.getElementById('commit-note-input').value.trim()));
 
   document.getElementById('copy-raw-dsl-btn').addEventListener('click', async () => {
-    try { await navigator.clipboard.writeText(document.getElementById('direct-dsl-editor').value); } catch {}
+    try { await copyTextRobust(document.getElementById('direct-dsl-editor').value); } catch {}
     toast('SOURCE COPIED', 'Active document copied');
   });
   document.getElementById('recompile-direct-dsl-btn').addEventListener('click', () => {

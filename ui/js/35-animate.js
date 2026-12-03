@@ -508,7 +508,7 @@
             method: 'POST', body: JSON.stringify({ assets: ids }),
           }));
           prompt = r.prompt || '';
-          await navigator.clipboard.writeText(prompt);
+          await copyTextRobust(prompt);
           btn.classList.add('bg-emerald-400/20');
           setTimeout(() => btn.classList.remove('bg-emerald-400/20'), 700);
           show(`<div class="text-zinc-200">One prompt, ${ids.length} rig(s) — the grammar is stated once.</div>`
@@ -525,7 +525,7 @@
             }),
           }));
           prompt = r.prompt || '';
-          await navigator.clipboard.writeText(prompt);
+          await copyTextRobust(prompt);
           btn.classList.add('bg-emerald-400/20');
           setTimeout(() => btn.classList.remove('bg-emerald-400/20'), 700);
           show(`<div class="text-zinc-200">Prompt copied — ${(r.bones || []).length} bone(s) named in it.</div>`

@@ -23,7 +23,9 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import unquote, urlparse
 
-from studio.dsl import TRACK_KINDS, detect_kind_from_source, document_name, normalize_folder, split_documents
+from studio.dsl import (TRACK_KINDS, detect_kind_from_source, document_name,
+                        normalize_folder, parse_ai_signature, parse_asset_notes,
+                        split_documents)
 from studio.util import now_iso
 
 
@@ -496,6 +498,14 @@ class IntakeMixin:
                 "No design documents found in that text. A document starts with "
                 "`model`, `design` or `texture`, ideally inside a fenced block."
             )
+        # The AI's own commentary: the one-line summary under each
+        # '## <asset>' header, the deviations, and - when it signs its
+        # work - the signature object. These become the revision notes
+        # (so the history says what the MODEL said, not 'Intake 3 of 4')
+        # and the provenance stamp (so 'which AI made this' has an answer
+        # for pasted answers, not only for plans).
+        ai_notes = parse_asset_notes(text)
+        ai_sig = parse_ai_signature(text)
         if len(docs) > 24:
             raise ValueError(f"{len(docs)} documents is more than one intake should carry. Keep it under 24.")
 
@@ -555,9 +565,17 @@ class IntakeMixin:
             return f"{name}_{n}"
 
         results = []
+        signed_pids = []
         for i, doc in enumerate(docs, 1):
             name = document_name(doc)
             kind = detect_kind_from_source(doc) or "model"
+            # The model's own one-liner for THIS asset beats every generic
+            # label: it is what the revision history should say. The key is
+            # the document's own name (the contract's '## <asset name>');
+            # a single-doc round with any header still catches its note.
+            ai_note = ai_notes.get((name or "").lower(), "")
+            if not ai_note and len(docs) == 1 and len(ai_notes) == 1:
+                ai_note = next(iter(ai_notes.values()))
             # A brief typed in step 1 of a staged batch is the only record of
             # what was actually asked for. "Intake 3 of 4" is not that, so the
             # brief wins where there is one.
@@ -601,9 +619,12 @@ class IntakeMixin:
                         or f"Intake: pasted {kind} document" + (f" {name}" if name else ""),
                         "folder": folder,
                         "source": doc,
-                        "note": note or want_brief or f"Intake {i} of {len(docs)}",
+                        "note": ai_note or note or want_brief
+                                 or f"Intake {i} of {len(docs)}",
                     })
                     by_name.setdefault(name or pid, pid)
+                    if ai_sig:
+                        signed_pids.append(pid)
                     with self._connect() as conn:
                         c = conn.execute(
                             "SELECT tag, status, errors FROM commits WHERE project_id=? ORDER BY seq DESC LIMIT 1",
@@ -613,7 +634,8 @@ class IntakeMixin:
                         "projectId": pid,
                         "rawAiResponse": doc,
                         "userPrompt": note or want_brief or f"Intake {i} of {len(docs)}",
-                        "note": note or want_brief or f"Intake {i} of {len(docs)}",
+                        "note": ai_note or note or want_brief
+                                 or f"Intake {i} of {len(docs)}",
                         "mode": "new_take" if mode == "versions" else "edit",
                         "style": payload.get("style"),
                     })
@@ -640,9 +662,21 @@ class IntakeMixin:
             if made:
                 self.stamp_batch(made, batch_id, folder, payload.get("batchLabel") or "")
         made = [r["projectId"] for r in results if r.get("projectId")]
+        # A signed answer stamps every asset it filed - the same provenance
+        # machinery plans use, so SOURCES answers 'which AI made this' for
+        # pasted rounds too. History must never break an intake.
+        if ai_sig and made:
+            try:
+                pids = list(dict.fromkeys(signed_pids + made))
+                self.record_provenance(pids, ai_sig,
+                                       note or "pasted intake round")
+            except Exception:
+                pass
         boot = self.get_bootstrap_state(full_ids=made or (target and [target]) or [])
         boot["intake"] = results
         boot["batchFolder"] = folder if batch_id else ""
+        if ai_sig:
+            boot["signature"] = ai_sig
         return boot
 
 

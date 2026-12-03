@@ -39,23 +39,55 @@
       btn.classList.toggle('text-zinc-950', on);
       btn.classList.toggle('shadow-glow-white', on);
     }
+    // The panel is a SURFACE of the right slab now, like AUTOMATE: the
+    // slab carries .scene-open, the CSS swaps the content, and nothing
+    // floats over the stage. It used to be an immovable overlay at
+    // left-6/top-24 that covered the left pod.
+    const slab = document.getElementById('right-slab-content');
     if (on) {
+      if (window.__worldModeOn) setWorldMode(false);
+      if (typeof automateOpen !== 'undefined' && automateOpen) setAutomateOpen(false);
       assetRoot.visible = false;
       sceneRoot = sceneRoot || new THREE.Group();
       scene.add(sceneRoot);
-      document.getElementById('scene-panel')?.classList.remove('hidden');
-      document.getElementById('scene-panel')?.classList.add('flex');
+      if (slab) slab.classList.add('scene-open');
       frameScene();
       toast('SCENE MODE', 'Add assets from the panel; drag them on the floor to place them.', 'ok');
     } else {
-      document.getElementById('scene-panel')?.classList.add('hidden');
-      document.getElementById('scene-panel')?.classList.remove('flex');
+      if (slab) slab.classList.remove('scene-open');
       clearSceneItems();
       if (sceneRoot) { scene.remove(sceneRoot); }
       assetRoot.visible = true;
       rebuildStage();
     }
+    paintSlabModeButtons();
+    if (window._paintModeRail) window._paintModeRail();
   }
+
+  /** The segmented control in the slab header: which surface is live. */
+  function paintSlabModeButtons() {
+    const ids = [['slab-mode-cad', !sceneModeOn && !window.__worldModeOn && !(typeof automateOpen !== 'undefined' && automateOpen)],
+                 ['slab-mode-auto', (typeof automateOpen !== 'undefined') && automateOpen],
+                 ['slab-mode-scene', sceneModeOn],
+                 ['slab-mode-world', window.__worldModeOn === true]];
+    ids.forEach(([id, on]) => {
+      const b = document.getElementById(id);
+      if (!b) return;
+      b.classList.toggle('bg-white', on);
+      b.classList.toggle('text-zinc-950', on);
+      b.classList.toggle('text-zinc-400', !on);
+    });
+    const t = document.getElementById('slab-title');
+    const s = document.getElementById('slab-sub');
+    const auto = (typeof automateOpen !== 'undefined') && automateOpen;
+    if (t) t.textContent = window.__worldModeOn ? 'WORLD BUILDER'
+      : sceneModeOn ? 'SCENE STAGE'
+      : auto ? 'AI ROUND TRIP' : 'CAD PROMPT ENGINE';
+    if (s) s.textContent = window.__worldModeOn ? 'BLOCKS · MATERIALS · ASSETS'
+      : sceneModeOn ? 'PLACE · ARRANGE · SAVE'
+      : auto ? 'ROLES · PROMPTS · PLANS' : 'SYNTHETIC TOPOLOGY LOOP';
+  }
+  window._paintSlabModeButtons = paintSlabModeButtons;
 
   function clearSceneItems() {
     while (sceneItems.length) {
@@ -367,7 +399,9 @@
     if (document.getElementById('scene-panel')) return;
     const panel = document.createElement('div');
     panel.id = 'scene-panel';
-    panel.className = 'hidden absolute left-6 top-24 z-20 flex-col gap-2 p-3.5 rounded-[22px] glass-pod-panel w-[248px]';
+    // Docked in the right slab: the CSS (studio.css) positions it under
+    // the slab header and swaps it in when the slab carries .scene-open.
+    panel.className = 'flex-col gap-2';
     panel.innerHTML = `
       <div class="flex items-center gap-2">
         <span class="material-symbols-outlined text-[15px] text-emerald-300">theater_comedy</span>
@@ -384,7 +418,8 @@
         <button id="scene-save" class="flex-1 px-2.5 py-1.5 rounded-xl bg-emerald-400/15 hover:bg-emerald-400/25 border border-emerald-400/30 font-mono text-[10px] font-bold text-emerald-200 tactile-btn">SAVE SCENE</button>
       </div>
       <div id="scene-saved" class="flex flex-col max-h-36 overflow-y-auto pr-0.5"></div>`;
-    document.body.appendChild(panel);
+    // The slab, not the body: same dock as AUTOMATE.
+    (document.getElementById('right-slab-content') || document.body).appendChild(panel);
     panel.querySelector('#scene-exit').addEventListener('click', () => setSceneMode(false));
     panel.querySelector('#scene-save').addEventListener('click', saveCurrentScene);
     panel.querySelector('#scene-add').addEventListener('click', () => openSceneAssetPicker());
@@ -394,6 +429,9 @@
       for (const pid of sel) await addAssetToScene(pid);
     });
     wireSceneDrag();
+    // The slab header's SCENE segment enters the surface; CAD leaves it.
+    const seg = document.getElementById('slab-mode-scene');
+    if (seg) seg.addEventListener('click', () => setSceneMode(!sceneModeOn));
   })();
 
   async function openSceneAssetPicker() {

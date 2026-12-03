@@ -58,6 +58,10 @@
 >   by the Studio in order, validated step by step before anything is
 >   written. `POST /api/runbook/prompt|preview|apply`, the RUNBOOK door in
 >   PROMPTS, and `dbcheck.py plan.json --runbook` in the selfcheck bundle.
+>   The plan prompt assembles from named sections — `{"manifest": true}`
+>   lists them with their sizes, `{"sections": [...], "folder": "...",
+>   "task": "..."}` builds only the asked-for parts — and the AUTOMATE
+>   panel's BUILD THE PLAN PROMPT walks it: scope, fields, round, copy.
 > - **Multi-asset texture mapping, always** — every "ASK AI TO MAP" prompt
 >   now teaches the same multi-asset `strata.slotmap.v2` shape (the open
 >   asset is marked, the ask is stated), and the paste door previews exactly
@@ -82,6 +86,55 @@ Two files changed: `index.html` and `studio_server.py`.
 
 ---
 
+
+## What's new in 2026.12.2-5 — the world grows up, the batch door moves to the selection
+
+The full list is in `CHANGELOG.md`. The short version:
+
+- World builder: the texture click is a BRUSH (the past is never
+  repainted; SHIFT-click or the PAINT tool are the explicit doors); the
+  ghost preview is the actual form; a glass border draws the canvas and
+  the panel resizes it to 320x160x320; placed assets play their clips;
+  GROUP (tool 6) + the panel give block structures wind / bob / spin /
+  pulse / explode; the ops vocabulary gained `sun`, `texture`,
+  `group`/`ungroup`/`anim` and the transient `sfx`/`vfx`/`projectile`/
+  `camera` cues, which the apply returns as `events` for the viewport to
+  play once.
+- The world prompt carries the current world (canvas, materials, what
+  stands where, what moves) and EVERY placeable asset grouped by folder
+  — the 60-name page is gone. The client sends per-material counts, not
+  the block map.
+- SELECT BATCH PROCESSES: the selection bar's ⋯ menu opens a menu of
+  every batch round aimed at exactly the ticked assets (`70-selbatch.js`;
+  `/api/prompt/fixbatch` and `/api/prompt/restyle` accept `projectIds`).
+- THE ERRORS BADGE (`71-errors-badge.js`): a header pill with the
+  studio's failing heads; the panel counts per folder and per asset,
+  each one a click from its fix round. `GET /api/errors`.
+- Notes and provenance: `note` is now a STRUCTURE statement too; intake
+  reads pasted answers for the AI's `## name` one-liners (they become
+  revision notes), `deviations:` lines and `{"signature":{...}}` objects
+  (stamped per asset); revision cards show the full date and the `Ⓐ`
+  model chip (`createdAt` now rides the bootstrap).
+- CUSTOM SFX: `sfx <name> <voice>` in the model grammar, eight voices,
+  synthesised in the viewport with WebAudio (`VFX.playSfx`), fired by
+  `sfx=` on events and by world cues; the payload carries the resolved
+  defs.
+- TEXTURE GROUPS (`72-texgroups.js`): saved named groups with filter
+  chips in the library and the world grid; FROM LOCK seeds a group from
+  a folder style lock's named palette by dominant-colour matching.
+  `/api/texgroups` (list/save/delete).
+- New checks: `checks/verify_v25.py` (41 assertions over all of the
+  above). `verify_all.py` and `verify_v24.py` still green.
+
+Files touched this round: `structurebridge.py`, `designbridge.py`,
+`studio/prompts.py`, `studio/http_api.py`, `studio/payload.py`,
+`studio/dsl.py`, `studio/storage/{worlds.py,library.py,intake.py,compile.py,base.py,__init__.py}`,
+`ui/index.html`, `ui/js/{09-stage-bar,15-render,30-selbar,40-texture-library,52-vfx,63-world-builder,69-batch-fix}.js`,
+and the new `ui/js/{70-selbatch,71-errors-badge,72-texgroups}.js`.
+New tables (`texgroups`) are created with IF NOT EXISTS; nothing
+existing is altered.
+
+---
 
 ## What's new in v2.1 — plans, roles, scenes, MCP, and a much faster studio
 

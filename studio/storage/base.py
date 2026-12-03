@@ -162,6 +162,13 @@ class StorageBase:
                     items_json TEXT NOT NULL DEFAULT '[]',
                     updated_at TEXT NOT NULL
                 );
+                CREATE TABLE IF NOT EXISTS slot_cache (
+                    project_id TEXT NOT NULL,
+                    commit_id TEXT NOT NULL,
+                    payload TEXT NOT NULL,
+                    updated_at TEXT,
+                    PRIMARY KEY (project_id, commit_id)
+                );
                 CREATE TABLE IF NOT EXISTS scope_settings (
                     scope TEXT NOT NULL,
                     key TEXT NOT NULL,
@@ -514,6 +521,9 @@ class StorageBase:
                         "parentId": c["parent_id"],
                         "mergeParentId": c["merge_parent_id"],
                         "time": c["time"],
+                        # The full stamp: 'time' is HH:MM, the rail wants
+                        # to say WHICH day a revision landed.
+                        "createdAt": c["created_at"] or "",
                         "status": c["status"],
                         "note": c["note"],
                         "bounds": c["bounds"],

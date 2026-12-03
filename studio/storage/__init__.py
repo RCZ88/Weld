@@ -20,12 +20,13 @@ from studio.storage.backup import BackupMixin
 from studio.storage.autolog import AutoLogMixin
 from studio.storage.worlds import WorldMixin
 from studio.storage.cleanup import CleanupMixin
+from studio.storage.library import LibraryMixin
 
 
 class StudioStorage(StorageBase, CompileMixin, IntakeMixin, ProjectMixin,
                     TextureMixin, ArtDirMixin, MetaMixin, ExportMixin,
                     ScopeMixin, SceneMixin, BackupMixin, ClipboardMixin,
-                    AutoLogMixin, WorldMixin, CleanupMixin):
+                    AutoLogMixin, WorldMixin, CleanupMixin, LibraryMixin):
     """SQLite + Disk Artifact Storage Engine for DesignBridge Studio v2."""
 
     pass

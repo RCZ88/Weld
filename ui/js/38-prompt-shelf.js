@@ -344,7 +344,7 @@
       try {
         const txt = await withBusy('BUILDING THE PROMPT…', () => slotmapPromptFor());
         if (!txt) return;
-        await navigator.clipboard.writeText(txt);
+        await copyTextRobust(txt);
         toast('PROMPT COPIED', 'Ask for one reply that names each asset and its own bind.', 'ok');
       } catch (err) { toast('COPY FAILED', err.message, 'err'); }
     });
@@ -376,7 +376,7 @@
     try {
       const txt = await withBusy('BUILDING THE PROMPT…', () => shelfText(id));
       if (!txt) return;
-      await navigator.clipboard.writeText(txt);
+      await copyTextRobust(txt);
       btn.classList.add('bg-emerald-400/20');
       setTimeout(() => btn.classList.remove('bg-emerald-400/20'), 700);
       const len = document.querySelector(`[data-prompt-len="${id}"]`);

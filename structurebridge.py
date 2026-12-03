@@ -244,6 +244,11 @@ class Doc:
         # A building is not one object; without this there is no way to say
         # "the second floor" or to hide the shell and look inside.
         self.zones = []              # {name, lo, hi, kind, level}
+        # Free-form author notes - what this building IS, its lore, the
+        # intent a reader (or an AI) needs before the geometry makes
+        # sense. Same statement the prop grammar has had all along; a
+        # building could not carry one until now.
+        self.notes = []
 
     def err(self, line, msg, fix=""):
         self.diags.append(("error", line, msg, fix))
@@ -356,6 +361,22 @@ def parse(text):
                 else:
                     doc.err(ln, "size needs three numbers", "size=(24,12,24)")
             doc.seed = int(kw.get("seed", 1))
+            continue
+
+        if head == "note":
+            # note "the keep predates the wall; the gap is deliberate"
+            # One line each; several notes are several lines. The report
+            # prints them under YOUR NOTES and the payload carries them.
+            rest = raw.strip()[len("note"):].strip()
+            if rest.count('"') == 1:
+                doc.err(ln, "this note has an unclosed quote",
+                        'a note is one line: note "..." - break long text '
+                        'into several note lines', "QUOTE")
+            txt = rest.strip().strip('"\'').strip()
+            if txt:
+                doc.notes.append(txt)
+            else:
+                doc.warn(ln, "empty note", 'note "what this part is for"', "EMPTY")
             continue
 
         if head == "zone":
@@ -488,18 +509,29 @@ def parse(text):
             at = _tup(kw.get("at", "(0,0)")) or (0, 0)
             w = int(kw.get("width", 2))
             h = int(kw.get("height", 3 if head == "door" else 2))
-            base = lo[1] + (0 if head == "door" else 1 + at[1])
+            # A door leaves the floor slab standing: it starts one cell ABOVE
+            # the room's floor, so an opening is a threshold and not a hole.
+            # (It used to carve from the floor line itself, punching through
+            # the slab into whatever was under the building.)
+            base = lo[1] + (1 if head == "door" else 1 + at[1])
             every = int(kw.get("every", 0))
             spans = []
             if side in ("north", "south"):
                 z = lo[2] if side == "north" else hi[2]
                 xs = range(lo[0] + 1, hi[0], max(1, every)) if every else [lo[0] + at[0]]
                 for x0 in xs:
+                    # Never let a repeated window run into the corner pier:
+                    # the last w cells of the wall (and the first, handled by
+                    # the range start) hold the structure up.
+                    if x0 + w - 1 >= hi[0]:
+                        continue
                     spans.append([(x0 + i, z) for i in range(w)])
             else:
                 x = hi[0] if side == "east" else lo[0]
                 zs = range(lo[2] + 1, hi[2], max(1, every)) if every else [lo[2] + at[0]]
                 for z0 in zs:
+                    if z0 + w - 1 >= hi[2]:
+                        continue
                     spans.append([(x, z0 + i) for i in range(w)])
             for span in spans:
                 for (cx, cz) in span:
@@ -592,9 +624,35 @@ def parse(text):
                     c.crack = min(3, c.crack + 1 + int(_rand(seed + 7, x, y, z) * 3))
             continue
 
+        if head == "clear":
+            # The inverse of fill: carve a box of cells away. Interior
+            # doorways between abutting rooms, stairwells, double-height
+            # mezzanines, recessed niches, skylights - all of these used to
+            # need door/window tricks on the last room.
+            if not tups:
+                doc.err(ln, "clear needs a from box and a to box",
+                        "clear (4,1,4) (10,6,10)")
+                continue
+            a = _tup(tups[0])
+            b = _tup(kw.get("to", "")) if kw.get("to") else (_tup(tups[1]) if len(tups) > 1 else None)
+            if not a or not b:
+                doc.err(ln, "clear needs both corners",
+                        "clear (4,1,4) to=(10,6,10)")
+                continue
+            clo = [min(a[i], b[i]) for i in range(3)]
+            chi = [max(a[i], b[i]) for i in range(3)]
+            n = 0
+            for x in range(clo[0], chi[0] + 1):
+                for y in range(clo[1], chi[1] + 1):
+                    for z in range(clo[2], chi[2] + 1):
+                        if doc.cells.pop((x, y, z), None) is not None:
+                            n += 1
+            doc.cleared = getattr(doc, "cleared", 0) + n
+            continue
+
         doc.err(ln, f"unknown statement '{head}'",
                 "one of: structure, material, place, fill, room, door, window, "
-                "colonnade, stairs, collapse, rubble, damage")
+                "colonnade, stairs, clear, collapse, rubble, damage")
     return doc
 
 
@@ -928,6 +986,11 @@ def report(doc, allowed_forms=None):
         L.append("ZONES")
         L.append("  none declared - the viewer can only slice this by height.")
         L.append('  Add e.g.  zone "ground floor" (0,0,0) (24,4,24) kind=interior level=0')
+        L.append("")
+    if doc.notes:
+        L.append("YOUR NOTES")
+        for n in doc.notes:
+            L.append(f"  - {n}")
         L.append("")
     L.append("CHECKS")
     for sev, msg, fix in issues:

@@ -52,7 +52,43 @@ SCOPE_KEYS = {
         "kind": "object",
         "what": "required animation clips (name + description each) for models in scope",
     },
+    # The style BUDGET (complexity / detail / symmetry / proportions),
+    # scoped. The style LOCK is art direction text; this is the shape
+    # budget the shape controls set per asset. Scoped, a folder says
+    # "everything here is cx 2, chunky" once, and a batch filed into it
+    # follows the FOLDER's budget instead of whatever asset happened to
+    # be open when the popup was filled - which was the wrong-style bug.
+    "style": {
+        "kind": "object",
+        "what": "shape budget (complexity, detail, symmetry, proportions) for new assets in scope",
+    },
 }
+
+
+def _clean_style_scope(value):
+    """Normalise a scoped style budget to the four known keys.
+
+    Anything a caller might paste - a full style dict from the sidebar,
+    a runbook step, a partial JSON - is reduced to the keys the shape
+    controls actually read, with sane types, so a saved budget never
+    breaks the prompt builder.
+    """
+    if not isinstance(value, dict):
+        return None
+    out = {}
+    try:
+        cx = int(value.get("complexity", 3))
+        if 1 <= cx <= 5:
+            out["complexity"] = cx
+    except (TypeError, ValueError):
+        pass
+    for k, allowed in (("detail", ("low", "medium", "high")),
+                       ("symmetry", ("none", "x", "y", "xy")),
+                       ("proportions", ("stubby", "even", "mixed", "lanky"))):
+        v = str(value.get(k) or "").strip().lower()
+        if v in allowed:
+            out[k] = v
+    return out or None
 
 
 def _clean_anim_lock(value):
@@ -149,6 +185,15 @@ class ScopeMixin:
             value = {"on": bool((value or {}).get("on", True))}
         elif key == "anim_lock":
             value = _clean_anim_lock(value)
+        elif key == "style":
+            value = _clean_style_scope(value)
+            if value is None:
+                # An empty or unusable budget clears the scope's setting
+                # rather than saving a broken one.
+                with self._connect() as conn:
+                    conn.execute("DELETE FROM scope_settings WHERE scope=? AND key=?",
+                                 (scope, key))
+                return {"ok": True, "settings": self.list_scope_settings()}
         else:
             value = str(value or "").strip()
         with self._connect() as conn:
@@ -200,6 +245,59 @@ class ScopeMixin:
             else:
                 out[key] = {"value": None, "from": None, "fromLabel": ""}
         return out
+
+    def defaults_chain_for_folder(self, folder: str) -> dict:
+        """The whole inheritance ladder, per key, for a FOLDER.
+
+        The identity card of a folder shows not just "what applies" but HOW:
+        for every scoped key, the line of levels from the studio down to
+        this folder, which of them set the key, and which one wins (the
+        innermost). This is the "how inner folders override outer ones"
+        answer, as data.
+        """
+        rows = self._scope_rows()
+        chain = self.scopes_for_folder(folder or "")
+        out = {}
+        for key in SCOPE_KEYS:
+            ladder, winner = [], None
+            for sc in chain:
+                v = rows.get(sc, {}).get(key)
+                has = v is not None and v != {} and v != ""
+                ladder.append({"scope": sc, "label": self.lock_label(sc),
+                               "set": has, "value": v if has else None})
+                if has:
+                    winner = sc
+            out[key] = {"ladder": ladder,
+                        "winner": winner,
+                        "winnerLabel": self.lock_label(winner) if winner else "",
+                        "value": next((r["value"] for r in ladder if r["scope"] == winner), None)
+                        if winner else None}
+        return out
+
+    def style_chain_for_folder(self, folder: str) -> dict:
+        """The style BUDGET ladder for a folder: which level sets a budget,
+        which one wins, and the resolved budget itself (or None).
+
+        The batch popup asks this for the DESTINATION folder, so the shape
+        budget a batch follows is the folder's own - not the budget of
+        whatever asset happened to be open. That was the "wrong style
+        applied to my batch" bug: the lock was already folder-resolved but
+        the budget silently followed the sidebar.
+        """
+        try:
+            chain = self.defaults_chain_for_folder(folder).get("style") or {}
+        except Exception:
+            chain = {}
+        return chain
+
+    def resolved_style_for_folder(self, folder: str) -> dict:
+        """The style budget a NEW asset filed into this folder would get.
+
+        Returns {} when no level sets one - the caller falls back to its
+        own default, never to another asset's budget.
+        """
+        v = self.style_chain_for_folder(folder).get("value")
+        return dict(v) if isinstance(v, dict) and v else {}
 
     def resolved_slot_bindings(self, project_id: str) -> dict:
         """Scoped bindings merged under the asset's own, per colour.

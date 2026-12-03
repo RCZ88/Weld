@@ -191,9 +191,11 @@ check("thumb cached (2nd hit fast)", second < first * 0.6 or second < 0.05,
 # ---------------------------------------------------------------- plan prompt
 print("== PROMPT ==")
 code, r = jreq("POST", "/api/runbook/prompt", {})
-check("plan prompt teaches v2 + roles of state",
+check("plan prompt teaches v2 + the catalog contract",
       "strata.plan.v2" in r["prompt"] and "ask_human" in r["prompt"]
-      and "THE ASSETS THAT EXIST" in r["prompt"])
+      and "THE LIBRARY" in r["prompt"]
+      and "AT A GLANCE" in r["prompt"]
+      and "HOW TO SEE THE REST" in r["prompt"])
 
 # ---------------------------------------------------------------- cleanup
 print("== CLEANUP ==")

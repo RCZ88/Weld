@@ -234,21 +234,67 @@ class ArtDirMixin:
 
 
 
+    def folder_of_project(self, project_id: str) -> str:
+        """One project's folder, as a single-row read.
+
+        scope resolution used to hydrate the WHOLE bootstrap to learn one
+        asset's folder - and it runs per asset in the slot walks, so a
+        40-asset prompt paid 40 full-library reads. One indexed row is
+        the honest cost of the question.
+        """
+        try:
+            with self._connect() as conn:
+                row = conn.execute(
+                    "SELECT folder FROM projects WHERE id=?",
+                    (project_id,)).fetchone()
+            return ((row["folder"] if row else "") or "").strip("/")
+        except Exception:
+            return ""
+
     def scopes_for_asset(self, project_id: str) -> list:
         """Which lock scopes cover this asset, general to specific."""
-        boot = self.get_bootstrap_state()
-        proj = boot["projects"].get(project_id) or {}
-        folder = (proj.get("folder") or "").strip("/")
+        return self.scopes_for_folder(self.folder_of_project(project_id))
+
+
+
+    def scopes_for_folder(self, folder: str) -> list:
+        """Which scopes cover a FOLDER itself: global, the project whose
+        root holds it, then every ancestor folder down to it. General to
+        specific, innermost last - the same ladder an asset inside the
+        folder would see, minus the asset's own settings."""
+        folder = (folder or "").strip().strip("/")
         out = [self.SCOPE_ALL]
         for w in self.list_workspaces():
-            root = w["root"]
-            if folder == root or folder.startswith(root + "/"):
+            root = (w["root"] or "").strip("/")
+            if root and (folder == root or folder.startswith(root + "/")):
                 out.append(f"prj:{w['id']}")
         if folder:
-            segs = folder.split("/")
+            segs = [s for s in folder.split("/") if s.strip()]
             for i in range(len(segs)):
                 out.append("dir:" + "/".join(segs[:i + 1]))
         return out
+
+
+
+    def lock_chain_for_folder(self, folder: str, fallback: str = "") -> dict:
+        """The whole style-lock ladder for a folder, with who sets what.
+
+        This is the answer to "which folder am I actually styling?": every
+        level that covers the folder, whether it carries a lock, and the
+        layered text an asset inside it would receive. The innermost level
+        with a body is the one the UI marks as winning for its own scope.
+        """
+        stored = {l["scope"]: l["body"] for l in self.list_locks()}
+        if self.SCOPE_ALL not in stored and (fallback or "").strip():
+            stored[self.SCOPE_ALL] = fallback
+        chain = []
+        for sc in self.scopes_for_folder(folder):
+            body = (stored.get(sc) or "").strip()
+            chain.append({"scope": sc, "label": self.lock_label(sc),
+                          "set": bool(body), "body": body})
+        return {"chain": chain,
+                "text": "\n\n".join(c["body"] for c in chain if c["set"]),
+                "innermost": next((c["scope"] for c in reversed(chain) if c["set"]), None)}
 
 
 

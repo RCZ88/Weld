@@ -756,6 +756,45 @@ FX_DEFAULTS = {
 }
 
 
+# Sound voices. Like particle kinds, a voice is a recipe the compiler
+# owns; the AI tunes the numbers. The viewport synthesises them with
+# WebAudio (no audio files, no licensing, no loading); an engine can
+# either do the same from these params or drop in a sample that matches.
+SFX_VOICES = {
+    "thump":  "low body hit with a fast drop - impacts, footsteps, slams",
+    "slash":  "bright noise swept down - sword swings, claws",
+    "boom":   "noise over a deep sine, long tail - explosions, crashes",
+    "chime":  "clean tone with an octave shimmer - pickups, UI, success",
+    "whoosh": "noise that swells and fades - dashes, throws, wind-ups",
+    "laser":  "a fast falling buzz - shots, beams, sci-fi",
+    "roar":   "gritty saw with noise - boss abilities, engines",
+    "blip":   "a dry tick - menu cues, ticks, footsteps in UI",
+}
+
+SFX_PARAMS = ("wave", "freq", "freq2", "dur", "gain", "attack", "decay",
+              "noise", "sweep", "tune")
+
+SFX_DEFAULTS = {
+    "thump":  {"wave": "sine", "freq": 160, "freq2": 45, "dur": 0.16, "gain": 0.8, "attack": 0.002, "decay": 0.14, "noise": 0.12},
+    "slash":  {"wave": "saw", "freq": 2400, "freq2": 300, "dur": 0.14, "gain": 0.5, "attack": 0.002, "decay": 0.12, "noise": 0.75},
+    "boom":   {"wave": "sine", "freq": 110, "freq2": 30, "dur": 0.6, "gain": 0.9, "attack": 0.004, "decay": 0.55, "noise": 0.55},
+    "chime":  {"wave": "sine", "freq": 880, "freq2": 880, "dur": 0.35, "gain": 0.45, "attack": 0.004, "decay": 0.3, "noise": 0.0, "tune": 2.0},
+    "whoosh": {"wave": "noise", "freq": 400, "freq2": 900, "dur": 0.3, "gain": 0.5, "attack": 0.08, "decay": 0.2, "noise": 1.0},
+    "laser":  {"wave": "saw", "freq": 1800, "freq2": 120, "dur": 0.12, "gain": 0.5, "attack": 0.001, "decay": 0.1, "noise": 0.15, "sweep": "exp"},
+    "roar":   {"wave": "saw", "freq": 90, "freq2": 55, "dur": 0.8, "gain": 0.85, "attack": 0.05, "decay": 0.7, "noise": 0.6},
+    "blip":   {"wave": "square", "freq": 660, "freq2": 660, "dur": 0.05, "gain": 0.35, "attack": 0.001, "decay": 0.04, "noise": 0.0},
+}
+
+
+def sfx_resolved(sfx):
+    """An SFXDef with its voice's defaults filled in - what the viewport
+    synthesises from and any engine renders from. Declared values win."""
+    out = {"voice": sfx.voice}
+    out.update(SFX_DEFAULTS.get(sfx.voice, {}))
+    out.update(sfx.params or {})
+    return out
+
+
 def fx_resolved(fx):
     """An FXDef with its kind's defaults filled in - what the viewport and
     any engine render from. Declared values win; defaults only fill gaps."""
@@ -833,6 +872,20 @@ class FXDef:
         self.name, self.kind, self.params, self.line = name, kind, params, line
 
 
+class SFXDef:
+    """A named sound cue described by synthesis, not by a file.
+
+    `sfx slam boom dur=0.5` is a sound the studio can PREVIEW with zero
+    assets: the viewport synthesises it with WebAudio from these numbers.
+    Events fire one with sfx=<name>, the world can cue one directly, and
+    an engine either synthesises the same way or drops in a sample that
+    matches the recipe. Custom SFX are first-class citizens of a model
+    document, like fx defs - authored, versioned, restyled.
+    """
+    def __init__(self, name, voice, params, line):
+        self.name, self.voice, self.params, self.line = name, voice, params, line
+
+
 class Anim:
     def __init__(self, name, loop, line, dur=None, mirror=False, close=False, fps=None):
         self.name, self.loop, self.line = name, loop, line
@@ -854,6 +907,7 @@ class ModelDoc:
         self.order = []
         self.anims = {}
         self.fx = {}               # name -> FXDef
+        self.sfx = {}              # name -> SFXDef
         self.sockets = {}          # name -> Socket (tip points on bones)
         self.diags, self.repairs = [], []
 
@@ -1609,6 +1663,57 @@ def parse_model(text, doc=None):
                         params[k] = v.strip('"\'')
             cur_anim.events.append(AnimEvent(etype, ename, t, bone, params, ln, socket))
             continue
+        if head == "sfx":
+            # sfx slam boom dur=0.5 noise=0.6
+            if len(words) < 2:
+                doc.err(ln, "sfx needs a name and a voice",
+                        'sfx slam boom dur=0.5', "NAME"); continue
+            sname, svoice = words[0], words[1].lower()
+            if svoice not in SFX_VOICES:
+                alt = _suggest_m(svoice, list(SFX_VOICES))
+                doc.err(ln, f"unknown sfx voice '{svoice}'",
+                        f"did you mean '{alt}'?" if alt else "voices: " + ", ".join(SFX_VOICES),
+                        "VOICE"); continue
+            if sname in doc.sfx:
+                doc.err(ln, f"sfx '{sname}' already defined", "use a different name", "DUP"); continue
+            params = {}
+            bad = False
+            for k, v in kw.items():
+                if k == "wave":
+                    w = v.strip().lower()
+                    if w not in ("sine", "square", "saw", "triangle", "noise"):
+                        doc.err(ln, f"sfx wave={v} is not a wave",
+                                "wave=sine|square|saw|triangle|noise", "WAVE")
+                        bad = True
+                    else:
+                        params["wave"] = w
+                elif k == "sweep":
+                    s = v.strip().lower()
+                    params["sweep"] = s if s in ("exp", "lin") else "exp"
+                elif k in ("freq", "freq2", "dur", "gain", "attack", "decay",
+                           "noise", "tune"):
+                    try:
+                        f = float(v)
+                    except ValueError:
+                        doc.err(ln, f"sfx {k}={v} is not a number", f"{k}=0.5", "NUM")
+                        bad = True
+                    else:
+                        # Ranges that keep a cue audible rather than
+                        # subsonic/ultrasonic by typo.
+                        if k in ("freq", "freq2"):
+                            f = max(20, min(12000, f))
+                        elif k in ("gain", "noise"):
+                            f = max(0, min(1, f))
+                        elif k in ("dur", "attack", "decay"):
+                            f = max(0.01, min(4, f))
+                        params[k] = f
+                else:
+                    doc.warn(ln, f"sfx '{sname}' ignores unknown param '{k}'",
+                             "known: " + ", ".join(SFX_PARAMS), "PARAM")
+            if not bad:
+                doc.sfx[sname] = SFXDef(sname, svoice, params, ln)
+            continue
+
         if head == "fx":
             # fx hit_spark spark color=#ffd34d count=16 life=0.35
             if len(words) < 2:
@@ -1654,10 +1759,10 @@ def parse_model(text, doc=None):
                 doc.fx[fname] = FXDef(fname, fkind, params, ln)
             continue
 
-        alt = _suggest_m(head, ["model", "bone", "box", "animation", "key", "event", "fx"])
+        alt = _suggest_m(head, ["model", "bone", "box", "animation", "key", "event", "fx", "sfx"])
         doc.err(ln, f"unknown statement '{head}'",
                 f"did you mean '{alt}'?" if alt else
-                "statements: model, bone, box, animation, key, event, fx", "STMT")
+                "statements: model, bone, box, animation, key, event, fx, sfx", "STMT")
 
     # validation
     for nm, b in doc.bones.items():
@@ -1694,6 +1799,31 @@ def parse_model(text, doc=None):
                         "REF")
             else:
                 used_fx.add(fxref)
+    # sfx= on an event names either a custom sfx in this document or a
+    # cue in the engine's sound bank - both are legal, so an unknown name
+    # is only a WARNING when the document defines custom sfx at all (then
+    # a typo most likely meant one of them).
+    if doc.sfx:
+        for anim in doc.anims.values():
+            for ev in anim.events:
+                ref = ev.params.get("sfx")
+                if ref is None or str(ref) in doc.sfx:
+                    continue
+                doc.warn(ev.line, f"event '{ev.name}' cues sfx '{ref}' which this"
+                         " document does not define",
+                         "it will fall back to the engine's bank voice - define"
+                         f" it with:  sfx {ref} thump", "REF")
+    used_sfx = set()
+    for anim in doc.anims.values():
+        for ev in anim.events:
+            ref = ev.params.get("sfx")
+            if ref is not None:
+                used_sfx.add(str(ref))
+    if doc.anims:
+        for name, s in doc.sfx.items():
+            if name not in used_sfx:
+                doc.warn(s.line, f"sfx '{name}' is never fired by any event",
+                         f'fire it from a clip:  event sfx "{name}" t=0.3 sfx={name}', "DEAD")
     if doc.anims:
         for name, f in doc.fx.items():
             if name not in used_fx:
@@ -3881,6 +4011,7 @@ def prompt_model(brief, runnable=False):
     spin <bone> axis=y rate=360                  # constant deg/s, loop-safe
     event <type> "<name>" t=<seconds> [bone=|socket=] [params]
   fx <name> <kind> color=#rrggbb count=16 ...    # particle effect, used by events
+  sfx <name> <voice> freq=440 dur=0.2 ...        # custom sound cue, used by events
   pivot defaults to (0,0,0); parent defaults to none (a root bone).
   mirror=true writes half a symmetric loop and reflects it; close=true ends
   a loop on its t=0 pose; fps=12 plays stepped (animating on twos).
@@ -3889,6 +4020,11 @@ def prompt_model(brief, runnable=False):
   event types: hit window telegraph fx sfx camera footstep projectile message
   hit params: dur= radius= dmg= knock= hitstop= (passed through to the engine)
   fx kinds: spark burst ring flash smoke trail muzzle beam projectile aura debris
+  sfx voices: thump slash boom chime whoosh laser roar blip
+  sfx params: wave=sine|square|saw|triangle|noise freq= freq2= dur= gain=0..1
+               attack= decay= noise=0..1 sweep=exp|lin tune=
+               (freq sweeps freq -> freq2 over dur; noise layers a hiss;
+               tune adds a harmonic multiple, e.g. tune=2 is one octave up)
   ORIENTATION: the model faces -Z (the default camera sees its front).
   +X rotation swings a limb hanging at rest FORWARD (toward the front);
   -X swings it backward. Front of the head, toes and weapons point -Z.""")
@@ -3920,6 +4056,7 @@ bone arm_r parent=body pivot=(-7,15,0)
   box from=(-11,3,-3) to=(-7,15,3) color=#47553a
 socket fist_r bone=arm_r offset=(0,-12,0)
 fx slam_dust ring color=#d8c9a3 size=3 count=22 life=0.5
+sfx slam_thud boom dur=0.5 noise=0.6 freq2=32
 animation "slam" loop=false
   key arm_r t=0 rot=(0,0,0) ease=in_back
   key arm_r t=0.25 rot=(150,0,0) ease=out_back
@@ -3928,6 +4065,7 @@ animation "slam" loop=false
   key arm_r t=0.9 rot=(0,0,0) ease=in_out
   event telegraph "windup" t=0.05 bone=arm_r
   event hit "impact" t=0.36 socket=fist_r dur=0.1 radius=2.5 dmg=12 knock=8 hitstop=0.06
+  event sfx "thud" t=0.36 socket=fist_r sfx=slam_thud
   event fx "dust" t=0.36 socket=fist_r fx=slam_dust
   event camera "shake" t=0.36 strength=0.5
   event sfx "boom" t=0.36 sfx="sfx_slam_heavy"

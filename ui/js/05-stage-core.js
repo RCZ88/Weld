@@ -301,6 +301,31 @@
 
   /** Textures are flat art, so show the real generated PNG on a tile grid. */
   function buildTexturePlane(url, px) {
+    // The texture's display form is a CHOICE now (65-texture-shapes.js):
+    // the standard cuts of one block - cube, half slab, quarter plate,
+    // the 1/8 sub-cube, stair, column, panel - plus every one-block
+    // shape asset in the library. The tile is laid on at fixed density:
+    // a box that spans half the block shows the matching half of the
+    // tile, never a squashed whole one. Falls back to the plain cube
+    // when the shape module has not loaded (it never has not, but a
+    // driver fault in one file must not blank the stage).
+    if (typeof buildTextureDisplay === 'function') {
+      const id = (state.settings && state.settings.texShape) || 'cube';
+      try {
+        if (id.startsWith('lib:')) {
+          // Asynchronous library shape: the stage shows the cube now and
+          // the true shape replaces it the moment it arrives.
+          buildTextureOnLibraryShape(url, id.slice(4)).then(grp => {
+            if (state.mesh && state.mesh.kind === 'texture') {
+              while (assetRoot.children.length) assetRoot.remove(assetRoot.children[0]);
+              assetRoot.add(grp);
+              resetView(true);
+            }
+          }).catch(() => {});
+        }
+        return buildTextureDisplay(url, id.startsWith('lib:') ? 'cube' : id);
+      } catch { /* fall through to the plain cube below */ }
+    }
     const grp = new THREE.Group();
     const loader = new THREE.TextureLoader();
     loader.setCrossOrigin('anonymous');
@@ -399,6 +424,9 @@
       payload = { ok: false, error: err.message };
     }
     state.mesh = payload;
+    // The texture display remembers the payload so the shape picker can
+    // re-render instantly, with no refetch (65-texture-shapes.js).
+    if (window._rememberTexturePayload) window._rememberTexturePayload(payload);
     // The clip list and the duration are DOM, so they are populated here
     // rather than inside the 3D builder - a machine with no working WebGL
     // should still be able to see which clips a revision carries.

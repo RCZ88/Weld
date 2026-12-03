@@ -76,8 +76,24 @@ TOOLS = [
     },
     {
         "name": "list_assets",
-        "description": "Every asset in the library: name, track (model/prop/texture/structure/auto), "
-                       "folder, revision count and whether its head revision compiles.",
+        "description": "Assets in the library, one page at a time: name, track "
+                       "(model/prop/texture/structure/auto), folder, revision count. "
+                       "The reply says how many matched and the offset to ask for next - "
+                       "page through a library of any size instead of fetching it all.",
+        "inputSchema": {"type": "object", "properties": {
+            "folder": {"type": "string", "description": "one folder and everything under it, e.g. mobs/guards"},
+            "search": {"type": "string", "description": "only names containing this"},
+            "track": {"type": "string", "description": "model, prop, texture, structure or auto"},
+            "limit": {"type": "number", "description": "page size, 1..500 (default 100)"},
+            "offset": {"type": "number", "description": "skip this many matches (default 0)"},
+            "order": {"type": "string", "description": "newest or oldest, by created date"},
+        }},
+    },
+    {
+        "name": "catalog",
+        "description": "The library at a glance: total assets, counts by track, counts by "
+                       "folder - the compact summary that says what exists before you page "
+                       "through names with list_assets.",
         "inputSchema": {"type": "object", "properties": {}},
     },
     {
@@ -98,8 +114,22 @@ TOOLS = [
     },
     {
         "name": "plan_prompt",
-        "description": "The full plan prompt with the live library baked in (assets, folders, colours, "
-                       "textures, projects). Read it once before writing plans.",
+        "description": "The plan prompt with the live library baked in. Full by default; pass sections "
+                       "(ids from plan_manifest) and/or folder/task for a slim prompt that fits any "
+                       "context window - only the asked-for parts are built.",
+        "inputSchema": {"type": "object", "properties": {
+            "sections": {"type": "array", "items": {"type": "string"},
+                          "description": "section ids to include (omit = all): head, flow_ops, lookup_op, "
+                                          "library_ops, ops_detail, rules, folders, assets, projects, colors, textures"},
+            "folder": {"type": "string", "description": "scope the state pages to one folder and everything under it"},
+            "task": {"type": "string", "description": "one line on what this round is for; rides at the top of the prompt"},
+            "nameLimit": {"type": "integer", "description": "how many names the library page carries (1-200, default 40)"},
+        }},
+    },
+    {
+        "name": "plan_manifest",
+        "description": "The plan prompt's sections with their sizes and what each carries - the menu "
+                       "plan_prompt assembles from. Ask it when a round only needs part of the studio.",
         "inputSchema": {"type": "object", "properties": {}},
     },
     {
@@ -182,15 +212,40 @@ def _tool_health(args):
 
 
 def _tool_list_assets(args):
-    boot = _call("GET", "/api/bootstrap")
+    # A library with thousands of assets cannot be one tool reply; the
+    # query side pages, so the tool pages too. Same parameters, same
+    # reply shape, so what a prompt teaches and what a tool returns
+    # never disagree.
+    import urllib.parse as _u
+    q = {k: v for k, v in {
+        "what": "assets",
+        "folder": args.get("folder") or "",
+        "search": args.get("search") or "",
+        "track": args.get("track") or "",
+        "limit": args.get("limit") or 100,
+        "offset": args.get("offset") or 0,
+        "order": args.get("order") or "",
+    }.items() if v not in ("", None)}
+    r = _call("GET", "/api/query?" + _u.urlencode(q))
     rows = []
-    for pid, p in (boot.get("projects") or {}).items():
-        head = (p.get("commits") or [{}])[-1]
-        rows.append(f'{p.get("name")}  [{p.get("track") or "auto"}]'
-                    + (f'  in {p.get("folder")}/' if p.get("folder") else "")
-                    + f'  {p.get("commitCount", len(p.get("commits") or []))} revision(s)'
-                    + f'  head: {head.get("status", "?")}')
-    return "\n".join(rows) or "(the library is empty)"
+    for a in (r.get("assets") or []):
+        rows.append(f'{a.get("name")}  [{a.get("track")}]'
+                    + (f'  in {a.get("folder")}/' if a.get("folder") else "")
+                    + f'  updated {str(a.get("updated") or "")[:10]}')
+    head = f'{r.get("total", 0)} match(es), showing {r.get("returned", "")}.'
+    if r.get("next"):
+        head += f'  More: offset={r.get("offset", 0) + r.get("count", 0)}.'
+    return head + "\n" + ("\n".join(rows) or "(nothing on this page)")
+
+
+def _tool_catalog(args):
+    r = _call("GET", "/api/query?what=catalog")
+    tracks = "  ".join(f"{v} {k}" for k, v in sorted((r.get("tracks") or {}).items()))
+    folders = "  ".join(f"{f.get('path')}/ {f.get('count')}"
+                        for f in (r.get("folders") or [])[:20])
+    return (f"{r.get('total', 0)} asset(s).\nBy type: {tracks}\n"
+            f"By folder: {folders or '(no folders)'}\n"
+            "Page names with list_assets (folder, search, track, limit, offset).")
 
 
 def _pid_of(name: str) -> str:
@@ -239,8 +294,28 @@ def _tool_read_source(args):
 
 
 def _tool_plan_prompt(args):
-    r = _call("POST", "/api/runbook/prompt", {})
+    # The slim door: a round that only touches one corner of the studio
+    # does not need the whole lecture. Sections left out are never built,
+    # so a slim prompt is small AND fast to assemble.
+    body = {}
+    if isinstance(args.get("sections"), list) and args["sections"]:
+        body["sections"] = args["sections"]
+    for key in ("folder", "task", "nameLimit"):
+        if args.get(key) is not None:
+            body[key] = args[key]
+    r = _call("POST", "/api/runbook/prompt", body)
     return r.get("prompt") or ""
+
+
+def _tool_plan_manifest(args):
+    r = _call("POST", "/api/runbook/prompt", {"manifest": True})
+    lines = [f"The plan prompt's sections (full prompt: {r.get('fullChars', 0)} chars,",
+             f"{r.get('totalAssets', 0)} assets in the library):", ""]
+    for s in r.get("sections") or []:
+        lines.append(f"  {s['id']:<12} {s['chars']:>6} chars  {s['label']} - {s['what']}")
+    lines += ["", "Ask plan_prompt with sections=[...] (and folder=..., task=...) to get only those parts.",
+              "head is always included - it is the contract of the reply."]
+    return "\n".join(lines)
 
 
 def _tool_validate_plan(args):
@@ -336,9 +411,11 @@ def _tool_animate_apply(args):
 HANDLERS = {
     "health": _tool_health,
     "list_assets": _tool_list_assets,
+        "catalog": _tool_catalog,
     "get_asset": _tool_get_asset,
     "read_asset_source": _tool_read_source,
     "plan_prompt": _tool_plan_prompt,
+    "plan_manifest": _tool_plan_manifest,
     "validate_plan": _tool_validate_plan,
     "apply_plan": _tool_apply_plan,
     "slotmap": _tool_slotmap,

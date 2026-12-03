@@ -67,7 +67,7 @@ Everything the UI calls is in `http_api.py`. The newer ones:
 
 | Route | What it does |
 |---|---|
-| `POST /api/runbook/prompt` | the prompt that teaches the runbook format, with real assets/folders/textures listed |
+| `POST /api/runbook/prompt` | the prompt that teaches the runbook format, with real assets/folders/textures listed. `{"manifest": true}` lists its sections with sizes; `{"sections": [...], "folder": "...", "task": "...", "nameLimit": N}` assembles only the asked-for parts (the AUTOMATE stepper's door) |
 | `POST /api/runbook/preview` | dry-run a whole plan, step by step, nothing written |
 | `POST /api/runbook/apply` | execute the plan in order; one failure does not stop the rest |
 | `POST /api/slotmap/prompt` | the colour→texture prompt — always the multi-asset v2 shape, scoped by the ask |

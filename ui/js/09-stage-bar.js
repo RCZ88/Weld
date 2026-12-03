@@ -54,20 +54,45 @@
   function renderStageBar() {
     const pod = document.getElementById('view-pod');
     if (!pod) return;
-    // A texture has no 3D view to light, so there is nothing to show. Every
-    // other kind gets the sun; only a building gets the inside.
+    // A texture is flat art: no sun, no interior, no gizmo. But it does
+    // have one real question now - WHICH FORM the tile is judged on - so
+    // the pod shows for a texture with the shape picker and BORDERS only.
     const kind = (state.mesh && state.mesh.kind) || '';
+    const isTex = kind === 'texture' && state.mesh && state.mesh.ok;
     const is3D = kind === 'model' || kind === 'prop' || kind === 'structure';
-    pod.classList.toggle('hidden', !is3D);
-    pod.classList.toggle('flex', is3D);
-    if (!is3D) return;
-    document.getElementById('view-kind').textContent = kind;
-    setViewFold(viewFolded);
+    const showPod = is3D || isTex;
+    pod.classList.toggle('hidden', !showPod);
+    pod.classList.toggle('flex', showPod);
+    document.getElementById('view-kind').textContent = isTex ? 'TEXTURE' : kind;
+    if (showPod) setViewFold(viewFolded);
+    // The sun/bright block belongs to the 3D kinds; a texture preview has
+    // no lighting configuration, so none of it shows.
+    const buttons = document.getElementById('sb-stage-buttons');
+    if (buttons) {
+      buttons.classList.toggle('hidden', isTex);
+      buttons.classList.toggle('flex', !isTex);
+    }
+    if (typeof renderTextureShapeBar === 'function') renderTextureShapeBar();
+    // The BRIGHT panel's rows are per-kind too (57-light-controls.js);
+    // repaint it so its sliders match what is on stage.
+    if (typeof paintLightCfg === 'function') paintLightCfg();
+    if (!showPod) return;
 
     const inside = document.getElementById('view-interior');
     const struct = kind === 'structure';
     inside.classList.toggle('hidden', !struct);
     inside.classList.toggle('flex', struct);
+
+    // The LIT toggle is a structure's own feature: only a build carries
+    // light levels. It used to sit in the camera bar for every kind and
+    // toast "needs a structure" when pressed - a setting with nothing to
+    // configure should not be on screen at all.
+    const litBtn = document.getElementById('cam-lit');
+    if (litBtn) {
+      const hasLight = !!(state.mesh && state.mesh.ok && state.mesh.light);
+      litBtn.classList.toggle('hidden', !hasLight);
+      litBtn.classList.toggle('flex', hasLight);
+    }
 
     const mark = (id, on, tone) => {
       const b = document.getElementById(id);
@@ -314,6 +339,7 @@
         advanceEvents(prevT, animTime);
       }
     }
+    if (window.__worldTick) { try { window.__worldTick(dt); } catch {} }
     if (window.VFX) { try { VFX.tick(dt); } catch {} }
     if (autoRotate) { orb.az += dt * 0.45; applyCamera(); }
     renderer.render(scene, camera);

@@ -208,13 +208,32 @@ document arrives, so a document that fails here fails there too.
         engineered_prompt = payload.get("engineeredPrompt", "")
         mode = payload.get("mode", "edit")
         style_lock_at_compile = (payload.get("styleLock") or "").strip()
-        note = (payload.get("note") or user_prompt[:52] or "Compiled AI DSL revision").strip()
+        # The signature, when the answer carries one, becomes this
+        # revision's provenance; the AI's own one-liner is resolved after
+        # the DSL is extracted (it knows the document's name).
+        from studio.dsl import parse_ai_signature, parse_asset_notes
+        _ai_sig = parse_ai_signature(raw_response)
+        _ai_notes = parse_asset_notes(raw_response)
+        note = (payload.get("note") or user_prompt[:52]
+                or "Compiled AI DSL revision").strip()
         auto_fork = bool(payload.get("autoFork", False))
         thumb_data_url = payload.get("thumbnail", "")
 
         dsl = self.extract_dsl(raw_response)
         if not dsl:
             raise ValueError("No DSL content found in AI response")
+        # The model's own one-liner for THIS asset (under its '## name'
+        # header) beats every generic label for the revision note.
+        try:
+            from studio.dsl import document_name as _doc_name
+            _nm = (_doc_name(dsl) or "").lower()
+        except Exception:
+            _nm = ""
+        _ai_note = _ai_notes.get(_nm, "") if _nm else ""
+        if not _ai_note and len(_ai_notes) == 1:
+            _ai_note = next(iter(_ai_notes.values()))
+        if _ai_note:
+            note = _ai_note
 
         ts = now_iso()
         with self._connect() as conn:
@@ -355,4 +374,15 @@ document arrives, so a document that fails here fails there too.
                                  (nice, ts, project_id))
 
         self._write_project_manifest(project_id)
-        return self.get_bootstrap_state(full_ids=[project_id])
+        # A signed single answer stamps the asset it revised, exactly like
+        # a signed plan or a signed batch would.
+        if _ai_sig:
+            try:
+                self.record_provenance([project_id], _ai_sig,
+                                       note or user_prompt[:80] or "pasted revision")
+            except Exception:
+                pass
+        boot = self.get_bootstrap_state(full_ids=[project_id])
+        if _ai_sig:
+            boot["signature"] = _ai_sig
+        return boot

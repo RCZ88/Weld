@@ -341,6 +341,45 @@
                 transform .3s cubic-bezier(.16, 1, .3, 1),
                 visibility 0s linear .3s;
   }
+  /* =================================================================
+   * SCENE + WORLD — the same docking contract as AUTOMATE. These two
+   * used to float over the stage (absolute, left-6, top-24): immovable,
+   * covering the left pod and whatever else lived there. They are now
+   * surfaces of the RIGHT SIDEBAR: the slab header stays, the CAD tabs
+   * ease out, the scene/world surface eases in. Nothing floats, nothing
+   * is covered, and the panels gain the slab's own width and scrolling.
+   * ================================================================= */
+  #scene-panel, #world-panel {
+    position: absolute; left: 0; right: 0; top: 78px; bottom: 0; z-index: 30;
+    display: flex; flex-direction: column; gap: 8px;
+    padding: 14px 16px 16px;
+    overflow-y: auto; overscroll-behavior: contain;
+    opacity: 0; transform: translateX(32px); visibility: hidden;
+    transition: opacity .3s cubic-bezier(.16, 1, .3, 1),
+                transform .3s cubic-bezier(.16, 1, .3, 1),
+                visibility 0s linear .3s;
+  }
+  #right-slab-content.scene-open #scene-panel,
+  #right-slab-content.world-open #world-panel {
+    opacity: 1; transform: none; visibility: visible;
+    transition: opacity .3s cubic-bezier(.16, 1, .3, 1) .07s,
+                transform .3s cubic-bezier(.16, 1, .3, 1) .07s,
+                visibility 0s;
+  }
+  /* Only one surface at a time: opening one closes the other two. */
+  #right-slab-content.scene-open #world-panel,
+  #right-slab-content.world-open #scene-panel,
+  #right-slab-content.automate-open #scene-panel,
+  #right-slab-content.automate-open #world-panel,
+  #right-slab-content.scene-open #automate-panel,
+  #right-slab-content.world-open #automate-panel {
+    opacity: 0; visibility: hidden;
+  }
+  #right-slab-content.scene-open > :not(#scene-panel):not(.pod-resizer):not(#slab-header),
+  #right-slab-content.world-open > :not(#world-panel):not(.pod-resizer):not(#slab-header) {
+    opacity: 0; transform: translateX(-20px);
+    pointer-events: none;
+  }
   #right-slab-content.automate-open #automate-panel {
     opacity: 1; transform: none; visibility: visible;
     transition: opacity .3s cubic-bezier(.16, 1, .3, 1) .07s,
@@ -935,3 +974,61 @@
     overflow: hidden;
   }
   #world-panel { z-index: 20; }
+
+  /* --- v2.4 round 3: no popup may outgrow the screen -------------------
+   * The LOCKS page (the folder style config) and the FEATURE MATRIX were
+   * born with h-[90vh] - a class the frozen Tailwind snapshot never
+   * contained - so BOTH full-screen pages rendered with no height cap at
+   * all: the card grew past the viewport, the body never scrolled, and
+   * everything past the fold was unreachable. The class is compiled here
+   * like every other invented token, and the two pages additionally get
+   * the cap BY ID so no future class rename can bring the bug back.
+   * The min-height spacers that were dead for the same reason ride along. */
+  .h-\[90vh\] { height: 90vh; }
+  @media (max-height: 600px) { .h-\[90vh\] { height: 95vh; } }
+  .min-h-\[52px\] { min-height: 52px; }
+  .min-h-\[58px\] { min-height: 58px; }
+  .min-h-\[420px\] { min-height: 420px; }
+  #locks-page > div, #feature-matrix-modal > div { max-height: 92vh; }
+  /* The same two pages (and the ask dialog's amber notes) carried three
+   * more tokens the snapshot never had: the card background itself
+   * (bg-[#0d0f14] - the page rendered transparent behind its blur), the
+   * close-button tint, and the 80% amber note text. */
+  .bg-\[\#0d0f14\] { background-color: #0d0f14; }
+  .bg-white\/\[0\.09\] { background-color: rgba(255, 255, 255, 0.09); }
+  .text-amber-200\/80 { color: rgba(253, 230, 138, 0.8); }
+
+  /* --- v2.4 round 3: the plan prompt stepper ----------------------------
+   * THE PLAN PROMPT, IN STEPS: scope, fields, task - the popup that
+   * assembles a plan prompt small enough to always copy. Same centred,
+   * viewport-capped shape as every dialog in the app: the card can never
+   * be taller than the screen, and its body scrolls on its own. */
+  #plan-steps-modal {
+    position: fixed; inset: 0; z-index: 300;
+    display: flex; align-items: center; justify-content: center;
+    padding: clamp(12px, 5vh, 64px) clamp(12px, 6vw, 80px);
+    background: rgba(4, 5, 8, 0.62);
+    backdrop-filter: blur(6px);
+    -webkit-backdrop-filter: blur(6px);
+  }
+  #plan-steps-modal.hidden { display: none !important; }
+  #plan-steps-card {
+    width: min(880px, 100%);
+    max-height: min(88vh, 900px);
+    display: flex; flex-direction: column; min-height: 0;
+    background: rgba(18, 20, 26, 0.96);
+    border: 1px solid rgba(255, 255, 255, 0.16);
+    border-radius: 22px;
+    box-shadow: 0 32px 80px -12px rgba(0, 0, 0, 0.85),
+                inset 0 1px 0 rgba(255, 255, 255, 0.16);
+    overflow: hidden;
+  }
+  #plan-steps-body { overflow-y: auto; min-height: 0; }
+  #plan-steps-preview {
+    max-height: 220px; overflow-y: auto; min-height: 0;
+    white-space: pre-wrap; word-break: break-word;
+  }
+  #plan-steps-preview::-webkit-scrollbar, #plan-steps-body::-webkit-scrollbar { width: 6px; }
+  #plan-steps-preview::-webkit-scrollbar-thumb, #plan-steps-body::-webkit-scrollbar-thumb {
+    background: rgba(255, 255, 255, 0.18); border-radius: 3px; }
+

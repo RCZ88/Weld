@@ -82,7 +82,7 @@
       try {
         const txt = await withBusy('BUILDING THE PROMPT…', () => slotmapPromptFor());
         if (!txt) return;
-        await navigator.clipboard.writeText(txt);
+        await copyTextRobust(txt);
         toast('PROMPT COPIED', 'Ask the AI, then paste its reply back here or in the mapping door.', 'ok');
       } catch (err) { toast('COPY FAILED', err.message, 'err'); }
     });

@@ -126,7 +126,7 @@
       try {
         const txt = await withBusy('BUILDING THE PROMPT…', p.get);
         if (!txt) return;
-        await navigator.clipboard.writeText(txt);
+        await copyTextRobust(txt);
         b.textContent = 'COPIED';
         setTimeout(() => { b.textContent = 'COPY'; }, 900);
       } catch (err) { toast('COPY FAILED', err.message, 'err'); }

@@ -132,7 +132,7 @@
     try {
       const text = await buildRenamePrompt();
       if (!text) return;
-      await navigator.clipboard.writeText(text);
+      await copyTextRobust(text);
       btn.classList.add('bg-emerald-300');
       setTimeout(() => btn.classList.remove('bg-emerald-300'), 700);
       toast('PROMPT COPIED', `${renameScope === 'versions' ? 'Version' : 'Asset'} inventory and the JSON contract — paste it into any AI`, 'ok');

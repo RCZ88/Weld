@@ -131,7 +131,7 @@
         const url = b.dataset.getExample;
         try {
           const r = await apiCall(url, { method: 'GET' }, true);
-          await navigator.clipboard.writeText(JSON.stringify(r, null, 2));
+          await copyTextRobust(JSON.stringify(r, null, 2));
           toast('RESULT COPIED', url + ' — the JSON is on your clipboard.', 'ok');
         } catch (err) { toast('QUERY FAILED', err.message, 'err'); }
       }));
@@ -172,6 +172,13 @@
     automateOpen = open;
     automateDom();
     renderAutomateLinks();
+    // The slab now has four surfaces: CAD, AUTOMATE, SCENE, WORLD. Entering
+    // AUTOMATE leaves the stage modes; the segmented control and the slab
+    // title are repainted by the one painter that knows all four.
+    if (open) {
+      if (typeof sceneModeOn !== 'undefined' && sceneModeOn) setSceneMode(false);
+      if (window.__worldModeOn) setWorldMode(false);
+    }
     // The history summary refreshes every time the surface comes up, so
     // "what has run" is never a stale number.
     if (open && typeof renderAutoHistorySummary === 'function') renderAutoHistorySummary();
@@ -197,10 +204,9 @@
     }
     // The header stays put in both surfaces; only its words say which
     // one is live.
-    const t = document.getElementById('slab-title');
-    const s = document.getElementById('slab-sub');
-    if (t) t.textContent = open ? 'AI ROUND TRIP' : 'CAD PROMPT ENGINE';
-    if (s) s.textContent = open ? 'ROLES · PROMPTS · PLANS' : 'SYNTHETIC TOPOLOGY LOOP';
+    // Last word: the four-surface painter, so the segmented control and
+    // the header can never disagree with the stage modes.
+    if (window._paintSlabModeButtons) window._paintSlabModeButtons();
   }
 
   /* ------------------------------------------------------------------ *
@@ -213,7 +219,12 @@
     renderAutomateLinks();
     const cad = document.getElementById('slab-mode-cad');
     const auto = document.getElementById('slab-mode-auto');
-    if (cad) cad.addEventListener('click', () => setAutomateOpen(false));
+    // CAD leaves EVERY surface: automate, scene and world alike.
+    if (cad) cad.addEventListener('click', () => {
+      setAutomateOpen(false);
+      if (typeof sceneModeOn !== 'undefined' && sceneModeOn) setSceneMode(false);
+      if (window.__worldModeOn) setWorldMode(false);
+    });
     if (auto) auto.addEventListener('click', () => setAutomateOpen(true));
   })();
 
@@ -279,7 +290,11 @@
    * toggle follows. The 'prompts' tab is a real tab now — it stays. */
   const _origSwitchRightTab = switchRightTab;
   switchRightTab = function (tab, silent) {
+    // Any tab of the CAD engine means the CAD surface: leave AUTOMATE and
+    // the two stage modes (whose panels dock in this same slab).
     if (automateOpen) setAutomateOpen(false);
+    if (typeof sceneModeOn !== 'undefined' && sceneModeOn) setSceneMode(false);
+    if (window.__worldModeOn) setWorldMode(false);
     return _origSwitchRightTab(tab, silent);
   };
 

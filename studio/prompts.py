@@ -26,9 +26,104 @@ from urllib.parse import unquote, urlparse
 from studio.blockshape import blockshape_block
 from studio.compile_bridge import HAS_DESIGNBRIDGE, db_core
 from studio.dsl import TRACK_KINDS, detect_kind_from_source, resolve_kind
-from studio.guides import CORE_12, GOTCHAS, STRUCTURE_GRAMMAR, STYLE_KNOWN_KEYS, SYSTEM_CONTEXT, _FORM_NOTE
+from studio.guides import ARCHITECTURE_DOCTRINE, CORE_12, GOTCHAS, INDUSTRIAL_DOCTRINE, STRUCTURE_GRAMMAR, STYLE_KNOWN_KEYS, SYSTEM_CONTEXT, _FORM_NOTE
 from studio.palette import nearest_in_palette, palette_of, palette_table
 from studio.styles import DETAIL_NOTE, clips_block, normalize_style, size_budget_note, slot_block, style_constraints_text, texture_target_block
+
+
+# ---------------------------------------------------------------------
+# The catalog contract
+#
+# Prompts used to paste the whole asset list: the first 60-80 names, then
+# "... and 233 other assets" (or worse, silence). Three failure modes
+# followed: the model invented names it was never shown, the prompt outgrew
+# a clipboard at a few hundred assets, and a thousand-asset library made
+# every copy a second of jank. The contract now is:
+#
+#   1. THE CATALOG rides the prompt - counts by track and folder, not
+#      names. It is the same size at 40 assets and at 40,000.
+#   2. A FIRST PAGE of names is included so a model can act immediately.
+#   3. THE QUERY CARD teaches the model (or its operator) how to page the
+#      rest on demand: the GET/POST read side, the MCP tool, or asking
+#      the operator to paste the next page.
+#
+# Nothing is truncated silently any more: the prompt says exactly how much
+# of the library is in front of the model and how to see any other part.
+# ---------------------------------------------------------------------
+def catalog_summary(storage) -> dict:
+    """Counts by track and folder - the compact form that rides prompts."""
+    boot = storage.get_bootstrap_state()
+    projects = boot.get("projects") or {}
+    by_track, by_folder = {}, {}
+    for p in projects.values():
+        tr = (p.get("track") or "auto")
+        by_track[tr] = by_track.get(tr, 0) + 1
+        f = (p.get("folder") or "").strip("/")
+        by_folder[f or "(unfiled)"] = by_folder.get(f or "(unfiled)", 0) + 1
+    return {"total": len(projects), "tracks": by_track, "folders": by_folder}
+
+
+def catalog_block(storage, shown: int = 0, what: str = "assets") -> str:
+    """The catalog + the query card, as prompt text.
+
+    `shown` is how many names the caller already printed inline, so the
+    block can say precisely what fraction of the library is in front of
+    the model and how to reach the rest.
+    """
+    s = catalog_summary(storage)
+    tracks = "  ".join(f"{v} {k}s" if k != "auto" else f"{v} untracked"
+                       for k, v in sorted(s["tracks"].items())) or "(empty)"
+    folders = sorted(s["folders"].items(), key=lambda kv: (-kv[1], kv[0]))
+    folder_line = "  ".join(f"{k}/ {v}" for k, v in folders[:14])
+    if len(folders) > 14:
+        folder_line += f"  (+{len(folders) - 14} more folders)"
+    L = [
+        f"THE LIBRARY AT A GLANCE - {s['total']} asset(s) in total",
+        f"  By type: {tracks}",
+        f"  By folder: {folder_line or '(no folders yet)'}",
+    ]
+    if shown and s["total"] > shown:
+        L.append(f"  The {what} listed below are the first {shown} of {s['total']}.")
+    L += [
+        "",
+        "HOW TO SEE THE REST (never guess a name)",
+        "  The studio answers read-only queries. Use whichever door you have:",
+        "  - A tool-calling agent: MCP tool list_assets takes folder, search,",
+        "    track, limit (max 500), offset - page through it.",
+        "  - HTTP access: GET /api/query?what=assets&limit=100&offset=0",
+        "    (add &folder=mobs, &search=guard, &track=model, &order=newest).",
+        "    POST /api/query with the same keys as JSON works too.",
+        "    The reply is {assets: [...], total, offset, next} - follow `next`.",
+        "  - Neither: ASK THE OPERATOR to paste the page you need. Say the",
+        "    query in plain words ('paste the assets in mobs/, offset 100').",
+        "  /api/query?what=catalog is this block as JSON; ?what=tree is the",
+        "  whole folder arrangement; ?what=asset&name=X is one asset's card.",
+    ]
+    return "\n".join(L)
+
+
+def query_names_page(storage, folder: str = "", track: str = "",
+                     limit: int = 60, placeable_only: bool = False) -> list:
+    """One page of real asset rows for a prompt: name, track, folder.
+
+    The same _asset_row shape /api/query returns, so what a model reads in
+    a prompt and what it gets from a query never disagree.
+    """
+    boot = storage.get_bootstrap_state()
+    out = []
+    for pid, p in (boot.get("projects") or {}).items():
+        if placeable_only and (p.get("track") or "") in ("texture",):
+            continue
+        f = (p.get("folder") or "").strip("/")
+        if folder and not (f == folder.strip("/") or f.startswith(folder.strip("/") + "/")):
+            continue
+        tr = p.get("track") or "auto"
+        if track and track != "any" and tr.lower() != track.lower():
+            continue
+        out.append({"id": pid, "name": p.get("name") or pid,
+                    "folder": f, "track": tr})
+    out.sort(key=lambda r: (r["folder"], r["name"].lower()))
+    return out[:max(1, min(500, limit))]
 
 
 
@@ -97,6 +192,22 @@ def lock_dims_line(style: dict, kind: str = "model") -> str:
         bits += [f"{t['proportions']} proportions", f"symmetry {t['symmetry']}"]
     return ", ".join(bits)
 
+
+
+def doctrine_block(kind: str) -> str:
+    """The craft layer for one track: how to design WELL, not just legally.
+
+    The doctrine is OPTIONAL (the operator can switch it off in the prompt
+    includes row, like BRIEF and SPEC) but ON by default: a model that
+    only knows the grammar ships watertight beige boxes. One doctrine per
+    track - architecture for structure, industrial design for prop - and
+    never rules from another track's world.
+    """
+    if kind == "structure":
+        return ARCHITECTURE_DOCTRINE.rstrip()
+    if kind == "prop":
+        return INDUSTRIAL_DOCTRINE.rstrip()
+    return ""
 
 
 def style_lock_text(lock: str, style: dict = None, kind: str = "model") -> str:
@@ -603,6 +714,15 @@ def build_engineered_prompt(payload):
     if GOTCHAS.get(kind):
         extra.append(GOTCHAS[kind])
 
+    # The design doctrine: the craft layer, after the grammar and before the
+    # art direction. Optional (like BRIEF and SPEC) but ON by default - the
+    # operator asked for it to ship with every prompt until they say otherwise.
+    doctrine = ""
+    if payload.get("doctrine", True) is not False:
+        doctrine = doctrine_block(kind)
+        if doctrine:
+            extra.append(doctrine)
+
     if auto_track:
         src = "the current source" if detect_kind_from_source(dsl) else "the brief"
         extra.append(
@@ -795,6 +915,8 @@ def build_engineered_prompt(payload):
          "why parts are placed, never fused"),
         ("Known failures", "FAILURES THAT ACTUALLY HAPPEN", False, False,
          "the mistakes this track invites, and their causes"),
+        ("Design doctrine", "DOCTRINE", bool(doctrine), False,
+         "the craft layer - how to design well, not just legally"),
         ("Standing art direction", "STANDING ART DIRECTION", bool(lock_block), True,
          "your style lock, repeated every round"),
         ("Shape budget", "SHAPE BUDGET", True, False,
@@ -927,11 +1049,26 @@ def build_batch_prompt(payload):
         P.append("")
         P.append("=" * 70)
         P.append(f"THE {kind.upper()} GRAMMAR - applies to every {kind} below")
-        P.append(grammar_for(kind))
+        if payload.get("fullDsl", True) is False:
+            # SPEC switched off: the grammar is already in this chat. Say so
+            # in one line rather than pasting it again - a batch prompt in a
+            # long conversation was half repeated grammar.
+            P.append("(omitted - the " + kind + " grammar is earlier in this chat.")
+            P.append(" Write " + kind + " documents in exactly that grammar;")
+            P.append(" if you are unsure of any statement, ask before inventing.)")
+        else:
+            P.append(grammar_for(kind))
         if kind == "structure":
             P.append(STRUCTURE_GRAMMAR)
         if GOTCHAS.get(kind):
             P.append(GOTCHAS[kind])
+        # The craft layer rides the batch too - the same doctrine the single
+        # prompt carries, ON by default, once per distinct track.
+        if payload.get("doctrine", True) is not False:
+            d = doctrine_block(kind)
+            if d:
+                P.append("")
+                P.append(d)
 
     # ---- one style lock, one shape budget -------------------------------
     lock_block = style_lock_text(style_lock, style, kinds[0])
@@ -1000,18 +1137,335 @@ def build_batch_prompt(payload):
             "lines": text.count("\n") + 1}
 
 
-def jsonpick_prompt(projects: list) -> str:
+# ---------------------------------------------------------------------
+# BATCH REPAIR + BATCH RESTYLE - the whole-folder round trips.
+#
+# The single-asset FIX mode fixed one asset at a time; a folder with eight
+# broken models meant eight copy-paste rounds. Both builders below treat
+# the FOLDER as the unit: scan it, show the operator what is wrong (or
+# what is being restyled), compile everything the AI needs into ONE
+# prompt, and take one pasted answer that the intake files as new
+# revisions of the existing assets (dup=version).
+# ---------------------------------------------------------------------
+
+def _error_lines(report: str, cap: int = 10) -> list:
+    """The [ERROR] lines out of a compiler report, capped and de-noised."""
+    out = []
+    for line in (report or "").splitlines():
+        s = line.rstrip()
+        if "[ERROR]" in s or s.lstrip().startswith("FIX:"):
+            out.append(s)
+        if len(out) >= cap * 2:
+            break
+    return out[:cap] or ["(the revision is marked FAIL but carries no error lines)"]
+
+
+def _folder_projects(storage, folder: str) -> list:
+    """Every project in a folder (and below), with its head commit row."""
+    folder = (folder or "").strip().strip("/")
+    boot = storage.get_bootstrap_state()
+    out = []
+    for pid, p in (boot.get("projects") or {}).items():
+        f = (p.get("folder") or "").strip("/")
+        if folder and not (f == folder or f.startswith(folder + "/")):
+            continue
+        commits = p.get("commits") or []
+        head = next((c for c in commits if c.get("id") == p.get("headCommitId")), None) \
+            or (commits[-1] if commits else None)
+        out.append({"id": pid, "name": p.get("name") or pid,
+                    "folder": f, "track": p.get("track") or "auto",
+                    "brief": p.get("brief") or "",
+                    "head": head or {}})
+    out.sort(key=lambda r: r["name"].lower())
+    return out
+
+
+def fixbatch_scan(storage, folder: str = "", project_ids: list = None) -> list:
+    """Every asset in a folder (or an explicit list) whose head FAILS.
+
+    Returns rows the UI shows before any prompt is built - the operator
+    sees WHAT is broken and HOW MANY before committing to a round.
+    """
+    rows = _folder_projects(storage, folder)
+    if project_ids is not None:
+        want = {str(x) for x in project_ids}
+        rows = [r for r in rows if r["id"] in want or r["name"] in want]
+    broken = []
+    for r in rows:
+        head = r["head"]
+        if not head:
+            continue
+        if (head.get("status") or "PASS") == "PASS" and not head.get("errors"):
+            continue
+        broken.append({
+            "id": r["id"], "name": r["name"], "kind": r["track"],
+            "tag": head.get("tag") or "", "errors": head.get("errors") or 1,
+            "lines": _error_lines(head.get("report") or ""),
+            "source": head.get("dsl") or "",
+        })
+    return broken
+
+
+def fixbatch_prompt(storage, folder: str = "", project_ids: list = None,
+                    include_source: bool = True, doctrine: bool = True) -> dict:
+    """ONE repair prompt for every broken asset in a folder.
+
+    The grammar is stated once per distinct track (the same economy as the
+    batch-create prompt); each broken asset appears with its error lines
+    and - unless the operator said the sources are already in the chat -
+    its full current document. The answer is one fenced block per asset,
+    which the studio files as new revisions of the SAME assets.
+    """
+    broken = fixbatch_scan(storage, folder, project_ids)
+    if not broken:
+        return {"ok": True, "prompt": "", "broken": [], "count": 0}
+    # The intake caps one paste at 24 documents; a bigger repair set is
+    # split into rounds, worst (most errors) first.
+    broken.sort(key=lambda r: -int(r["errors"] or 0))
+    over = []
+    if len(broken) > 24:
+        over = broken[24:]
+        broken = broken[:24]
+
+    kinds = []
+    for b in broken:
+        k = b["kind"] if b["kind"] in TRACK_KINDS else "model"
+        b["kind"] = k
+        if k not in kinds:
+            kinds.append(k)
+
+    folder_label = (folder or "").strip().strip("/")
+    P = [f"A BATCH REPAIR ROUND - {len(broken)} BROKEN ASSET(S) in {folder_label or 'the library'}"]
+    P.append(
+        "Every asset below failed to compile. Repair them ALL in ONE reply: the\n"
+        "grammar for each kind appears once, then each broken asset with the\n"
+        "compiler's own error lines. Fix what the lines name, keep everything\n"
+        "that already works, and answer with one fenced block per asset - the\n"
+        "complete document, never a patch. The studio files each block as the\n"
+        "asset's next revision, so a missing fence is an asset left broken.")
+    P.append("")
+    P.append("HOW TO REPAIR")
+    P.append("  - Read the error lines first. Each names a line number, a cause and a")
+    P.append("    FIX; do exactly that, nothing more.")
+    P.append("  - Repair means repair: same intent, same palette, same proportions.")
+    P.append("    Do not redesign, restyle or rename anything.")
+    P.append("  - Keep the document's first keyword (model/design/texture/structure)")
+    P.append("    and its name exactly as given - the name is how the reply is filed.")
+    P.append("  - If an error looks like a wrong track (a model keyword on a texture),")
+    P.append("    say so under 'deviations:' after that asset's fence and still send")
+    P.append("    your best document for it.")
+
+    for kind in kinds:
+        try:
+            base = db_core.prompt_for(kind, "(the broken assets are listed below)")
+        except Exception:
+            base = f"[{kind} grammar unavailable]"
+        i = base.find("THE BRIEF")
+        if i >= 0:
+            base = base[:i]
+        i = base.find("OUTPUT CONTRACT")
+        if i >= 0:
+            base = base[:i]
+        base = re.sub(r"(?m)^([ \t]*)<<<[ \t]*DESIGN[ \t]*$", r"\1```", base)
+        base = re.sub(r"(?m)^([ \t]*)>>>[ \t]*$", r"\1```", base)
+        P.append("")
+        P.append("=" * 70)
+        P.append(f"THE {kind.upper()} GRAMMAR - applies to every {kind} below")
+        P.append(base.rstrip())
+        if kind == "structure":
+            P.append(STRUCTURE_GRAMMAR)
+        if GOTCHAS.get(kind):
+            P.append(GOTCHAS[kind])
+        if doctrine:
+            d = doctrine_block(kind)
+            if d:
+                P.append("")
+                P.append(d)
+
+    # The folder's own style lock, so a repair cannot silently restyle.
+    try:
+        chain = storage.lock_chain_for_folder(folder or "")
+        lock_text = chain.get("text") or ""
+        lock_from = [c["label"] for c in chain.get("chain", []) if c.get("set")]
+    except Exception:
+        lock_text, lock_from = "", []
+    if lock_text:
+        P.append("")
+        P.append(style_lock_text(lock_text, {}, kinds[0]))
+
+    P.append("")
+    P.append("THE BROKEN ASSETS - one per number, in answer order")
+    for n, b in enumerate(broken, 1):
+        P.append(f"{n}. {b['name']}  [{b['kind']}]  ({b['tag']}, {b['errors']} error(s))")
+        for ln in b["lines"]:
+            P.append("   " + ln.strip())
+        if include_source and b["source"]:
+            P.append("   CURRENT SOURCE (repair this document):")
+            for ln in b["source"].splitlines():
+                P.append("     " + ln)
+        elif not include_source:
+            P.append("   (the source is already in this chat - resend the whole document anyway)")
+    if over:
+        P.append("")
+        P.append(f"{len(over)} more broken asset(s) are waiting for the next round:")
+        P.append("  " + ", ".join(b["name"] for b in over[:20])
+                 + (" ..." if len(over) > 20 else ""))
+
+    P.append("")
+    P.append(
+        "OUTPUT CONTRACT - the repair version, follow exactly\n"
+        "  1. One fenced code block per asset, in the order above, each starting\n"
+        "     with its first keyword line and the SAME name.\n"
+        "  2. Before each fence, one line:  ## <asset name>\n"
+        "  3. At most one short line per asset saying what was wrong. Nothing\n"
+        "     else between fences. Complete documents only - never a patch.\n"
+        "  4. An asset you cannot repair: still send its best document, with a\n"
+        "     'deviations:' line after its fence saying what blocked you."
+    )
+    text = "\n".join(P)
+    return {"ok": True, "prompt": text, "length": len(text),
+            "broken": [{k: b[k] for k in ("id", "name", "kind", "tag", "errors")}
+                       for b in broken],
+            "waiting": [b["name"] for b in over],
+            "count": len(broken), "kinds": kinds,
+            "lockFrom": lock_from,
+            "includeSource": bool(include_source)}
+
+
+def restyle_prompt(storage, folder: str = "", style_lock: str = "",
+                   include_source: bool = False, doctrine: bool = True,
+                   limit: int = 24, project_ids: list = None) -> dict:
+    """ONE restyle prompt for every asset in a folder - or a selection.
+
+    Batch-apply a style: the folder's (or a passed) style lock becomes the
+    contract, every asset in scope is listed with its brief and -
+    optionally - its current source for reference, and the answer is one
+    redesigned document per asset, filed as new revisions. `project_ids`
+    narrows the scope to an explicit selection (the SELECTION BATCH door);
+    the lock still comes from the folder the first of them lives in when
+    none is passed.
+    """
+    rows = _folder_projects(storage, folder)
+    if project_ids is not None:
+        # An explicit selection beats the folder scope: the operator ticked
+        # exactly these. A selection can span folders, so it is taken from
+        # the WHOLE library, not from inside one folder - and an EMPTY
+        # selection is an empty scope, never the whole library by accident.
+        want = {str(x) for x in project_ids}
+        rows = [r for r in _folder_projects(storage, "")
+                if r["id"] in want or r["name"] in want]
+    if not rows:
+        return {"ok": False, "error": "That scope holds no assets yet.", "prompt": ""}
+    chosen, waiting = rows[:limit], rows[limit:]
+
+    kinds = []
+    for r in chosen:
+        k = r["track"] if r["track"] in TRACK_KINDS else "model"
+        r["kind"] = k
+        if k not in kinds:
+            kinds.append(k)
+
+    folder_label = (folder or "").strip().strip("/")
+    P = [f"A BATCH RESTYLE ROUND - {len(chosen)} ASSET(S) in {folder_label or 'the library'}"]
+    P.append(
+        "Every asset below is being restyled under one art direction. Keep each\n"
+        "asset's identity - what it IS stays what it is - and re-express it under\n"
+        "the style lock below. Answer with one fenced block per asset; the studio\n"
+        "files each as the asset's next revision.")
+    for kind in kinds:
+        try:
+            base = db_core.prompt_for(kind, "(the assets are listed below)")
+        except Exception:
+            base = f"[{kind} grammar unavailable]"
+        i = base.find("THE BRIEF")
+        if i >= 0:
+            base = base[:i]
+        i = base.find("OUTPUT CONTRACT")
+        if i >= 0:
+            base = base[:i]
+        base = re.sub(r"(?m)^([ \t]*)<<<[ \t]*DESIGN[ \t]*$", r"\1```", base)
+        base = re.sub(r"(?m)^([ \t]*)>>>[ \t]*$", r"\1```", base)
+        P.append("")
+        P.append("=" * 70)
+        P.append(f"THE {kind.upper()} GRAMMAR - applies to every {kind} below")
+        P.append(base.rstrip())
+        if kind == "structure":
+            P.append(STRUCTURE_GRAMMAR)
+        if GOTCHAS.get(kind):
+            P.append(GOTCHAS[kind])
+        if doctrine:
+            d = doctrine_block(kind)
+            if d:
+                P.append("")
+                P.append(d)
+
+    lock_block = style_lock_text(style_lock, {}, kinds[0] if kinds else "model")
+    if lock_block:
+        P.append("")
+        P.append(lock_block)
+    P.append("")
+    P.append("WHAT 'RESTYLE' MEANS HERE")
+    P.append("  - The lock above is the contract: palette, materials, wear, silhouette.")
+    P.append("  - Silhouette and proportions may shift to obey it; the asset's purpose")
+    P.append("    and name must not. A barrel is still a barrel.")
+    P.append("  - Keep every asset's own functional parts - handles, lids, eyes, wheels.")
+    P.append("  - A texture asset restyles as palette + layer character, not as a new motif.")
+
+    P.append("")
+    P.append("THE ASSETS - one per number, in answer order")
+    for n, r in enumerate(chosen, 1):
+        P.append(f"{n}. {r['name']}  [{r['kind']}]")
+        if r["brief"]:
+            P.append("   " + r["brief"].replace("\n", " ")[:200])
+        if include_source and (r["head"].get("dsl") or ""):
+            P.append("   CURRENT SOURCE (restyle this document):")
+            for ln in (r["head"].get("dsl") or "").splitlines():
+                P.append("     " + ln)
+    if waiting:
+        P.append("")
+        P.append(f"{len(waiting)} more asset(s) follow in the next round - not in this one.")
+
+    P.append("")
+    P.append(
+        "OUTPUT CONTRACT - the restyle version, follow exactly\n"
+        "  1. One fenced code block per asset, in the order above, each starting\n"
+        "     with its first keyword line and the SAME name.\n"
+        "  2. Before each fence, one line:  ## <asset name>\n"
+        "  3. At most one short line per asset on what the new style changed.\n"
+        "  4. Complete documents only - never a patch, never a fragment."
+    )
+    text = "\n".join(P)
+    return {"ok": True, "prompt": text, "length": len(text),
+            "items": [{"id": r["id"], "name": r["name"], "kind": r["kind"]}
+                      for r in chosen],
+            "waiting": len(waiting), "count": len(chosen), "kinds": kinds}
+
+
+def jsonpick_prompt(storage_or_projects, projects: list = None) -> str:
     """Which assets to export, answered as one JSON block.
 
-    The list of real names (with ids, folders and tracks) is the payload: a
-    model that cannot see the library invents names, and an invented name
-    selects nothing.
+    The real names are the payload: a model that cannot see the library
+    invents names, and an invented name selects nothing. The full list no
+    longer rides the prompt - the catalog contract says how much is shown
+    and how to page the rest, so a 2,000-asset library and a 20-asset one
+    cost the same prompt and the same clipboard.
     """
+    storage = None
+    if hasattr(storage_or_projects, "get_bootstrap_state"):
+        storage = storage_or_projects
+    elif projects is None and isinstance(storage_or_projects, list):
+        projects = storage_or_projects
+
+    if storage is not None:
+        rows = query_names_page(storage, limit=60)
+    else:
+        rows = (projects or [])[:60]
+
     names = []
-    for p in projects[:60]:
+    for p in rows:
         where = (p.get("folder") or "") + "/" if p.get("folder") else "(unfiled)"
         names.append(f'  - {p.get("name") or p.get("id")}   (id: {p.get("id")})   '
-                     f'{where}  [{p.get("kind") or "auto"}]')
+                     f'{where}  [{p.get("kind") or p.get("track") or "auto"}]')
     L = [
         "When I ask you which assets to export, answer with ONE json code block",
         "in exactly this shape and nothing else:",
@@ -1034,15 +1488,19 @@ def jsonpick_prompt(projects: list) -> str:
         '            whole folder including its sub-folders. "track:model" (or prop,',
         "            texture, structure) takes a whole track.",
         "",
-        "Do not invent names. Pick only from this list:",
-        "\n".join(names) if names else "  (no assets yet)",
     ]
-    if len(projects) > 60:
-        L.append(f"  ... and {len(projects) - 60} more")
+    if storage is not None:
+        L.append(catalog_block(storage, shown=len(names)))
+        L.append("")
+        L.append("PICK ONLY FROM REAL NAMES - the first page is:")
+    else:
+        L.append("Do not invent names. Pick only from this list:")
+    L.append("\n".join(names) if names else "  (no assets yet)")
     L += [
         "",
         "If none of them fit what I asked for, say so in plain words instead of",
-        "guessing, and return no json.",
+        "guessing, and return no json. If the one you want is probably beyond",
+        "this page, ask for the next page before you guess.",
     ]
     return "\n".join(L)
 
@@ -1066,7 +1524,9 @@ def folders_block(folders: list, open_folder: str = "") -> str:
     for f in folders[:30]:
         L.append(f"  {f}/")
     if len(folders) > 30:
-        L.append(f"  ... and {len(folders) - 30} more")
+        L.append(f"  ... and {len(folders) - 30} more. The whole arrangement is")
+        L.append("  one query away: /api/query?what=tree (or MCP list_assets)")
+        L.append("  with a folder= filter - ask before you invent a path.")
     if open_folder:
         L.append(f"  The asset this prompt is about lives in: {open_folder}/")
     return "\n".join(L)
@@ -1075,53 +1535,161 @@ def folders_block(folders: list, open_folder: str = "") -> str:
 # ---------------------------------------------------------------------
 # The world prompt: the Minecraft-style scene builder, as one JSON doc
 # ---------------------------------------------------------------------
-def world_prompt(storage) -> str:
-    """Teach db.world.ops.v1: blocks, forms, materials, assets, the sun.
+def world_prompt(storage, world: dict = None) -> str:
+    """Teach db.world.ops.v1 - with the world as it stands, all of it.
 
-    The list of real asset names is part of the prompt because a model
-    that cannot see the library invents names, and an invented name
-    places nothing.
+    Three things a world-building AI must be able to see, none of which
+    could be guessed: the CURRENT state of the named world (canvas,
+    materials, what stands where, what moves, the light), EVERY placeable
+    asset in the library (a 60-name page is why "I cannot place the
+    watchtower" happened - the structures were simply past the page), and
+    the whole op vocabulary: blocks, assets, animations, groups, lighting,
+    textures, transient cues.
     """
-    idx = storage._project_index()
-    placeable = [p for p in idx.values()
-                 if (p.get("track") or "") not in ("texture",)]
-    names = [f"  - {p['name']}   [{p.get('track') or 'auto'}]"
-             for p in sorted(placeable, key=lambda p: p["name"])[:60]]
+    world = world if isinstance(world, dict) else {}
+    # Every placeable asset, grouped by folder. No page, no cap-at-60: the
+    # structures the AI is asked to place are usually the majority of a
+    # library, and a name it cannot see is a name it cannot use.
+    page = query_names_page(storage, limit=800, placeable_only=True)
+    by_folder = {}
+    for r in page:
+        by_folder.setdefault(r.get("folder") or "(unfiled)", []).append(r)
+    folder_bits = []
+    for f in sorted(by_folder):
+        rows = by_folder[f]
+        folder_bits.append(f"  {f}/  ({len(rows)})")
+        # Compact lines: up to 4 names per line keeps a 200-asset library
+        # readable instead of 200 lines of noise.
+        for i in range(0, len(rows), 4):
+            folder_bits.append("    " + ", ".join(
+                f'{r["name"]} [{r.get("track") or "auto"}]'
+                for r in rows[i:i + 4]))
+    assets_block = "\n".join(folder_bits) if folder_bits else \
+        "  (no placeable assets yet - build with blocks only)"
+
+    # ---- the world as it stands --------------------------------------
+    state = []
+    name = str(world.get("name") or "").strip()
+    size = world.get("size") or [48, 24, 48]
+    state.append(f"  name: {name or '(a new world)'}")
+    state.append(f"  canvas: {size[0]} x {size[1]} x {size[2]} (raise it with a size field, up to 320 x 160 x 320)")
+    blocks = world.get("blocks") or {}
+    mats = world.get("materials") or {}
+    tex = world.get("tex") or {}
+    # The client sends per-material counts instead of the whole block map
+    # (a 60,000-block world would be megabytes of paste for no value).
+    counts = {}
+    if isinstance(world.get("materialCounts"), dict):
+        counts = {str(k): int(v) for k, v in world["materialCounts"].items()
+                  if isinstance(v, (int, float))}
+    else:
+        for cell in blocks.values():
+            if isinstance(cell, dict):
+                m = cell.get("mat") or "stone"
+                counts[m] = counts.get(m, 0) + 1
+    state.append(f"  blocks placed: {sum(counts.values()) if counts else len(blocks)}")
+    if mats:
+        state.append("  materials:")
+        for m in sorted(mats, key=lambda k: -counts.get(k, 0))[:40]:
+            worn = f", {counts[m]} block(s)" if counts.get(m) else ""
+            tx = f", wears {tex[m]}" if tex.get(m) else ""
+            state.append(f'    {m} = {mats[m]}{worn}{tx}')
+    sun = world.get("sun") or {}
+    if sun:
+        state.append("  sun: az {az}, el {el}, sky {sky}, exposure {exposure}".format(**{
+            "az": sun.get("az", 45), "el": sun.get("el", 55),
+            "sky": sun.get("sky", 1.0), "exposure": sun.get("exposure", 1.15)}))
+    placed = world.get("assets") or []
+    if placed:
+        state.append(f"  assets standing ({len(placed)}):")
+        for a in placed[:60]:
+            an = str(a.get("asset") or a.get("name") or "?")
+            pos = a.get("at") or [0, 0, 0]
+            anim = f', playing "{a.get("anim")}"' if a.get("anim") else ""
+            state.append(f"    {an} at {pos}{anim}")
+    groups = world.get("groups") or {}
+    anims = world.get("anims") or {}
+    if groups:
+        state.append("  groups (animatable regions):")
+        for g, spec in list(groups.items())[:40]:
+            a = anims.get(g) or {}
+            motion = f' - {a.get("kind")} amp {a.get("amp")} speed {a.get("speed")}' if a else ""
+            state.append(f"    {g}: box {spec.get('box')}{motion}")
+
     L = [
         "WORLD BUILDER - the studio's scene language, answered as ONE json block.",
         "",
         "A world is a big canvas of blocks (the Core 12 forms) with placed",
-        "assets on top, saved by name. You never write the block map itself -",
-        "you write OPERATIONS, and the studio applies them to the named world.",
+        "library assets on top, saved by name. You never write the block map",
+        "itself - you write OPERATIONS, and the studio applies them to the",
+        "named world and saves the result. Applying IS saving: the world on",
+        "disk is the world after your ops.",
         "",
         "Answer with exactly this shape and nothing else:",
         "",
         "{",
         '  "format": "db.world.ops.v1",',
         '  "world": "riverside camp",        // the world to build in (made if new)',
-        '  "size": [64, 32, 64],            // optional: the canvas, once, up to 192x96x192',
+        f'  "size": [{size[0]}, {size[1]}, {size[2]}],  // optional: resize the canvas, up to 320x160x320',
         '  "sun": {"az": 45, "el": 55, "sky": 1.0, "exposure": 1.15},   // optional',
         '  "materials": {"mossy_wall": "#5A7A4A"},   // optional: name -> hex colour',
         '  "ops": [',
-        '    {"op": "fill",  "from": [0,0,0],  "to": [63,0,63],  "block": {"form": "cube", "mat": "grass"}},',
+        '    {"op": "fill",  "from": [0,0,0],  "to": [63,0,63],  "block": {"form": "cube", "mat": "grass", "tex": "moss_lawn"}},',
         '    {"op": "place", "at": [10,1,10],  "block": {"form": "stair", "mat": "stone", "ori": 3}},',
         '    {"op": "erase", "at": [11,1,10]},',
         '    {"op": "erase", "from": [4,1,4], "to": [8,3,8]},',
-        '    {"op": "paint", "at": [10,1,11], "mat": "planks"},',
-        '    {"op": "asset", "name": "watchtower", "at": [20,1,20], "rotY": 90, "scale": 1},',
+        '    {"op": "paint", "at": [10,1,11], "mat": "planks", "tex": "oak_planks"},',
+        '    {"op": "texture", "mat": "grass", "tex": "moss_lawn"},   // material-wide, repaints every grass block',
+        '    {"op": "asset", "name": "watchtower", "at": [20,1,20], "rotY": 90, "scale": 1, "anim": "idle", "animSpeed": 1},',
         '    {"op": "unasset", "name": "watchtower"},',
+        '    {"op": "sun", "az": 300, "el": 20, "sky": 0.6, "exposure": 1.3},   // sunset, mid-build',
+        '    {"op": "group", "name": "canopy", "from": [18,6,18], "to": [22,9,22]},',
+        '    {"op": "anim", "group": "canopy", "kind": "wind", "amp": 0.15, "speed": 1.2},',
+        '    {"op": "anim", "group": "canopy", "kind": "none"},   // stop it again',
+        '    {"op": "sfx",  "name": "boom",   "at": [20,1,20]},',
+        '    {"op": "vfx",  "name": "burst",  "at": [20,1,20], "scale": 2},',
+        '    {"op": "projectile", "name": "arrow", "from": [0,2,0], "to": [20,1,20], "speed": 90},',
+        '    {"op": "camera", "strength": 0.4},',
         '    {"op": "clear"}',
         "  ]",
         "}",
         "",
         "OPS",
-        "  place   one block at [x,y,z]. block = form + mat + optional ori.",
-        "  fill    every cell in the from..to box (inclusive).",
-        "  erase   one cell (at) or a box (from..to).",
-        "  paint   recolour an existing cell (at) or box, keeping the form.",
-        "  clear   wipe every block (assets stay).",
-        "  asset   place a library asset at [x,y,z], rotY degrees, scale.",
-        "  unasset remove a placed asset by name.",
+        "  place    one block at [x,y,z]. block = form + mat + optional ori",
+        "           + optional tex (the texture it is PLACED with).",
+        "  fill     every cell in the from..to box (inclusive); block as above.",
+        "  erase    one cell (at) or a box (from..to).",
+        "  paint    repaint blocks that already exist - at, a box, or",
+        "           group=<name>. mat and/or tex; tex=null strips to flat colour.",
+        "           This is the only retroactive change; a placed block keeps",
+        "           what it was placed with until you paint it.",
+        "  texture  bind a texture to a MATERIAL - every block of that material,",
+        "           existing and future, wears it. tex omitted/empty unbinds.",
+        "  clear    wipe every block (assets stay).",
+        "  asset    place a library asset at [x,y,z], rotY degrees, scale,",
+        "           anim = a clip that asset has (it plays in the world),",
+        "           animSpeed to pace it. Re-placing at the same spot moves it.",
+        "  unasset  remove a placed asset by name.",
+        "  sun      the light rig, mid-build: az (0..359 around), el (height",
+        "           0..90), sky (day strength 0.1..4), exposure (display gain",
+        "           0.2..3). Any subset; the rest keep their values.",
+        "  group    name a box region of the canvas (from..to). Groups are what",
+        "           animate - a tree's canopy, a lantern, one wall segment.",
+        "  anim     give a group motion, or stop it (kind=none):",
+        "             wind    sway about the base - trees, banners, kelp",
+        "             bob     float up and down - lanterns, drones, buoys",
+        "             spin    turn about the vertical axis - turbines, signs",
+        "             pulse   breathe a scale - cores, hearts, power plants",
+        "             explode push every block away from the group centre -",
+        "                     the exploded diagram view, or the blast, by degree",
+        "           amp/speed/phase tune it (amp 0..2, speed 0..4).",
+        "  sfx      play a sound cue (named like the studio's sfx bank) - once,",
+        "           a moment, not saved.",
+        "  vfx      spawn a particle effect (spark, burst, ring, flash, smoke,",
+        "           trail, muzzle, beam, aura, debris) - once, not saved.",
+        "  projectile  a shot from one point toward another (or dir + speed) -",
+        "           once, not saved.",
+        "  camera   shake the camera (strength 0..1) - once, not saved.",
         "",
         "FORMS (the Core 12) - cube, slab_half, plate_quarter, stair, slope_45,",
         "  slope_corner, chamfer_edge, column, girder, corbel_arch,",
@@ -1132,27 +1700,140 @@ def world_prompt(storage) -> str:
         "  sand, wood, planks, brick, metal, glass, snow, water, lamp, slate,",
         "  moss. Declare your own in materials; a name used but not declared",
         "  gets a default colour and the report says so.",
+        "  Textures: a block may carry tex=<texture name> when placed, and the",
+        "  texture op binds one to a whole material. Ask for the texture round",
+        "  (db.world.tex.v1) if you want to see what exists; ops keep using",
+        "  material NAMES either way.",
         "",
         "RULES",
         "  - 1 unit = 1 block = 1 metre. y=0 is the ground. Build UP.",
-        "  - Stay inside the canvas: 0..size-1 on every axis.",
-        "  - A fill is capped at 16000 cells; split bigger terrain into strips.",
+        "  - Stay inside the canvas: 0..size-1 on every axis. The canvas can",
+        "    be resized with the size field (up to 320 x 160 x 320) - say the",
+        "    new size once at the top when a build does not fit.",
+        "  - A fill is capped at 64000 cells; split bigger terrain into strips.",
         "  - Stacked walls: fill the outline box with cube, then erase the",
         "    interior - two ops instead of thousands of places.",
         "  - Terrain reads better with 2-3 materials mixed by column parity.",
         "",
-        "ASSETS YOU CAN PLACE (real names only):",
+        "THE WORLD AS IT STANDS" + (f" - {name}" if name else ""),
     ]
-    L += names if names else ["  (no placeable assets yet - build with blocks only)"]
+    L += state
+    L += [
+        "",
+        "ASSETS YOU CAN PLACE - every placeable asset in the library,",
+        "grouped by folder. Real names only; a name not in this list places",
+        "nothing (the op is skipped and the report says so).",
+        "",
+    ]
+    L.append(assets_block)
+    if len(page) >= 800:
+        L.append(f"  ... the first 800 of more; ask the operator for /api/query")
+        L.append("      with a folder filter when you need the rest.")
     L += [
         "",
         "STYLE: follow the style lock and palette the operator gave you.",
         "LIGHT: sun az is degrees around, el is height (0..90), sky is day",
-        "  strength (0.1..4), exposure is the display gain (0.2..3).",
+        "  strength (0.1..4), exposure is the display gain (0.2..3). The sun",
+        "  op changes it mid-build; the top-level sun object sets it once.",
+        "MOTION: placed assets play the clip you name in their anim field;",
+        "  block structures move through groups + the anim op.",
+        "SAVING: automatic. Applying your ops IS the save - say what you",
+        "  built in one short line after the json if the operator asked.",
         "",
         "If the request cannot be honoured, say so in plain words and return",
         "no json.",
     ]
+    return "\n".join(L)
+
+
+def world_tex_prompt(storage, world: dict = None) -> str:
+    """The AI's texture door for the world builder: db.world.tex.v1.
+
+    A world's materials are flat colours until one is bound to a texture
+    from the library. This prompt asks the AI to choose those bindings:
+    it lists the materials the world actually uses (with how many blocks
+    wear each) and every texture that exists, and the answer is ONE json
+    object mapping material -> texture name (or null to keep a colour).
+    """
+    world = world if isinstance(world, dict) else {}
+    materials = world.get("materials") or {}
+    counts = {}
+    for cell in (world.get("blocks") or {}).values():
+        m = (cell.get("mat") if isinstance(cell, dict) else None) or "stone"
+        counts[m] = counts.get(m, 0) + 1
+    textures = []
+    try:
+        textures = storage.usable_textures("block") or []
+    except Exception:
+        textures = []
+    # Materials that actually carry blocks come first, most used first; a
+    # declared-but-unused material still rides along (it may be painted on
+    # after), capped so a 40-material world stays readable.
+    mats = sorted(materials.keys(), key=lambda m: -counts.get(m, 0))[:40]
+
+    L = [
+        "Map textures onto the world's materials. Do not change the world.",
+        "",
+        "Return ONLY one JSON object, in a ```json fence. No ops, no blocks,",
+        "no explanation outside the JSON.",
+        "",
+        "SHAPE",
+        "  {",
+        '    "format": "db.world.tex.v1",',
+        f'    "world": {json.dumps(world.get("name") or "")},',
+        '    "bind": {',
+        '      "grass": "moss_lawn",',
+        '      "wall": "castle_brick",',
+        '      "lamp": null',
+        "    }",
+        "  }",
+        "",
+        "A material mapped to a texture name is drawn with it on every block",
+        "that wears it. A material mapped to null stays a flat colour. Leave",
+        "a material out and it keeps what it has.",
+        "",
+        "WHAT A MATERIAL IS",
+        "  The world binds material NAMES to colours; its blocks reference the",
+        "  name. You are saying what each material IS MADE OF - one line paints",
+        "  every block, wall and roof cell that uses it.",
+        "",
+        "THE MATERIALS IN THIS WORLD" + (f" - {world.get('name')}" if world.get("name") else ""),
+    ]
+    if mats:
+        for m in mats:
+            used = counts.get(m, 0)
+            hx = materials.get(m) or ""
+            L.append(f"  {m}" + (f"  ({hx})" if hx else "")
+                     + (f"  - {used} block(s)" if used else "  - declared, not used yet"))
+    else:
+        L.append("  (the world declares no materials of its own - the built-in")
+        L.append("   set is: grass, dirt, stone, sand, wood, planks, brick,")
+        L.append("   metal, glass, snow, water, lamp, slate, moss)")
+    L += ["",
+          "TEXTURES YOU MAY NAME",
+          "  Use these names exactly. A name that is not here is dropped and",
+          "  the material stays a flat colour."]
+    if textures:
+        for t in textures[:80]:
+            tgt = (t.get("intent") or {}).get("target") or t.get("target") or "block"
+            dim = f'{t.get("w")}x{t.get("h")}' if t.get("w") else ""
+            L.append(f'  {t["name"]}' + (f'  ({tgt}{", " + dim if dim else ""})' if tgt else ""))
+        if len(textures) > 80:
+            L.append(f'  ... and {len(textures) - 80} more.')
+    else:
+        L.append("  none - the library has no textures yet. Say so in a note")
+        L.append("  after the JSON instead of inventing names.")
+    L += ["",
+          "RULES",
+          "  - Ground materials (grass, dirt, sand, snow) want textures that tile",
+          "    in BOTH axes. Structural ones (stone, brick, planks) too.",
+          "  - Emissive materials (lamp) and water are often better left as flat",
+          "    colour - say null rather than tiling a busy texture over a glow.",
+          "  - Prefer textures declared for blocks; one declared for another",
+          "    surface still works, it just may not tile cleanly.",
+          "  - If nothing suits a material, map it to null and name what you",
+          "    would want in a one-line note AFTER the JSON fence.",
+          ]
     return "\n".join(L)
 
 

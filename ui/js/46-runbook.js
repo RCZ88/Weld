@@ -145,11 +145,14 @@
           run: async () => {
             try {
               const txt = await withBusy('BUILDING THE PROMPT…', () => runbookPromptFor());
-              await navigator.clipboard.writeText(txt);
+              await copyTextRobust(txt);
               toast('PLAN PROMPT COPIED',
                 'Paste it to your AI, then paste its reply here and press RUN IT.', 'ok');
             } catch (err) { toast('COPY FAILED', err.message, 'err'); }
           } },
+        { label: 'BUILD IT IN STEPS', icon: 'checklist',
+          title: 'Scope, fields, task — pick what this round needs BEFORE the AI plans anything. The prompt that comes out is as small as the round itself, so it always copies',
+          run: async () => { askClose(null); openPlanSteps(); } },
         { label: 'PASTE FROM CLIPBOARD', icon: 'content_paste',
           title: 'Paste the clipboard into the field',
           run: async () => {

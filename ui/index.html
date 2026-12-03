@@ -108,7 +108,7 @@
       <span class="font-semibold text-xs tracking-tight text-white font-mono">DESIGNBRIDGE</span>
       <span class="font-mono text-[10.5px] font-semibold px-2 py-0.5 rounded-full bg-white/[0.08] text-zinc-300 border border-white/15 hidden min-[1800px]:inline">CAD·OS</span>
       <span class="font-mono text-[10px] font-semibold px-2 py-0.5 rounded-full bg-white/[0.06] text-zinc-400 border border-white/10 cursor-pointer hover:text-white transition-colors hidden min-[1600px]:inline" id="engine-status-pill" title="Storage engine status — click for Studio settings">CONNECTING…</span>
-      <span class="font-mono text-[10px] font-semibold px-2 py-0.5 rounded-full bg-white/[0.06] text-zinc-400 border border-white/10" id="build-stamp" title="UI build: 2026.12.2-1. If this is older than the bundle you just unzipped, the page is stale — hard-refresh with Ctrl+Shift+R (Cmd+Shift+R on Mac). Click for the changelog.">BUILD 12.2-1</span>
+      <span class="font-mono text-[10px] font-semibold px-2 py-0.5 rounded-full bg-white/[0.06] text-zinc-400 border border-white/10" id="build-stamp" title="UI build: 2026.12.2-5. If this is older than the bundle you just unzipped, the page is stale — hard-refresh with Ctrl+Shift+R (Cmd+Shift+R on Mac). Click for the changelog.">BUILD 12.2-5</span>
     </div>
     <button class="flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-white/[0.07] hover:bg-white/[0.14] border border-white/10 font-mono text-[11px] font-medium text-zinc-200 hover:text-white tactile-btn min-w-0 max-w-[300px] shrink-0" id="top-project-btn" title="Which project you are in — switch, create, or see its history">
       <span class="material-symbols-outlined text-[13px] text-zinc-400">folder_special</span>
@@ -289,8 +289,14 @@
       </div>
 
       <div class="flex flex-col gap-2.5" id="view-body">
+        <!-- TEXTURE DISPLAY SHAPE — only a texture shows this row. The old
+             view pod hid itself entirely for a texture ("nothing to
+             control"), but there is one real question: what form is the
+             tile being judged on? A half slab and a full cube break a
+             tiling in different places. -->
+        <div class="hidden flex-col gap-1.5" id="sb-shape-row"></div>
         <!-- SUN — every kind -->
-        <div class="flex flex-col gap-1.5">
+        <div class="flex flex-col gap-1.5" id="sb-stage-buttons">
           <div class="flex items-center gap-1.5">
             <button class="px-2 py-1 rounded-full font-mono text-[10px] font-semibold border tactile-btn" id="sb-sun" title="A directional sun you can move">SUN</button>
             <button class="px-2 py-1 rounded-full font-mono text-[10px] font-semibold border tactile-btn" id="sb-gizmo" title="Show a marker where the light is coming from">SOURCE</button>
@@ -497,13 +503,18 @@
         </div>
       </div>
       <div class="flex items-center gap-2 shrink-0">
-        <!-- CAD ⇄ AUTOMATE — one sidebar, two surfaces. The toggle lives
-             here, in the header, so switching never depends on anything
-             else on screen; the whole pod keeps its width, position and
-             aspect ratio through the switch. -->
-        <div class="flex items-center rounded-full recessed-well border border-white/10 overflow-hidden tactile-btn shrink-0" id="slab-mode-toggle" title="Switch this sidebar between the CAD workbench and the AI round trip (A)">
+        <!-- CAD ⇄ AUTOMATE ⇄ SCENE ⇄ WORLD — one sidebar, four surfaces.
+             The toggle lives here, in the header, so switching never
+             depends on anything else on screen; the whole pod keeps its
+             width, position and aspect ratio through the switch. SCENE
+             and WORLD used to float over the stage, immovable and
+             covering the left pod; they are surfaces of this slab now,
+             exactly like AUTOMATE. -->
+        <div class="flex items-center rounded-full recessed-well border border-white/10 overflow-hidden tactile-btn shrink-0" id="slab-mode-toggle" title="Switch this sidebar between the CAD workbench, the AI round trip, the scene stage and the world builder">
           <button class="px-2.5 py-0.5 font-mono text-[10px] font-bold text-zinc-950 bg-white tactile-btn" id="slab-mode-cad">CAD</button>
           <button class="px-2.5 py-0.5 font-mono text-[10px] font-bold text-zinc-400 hover:text-white tactile-btn" id="slab-mode-auto">AUTOMATE</button>
+          <button class="px-2.5 py-0.5 font-mono text-[10px] font-bold text-zinc-400 hover:text-white tactile-btn" id="slab-mode-scene" title="The scene stage: several assets on one stage">SCENE</button>
+          <button class="px-2.5 py-0.5 font-mono text-[10px] font-bold text-zinc-400 hover:text-white tactile-btn" id="slab-mode-world" title="The block canvas: the twelve forms, by hand or with the AI's world JSON">WORLD</button>
         </div>
         <span class="font-mono text-[10.5px] text-emerald-300 font-semibold px-2 py-0.5 rounded-full bg-emerald-950/70 border border-emerald-500/30" id="pipeline-pill">PIPELINE READY</span>
         <button class="w-6 h-6 rounded-full bg-white/[0.06] hover:bg-white/[0.15] border border-white/10 flex items-center justify-center text-zinc-400 hover:text-white tactile-btn" id="min-right-slab" title="Collapse panel (])">
@@ -1008,6 +1019,59 @@
         </p>
       </div>
       <div class="flex-1 overflow-y-auto space-y-2 py-3 pr-1 min-h-0" id="setup-scroll">
+        <!-- WHAT APPLIES NOW — the resolved answer, not the editing UI.
+             "Which style lock is being applied to this model?" used to
+             require reading three cards and mentally layering them. This
+             card states it: the lock ladder for the OPEN asset (which
+             level sets what, inner over outer), the folder's style
+             budget, the animation lock it is judged against. -->
+        <div class="p-3.5 glass-card-item rounded-2xl flex flex-col gap-2.5" id="applied-card">
+          <div class="flex items-center justify-between gap-2">
+            <div class="flex items-center gap-2 min-w-0">
+              <span class="material-symbols-outlined text-[14px] text-amber-300">verified</span>
+              <span class="font-mono text-[11px] font-semibold text-white uppercase tracking-wide">WHAT APPLIES NOW</span>
+            </div>
+            <button class="font-mono text-[9.5px] text-zinc-400 hover:text-white underline shrink-0" id="applied-refresh">REFRESH</button>
+          </div>
+          <p class="font-mono text-[10px] text-zinc-400 leading-snug">
+            For the asset that is open, after every scope has had its say.
+            Inner scopes override outer ones — folder beats project beats studio.
+          </p>
+          <div class="flex flex-col gap-2" id="applied-body">
+            <div class="font-mono text-[10px] text-zinc-500">open an asset to see what it is held to.</div>
+          </div>
+        </div>
+        <!-- ANIMATION LOCK — the folder's required clip set. It lived only
+             inside the ANIMATE dialog, so "where is the setup for the
+             animations a folder requires?" had no answer on this page.
+             Same endpoints, same data, one home in SETUP. -->
+        <div class="p-3.5 glass-card-item rounded-2xl flex flex-col gap-2.5" id="setup-animlock-card">
+          <div class="flex items-center gap-2 min-w-0">
+            <span class="material-symbols-outlined text-[14px] text-sky-300/80">animation</span>
+            <span class="font-mono text-[11px] font-semibold text-white uppercase tracking-wide">ANIMATION LOCK</span>
+            <span class="font-mono text-[9.5px] text-zinc-500 truncate" id="setup-animlock-sub">the required clips, per scope</span>
+          </div>
+          <p class="font-mono text-[10px] text-zinc-400 leading-snug">
+            The clips every model in a scope must carry, each with the description the AI
+            is told to obey. Set it on a folder and every model that lands there — batch
+            or single — is asked for the whole set by name, and the compile report judges
+            against it.
+          </p>
+          <div class="flex items-center gap-2">
+            <span class="font-mono text-[9.5px] text-zinc-400 shrink-0">SCOPE</span>
+            <select class="flex-1 min-w-0 bg-black/60 border border-white/[0.1] rounded-full px-2.5 py-1 font-mono text-[10px] text-zinc-200 focus:outline-none" id="setup-animlock-scope"></select>
+          </div>
+          <div class="flex flex-col gap-1.5" id="setup-animlock-rows"></div>
+          <button class="self-start px-2 py-0.5 rounded-lg bg-white/[0.06] hover:bg-white/[0.14] border border-white/10 font-mono text-[9.5px] font-semibold text-zinc-200 tactile-btn" id="setup-animlock-add">+ ADD CLIP</button>
+          <textarea id="setup-animlock-notes" rows="2" spellcheck="false"
+            class="w-full px-2.5 py-1.5 rounded-xl bg-black/50 border border-white/[0.1] font-mono text-[10px] text-zinc-100 resize-none focus:outline-none focus:border-white/30"
+            placeholder="Standing notes for the animator AI: motion personality, timing rules, the telegraph colour code…"></textarea>
+          <div class="flex items-center gap-1.5">
+            <button class="px-2.5 py-1 rounded-full bg-sky-400/90 hover:bg-sky-300 text-black font-mono text-[9.5px] font-bold tactile-btn" id="setup-animlock-save">SAVE LOCK</button>
+            <button class="px-2.5 py-1 rounded-full bg-white/[0.07] hover:bg-white/[0.15] border border-white/10 font-mono text-[9.5px] font-semibold text-zinc-300 tactile-btn" id="setup-animlock-clear">CLEAR</button>
+            <span class="font-mono text-[9px] text-zinc-600" id="setup-animlock-note"></span>
+          </div>
+        </div>
         <!-- BACKUPS — the database is the index, the files are the truth,
              and both are snapshotted automatically. This card says so,
              takes one on demand, and puts one back. -->
@@ -2389,10 +2453,60 @@
         </div>
       </div>
     </div>
+    <!-- STYLE CONFIRMATION — the folder is picked, so the style that will
+         ride this batch is already decided: the lock ladder (inner over
+         outer) and the folder's own shape budget. Stating it HERE is the
+         answer to "the batch applied the wrong style even though the
+         folder has its config" — you see what will be applied before a
+         prompt is built, and can bend it in step 2. -->
+    <div class="rounded-2xl border border-white/[0.09] bg-black/30 p-3 flex flex-col gap-2" id="bulk-style-banner">
+      <div class="flex items-center gap-2">
+        <span class="material-symbols-outlined text-[14px] text-amber-300">verified</span>
+        <span class="font-mono text-[10.5px] font-bold text-zinc-100 uppercase tracking-wide">Style that will be applied</span>
+        <span class="flex-1"></span>
+        <span class="font-mono text-[9.5px] text-zinc-500" id="bulk-style-folder-label">—</span>
+      </div>
+      <div class="flex items-start gap-2 min-w-0">
+        <span class="font-mono text-[9px] text-zinc-500 uppercase tracking-wider w-[52px] shrink-0 pt-0.5">Lock</span>
+        <div class="flex flex-col gap-0.5 min-w-0 flex-1" id="bulk-style-lock"></div>
+      </div>
+      <div class="flex items-start gap-2 min-w-0">
+        <span class="font-mono text-[9px] text-zinc-500 uppercase tracking-wider w-[52px] shrink-0 pt-0.5">Budget</span>
+        <div class="font-mono text-[9.5px] text-zinc-300 leading-snug min-w-0 flex-1" id="bulk-style-budget">—</div>
+      </div>
+      <div class="flex items-start gap-2 min-w-0">
+        <span class="font-mono text-[9px] text-zinc-500 uppercase tracking-wider w-[52px] shrink-0 pt-0.5">Palette</span>
+        <div class="flex items-center gap-1 flex-wrap min-w-0 flex-1" id="bulk-style-palette"></div>
+      </div>
+      <div class="font-mono text-[9px] text-zinc-600 leading-snug">Inner scopes override outer ones — a folder lock layers on top of the project and studio locks. Bend any of it for this batch in step 2.</div>
+    </div>
     </div><!-- /stage 1 -->
 
     <!-- STEP 2 - what each item is, and the prompt that asks for it -->
     <div class="hidden flex-col gap-2.5" id="bulk-stage-2">
+      <!-- THE CONFIRMATION, AGAIN, WHERE THE PROMPT IS — the banner in step
+           1 says which style the folder carries; this one stays in view while
+           the prompt is copied, so what rides it is never a mystery. -->
+      <div class="rounded-2xl border border-white/[0.09] bg-black/30 px-3 py-2 flex items-center gap-2 min-w-0">
+        <span class="material-symbols-outlined text-[13px] text-amber-300 shrink-0">verified</span>
+        <span class="font-mono text-[9.5px] text-zinc-500 uppercase tracking-wider shrink-0">Applying</span>
+        <span class="font-mono text-[10px] text-zinc-200 truncate flex-1" id="bulk-style-applying">—</span>
+        <span class="font-mono text-[9px] text-zinc-500 shrink-0" id="bulk-style-applying-sub"></span>
+      </div>
+      <!-- ART DIRECTION - the batch is where a new unit usually starts, so
+           the knobs the right sidebar owns (style budget, palette, the
+           style lock) are reachable HERE, set for the destination folder,
+           without leaving the flow. -->
+      <div class="rounded-2xl bg-white/[0.03] border border-white/[0.08] flex flex-col">
+        <button type="button" class="flex items-center gap-2 px-3 py-2 tactile-btn text-left" id="bulk-art-head">
+          <span class="material-symbols-outlined text-[14px] text-zinc-400">palette</span>
+          <span class="font-mono text-[10.5px] font-bold text-zinc-200 uppercase tracking-wide">Art direction</span>
+          <span class="font-mono text-[9px] text-zinc-500" id="bulk-art-summary">for this batch</span>
+          <span class="flex-1"></span>
+          <span class="material-symbols-outlined text-[15px] text-zinc-500" id="bulk-art-chev">expand_more</span>
+        </button>
+        <div class="hidden flex-col gap-2 px-3 pb-3" id="bulk-art-body"></div>
+      </div>
       <div class="flex items-center gap-2">
         <span class="font-mono text-[11px] text-zinc-400 uppercase">What you are asking for</span>
         <span class="font-mono text-[10px] text-zinc-500" id="bulk-items-count"></span>
@@ -2405,6 +2519,29 @@
         <span class="font-mono text-[10px] text-zinc-500" id="bulk-prompt-meta"></span>
         <div class="flex-1"></div>
         <button class="px-3 py-1.5 rounded-xl bg-white text-black font-mono text-[10.5px] font-bold tactile-btn" id="bulk-prompt-copy">COPY ALL</button>
+      </div>
+      <!-- WHAT GOES IN IT — the same leave-out switches the right sidebar's
+           step 1 owns, mirrored HERE because a batch is a round trip of its
+           own: untick what the chat already has, keep the rest. -->
+      <div class="flex items-center justify-between gap-2 px-2 py-1.5 rounded-xl bg-black/30 border border-white/[0.06] flex-wrap">
+        <span class="font-mono text-[10px] text-zinc-500 uppercase tracking-wider shrink-0">Include</span>
+        <div class="flex items-center gap-2 flex-wrap font-mono text-[10.5px]" id="bulk-includes-row">
+          <label class="flex items-center gap-1 cursor-pointer text-zinc-400 hover:text-white" title="The system briefing — what the pipeline is. Untick once it is already in the chat.">
+            <input checked="" class="rounded focus:ring-0 w-3 h-3" id="bulk-ctx-brief" type="checkbox"/><span>BRIEF</span>
+          </label>
+          <label class="flex items-center gap-1 cursor-pointer text-zinc-400 hover:text-white" title="The grammar reference for each track. Untick in a long chat where it is already in context.">
+            <input checked="" class="rounded focus:ring-0 w-3 h-3" id="bulk-ctx-spec" type="checkbox"/><span>SPEC</span>
+          </label>
+          <label class="flex items-center gap-1 cursor-pointer text-zinc-400 hover:text-white" title="Ask for keyframe clips in the same answer as the geometry">
+            <input class="rounded focus:ring-0 w-3 h-3" id="bulk-ctx-anim" type="checkbox"/><span>ANIM</span>
+          </label>
+          <label class="flex items-center gap-1 cursor-pointer text-zinc-400 hover:text-white" title="The design doctrine — the craft layer that teaches how to design well, not just legally">
+            <input checked="" class="rounded focus:ring-0 w-3 h-3" id="bulk-ctx-doctrine" type="checkbox"/><span>DOCTRINE</span>
+          </label>
+          <label class="flex items-center gap-1 cursor-pointer text-zinc-400 hover:text-white" title="The style lock resolved for the destination folder">
+            <input checked="" class="rounded focus:ring-0 w-3 h-3" id="bulk-ctx-lock" type="checkbox"/><span>LOCK</span>
+          </label>
+        </div>
       </div>
       <pre class="h-48 overflow-auto rounded-xl bg-black/50 border border-white/[0.09] p-2.5 font-mono text-[10px] text-zinc-300 whitespace-pre-wrap" id="bulk-prompt-body"></pre>
       <p class="font-mono text-[10px] text-zinc-500 leading-snug">
@@ -2620,6 +2757,14 @@
 <script src="ui/js/62-hw-stats.js"></script>
 <script src="ui/js/63-world-builder.js"></script>
 <script src="ui/js/64-dates-stats.js"></script>
+<script src="ui/js/65-texture-shapes.js"></script>
+<script src="ui/js/66-identity-card.js"></script>
+<script src="ui/js/67-plan-steps.js"></script>
+<script src="ui/js/68-setup-applied.js"></script>
+<script src="ui/js/69-batch-fix.js"></script>
+<script src="ui/js/70-selbatch.js"></script>
+<script src="ui/js/71-errors-badge.js"></script>
+<script src="ui/js/72-texgroups.js"></script>
 <script src="ui/js/45-boot.js"></script>
 </body>
 </html>

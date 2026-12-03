@@ -127,7 +127,7 @@
       </div>`;
     totals.querySelector('#autohist-copy').addEventListener('click', async () => {
       try {
-        await navigator.clipboard.writeText(JSON.stringify(r, null, 2));
+        await copyTextRobust(JSON.stringify(r, null, 2));
         toast('HISTORY COPIED', 'Paste it to your AI; it sees every automation and its outcome.', 'ok');
       } catch (err) { toast('COPY FAILED', err.message, 'err'); }
     });

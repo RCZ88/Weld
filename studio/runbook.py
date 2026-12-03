@@ -1329,6 +1329,478 @@ def _exec_step(storage, sim, step, op, row, title, notes):
 
 # ------------------------------------------------------------------ prompt
 
+# ---------------------------------------------------------------------------
+# The plan prompt, in sections
+#
+# The plan prompt is the biggest prompt in the studio: it teaches the plan
+# format AND pastes a page of real state. Some rounds need all of it; a
+# round that only retextures one folder does not. And a prompt bigger than
+# the round takes longer to build, longer to paste and longer for the
+# model to read - at the far end it outgrows a clipboard. So the prompt is
+# assembled from named sections, and the AUTOMATE panel lets the operator
+# pick the scope and the FIELDS the round needs BEFORE any AI is asked to
+# plan anything. No payload means the whole prompt, byte for byte as it
+# always was.
+# ---------------------------------------------------------------------------
+
+PLAN_SECTIONS = [
+    # (id, label, what it carries, on when nothing is asked)
+    ("head", "THE CONTRACT",
+     "what one reply looks like: one JSON object in a fence", True),
+    ("flow_ops", "THE FLOW OPS",
+     "stage / ask_human / note / open - the pages and the stops", True),
+    ("lookup_op", "THE LOOK-UP OP",
+     "find: test what exists before you act", True),
+    ("library_ops", "THE LIBRARY OPS",
+     "the one-line index of every op", True),
+    ("ops_detail", "EVERY OP IN DETAIL",
+     "the full fields of every op - the biggest teaching block", True),
+    ("rules", "RULES + SIGNATURE + EXAMPLE",
+     "how to behave, how to sign, one whole example", True),
+    ("folders", "THE FOLDERS",
+     "the folder paths that exist", True),
+    ("assets", "THE LIBRARY",
+     "a first page of real names + the catalog + how to page the rest", True),
+    ("projects", "THE PROJECTS",
+     "the top-level folders a scope can name", True),
+    ("colors", "COLOUR SLOTS",
+     "the exact colours of the models and props - needed to bind textures", True),
+    ("textures", "THE TEXTURES",
+     "the texture names that exist - needed to bind textures", True),
+]
+
+PLAN_PRESETS = {
+    # The round that needs a plan but not a lecture: the contract, the
+    # flow ops, find, the op index, the rules with their example, and one
+    # page of names. No per-op detail, no colours, no textures, no folder
+    # and project lists.
+    "essentials": ["head", "flow_ops", "lookup_op", "library_ops",
+                   "rules", "assets"],
+    "everything": [s[0] for s in PLAN_SECTIONS],
+}
+
+
+def _plan_scope_of(payload: dict):
+    """The round's scope, from whichever key the caller used.
+
+    Returns ("folder", path) / ("project", id-or-name) / (None, "").
+    """
+    scope = payload.get("scope") if isinstance(payload.get("scope"), dict) else {}
+    kind = str(scope.get("kind") or "").strip().lower()
+    path = str(scope.get("path") or "").strip().strip("/")
+    if not kind:
+        folder = str(payload.get("folder") or "").strip().strip("/")
+        if folder:
+            kind, path = "folder", folder
+        else:
+            prj = str(payload.get("project") or "").strip()
+            if prj:
+                kind, path = "project", prj
+    if kind in ("folder", "dir") and path:
+        return "folder", path
+    if kind in ("project", "workspace", "prj") and path:
+        return "project", path
+    return None, ""
+
+
+def _plan_wanted(payload: dict):
+    """Which section ids the caller asked for; None = everything."""
+    if (payload.get("sections") is None
+            and not str(payload.get("preset") or "").strip()):
+        return None
+    preset = str(payload.get("preset") or "").strip().lower()
+    if preset in PLAN_PRESETS:
+        wanted = list(PLAN_PRESETS[preset])
+    elif isinstance(payload.get("sections"), dict):
+        on = {str(k).strip() for k, v in payload["sections"].items() if v}
+        wanted = [s[0] for s in PLAN_SECTIONS if s[0] in on]
+    elif isinstance(payload.get("sections"), list):
+        on = {str(s).strip() for s in payload["sections"]}
+        wanted = [s[0] for s in PLAN_SECTIONS if s[0] in on]
+    else:
+        wanted = []
+    if "head" not in wanted:        # the contract of the reply is never dropped
+        wanted.insert(0, "head")
+    return wanted
+
+
+def _plan_sections(storage, payload: dict):
+    """Every section of the plan prompt as a zero-arg builder of lines.
+
+    Nothing runs until it is called, so a slim prompt never pays for the
+    sections it left out - the colour walk (the slowest part of the whole
+    prompt path) only happens when colours were actually asked for.
+    """
+    workspace_id = payload.get("workspaceId") or ""
+    scope_kind, scope_path = _plan_scope_of(payload)
+    task = str(payload.get("task") or "").strip()
+    try:
+        name_limit = max(1, min(200, int(payload.get("nameLimit") or 40)))
+    except (TypeError, ValueError):
+        name_limit = 40
+
+    sim = None
+
+    def _sim():
+        nonlocal sim
+        if sim is None:
+            sim = _Sim(storage)
+        return sim
+
+    # A scope, when there is one, resolves to a root folder path ("" = the
+    # whole studio) and a line of plain words the prompt can carry.
+    scope_root, scope_label = "", ""
+    if scope_kind == "folder":
+        scope_root = scope_path
+        scope_label = f"the folder {scope_path}/ and everything under it"
+    elif scope_kind == "project":
+        for w in storage.list_workspaces():
+            if w.get("id") == scope_path or w.get("name") == scope_path:
+                scope_root = (w.get("root") or "").strip("/")
+                scope_label = f"the project {w.get('name')}"
+                if scope_root:
+                    scope_label += f" ({scope_root}/ and everything under it)"
+                break
+
+    def _scope_ids():
+        """Asset ids under the round's scope, or None for 'everywhere'."""
+        if not scope_root:
+            return None
+        pre = scope_root + "/"
+        return [pid for pid, e in _sim().by_id.items()
+                if (e["folder"] or "").strip("/") == scope_root
+                or (e["folder"] or "").strip("/").startswith(pre)]
+
+    def head():
+        L = []
+        if task:
+            L += ["WHAT THIS ROUND IS FOR",
+                  "  " + task,
+                  ""]
+        if scope_label:
+            L += ["THE SCOPE OF THIS ROUND",
+                  f"  {scope_label[0].upper()}{scope_label[1:]}. Assets outside",
+                  "  the scope exist too; the query doors reach them when needed.",
+                  ""]
+        L += [
+            "Run a whole plan on this studio in ONE reply.",
+            "",
+            "Instead of one prompt per asset and one copy/paste per answer, answer",
+            "this once with a PLAN: a JSON list of operations the studio executes",
+            "in order. The plan is walked PAGE BY PAGE - your machine steps (make,",
+            "compile, bind) run on their own, and your ask_human steps STOP for the",
+            "operator to do the part only a person can do: look at the result,",
+            "choose, confirm, answer a question. You get the real state below -",
+            "assets, folders, colours, textures, projects - so every step can name",
+            "things that exist.",
+            "",
+            "Return ONLY one JSON object, in a ```json fence. No prose outside the",
+            "fence.",
+            "",
+            "SHAPE",
+            "  {",
+            '    "format": "strata.plan.v2",',
+            '    "steps": [',
+            '      {"op": "stage", "name": "watchtower", "note": "one building, then look at it"},',
+            '      {"op": "folder",  "path": "village/watch"},',
+            '      {"op": "create",  "name": "watchtower", "track": "structure", "folder": "village/watch"},',
+            '      {"op": "compile", "asset": "watchtower",',
+            '                      "source": "structure watchtower\\nmaterial wall stone_block ...",',
+            '                      "note": "round 1"},',
+            '      {"op": "open",    "assets": ["watchtower"]},',
+            '      {"op": "ask_human", "title": "Look at the tower",',
+            '        "message": "The first build is on stage. Turn it around; then continue.",',
+            '        "expect": "confirm"},',
+            '      {"op": "slotmap", "assets": ["watchtower"], "bind": {"#8A7A5A": "planks_worn"}}',
+            "    ]",
+            "  }",
+        ]
+        return L
+
+    def flow_ops():
+        return [
+            "THE FLOW OPS - turning a batch into a plan",
+            "",
+            "  stage       {'op':'stage','name':'the keep'} - starts a page in the",
+            "              runner. Group the steps of one idea on one page.",
+            "  ask_human   {'op':'ask_human','title':'Check the silhouette',",
+            "               'message':'The drone is on stage. Wings too thin?',",
+            "               'expect':'confirm'} - STOPS the plan until the operator",
+            "              answers. expect is one of:",
+            "                confirm   just read it and continue",
+            "                checklist the operator ticks every box you list in",
+            "                          'checklist': ['...', '...'] - use it for a",
+            "                          review they must actually perform",
+            "                choice    they pick one of 'choices': ['a', 'b'] - use",
+            "                          it when you need their judgement to continue",
+            "                text      they type an answer - it is handed back to",
+            "                          you in the next round",
+            "  note        {'op':'note','text':'round 2 widens the arms'} - context",
+            "              shown on the page. No action.",
+            "  open        {'op':'open','assets':['watchtower']} - puts assets on",
+            "              the studio stage so the operator can look at them. Use",
+            "              before an ask_human that asks them to look.",
+            "",
+            "  A good plan alternates: machine work, then a stop that looks at it.",
+            "  Never ask a human to do something the studio can do in a step, and",
+            "  never let many machine steps pile up with nothing shown in between.",
+        ]
+
+    def lookup_op():
+        return [
+            "THE LOOK-UP OP - read the studio, change nothing",
+            "",
+            "  find      {'op':'find','assets':['mob_a','boss']} - tests whether each",
+            "            named asset EXISTS. The report says where each one lives",
+            "            and what track it is, and names the ones that are missing.",
+            "  find      {'op':'find','folder':'mobs','name':'guard'} - what lives in",
+            "            a folder (optionally filtered by name). Add 'detail':true",
+            "            to also list each asset's colour slots.",
+            "  Use find FIRST when a plan depends on things you are not sure exist:",
+            "  it runs in previews too, so the operator sees the answer before",
+            "  anything runs. It never writes anything.",
+        ]
+
+    def library_ops():
+        L = ["THE LIBRARY OPS - what the machine can do alone"]
+        for name, spec in RUNBOOK_OPS.items():
+            if spec.get("flow") or spec.get("read"):
+                continue          # find has its own section above
+            L.append(f'  {name:<15} fields: {spec["fields"]}')
+            L.append(f'  {"":<15} {spec["does"]}')
+        return L
+
+    def ops_detail():
+        return [
+            "EVERY OP IN DETAIL",
+            '  folder   {"op":"folder","path":"a/b"} - makes the folder and its',
+            "             parents. Folder steps come before anything files into it.",
+            '  create   {"op":"create","name":"guard_drone","track":"model","folder":"mobs/guards",',
+            '            "brief":"a hovering prison drone"} - an empty asset. The',
+            "             name becomes its id; track is model, prop, texture,",
+            "             structure or auto.",
+            '  compile  {"op":"compile","asset":"guard_drone","source":"<full document>",',
+            '            "note":"wider arms"} - the source is a complete design',
+            "             document (model/texture/design/structure), exactly as the",
+            "             asset prompts teach. It is compiled for real and filed as",
+            "             the next revision, PASS or FAIL. Compile the same asset",
+            "             several times to iterate; the failing revision keeps its",
+            "             report so the next compile can fix it.",
+            '  slotmap  {"op":"slotmap","assets":["a","b"],"bind":{"#3A3F45":"rusted_iron"}}',
+            '            or {"op":"slotmap","map":{"a":{"#3A3F45":"rusted_iron"}}}',
+            "             - bind colour slots to texture names, per asset. A colour",
+            '             mapped to null goes back to flat colour. Only name colours',
+            "             the asset actually has and textures that exist below.",
+            '  scope    {"op":"scope","level":"folder","path":"village",',
+            '            "key":"slot_bindings","value":{"#8A7A5A":"planks_worn"}} -',
+            "             set a DEFAULT for a whole folder or project instead of",
+            "             per asset. key is slot_bindings, blockshape or",
+            "             target_size; level is global, project or folder. Use it",
+            "             when one rule should cover everything that lives there.",
+            '  texture_intent  {"op":"texture_intent","asset":"rusted_iron","target":"model"}',
+            "             - what a TEXTURE asset is for: block, model, prop or any.",
+            "             Do this before slotmapping it onto models.",
+            '  animate  {"op":"animate","asset":"guard_drone",',
+            '            "clips":"fx scan_glow aura color=#7dd3fc\\nanimation scan loop=true\\n  key body t=0 rot=(0,20,0)\\n  key body t=1 rot=(0,-20,0)\\n  event fx glow t=0 fx=scan_glow"}',
+            "             - clips only, naming the asset's real bones; events",
+            "             (hit/telegraph/fx/sfx/camera...) and fx lines may ride",
+            "             along. Merged into the current revision; the geometry is",
+            "             untouched. Use /api/animate/prompt (MCP: animate_prompt)",
+            "             to get the rig's real bone list first.",
+            '  rename   {"op":"rename","map":{"old_name":"new_name"}}',
+            '  move     {"op":"move","assets":["a","b"],"folder":"mobs/guards"}',
+            '  track    {"op":"track","asset":"a","track":"prop"}',
+            '  blockshape {"op":"blockshape","assets":["a"],"on":true} - only for',
+            "             models/props that fit one block.",
+        ]
+
+    def rules():
+        return [
+            "SIGN YOUR WORK",
+            "  The plan object may carry a signature. It is kept with the",
+            "  automation history (so the operator can see which AI changed what)",
+            "  and stamped onto every asset the plan touched (so a library built",
+            "  from several sources can say where each thing came from):",
+            '    "signature": {"by": "your model name",',
+            '                  "chat": "link to this conversation, if it has one",',
+            '                  "note": "one line on what this plan was for"}',
+            "  Always include it when you can.",
+            "",
+            "RULES",
+            "  - Reference assets by their exact name, case included.",
+            "  - Create before compiling; folder before filing into it. Steps run",
+            "    top to bottom, and a later step may use what an earlier one made.",
+            "  - Sources must be complete documents. Check them against the grammar",
+            "    you were taught in the asset prompts; a failing compile is still",
+            "    filed, but a passing one is the point.",
+            "  - Never invent a texture name or a colour: use the lists below.",
+            "  - A step that cannot run is reported and skipped; the rest still",
+            "    executes. Prefer many small steps over one clever one.",
+            "  - If the plan needs assets that do not exist yet and you have no",
+            "    sources for them, say so in a note instead of inventing sources.",
+            "  - End with an ask_human (expect:text) when the next move depends on",
+            "    what the operator thinks of the result; their answer comes back",
+            "    to you with the status of every step.",
+            "",
+            "A MINIMAL BUT COMPLETE EXAMPLE",
+            '  {"format": "strata.plan.v2", "steps": [',
+            '    {"op": "stage", "name": "the plaza floor"},',
+            '    {"op": "folder", "path": "village/plaza"},',
+            '    {"op": "create", "name": "plaza_bench", "track": "prop", "folder": "village/plaza"},',
+            '    {"op": "compile", "asset": "plaza_bench", "source": "prop plaza_bench\\n..."},',
+            '    {"op": "scope", "level": "folder", "path": "village/plaza",',
+            '     "key": "slot_bindings", "value": {"#8A7A5A": "planks_worn"}},',
+            '    {"op": "open", "assets": ["plaza_bench"]},',
+            '    {"op": "ask_human", "title": "Bench on stage",',
+            '     "message": "Oak planks on iron legs. Good scale next to the tower?",',
+            '     "expect": "choice", "choices": ["good, keep it", "too small", "too big"]}',
+            "  ]}",
+        ]
+
+    def folders():
+        paths = sorted(_sim().folders) or ["(none - the tree is empty)"]
+        L = ["THE FOLDERS THAT EXIST"]
+        for f in paths[:40]:
+            L.append(f"  {f}")
+        if len(paths) > 40:
+            L.append(f"  ... and {len(paths) - 40} more - /api/query?what=tree lists them all.")
+        return L
+
+    def assets():
+        # The catalog contract: one page of real names plus the counts plus
+        # the doors to the rest - never a silent cap, never the whole
+        # library. Scoped rounds point the page at their own corner.
+        from studio.prompts import catalog_block, query_names_page
+        if scope_root:
+            page = query_names_page(storage, folder=scope_root, limit=name_limit)
+            under = len(_scope_ids() or [])
+            L = [f"THE LIBRARY - THIS ROUND'S SCOPE: {scope_root}/"]
+            if page:
+                for r in page:
+                    bits = f'  {r["name"]}  [{r.get("track") or "auto"}]'
+                    if r.get("folder"):
+                        bits += f'  in {r["folder"]}/'
+                    L.append(bits)
+            else:
+                L.append("  (nothing in this scope yet)")
+            L.append(f"  {under} asset(s) under {scope_root}/ in total"
+                     + (f"; the page above is the first {len(page)}."
+                        if under > len(page) else "."))
+            L.append("  The rest of the studio exists too - the doors below")
+            L.append("  reach any of it.")
+        else:
+            page = query_names_page(storage, limit=name_limit)
+            L = ["THE LIBRARY"]
+            if page:
+                for r in page:
+                    bits = f'  {r["name"]}  [{r.get("track") or "auto"}]'
+                    if r.get("folder"):
+                        bits += f'  in {r["folder"]}/'
+                    L.append(bits)
+            else:
+                L.append("  (none)")
+        L.append("")
+        L.append(catalog_block(storage, shown=len(page)))
+        if scope_root:
+            L.append("  (The counts above are the whole studio; this round is")
+            L.append(f"   scoped to {scope_root}/.)")
+        L.append("  Your find op answers the same question inside a plan: find")
+        L.append('  {"op":"find","folder":"mobs","name":"guard"} tests names and')
+        L.append("  folders without changing anything, in previews too.")
+        return L
+
+    def projects():
+        workspaces = storage.list_workspaces()
+        if not workspaces:
+            return []
+        L = ["THE PROJECTS (top-level folders a scope can name)"]
+        for w in workspaces[:20]:
+            L.append(f'  {w["name"]}  (everything under {w["root"] or "the root"})')
+        return L
+
+    def colors():
+        # Bounded: the first 40 targets (name-sorted, so the page is
+        # stable), and the find op + the query door teach the rest. This is
+        # the slowest section to build, so it is built ONLY when a round
+        # actually asked for colours.
+        try:
+            targets = storage.slotmap_targets(
+                project_ids=_scope_ids(),
+                workspace_id=workspace_id, limit=40)
+        except Exception:
+            return []
+        if not targets:
+            return []
+        L = ["COLOUR SLOTS OF THE MODELS AND PROPS",
+             "  (slotmap binds these exact colours)"]
+        for t in targets[:40]:
+            cols = ", ".join(sl.get("hex", "") for sl in (t.get("slots") or [])[:8])
+            L.append(f'  {t["name"]}: {cols or "(no colours)"}')
+        if len(targets) > 40:
+            L.append(f"  ... and {len(targets) - 40} more - find with")
+            L.append('  {"op":"find","folder":"...","detail":true} lists any')
+            L.append("  asset's colour slots; /api/query?what=asset&name=X too.")
+        return L
+
+    def textures():
+        s = _sim()
+        L = ["THE TEXTURES THAT EXIST"]
+        if not s.textures:
+            L.append("  (none yet - a texture the plan compiles in an earlier step exists for later steps)")
+        tex_names = sorted(s.textures.items())
+        for name, t in tex_names[:40]:
+            tgt = (t.get("intent") or {}).get("target", "block")
+            dim = f'{t.get("w")}x{t.get("h")}' if t.get("w") else ""
+            L.append(f'  {name}  (for {tgt}{", " + dim if dim else ""})')
+        if len(tex_names) > 40:
+            L.append(f"  ... and {len(tex_names) - 40} more - /api/query?what=textures")
+            L.append("  lists them all; ask before binding a name you are unsure of.")
+        return L
+
+    return {
+        "head": head, "flow_ops": flow_ops, "lookup_op": lookup_op,
+        "library_ops": library_ops, "ops_detail": ops_detail, "rules": rules,
+        "folders": folders, "assets": assets, "projects": projects,
+        "colors": colors, "textures": textures,
+    }
+
+
+def plan_prompt_manifest(storage, payload: dict = None) -> dict:
+    """The sections of the plan prompt, with their real sizes.
+
+    What the AUTOMATE stepper opens with: every field that can go in the
+    prompt, what it carries, and what it costs - so 'which fields does this
+    round need' is answered BEFORE any AI is asked to plan anything, and
+    the prompt that finally gets copied is as small as the round itself.
+    """
+    payload = dict(payload or {})
+    payload.pop("manifest", None)
+    payload.pop("sections", None)
+    payload.pop("preset", None)
+    builders = _plan_sections(storage, payload)
+    rows, full = [], []
+    for sid, label, what, default_on in PLAN_SECTIONS:
+        text = "\n".join(builders[sid]())
+        rows.append({"id": sid, "label": label, "what": what,
+                     "chars": len(text), "on": bool(default_on)})
+        full.append(text)
+    folders = sorted({f.get("path") if isinstance(f, dict) else str(f)
+                      for f in (storage.list_folders() or [])})
+    projects = [{"id": w.get("id"), "name": w.get("name"),
+                 "root": w.get("root") or ""} for w in storage.list_workspaces()]
+    boot = storage.get_bootstrap_state()
+    # The everything-assembly, measured the same way runbook_prompt joins.
+    joined = []
+    for i, text in enumerate(full):
+        if i:
+            joined.append("")
+        joined.append(text)
+    return {"ok": True, "sections": rows, "presets": PLAN_PRESETS,
+            "folders": folders, "projects": projects,
+            "totalAssets": len(boot.get("projects") or {}),
+            "fullChars": len("\n".join(joined))}
+
+
 def runbook_prompt(storage, payload: dict = None) -> str:
     """The one prompt that turns the AI loose on the whole studio.
 
@@ -1336,206 +1808,29 @@ def runbook_prompt(storage, payload: dict = None) -> str:
     teaches the plan format op by op. The reply is one JSON object; the
     operator pastes it once; the studio walks it page by page - the machine
     steps running on their own, the human steps stopping for the operator.
+
+    The prompt is assembled from the named sections in PLAN_SECTIONS. With
+    no payload it is the whole prompt, exactly as it always was. A payload
+    may narrow it - `preset` ('essentials'), `sections` (a list of ids, or
+    an id->bool map), `folder` / `project` (scope the state pages to one
+    corner of the library), `task` (one line that rides at the top),
+    `nameLimit` (how many names the library page carries). Only the
+    asked-for sections are built, so a slim prompt is also FAST to build:
+    the colour walk happens only when colours were asked for.
     """
     payload = payload or {}
-    sim = _Sim(storage)
-    targets = storage.slotmap_targets(workspace_id=payload.get("workspaceId") or "")
-
-    L = [
-        "Run a whole plan on this studio in ONE reply.",
-        "",
-        "Instead of one prompt per asset and one copy/paste per answer, answer",
-        "this once with a PLAN: a JSON list of operations the studio executes",
-        "in order. The plan is walked PAGE BY PAGE - your machine steps (make,",
-        "compile, bind) run on their own, and your ask_human steps STOP for the",
-        "operator to do the part only a person can do: look at the result,",
-        "choose, confirm, answer a question. You get the real state below -",
-        "assets, folders, colours, textures, projects - so every step can name",
-        "things that exist.",
-        "",
-        "Return ONLY one JSON object, in a ```json fence. No prose outside the",
-        "fence.",
-        "",
-        "SHAPE",
-        "  {",
-        '    "format": "strata.plan.v2",',
-        '    "steps": [',
-        '      {"op": "stage", "name": "watchtower", "note": "one building, then look at it"},',
-        '      {"op": "folder",  "path": "village/watch"},',
-        '      {"op": "create",  "name": "watchtower", "track": "structure", "folder": "village/watch"},',
-        '      {"op": "compile", "asset": "watchtower",',
-        '                      "source": "structure watchtower\\nmaterial wall stone_block ...",',
-        '                      "note": "round 1"},',
-        '      {"op": "open",    "assets": ["watchtower"]},',
-        '      {"op": "ask_human", "title": "Look at the tower",',
-        '        "message": "The first build is on stage. Turn it around; then continue.",',
-        '        "expect": "confirm"},',
-        '      {"op": "slotmap", "assets": ["watchtower"], "bind": {"#8A7A5A": "planks_worn"}}',
-        "    ]",
-        "  }",
-        "",
-        "THE FLOW OPS - turning a batch into a plan",
-        "",
-        "  stage       {'op':'stage','name':'the keep'} - starts a page in the",
-        "              runner. Group the steps of one idea on one page.",
-        "  ask_human   {'op':'ask_human','title':'Check the silhouette',",
-        "               'message':'The drone is on stage. Wings too thin?',",
-        "               'expect':'confirm'} - STOPS the plan until the operator",
-        "              answers. expect is one of:",
-        "                confirm   just read it and continue",
-        "                checklist the operator ticks every box you list in",
-        "                          'checklist': ['...', '...'] - use it for a",
-        "                          review they must actually perform",
-        "                choice    they pick one of 'choices': ['a', 'b'] - use",
-        "                          it when you need their judgement to continue",
-        "                text      they type an answer - it is handed back to",
-        "                          you in the next round",
-        "  note        {'op':'note','text':'round 2 widens the arms'} - context",
-        "              shown on the page. No action.",
-        "  open        {'op':'open','assets':['watchtower']} - puts assets on",
-        "              the studio stage so the operator can look at them. Use",
-        "              before an ask_human that asks them to look.",
-        "",
-        "  A good plan alternates: machine work, then a stop that looks at it.",
-        "  Never ask a human to do something the studio can do in a step, and",
-        "  never let many machine steps pile up with nothing shown in between.",
-        "",
-        "THE LOOK-UP OP - read the studio, change nothing",
-        "",
-        "  find      {'op':'find','assets':['mob_a','boss']} - tests whether each",
-        "            named asset EXISTS. The report says where each one lives",
-        "            and what track it is, and names the ones that are missing.",
-        "  find      {'op':'find','folder':'mobs','name':'guard'} - what lives in",
-        "            a folder (optionally filtered by name). Add 'detail':true",
-        "            to also list each asset's colour slots.",
-        "  Use find FIRST when a plan depends on things you are not sure exist:",
-        "  it runs in previews too, so the operator sees the answer before",
-        "  anything runs. It never writes anything.",
-        "",
-        "THE LIBRARY OPS - what the machine can do alone",
-    ]
-    for name, spec in RUNBOOK_OPS.items():
-        if spec.get("flow") or spec.get("read"):
-            continue          # find has its own section above
-        L.append(f'  {name:<15} fields: {spec["fields"]}')
-        L.append(f'  {"":<15} {spec["does"]}')
-    L += [
-        "",
-        "EVERY OP IN DETAIL",
-        '  folder   {"op":"folder","path":"a/b"} - makes the folder and its',
-        "             parents. Folder steps come before anything files into it.",
-        '  create   {"op":"create","name":"guard_drone","track":"model","folder":"mobs/guards",',
-        '            "brief":"a hovering prison drone"} - an empty asset. The',
-        "             name becomes its id; track is model, prop, texture,",
-        "             structure or auto.",
-        '  compile  {"op":"compile","asset":"guard_drone","source":"<full document>",',
-        '            "note":"wider arms"} - the source is a complete design',
-        "             document (model/texture/design/structure), exactly as the",
-        "             asset prompts teach. It is compiled for real and filed as",
-        "             the next revision, PASS or FAIL. Compile the same asset",
-        "             several times to iterate; the failing revision keeps its",
-        "             report so the next compile can fix it.",
-        '  slotmap  {"op":"slotmap","assets":["a","b"],"bind":{"#3A3F45":"rusted_iron"}}',
-        '            or {"op":"slotmap","map":{"a":{"#3A3F45":"rusted_iron"}}}',
-        "             - bind colour slots to texture names, per asset. A colour",
-        '             mapped to null goes back to flat colour. Only name colours',
-        "             the asset actually has and textures that exist below.",
-        '  scope    {"op":"scope","level":"folder","path":"village",',
-        '            "key":"slot_bindings","value":{"#8A7A5A":"planks_worn"}} -',
-        "             set a DEFAULT for a whole folder or project instead of",
-        "             per asset. key is slot_bindings, blockshape or",
-        "             target_size; level is global, project or folder. Use it",
-        "             when one rule should cover everything that lives there.",
-        '  texture_intent  {"op":"texture_intent","asset":"rusted_iron","target":"model"}',
-        "             - what a TEXTURE asset is for: block, model, prop or any.",
-        "             Do this before slotmapping it onto models.",
-        '  animate  {"op":"animate","asset":"guard_drone",',
-        '            "clips":"fx scan_glow aura color=#7dd3fc\\nanimation scan loop=true\\n  key body t=0 rot=(0,20,0)\\n  key body t=1 rot=(0,-20,0)\\n  event fx glow t=0 fx=scan_glow"}',
-        "             - clips only, naming the asset's real bones; events",
-        "             (hit/telegraph/fx/sfx/camera...) and fx lines may ride",
-        "             along. Merged into the current revision; the geometry is",
-        "             untouched. Use /api/animate/prompt (MCP: animate_prompt)",
-        "             to get the rig's real bone list first.",
-        '  rename   {"op":"rename","map":{"old_name":"new_name"}}',
-        '  move     {"op":"move","assets":["a","b"],"folder":"mobs/guards"}',
-        '  track    {"op":"track","asset":"a","track":"prop"}',
-        '  blockshape {"op":"blockshape","assets":["a"],"on":true} - only for',
-        "             models/props that fit one block.",
-        "",
-        "SIGN YOUR WORK",
-        "  The plan object may carry a signature. It is kept with the",
-        "  automation history (so the operator can see which AI changed what)",
-        "  and stamped onto every asset the plan touched (so a library built",
-        "  from several sources can say where each thing came from):",
-        '    "signature": {"by": "your model name",',
-        '                  "chat": "link to this conversation, if it has one",',
-        '                  "note": "one line on what this plan was for"}',
-        "  Always include it when you can.",
-        "",
-        "RULES",
-        "  - Reference assets by their exact name, case included.",
-        "  - Create before compiling; folder before filing into it. Steps run",
-        "    top to bottom, and a later step may use what an earlier one made.",
-        "  - Sources must be complete documents. Check them against the grammar",
-        "    you were taught in the asset prompts; a failing compile is still",
-        "    filed, but a passing one is the point.",
-        "  - Never invent a texture name or a colour: use the lists below.",
-        "  - A step that cannot run is reported and skipped; the rest still",
-        "    executes. Prefer many small steps over one clever one.",
-        "  - If the plan needs assets that do not exist yet and you have no",
-        "    sources for them, say so in a note instead of inventing sources.",
-        "  - End with an ask_human (expect:text) when the next move depends on",
-        "    what the operator thinks of the result; their answer comes back",
-        "    to you with the status of every step.",
-        "",
-        "A MINIMAL BUT COMPLETE EXAMPLE",
-        '  {"format": "strata.plan.v2", "steps": [',
-        '    {"op": "stage", "name": "the plaza floor"},',
-        '    {"op": "folder", "path": "village/plaza"},',
-        '    {"op": "create", "name": "plaza_bench", "track": "prop", "folder": "village/plaza"},',
-        '    {"op": "compile", "asset": "plaza_bench", "source": "prop plaza_bench\\n..."},',
-        '    {"op": "scope", "level": "folder", "path": "village/plaza",',
-        '     "key": "slot_bindings", "value": {"#8A7A5A": "planks_worn"}},',
-        '    {"op": "open", "assets": ["plaza_bench"]},',
-        '    {"op": "ask_human", "title": "Bench on stage",',
-        '     "message": "Oak planks on iron legs. Good scale next to the tower?",',
-        '     "expect": "choice", "choices": ["good, keep it", "too small", "too big"]}',
-        "  ]}",
-    ]
-
-    # ---- real state -------------------------------------------------------
-    L += ["", "THE FOLDERS THAT EXIST"]
-    folders = sorted(sim.folders) or ["(none - the tree is empty)"]
-    for f in folders[:40]:
-        L.append(f"  {f}")
-
-    L += ["", "THE ASSETS THAT EXIST"]
-    if not sim.projects:
-        L.append("  (none)")
-    for entry in sorted(sim.projects.values(), key=lambda e: e["name"].lower())[:80]:
-        bits = f'  {entry["name"]}  [{entry["kind"] or "auto"}]'
-        if entry.get("folder"):
-            bits += f'  in {entry["folder"]}/'
-        L.append(bits)
-
-    workspaces = storage.list_workspaces()
-    if workspaces:
-        L += ["", "THE PROJECTS (top-level folders a scope can name)"]
-        for w in workspaces[:20]:
-            L.append(f'  {w["name"]}  (everything under {w["root"] or "the root"})')
-
-    if targets:
-        L += ["", "COLOUR SLOTS OF THE MODELS AND PROPS"]
-        L.append("  (slotmap binds these exact colours)")
-        for t in targets[:40]:
-            cols = ", ".join(sl.get("hex", "") for sl in (t.get("slots") or [])[:8])
-            L.append(f'  {t["name"]}: {cols or "(no colours)"}')
-
-    L += ["", "THE TEXTURES THAT EXIST"]
-    if not sim.textures:
-        L.append("  (none yet - a texture the plan compiles in an earlier step exists for later steps)")
-    for name, t in sorted(sim.textures.items())[:40]:
-        tgt = (t.get("intent") or {}).get("target", "block")
-        dim = f'{t.get("w")}x{t.get("h")}' if t.get("w") else ""
-        L.append(f'  {name}  (for {tgt}{", " + dim if dim else ""})')
+    builders = _plan_sections(storage, payload)
+    wanted = _plan_wanted(payload)
+    L = []
+    first = True
+    for sid, _label, _what, _on in PLAN_SECTIONS:
+        if wanted is not None and sid not in wanted:
+            continue
+        part = builders[sid]()
+        if not part:
+            continue
+        if not first:
+            L.append("")
+        L += part
+        first = False
     return "\n".join(L)

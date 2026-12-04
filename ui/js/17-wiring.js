@@ -25,6 +25,12 @@
     const chev = document.getElementById('hw-chevron');
     if (!body) return;
     body.classList.toggle('hidden', fold);
+    // THE GLOW THAT BLINKED BEHIND THE PANELS: the activity sweep and the
+    // pulse dot kept looping while the card was folded, glowing through
+    // every gap around it. Folded now means VISUALLY STILL - the sweep
+    // pauses and the dot stops pulsing until the card is open again.
+    const card = document.getElementById('hw-buffer-card');
+    if (card) card.classList.toggle('hw-folded', fold);
     if (chev) chev.textContent = fold ? 'expand_more' : 'expand_less';
     if (!silent) {
       try { localStorage.setItem('designbridge.hw.fold', fold ? '1' : '0'); } catch {}
@@ -338,7 +344,7 @@
   document.getElementById('paste-sample-btn').addEventListener('click', () => {
     const p = getActiveProject(); if (!p) return;
     const samples = {
-      model: `Here is the revision with a heavier torso and a visor:\n\`\`\`\nmodel "${p.name}"\nbone torso pivot=(0,0,0)\n  box from=(-6,10,-4) to=(6,24,4) color=#2d323f\nbone head pivot=(0,24,0) parent=torso\n  box from=(-4,24,-4) to=(4,32,4) color=#1e222b\n  box from=(-4,27,-4.5) to=(4,29,-4) color=#ef4444\nbone left_arm pivot=(-6,23,0) parent=torso\n  box from=(-9,4,-2) to=(-6,23,2) color=#1e222b\nbone right_arm pivot=(6,23,0) parent=torso\n  box from=(6,4,-2) to=(9,23,2) color=#1e222b\n\`\`\`\nThat keeps the legs untouched.`,
+      model: `Here is the revision with a rounder chest, a hex-core and a dome visor:\n\`\`\`\nmodel "${p.name}"\nbone torso pivot=(0,0,0)\n  box from=(-6,10,-4) to=(6,24,4) color=#2d323f\n  cyl at=(0,26,0) r=4 h=2 r2=2.5 color=#3a4048\nbone head pivot=(0,28,0) parent=torso\n  dome at=(0,0,0) r=4 h=3 color=#1e222b\n  hexagon at=(0,2.5,0) r=1.5 h=1 spin=30 color=#ef4444\nbone left_arm pivot=(-6,23,0) parent=torso\n  box from=(-9,4,-2) to=(-6,23,2) color=#1e222b\n  sphere at=(-7.5,2,0) r=1.5 color=#2d323f\nbone right_arm pivot=(6,23,0) parent=torso\n  box from=(6,4,-2) to=(9,23,2) color=#1e222b\n  sphere at=(7.5,2,0) r=1.5 color=#2d323f\n\`\`\`\nShaped primitives (cyl, dome, sphere, hexagon, cone, wedge, prism) ride the same bones as boxes; array count= stamps copies. Legs untouched.`,
       prop: `Thicker wall and a taller body:\n\`\`\`\ndesign "${p.name}" units=mm\n\nprofile shell\n  path (0,0) (24,0) (24,60) (24-$wall.thick,60) (24-$wall.thick,$wall.thick) (0,$wall.thick)\n\nsolid body from=shell revolve segments=64\n\nassembly\n  part body at=(0,0,0)\n\`\`\``,
       texture: `More pitting and stronger veins:\n\`\`\`\ntexture "${p.name}" size=16 metallic=0.6 roughness=0.75\nfill color=#52525b\nnoise dark=#3f3f466a light=#71717a6a scale=3 amount=0.55\nscatter color=#9a3412 amount=0.28 seed=4\nveins color=#b45309 scale=4 amount=0.18 seed=7\nbevel light=0.12 dark=0.2\noutline color=#27272a\n\`\`\``,
     };

@@ -35,7 +35,7 @@
   let worldAssetsGroup = null;       // placed library assets
   let world = null;                  // the live document {name,size,sun,materials,blocks,assets}
   let worldDirty = false;
-  let worldTool = 'place';           // place | erase | paint | pick | fill | group
+  let worldTool = 'place';           // place | erase | paint | pick | fill | group | nav
   let worldForm = 'cube';
   let worldMat = 'grass';
   let worldOri = 0;
@@ -44,7 +44,13 @@
   // repaint (the old click) is now shift-click, and PAINT applies the
   // brush to blocks that already exist.
   let worldTexBrush = '';
-  const WORLD_MAX = [320, 160, 320];   // the canvas ceiling, per axis
+  // The canvas ceiling, per axis. It was 320 x 160 x 320, which a single
+  // mini building (48 x 21) or a boss (90 tall) filled outright. Now it
+  // carries 2000-block plains by default and a 2048 ceiling: the canvas
+  // holds the world; the BLOCK ceiling (below) is what guards memory.
+  const WORLD_MAX = [2048, 512, 2048];
+  const WORLD_DEFAULT_SIZE = [2000, 128, 2000];  // the new-canvas default
+  const WORLD_RENDER_SOFT = 24000;   // above this the merge shows a progress bar
   let worldBounds = null;              // the visible canvas border
   let worldAnimNodes = [];             // animated group meshes, per frame
   window.__worldSfxDefs = {};          // custom sfx defs placed assets carry
@@ -227,8 +233,43 @@
     return best;
   }
 
+  /* THE MERGE, IN SLICES. A 120,000-block world used to freeze the tab
+   * with no word of what was happening - "keeps generating, generating
+   * and I can't see what's going on". Now the merge runs in slices: the
+   * UI stays alive, and while it works a progress pill says exactly where
+   * it is (and how many blocks the world carries). */
+  let worldRebuildJob = 0;
+  let worldProgressEl = null;
+  function worldProgressPill() {
+    if (worldProgressEl) return worldProgressEl;
+    worldProgressEl = document.createElement('div');
+    worldProgressEl.id = 'world-progress';
+    worldProgressEl.className = 'hidden fixed bottom-4 left-1/2 -translate-x-1/2 z-[260] px-4 py-2 rounded-full glass-pod-panel border border-sky-400/30 flex items-center gap-2.5 pointer-events-none';
+    worldProgressEl.innerHTML = `
+      <span class="material-symbols-outlined text-[15px] text-sky-300 animate-spin">progress_activity</span>
+      <span class="font-mono text-[10.5px] font-semibold text-zinc-100" id="world-progress-label">MERGING…</span>
+      <span class="w-32 h-1.5 rounded-full bg-white/10 overflow-hidden">
+        <span class="block h-full bg-sky-400/80" id="world-progress-bar" style="width:0%"></span>
+      </span>`;
+    document.body.appendChild(worldProgressEl);
+    return worldProgressEl;
+  }
+  function worldProgressShow(done, total) {
+    const el = worldProgressPill();
+    el.classList.remove('hidden');
+    const pct = total ? Math.round(done / total * 100) : 0;
+    const label = el.querySelector('#world-progress-label');
+    const bar = el.querySelector('#world-progress-bar');
+    if (label) label.textContent = `MERGING ${done.toLocaleString()} / ${total.toLocaleString()} blocks…`;
+    if (bar) bar.style.width = pct + '%';
+  }
+  function worldProgressHide() {
+    if (worldProgressEl) worldProgressEl.classList.add('hidden');
+  }
+
   function worldRebuildBlocks() {
     if (!worldBlocksGroup) return;
+    const job = ++worldRebuildJob;
     while (worldBlocksGroup.children.length) {
       const c = worldBlocksGroup.children.pop();
       worldBlocksGroup.remove(c);
@@ -236,72 +277,103 @@
       if (c.material) c.material.dispose();
     }
     worldAnimNodes = [];
-    if (!world) return;
+    if (!world) { worldProgressHide(); return; }
     const mats = world.materials || {};
     const byBucket = {};
-    world.blocks.forEach((cell, key) => {
-      const m = cell.mat || 'stone';
-      // The texture a block wears: its own first, the material-wide bind
-      // as the fallback. cell.tex is what the brush carried when it was
-      // placed - changing the brush later changes nothing behind it.
-      const t = cell.tex || (world.tex || {})[m] || '';
-      const [x, y, z] = key.split(',').map(Number);
-      const gname = worldGroupOf(x, y, z);
-      const bk = m + '\u0001' + t + '\u0001' + (gname || '');
-      (byBucket[bk] = byBucket[bk] || { P: [], N: [], C: [], mat: m, tex: t, group: gname });
-      const yaw = worldYawMatrix(cell.ori || 0);
-      const col = new THREE.Color(mats[m] || '#8A8F98');
-      worldEmitForm(byBucket[bk], cell.form, cell.ori || 0,
-        (px, py, pz) => {
-          const [rx, ry, rz] = yaw(px - .5, py - .5, pz - .5);
-          return [x + rx + .5, y + ry, z + rz + .5];
-        }, col);
-    });
-    Object.values(byBucket).forEach(a => {
-      if (!a.P.length) return;
-      const geo = new THREE.BufferGeometry();
-      geo.setAttribute('position', new THREE.Float32BufferAttribute(a.P, 3));
-      geo.setAttribute('normal', new THREE.Float32BufferAttribute(a.N, 3));
-      geo.setAttribute('color', new THREE.Float32BufferAttribute(a.C, 3));
-      // A bucket with a texture is drawn WITH it: the same merged
-      // geometry, plus planar UVs per block face (each 1x1 face maps the
-      // whole tile, the Minecraft read), and a cached tile texture instead
-      // of vertex colours.
-      let mat = null;
-      if (a.tex && typeof texUrl === 'function' && typeof loadSlotTexture === 'function') {
-        const url = texUrl(a.tex);
-        if (url) {
-          geo.setAttribute('uv', new THREE.Float32BufferAttribute(worldPlanarUVs(a.P), 2));
-          mat = new THREE.MeshLambertMaterial({ map: null });
-          // loadSlotTexture returns the texture (cached or freshly loading)
-          // and calls back when the image is ready - which only needs the
-          // material flag flipped, never another rebuild (that would loop).
-          mat.map = loadSlotTexture(url, () => { mat.needsUpdate = true; });
+    const entries = [];
+    world.blocks.forEach((cell, key) => entries.push([key, cell]));
+    const total = entries.length;
+    // Small worlds merge in one pass exactly as before; big ones slice.
+    const CHUNK = total > WORLD_RENDER_SOFT ? 3000 : total;
+    let i = 0;
+    const emitSlice = (from, to) => {
+      for (let n = from; n < to; n++) {
+        const [key, cell] = entries[n];
+        const m = cell.mat || 'stone';
+        // The texture a block wears: its own first, the material-wide bind
+        // as the fallback. cell.tex is what the brush carried when it was
+        // placed - changing the brush later changes nothing behind it.
+        const t = cell.tex || (world.tex || {})[m] || '';
+        const [x, y, z] = key.split(',').map(Number);
+        const gname = worldGroupOf(x, y, z);
+        const bk = m + '\u0001' + t + '\u0001' + (gname || '');
+        (byBucket[bk] = byBucket[bk] || { P: [], N: [], C: [], mat: m, tex: t, group: gname });
+        const yaw = worldYawMatrix(cell.ori || 0);
+        const col = new THREE.Color(mats[m] || '#8A8F98');
+        // THE HALF-CELL LIFT: a block with yoff rides its cell's own
+        // fraction, so a cube with yoff=.5 sits flush on the slab below -
+        // stacked without the gap. Old worlds carry no yoff: y+0, exactly
+        // as before.
+        const yoff = +cell.yoff || 0;
+        worldEmitForm(byBucket[bk], cell.form, cell.ori || 0,
+          (px, py, pz) => {
+            const [rx, ry, rz] = yaw(px - .5, py - .5, pz - .5);
+            return [x + rx + .5, y + yoff + ry, z + rz + .5];
+          }, col);
+      }
+    };
+    const finish = () => {
+      Object.values(byBucket).forEach(a => {
+        if (!a.P.length) return;
+        const geo = new THREE.BufferGeometry();
+        geo.setAttribute('position', new THREE.Float32BufferAttribute(a.P, 3));
+        geo.setAttribute('normal', new THREE.Float32BufferAttribute(a.N, 3));
+        geo.setAttribute('color', new THREE.Float32BufferAttribute(a.C, 3));
+        // A bucket with a texture is drawn WITH it: the same merged
+        // geometry, plus planar UVs per block face (each 1x1 face maps the
+        // whole tile, the Minecraft read), and a cached tile texture instead
+        // of vertex colours.
+        let mat = null;
+        if (a.tex && typeof texUrl === 'function' && typeof loadSlotTexture === 'function') {
+          const url = texUrl(a.tex);
+          if (url) {
+            geo.setAttribute('uv', new THREE.Float32BufferAttribute(worldPlanarUVs(a.P), 2));
+            mat = new THREE.MeshLambertMaterial({ map: null });
+            // loadSlotTexture returns the texture (cached or freshly loading)
+            // and calls back when the image is ready - which only needs the
+            // material flag flipped, never another rebuild (that would loop).
+            mat.map = loadSlotTexture(url, () => { mat.needsUpdate = true; });
+          }
         }
+        if (!mat) mat = new THREE.MeshLambertMaterial({ vertexColors: true });
+        const mesh = new THREE.Mesh(geo, mat);
+        mesh.userData.worldMat = a.mat;
+        // An animated group rides a pivot at its base: the merged geometry
+        // is offset onto the pivot so wind/bob/spin turn about the ground,
+        // not about the world origin.
+        const anim = a.group && (world.anims || {})[a.group];
+        if (a.group && anim) {
+          const box = (world.groups[a.group] || {}).box || [0,0,0,0,0,0];
+          const cx = (box[0] + box[3] + 1) / 2, cz = (box[2] + box[5] + 1) / 2, by = box[1];
+          const pivot = new THREE.Group();
+          pivot.position.set(cx, by, cz);
+          mesh.position.set(-cx, -by, -cz);
+          pivot.add(mesh);
+          pivot.userData.worldAnim = { name: a.group, anim, box };
+          worldBlocksGroup.add(pivot);
+          if (anim.kind === 'explode') worldApplyExplode(mesh, anim);
+          else worldAnimNodes.push(pivot);
+        } else {
+          worldBlocksGroup.add(mesh);
+        }
+      });
+      worldProgressHide();
+      paintWorldPanel();
+    };
+    if (i >= total) { finish(); return; }
+    const step = () => {
+      if (job !== worldRebuildJob) return;    // a newer rebuild superseded this one
+      const end = Math.min(total, i + CHUNK);
+      emitSlice(i, end);
+      i = end;
+      if (i < total) {
+        worldProgressShow(i, total);
+        setTimeout(step, 0);
+        return;
       }
-      if (!mat) mat = new THREE.MeshLambertMaterial({ vertexColors: true });
-      const mesh = new THREE.Mesh(geo, mat);
-      mesh.userData.worldMat = a.mat;
-      // An animated group rides a pivot at its base: the merged geometry
-      // is offset onto the pivot so wind/bob/spin turn about the ground,
-      // not about the world origin.
-      const anim = a.group && (world.anims || {})[a.group];
-      if (a.group && anim) {
-        const box = (world.groups[a.group] || {}).box || [0,0,0,0,0,0];
-        const cx = (box[0] + box[3] + 1) / 2, cz = (box[2] + box[5] + 1) / 2, by = box[1];
-        const pivot = new THREE.Group();
-        pivot.position.set(cx, by, cz);
-        mesh.position.set(-cx, -by, -cz);
-        pivot.add(mesh);
-        pivot.userData.worldAnim = { name: a.group, anim, box };
-        worldBlocksGroup.add(pivot);
-        if (anim.kind === 'explode') worldApplyExplode(mesh, anim);
-        else worldAnimNodes.push(pivot);
-      } else {
-        worldBlocksGroup.add(mesh);
-      }
-    });
-    paintWorldPanel();
+      finish();
+    };
+    step();
   }
 
   /** EXPLODE is a static displacement, not a motion: every vertex drifts
@@ -352,7 +424,7 @@
    * ------------------------------------------------------------------ */
   function blankWorld(name, size) {
     return { format: 'db.world.v1', name: name || 'untitled world',
-             size: size || [48, 24, 48],
+             size: size || WORLD_DEFAULT_SIZE.slice(),
              sun: { az: 45, el: 55, sky: 1.0, exposure: 1.15 },
              materials: {
                grass: '#5FA052', dirt: '#7A5A3A', stone: '#8A8F98', sand: '#D9C98A',
@@ -490,6 +562,29 @@
     return x >= 0 && y >= 0 && z >= 0 && x < sx && y < sy && z < sz;
   }
 
+  /* THE FLUSH SNAP. "have we made it so we can stack stuff on top of the
+   * other without the gaps?" Now yes: placing against a block's TOP
+   * face lands the new block exactly on that block's real surface - a
+   * cube on a slab sits at the half-cell (yoff=.5), a slab on a quarter
+   * plate at .25 - instead of one whole cell higher with a gap below.
+   * Side faces and full blocks keep the integer grid, exactly as before. */
+  const WORLD_FORM_HEIGHT = {
+    cube: 1, slab_half: .5, plate_quarter: .25, stair: 1, slope_45: 1,
+    slope_corner: 1, chamfer_edge: 1, column: 1, girder: 1, corbel_arch: 1,
+    channel_trough: 1, trim_edge: .25,
+  };
+  function worldFlushPlace(target) {
+    const n = (target && target.normal) || [0, 0, 0];
+    if (!(n[1] > 0.5)) return { at: (target ? target.placeAt : [0,0,0]).slice(), yoff: 0 };
+    const cell = target.cell || [0, 0, 0];
+    const c = world.blocks.get(worldKey(cell[0], cell[1], cell[2]));
+    if (!c) return { at: target.placeAt.slice(), yoff: 0 };
+    const top = (WORLD_FORM_HEIGHT[c.form] || 1) + (+c.yoff || 0);
+    const frac = Math.round((top % 1) * 4) / 4;
+    if (!frac) return { at: target.placeAt.slice(), yoff: 0 };   // a full top: the integer grid
+    return { at: [cell[0], cell[1] + Math.floor(top), cell[2]], yoff: frac };
+  }
+
   function worldKey(x, y, z) { return `${x},${y},${z}`; }
 
   /* The ghost: the ACTUAL FORM the next block will take, green when it
@@ -527,7 +622,15 @@
     if (!worldModeOn || !worldTarget) { hideWorldGhost(); return; }
     const g = ensureWorldGhost();
     const at = worldTool === 'erase' ? worldTarget.cell : worldTarget.placeAt;
-    const [x, y, z] = at;
+    let [x, y, z] = at;
+    let yoff = 0;
+    // The ghost shows the FLUSH landing a place would take: on a slab's
+    // top face it rides the half-cell, so what you see is the no-gap stack
+    // you are about to get.
+    if (worldTool === 'place') {
+      const fl = worldFlushPlace(worldTarget);
+      x = fl.at[0]; y = fl.at[1]; z = fl.at[2]; yoff = fl.yoff;
+    }
     // The preview IS the form (erase keeps the honest box; PAINT/PICK
     // outline the block under the cursor the same way).
     if (worldTool === 'place' || worldTool === 'fill' || worldTool === 'group') {
@@ -535,7 +638,7 @@
     } else if (g.geometry.type !== 'BoxGeometry') {
       g.geometry = new THREE.BoxGeometry(1.02, 1.02, 1.02);
     }
-    g.position.set(x + 0.5, y + 0.5, z + 0.5);
+    g.position.set(x + 0.5, y + yoff + 0.5, z + 0.5);
     const ok = worldTool === 'erase'
       ? world.blocks.has(worldKey(x, y, z))
       : worldInBounds(x, y, z);
@@ -549,12 +652,13 @@
    * Edits. Every edit pushes its inverse, so ctrl+Z walks back through
    * exactly what the hand (or a paste) did.
    * ------------------------------------------------------------------ */
-  function worldSetBlock(x, y, z, form, mat, ori, quiet) {
+  function worldSetBlock(x, y, z, form, mat, ori, quiet, yoff) {
     const key = worldKey(x, y, z);
     const prev = world.blocks.get(key) || null;
     // The brush's texture rides the block it places. Only PAINT and the
     // material-wide bind ever touch a block that is already there.
     const cell = { form, mat, ori };
+    if (yoff) cell.yoff = yoff;         // the half-cell lift, flush stacking
     if (worldTexBrush) cell.tex = worldTexBrush;
     world.blocks.set(key, cell);
     if (!quiet) {
@@ -596,10 +700,14 @@
   function worldApplyTool(ev) {
     if (!worldTarget) return;
     const at = worldTool === 'erase' ? worldTarget.cell : worldTarget.placeAt;
-    const [x, y, z] = at;
+    let [x, y, z] = at;
     if (worldTool === 'place') {
+      // Flush stacking: a top-face place on a shorter block rides that
+      // block's real surface (yoff), so nothing is stacked with gaps.
+      const fl = worldFlushPlace(worldTarget);
+      x = fl.at[0]; y = fl.at[1]; z = fl.at[2];
       if (!worldInBounds(x, y, z)) { toast('OUT OF BOUNDS', `The canvas is ${world.size.join(' x ')}; raise it in the panel.`, 'warn'); return; }
-      worldSetBlock(x, y, z, worldForm, worldMat, worldOri);
+      worldSetBlock(x, y, z, worldForm, worldMat, worldOri, false, fl.yoff);
       worldQueueRebuild();
     } else if (worldTool === 'erase') {
       worldEraseBlock(x, y, z);
@@ -679,31 +787,142 @@
 
   /* ------------------------------------------------------------------ *
    * Pointer wiring on the canvas.
+   *
+   * THE NAVIGATION CONTRACT (the old build failed it):
+   *   moving the view must NEVER place a block. So:
+   *   - a tool press that STAYS still (< 6 px) is a click: it applies the
+   *     tool on RELEASE, once;
+   *   - a tool press that DRAGS turns into an orbit mid-gesture - the
+   *     placement never happens, the camera moves instead;
+   *   - right/middle-drag orbits, shift+drag pans, right-CLICK erases;
+   *   - tool 7 (NAV) orbits on left-drag and never touches blocks.
+   * Drag feel is configurable: OBJECT (the studio stage's grab-the-build
+   * feel - the default, so the world and the stage never disagree) or
+   * GROUND (the terrain follows your hand), plus an INVERT flip, both
+   * persisted in settings.
    * ------------------------------------------------------------------ */
+  let worldNav = null;      // the live navigation gesture
+  function worldOrbitFeel() {
+    /* NOT INVERTED, by default: the world view turns with the SAME hand
+     * as the studio stage below it (grab-the-build). The old default
+     * ("ground follows the hand") turned the WORLD the opposite way to
+     * the stage in the same session - one hand, two directions - which
+     * read as inverted controls. GROUND is still one click away for
+     * anyone who prefers it; it is just no longer the default, and the
+     * one-time migration below un-inverts it for everyone who never
+     * chose it deliberately. */
+    const grab = (state.settings && state.settings.worldOrbitGrab) || 'object';
+    const invert = !!(state.settings && state.settings.worldOrbitInvert);
+    return { grab, invert, k: invert ? -1 : 1 };
+  }
+  function worldNavOrbit(dx, dy) {
+    const feel = worldOrbitFeel();
+    if (feel.grab === 'ground') {
+      // The terrain follows the hand: drag right, the ground slides right.
+      orb.az += dx * 0.006 * feel.k;
+      orb.el += dy * 0.006 * feel.k;
+    } else {
+      // The studio stage feel: the view turns as if grabbing the build.
+      orb.az -= dx * 0.006 * feel.k;
+      orb.el -= dy * 0.006 * feel.k;
+    }
+    applyCamera();
+  }
+  function worldNavPan(dx, dy) {
+    const k = orb.dist * 0.0022;
+    const sinA = Math.sin(orb.az), cosA = Math.cos(orb.az);
+    orb.target.x -= (dx * cosA - dy * Math.cos(orb.el) * sinA) * k;
+    orb.target.z -= (-dx * sinA - dy * Math.cos(orb.el) * cosA) * k;
+    orb.target.y += dy * Math.sin(orb.el) * k;
+    applyCamera();
+  }
+
   (function wireWorldPointer() {
     if (!renderer) return;
     const el = renderer.domElement;
     el.addEventListener('pointermove', ev => {
       if (!worldModeOn) return;
+      if (worldNav) {
+        const dx = ev.clientX - worldNav.x, dy = ev.clientY - worldNav.y;
+        worldNav.moved += Math.abs(dx) + Math.abs(dy);
+        worldNav.x = ev.clientX; worldNav.y = ev.clientY;
+        if (worldNav.mode === 'click' && worldNav.moved > 6) {
+          // The hand wants to move, not place: the click becomes an orbit
+          // and the block that would have landed here never does.
+          worldNav.mode = 'orbit';
+          hideWorldGhost();
+          worldTarget = null;
+          el.style.cursor = 'grabbing';
+        }
+        if (worldNav.mode === 'orbit') worldNavOrbit(dx, dy);
+        else if (worldNav.mode === 'pan' || worldNav.mode === 'right') worldNavPan(dx, dy);
+        return;
+      }
+      if (worldAssetDrag) return;
       worldTarget = worldRaycast(ev);
       if (worldDragStart && worldTarget) updateFillPreview(worldDragStart, worldTarget);
       else updateWorldGhost();
     });
-    el.addEventListener('pointerleave', () => { if (worldModeOn) { worldTarget = null; hideWorldGhost(); } });
+    el.addEventListener('pointerleave', () => { if (worldModeOn && !worldNav) { worldTarget = null; hideWorldGhost(); } });
     el.addEventListener('pointerdown', ev => {
-      if (!worldModeOn || ev.button !== 0) return;
-      if (!worldTarget) worldTarget = worldRaycast(ev);
-      if (!worldTarget) return;
-      if (worldTool === 'fill' || worldTool === 'group' || worldTool === 'erase' && ev.shiftKey) {
-        worldDragStart = (worldTool === 'fill' || worldTool === 'group')
-          ? worldTarget.placeAt : worldTarget.cell;
-        el.setPointerCapture(ev.pointerId);
-      } else {
-        worldApplyTool(ev);
+      if (!worldModeOn) return;
+      // The asset-drag handler (capture) claims presses on placed assets;
+      // when it did, this handler stays out of the way.
+      if (worldAssetDrag) return;
+      // The stage's own orbit handler must not double-handle: in world
+      // mode THIS file owns every gesture on the canvas.
+      ev.stopPropagation();
+      if (ev.button === 2 || ev.button === 1 || (ev.button === 0 && ev.shiftKey)) {
+        // Right/middle/shift = move the view (pan, exactly like the stage
+        // below). A right-click that stays still still erases - that is
+        // checked at release. The old 'right' mode moved NOTHING on drag;
+        // now the hand always wins.
+        worldNav = { mode: ev.button === 2 ? 'right' : 'pan',
+                     x: ev.clientX, y: ev.clientY, moved: 0 };
+        el.setPointerCapture?.(ev.pointerId);
+        el.style.cursor = 'grabbing';
+        hideWorldGhost();
+        return;
       }
+      if (ev.button !== 0) return;
+      if (!worldTarget) worldTarget = worldRaycast(ev);
+      if (worldTool === 'nav' || !worldTarget) {
+        // NAV tool, or a press on the sky: orbit, never place.
+        worldNav = { mode: 'orbit', x: ev.clientX, y: ev.clientY, moved: 0 };
+        el.setPointerCapture?.(ev.pointerId);
+        el.style.cursor = 'grabbing';
+        hideWorldGhost();
+        return;
+      }
+      if (worldTool === 'fill' || worldTool === 'group') {
+        worldDragStart = worldTarget.placeAt;
+        el.setPointerCapture(ev.pointerId);
+        return;
+      }
+      // The click tools (place / erase / paint / pick) WAIT for the
+      // release: a press that turns into a drag navigates instead of
+      // stamping blocks along the way.
+      worldNav = { mode: 'click', x: ev.clientX, y: ev.clientY, moved: 0 };
+      el.setPointerCapture?.(ev.pointerId);
     });
     el.addEventListener('pointerup', ev => {
-      if (!worldModeOn || !worldDragStart) return;
+      if (!worldModeOn) return;
+      if (worldAssetDrag) return;
+      if (worldNav) {
+        const nav = worldNav;
+        worldNav = null;
+        el.style.cursor = '';
+        if (nav.mode === 'click' && nav.moved <= 6) {
+          worldTarget = worldRaycast(ev);
+          if (worldTarget) worldApplyTool(ev);   // one block, one click
+        } else if (nav.mode === 'right' && nav.moved <= 6 && worldTarget) {
+          // A right-click that did not move: erase under the cursor.
+          const [x, y, z] = worldTarget.cell;
+          if (worldEraseBlock(x, y, z)) worldQueueRebuild();
+        }
+        return;
+      }
+      if (!worldDragStart) return;
       const end = worldTarget || worldRaycast(ev);
       if (end) {
         const a = worldDragStart;
@@ -719,14 +938,13 @@
       worldDragStart = null;
       hideFillPreview();
     });
+    window.addEventListener('pointercancel', () => {
+      worldNav = null; worldDragStart = null; hideFillPreview();
+      if (renderer) renderer.domElement.style.cursor = '';
+    });
     el.addEventListener('contextmenu', ev => {
       if (!worldModeOn) return;
-      ev.preventDefault();
-      if (worldTarget) {
-        const [x, y, z] = worldTarget.cell;
-        worldEraseBlock(x, y, z);
-        worldQueueRebuild();
-      }
+      ev.preventDefault();   // erase happens on release if the click stayed still
     });
     // The fill rectangle, drawn live while dragging.
     function updateFillPreview(a, t) {
@@ -747,7 +965,7 @@
     window._worldHideFillPreview = hideFillPreview;
   })();
 
-  /* Keys: R rotates, 1-5 pick tools, ctrl+Z undoes a block edit. */
+  /* Keys: R rotates, 1-7 pick tools, ctrl+Z undoes a block edit. */
   window.addEventListener('keydown', ev => {
     if (!worldModeOn) return;
     const typing = document.activeElement && ['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement.tagName);
@@ -755,8 +973,8 @@
     if (ev.key.toLowerCase() === 'r') {
       worldOri = (worldOri + 1) % (WORLD_FORM_ORIS[worldForm] || 4);
       paintWorldPanel();
-    } else if (['1', '2', '3', '4', '5', '6'].includes(ev.key)) {
-      const tools = ['place', 'erase', 'paint', 'pick', 'fill', 'group'];
+    } else if (['1', '2', '3', '4', '5', '6', '7'].includes(ev.key)) {
+      const tools = ['place', 'erase', 'paint', 'pick', 'fill', 'group', 'nav'];
       worldTool = tools[Number(ev.key) - 1];
       paintWorldPanel();
     } else if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === 'z') {
@@ -891,7 +1109,8 @@
     const blocks = {};
     world.blocks.forEach((cell, key) => { blocks[key] = cell; });
     return { format: 'db.world.v1', name: world.name, size: world.size,
-             sun: world.sun, materials: world.materials, tex: world.tex || {},
+             sun: world.sun, lighting: world.lighting || {},
+             materials: world.materials, tex: world.tex || {},
              blocks, assets: world.assets,
              groups: world.groups || {}, anims: world.anims || {} };
   }
@@ -955,7 +1174,7 @@
       help: 'A fresh canvas. 1 block = 1 metre.', value: 'my world' });
     if (!name || !name.trim()) return;
     const size = await askText({ title: 'CANVAS SIZE', label: 'x, y, z',
-      help: `Up to ${WORLD_MAX.join(' x ')}. Bigger costs memory, not money.`,
+      help: `Default ${WORLD_DEFAULT_SIZE.join(' x ')}, up to ${WORLD_MAX.join(' x ')}. The canvas is free; only placed blocks cost memory.`,
       value: `${world.size[0]}, ${world.size[1]}, ${world.size[2]}` });
     if (size === null) return;
     const parts = String(size).split(',').map(v => parseInt(v, 10));
@@ -973,11 +1192,51 @@
     toast('NEW WORLD', `${sz.join(' x ')} — fill a ground first (tool 5, drag a rectangle).`, 'ok');
   }
 
-  /** PASTE OPS: the AI's door. Preview, then apply - never blind. */
+  /** PASTE OPS: the AI's door. Preview, then apply - never blind.
+   *  The box is a WIDE MULTILINE paste area - a world-ops reply is
+   *  hundreds of lines, and it used to arrive in a one-line input with
+   *  a RENAME button on it. A live PREVIEW parses the JSON as it is
+   *  pasted, so "NOT JSON" happens while typing, not after OK. */
   async function worldPasteOps() {
-    const txt = await askText({ title: 'PASTE WORLD JSON',
+    const txt = await askText({
+      title: 'PASTE WORLD JSON',
       label: 'a db.world.ops.v1 document',
-      help: 'The world prompt teaches the shape. PREVIEW first, then APPLY.' });
+      help: 'The world prompt teaches the shape. PREVIEW first, then APPLY. Ctrl+Enter to preview.',
+      icon: 'data_object',
+      multiline: true, wide: true,
+      confirmLabel: 'PREVIEW THE OPS',
+      placeholder: '{\n  "format": "db.world.ops.v1",\n  "world": "riverside camp",\n  "ops": [\n    {"op": "place", "at": [10,1,10], "block": {"form": "cube", "mat": "planks"}}\n  ]\n}',
+      previewLabel: 'WHAT THE STUDIO READS',
+      previewHint: '<span class="text-zinc-500">Paste the ops. The JSON is parsed as you type.</span>',
+      onInput: (val) => {
+        const m = val.match(/\{[\s\S]*\}/);
+        if (!m) { setWorldPastePreview(val.trim() ? '<span class="text-amber-300">no JSON object yet…</span>' : ''); return; }
+        try {
+          const doc = JSON.parse(m[0]);
+          const ops = Array.isArray(doc.ops) ? doc.ops : [];
+          const count = {};
+          ops.forEach(o => { const k = String((o && o.op) || '?'); count[k] = (count[k] || 0) + 1; });
+          const light = ops.filter(o => String(o && o.op || '').startsWith('light.'));
+          setWorldPastePreview(
+            `<span class="text-emerald-300">${ops.length} op(s)</span>`
+            + (Object.keys(count).length ? ` · ${Object.entries(count).slice(0, 10).map(([k, v]) => `${k}×${v}`).join(', ')}` : '')
+            + (light.length ? ` · <span class="text-sky-300">${light.length} lighting op(s)</span>` : ''));
+        } catch (err) {
+          setWorldPastePreview(`<span class="text-amber-300">still parsing… ${escapeHtml(String(err.message).slice(0, 60))}</span>`);
+        }
+      },
+      actions: [
+        { label: 'PASTE FROM CLIPBOARD', icon: 'content_paste',
+          title: 'Read the clipboard straight into the box',
+          run: async () => {
+            try {
+              const t = await navigator.clipboard.readText();
+              const area = document.getElementById('ask-area');
+              if (area) { area.value = t; area.dispatchEvent(new Event('input', { bubbles: true })); }
+            } catch { toast('CLIPBOARD BLOCKED', 'Paste with Ctrl+V instead.', 'warn'); }
+          } },
+      ],
+    });
     if (!txt || !txt.trim()) return;
     let doc = null;
     try {
@@ -1004,6 +1263,14 @@
         worldPlayEvents(r.events || []);
       });
     } catch (err) { toast('OPS REJECTED', err.message, 'err'); }
+  }
+
+  function setWorldPastePreview(html) {
+    const host = document.getElementById('ask-preview');
+    const wrap = document.getElementById('ask-preview-wrap');
+    if (!host || !wrap) return;
+    host.innerHTML = html || '';
+    wrap.classList.toggle('hidden', !html);
   }
 
   async function worldCopyJson() {
@@ -1442,12 +1709,13 @@
    * The panel: tools, forms, materials, worlds, the JSON doors.
    * ------------------------------------------------------------------ */
   const WORLD_TOOLS = [
-    ['place', 'add_box', 'PLACE', 'Click a face to put the current block against it (1)'],
-    ['erase', 'delete', 'ERASE', 'Click a block to remove it; shift-drag erases a rectangle (2)'],
-    ['paint', 'format_paint', 'PAINT', 'Make an existing block wear the brush: material + texture (3)'],
-    ['pick', 'colorize', 'PICK', 'Take the form, material and texture of a block (4)'],
-    ['fill', 'gradient', 'FILL', 'Press-drag-release a rectangle on one layer (5)'],
-    ['group', 'select_group', 'GROUP', 'Drag a footprint to name an animatable region — the whole object on it (6)'],
+    ['place', 'add_box', 'PLACE', 'CLICK a face to put the current block against it. Drag moves the view instead - a drag never places. (1)'],
+    ['erase', 'delete', 'ERASE', 'CLICK a block to remove it. Drag a rectangle with the tool held to erase many at once. (2)'],
+    ['paint', 'format_paint', 'PAINT', 'CLICK an existing block to give it the brush: material + texture. (3)'],
+    ['pick', 'colorize', 'PICK', 'CLICK a block to take its form, material and texture as the brush. (4)'],
+    ['fill', 'gradient', 'FILL', 'PRESS-DRAG-RELEASE a rectangle on one layer - every cell in it is filled. (5)'],
+    ['group', 'select_group', 'GROUP', 'Drag a footprint to name an animatable region - the whole object on it. (6)'],
+    ['nav', 'pan_tool', 'NAV', 'DRAG to orbit the canvas. This tool NEVER places a block - it only moves the view. (7)'],
   ];
 
   (function createWorldPanel() {
@@ -1467,28 +1735,40 @@
         <button id="world-exit" class="px-2 py-0.5 rounded-full bg-white/[0.07] hover:bg-white/[0.15] border border-white/[0.1] font-mono text-[9px] font-semibold text-zinc-300 tactile-btn">EXIT</button>
       </div>
       <div class="flex items-center gap-1" id="world-tools"></div>
+      <!-- THE CONTROLS, SAID OUT LOUD. The old build's worst sin: navigating
+           the view placed blocks. The contract now: a click acts, a drag
+           moves the view - and this line says so. -->
+      <div class="px-2 py-1.5 rounded-xl bg-black/30 border border-white/[0.07] font-mono text-[8.5px] text-zinc-500 leading-relaxed">
+        <span class="text-zinc-300 font-bold">CONTROLS</span> — CLICK = use the tool · DRAG = move the view (never places) · RIGHT-DRAG = orbit · RIGHT-CLICK = erase · SHIFT-DRAG = pan · WHEEL = zoom · R = rotate form · 1-7 = tools
+      </div>
       <!-- THE CANVAS: its size, said out loud, adjustable. The border on
            stage is the glass volume; these numbers are the same border. -->
       <div class="flex flex-col gap-1 px-2 py-1.5 rounded-xl bg-black/30 border border-sky-400/20">
         <div class="flex items-center justify-between">
           <span class="font-mono text-[9px] text-zinc-500 uppercase tracking-wider">Canvas</span>
-          <span class="font-mono text-[8.5px] text-sky-300/80" id="world-canvas-hint">up to 320 x 160 x 320</span>
+          <span class="font-mono text-[8.5px] text-sky-300/80" id="world-canvas-hint">default 2000 x 128 x 2000 · up to 2048 x 512 x 2048</span>
         </div>
         <div class="flex items-center gap-1">
           <label class="font-mono text-[9px] text-zinc-400 shrink-0">X</label>
-          <input type="number" min="8" max="320" id="world-size-x" class="w-14 px-1 py-0.5 rounded-lg bg-black/50 border border-white/10 font-mono text-[10px] text-zinc-200 focus:outline-none"/>
+          <input type="number" min="8" max="2048" id="world-size-x" class="w-14 px-1 py-0.5 rounded-lg bg-black/50 border border-white/10 font-mono text-[10px] text-zinc-200 focus:outline-none"/>
           <label class="font-mono text-[9px] text-zinc-400 shrink-0">Y</label>
-          <input type="number" min="8" max="160" id="world-size-y" class="w-12 px-1 py-0.5 rounded-lg bg-black/50 border border-white/10 font-mono text-[10px] text-zinc-200 focus:outline-none"/>
+          <input type="number" min="8" max="512" id="world-size-y" class="w-12 px-1 py-0.5 rounded-lg bg-black/50 border border-white/10 font-mono text-[10px] text-zinc-200 focus:outline-none"/>
           <label class="font-mono text-[9px] text-zinc-400 shrink-0">Z</label>
-          <input type="number" min="8" max="320" id="world-size-z" class="w-14 px-1 py-0.5 rounded-lg bg-black/50 border border-white/10 font-mono text-[10px] text-zinc-200 focus:outline-none"/>
+          <input type="number" min="8" max="2048" id="world-size-z" class="w-14 px-1 py-0.5 rounded-lg bg-black/50 border border-white/10 font-mono text-[10px] text-zinc-200 focus:outline-none"/>
           <button id="world-resize" class="flex-1 px-2 py-1 rounded-lg bg-sky-400/15 hover:bg-sky-400/25 border border-sky-400/30 font-mono text-[9px] font-bold text-sky-200 tactile-btn">RESIZE</button>
         </div>
         <div class="flex items-center gap-1">
           <span class="font-mono text-[8.5px] text-zinc-600 shrink-0">presets</span>
           <button data-world-preset="64,32,64" class="px-1.5 py-0.5 rounded-full bg-white/[0.05] hover:bg-white/[0.14] border border-white/10 font-mono text-[8.5px] text-zinc-300 tactile-btn">64</button>
-          <button data-world-preset="128,64,128" class="px-1.5 py-0.5 rounded-full bg-white/[0.05] hover:bg-white/[0.14] border border-white/10 font-mono text-[8.5px] text-zinc-300 tactile-btn">128</button>
           <button data-world-preset="192,96,192" class="px-1.5 py-0.5 rounded-full bg-white/[0.05] hover:bg-white/[0.14] border border-white/10 font-mono text-[8.5px] text-zinc-300 tactile-btn">192</button>
-          <button data-world-preset="320,160,320" class="px-1.5 py-0.5 rounded-full bg-white/[0.05] hover:bg-white/[0.14] border border-white/10 font-mono text-[8.5px] text-zinc-300 tactile-btn">320</button>
+          <button data-world-preset="500,128,500" class="px-1.5 py-0.5 rounded-full bg-white/[0.05] hover:bg-white/[0.14] border border-white/10 font-mono text-[8.5px] text-zinc-300 tactile-btn">500</button>
+          <button data-world-preset="1000,128,1000" class="px-1.5 py-0.5 rounded-full bg-white/[0.05] hover:bg-white/[0.14] border border-white/10 font-mono text-[8.5px] text-zinc-300 tactile-btn">1000</button>
+          <button data-world-preset="2000,128,2000" class="px-1.5 py-0.5 rounded-full bg-white/[0.05] hover:bg-white/[0.14] border border-white/10 font-mono text-[8.5px] text-zinc-300 tactile-btn">2000</button>
+        </div>
+        <div class="flex items-center gap-1 pt-0.5">
+          <span class="font-mono text-[8.5px] text-zinc-600 shrink-0" title="How dragging moves the view. GROUND: the terrain follows your hand. OBJECT: the view turns as if grabbing the build (the stage feel).">drag feel</span>
+          <button id="world-orbit-grab" class="px-1.5 py-0.5 rounded-full bg-white/[0.05] hover:bg-white/[0.14] border border-white/10 font-mono text-[8.5px] font-bold text-sky-200 tactile-btn" title="Toggle the drag feel: GROUND (terrain follows your hand) or OBJECT (grab the build, the stage feel)">GROUND</button>
+          <button id="world-orbit-invert" class="px-1.5 py-0.5 rounded-full bg-white/[0.05] hover:bg-white/[0.14] border border-white/10 font-mono text-[8.5px] font-semibold text-zinc-300 tactile-btn" title="Flip the drag direction if the controls feel inverted to you">INVERT: OFF</button>
         </div>
       </div>
       <div class="flex flex-col gap-1 px-2 py-1.5 rounded-xl bg-black/30 border border-white/[0.07]">
@@ -1511,6 +1791,31 @@
         </div>
         <div class="flex flex-col gap-1 max-h-36 overflow-y-auto pr-0.5" id="world-groups"></div>
       </div>
+      <!-- LIGHTING: the sun was the only lamp, and it lived in the stage
+           bar - "the lighting is wrong, I can't control where the light
+           is". Zones are LOCAL lights the operator places and tunes here;
+           scenarios are named sun+zone combinations switched like a game
+           mode. The AI drives the same list through light.zone /
+           light.scenario ops, so both sides edit one rig. -->
+      <div class="flex flex-col gap-1 px-2 py-1.5 rounded-xl bg-black/30 border border-amber-300/15">
+        <div class="flex items-center justify-between">
+          <span class="font-mono text-[9px] text-amber-200/90 uppercase tracking-wider">Lighting</span>
+          <span class="font-mono text-[8.5px] text-zinc-600" id="world-light-hint">zones + modes</span>
+        </div>
+        <div class="flex flex-col gap-1 max-h-40 overflow-y-auto pr-0.5" id="world-light-zones">
+          <div class="font-mono text-[9px] text-zinc-600 px-1">no light zones yet</div>
+        </div>
+        <button id="world-light-add" class="w-full px-2 py-1 rounded-lg bg-amber-300/10 hover:bg-amber-300/20 border border-amber-300/25 font-mono text-[9px] font-bold text-amber-200 tactile-btn" title="Adds a local light at the camera's focus - then tune its colour, reach, strength and animation right in the list">+ ADD A LIGHT ZONE</button>
+        <div class="flex items-center justify-between pt-0.5">
+          <span class="font-mono text-[8.5px] text-zinc-600" title="A named combination of sun + every zone, switched like a game mode - dawn, storm, molten night">modes</span>
+          <span class="font-mono text-[8px] text-amber-200/80" id="world-light-active"></span>
+        </div>
+        <div class="flex flex-wrap gap-1" id="world-light-scenarios"></div>
+        <div class="flex items-center gap-1">
+          <button id="world-light-save-mode" class="flex-1 px-2 py-0.5 rounded-lg bg-white/[0.06] hover:bg-white/[0.15] border border-white/10 font-mono text-[8.5px] font-semibold text-zinc-200 tactile-btn" title="Snapshots the CURRENT sun + every zone under a name - the lighting as it looks right now, one switch away">SAVE MODE AS…</button>
+          <button id="world-light-clear-mode" class="px-2 py-0.5 rounded-lg bg-white/[0.06] hover:bg-white/[0.15] border border-white/10 font-mono text-[8.5px] font-semibold text-zinc-400 tactile-btn" title="Deactivate the mode - the sun and zones stay exactly as they are">NONE</button>
+        </div>
+      </div>
       <div class="flex items-center gap-1.5">
         <button id="world-add-asset" class="flex-1 px-2.5 py-1.5 rounded-xl bg-white/[0.08] hover:bg-white/[0.18] border border-white/[0.12] font-mono text-[10px] font-semibold text-zinc-100 tactile-btn">ADD ASSET</button>
         <button id="world-undo" class="px-2.5 py-1.5 rounded-xl bg-white/[0.08] hover:bg-white/[0.18] border border-white/[0.12] font-mono text-[10px] font-semibold text-zinc-100 tactile-btn" title="Undo the last block edit (ctrl+Z)">UNDO</button>
@@ -1532,7 +1837,21 @@
         <button id="world-new" class="px-2 py-1.5 rounded-xl bg-white/[0.07] hover:bg-white/[0.15] border border-white/[0.1] font-mono text-[10px] font-semibold text-zinc-200 tactile-btn">NEW</button>
         <button id="world-save" class="px-2 py-1.5 rounded-xl bg-sky-400/15 hover:bg-sky-400/25 border border-sky-400/30 font-mono text-[10px] font-bold text-sky-200 tactile-btn">SAVE</button>
       </div>
-      <div class="flex flex-col gap-1 max-h-32 overflow-y-auto pr-0.5" id="world-list"></div>
+      <!-- SAVED WORLDS: its own named section, right under SAVE, with a
+           search - never again buried as an anonymous list between other
+           cards. Click a name to LOAD it; the bin deletes it. -->
+      <div class="flex flex-col gap-1">
+        <div class="flex items-center gap-1.5">
+          <span class="material-symbols-outlined text-[13px] text-sky-300">public</span>
+          <span class="font-mono text-[9px] font-bold text-zinc-300 uppercase tracking-wider">Saved worlds</span>
+          <span class="font-mono text-[8.5px] px-1.5 py-0.5 rounded-full bg-white/[0.07] text-zinc-400 border border-white/10" id="world-list-count">0</span>
+          <div class="flex-1"></div>
+          <button id="world-list-refresh" class="px-1.5 py-0.5 rounded-full bg-white/[0.05] hover:bg-white/[0.14] border border-white/10 font-mono text-[8.5px] font-semibold text-zinc-300 tactile-btn" title="Re-read the saved worlds from disk">REFRESH</button>
+        </div>
+        <input id="world-list-search" type="text" spellcheck="false" autocomplete="off" placeholder="find a saved world by name…"
+          class="w-full px-2 py-1 rounded-lg bg-black/50 border border-white/10 font-mono text-[10px] text-zinc-200 placeholder-zinc-600 focus:outline-none"/>
+        <div class="flex flex-col gap-1 max-h-48 overflow-y-auto pr-0.5" id="world-list"></div>
+      </div>
       <!-- THE AI SECTION: every door named for what it DOES, not what it is.
            'OPS PROMPT' / 'TEX AI' / 'COPY JSON' were three ways of saying
            'copy a prompt' with no hint of which prompt; each button now
@@ -1593,6 +1912,58 @@
             : 'The ops prompt carries every placeable name.', 'ok');
       }));
     panel.querySelector('#world-folder-pages').addEventListener('click', worldFolderPages);
+    // The drag-feel toggles: GROUND vs OBJECT, and the INVERT flip, both
+    // persisted - the controls answer to the hand that uses them.
+    /* THE ONE-TIME UN-INVERT: the old default shipped as GROUND, which
+     * turns the world the OPPOSITE way to the studio stage - one hand,
+     * two directions. Nobody chose it; it chose itself. Any untouched
+     * GROUND value is migrated to OBJECT once (flag worldOrbitV2), so the
+     * world and the stage finally agree. A deliberate GROUND click after
+     * the migration is respected and never migrated again. */
+    (function worldOrbitMigrate() {
+      const s = state.settings || (state.settings = {});
+      if (s.worldOrbitGrab === 'ground' && !s.worldOrbitV2) {
+        s.worldOrbitGrab = 'object';
+        s.worldOrbitV2 = 1;
+        syncSettings({ worldOrbitGrab: 'object', worldOrbitV2: 1 });
+      } else if (!s.worldOrbitGrab) {
+        s.worldOrbitV2 = 1;
+      }
+    })();
+    const grabBtn = panel.querySelector('#world-orbit-grab');
+    const invBtn = panel.querySelector('#world-orbit-invert');
+    const paintOrbitBtns = () => {
+      const grab = (state.settings && state.settings.worldOrbitGrab) || 'object';
+      const inv = !!(state.settings && state.settings.worldOrbitInvert);
+      if (grabBtn) {
+        grabBtn.textContent = grab.toUpperCase();
+        grabBtn.title = `Dragging orbits ${grab === 'ground' ? 'the GROUND (terrain follows your hand)' : 'the OBJECT (grab-the-build, the stage feel)'} - click to switch`;
+      }
+      if (invBtn) invBtn.textContent = 'INVERT: ' + (inv ? 'ON' : 'OFF');
+    };
+    paintOrbitBtns();
+    if (grabBtn) grabBtn.addEventListener('click', () => {
+      const cur = (state.settings && state.settings.worldOrbitGrab) || 'object';
+      state.settings.worldOrbitGrab = cur === 'ground' ? 'object' : 'ground';
+      state.settings.worldOrbitV2 = 1;   // a deliberate choice - never migrate it
+      syncSettings({ worldOrbitGrab: state.settings.worldOrbitGrab, worldOrbitV2: 1 });
+      paintOrbitBtns();
+      toast('DRAG FEEL: ' + state.settings.worldOrbitGrab.toUpperCase(),
+        state.settings.worldOrbitGrab === 'ground'
+          ? 'The terrain follows your hand.'
+          : 'The view turns as if grabbing the build.', 'ok');
+    });
+    if (invBtn) invBtn.addEventListener('click', () => {
+      state.settings.worldOrbitInvert = !(state.settings && state.settings.worldOrbitInvert);
+      syncSettings({ worldOrbitInvert: state.settings.worldOrbitInvert });
+      paintOrbitBtns();
+      toast('DRAG DIRECTION ' + (state.settings.worldOrbitInvert ? 'INVERTED' : 'NORMAL'),
+        'Flipped if the controls felt backwards to you.', 'ok');
+    });
+    const listSearch = panel.querySelector('#world-list-search');
+    if (listSearch) listSearch.addEventListener('input', () => refreshWorldList());
+    const listRefresh = panel.querySelector('#world-list-refresh');
+    if (listRefresh) listRefresh.addEventListener('click', () => refreshWorldList());
     const manifestBtn = panel.querySelector('#world-prompt-manifest-btn');
     if (manifestBtn) manifestBtn.addEventListener('click', worldPromptManifest);
     paintWorldAssetMode();
@@ -1747,6 +2118,9 @@
       }
     });
     paintWorldGroups();
+    // The lighting card (zones + scenario chips) paints with the panel -
+    // 75-world-light.js owns its rows, this just triggers the repaint.
+    if (window.__renderWorldLighting) { try { window.__renderWorldLighting(); } catch {} }
     const placed = panel.querySelector('#world-placed');
     if (placed) {
       placed.innerHTML = worldPlacedMeshes.length
@@ -1897,13 +2271,22 @@
     let worlds = [];
     try { worlds = (await apiCall('/api/world', { method: 'POST', body: '{"action":"list"}' })).worlds || []; }
     catch { return; }
+    const countEl = document.getElementById('world-list-count');
+    if (countEl) countEl.textContent = String(worlds.length);
+    const q = (document.getElementById('world-list-search') || {}).value || '';
+    const needle = q.trim().toLowerCase();
+    const shown = needle ? worlds.filter(w => (w.name || '').toLowerCase().includes(needle)) : worlds;
     if (!worlds.length) {
-      host.innerHTML = '<div class="px-1 font-mono text-[9px] text-zinc-600">No saved worlds yet.</div>';
+      host.innerHTML = '<div class="px-1 font-mono text-[9px] text-zinc-600">No saved worlds yet. NEW makes one; SAVE keeps it; the AI doors build one from JSON.</div>';
       return;
     }
-    host.innerHTML = worlds.map(w => `
+    if (!shown.length) {
+      host.innerHTML = `<div class="px-1 font-mono text-[9px] text-zinc-600">No saved world matches \u201c${escapeHtml(q)}\u201d.</div>`;
+      return;
+    }
+    host.innerHTML = shown.map(w => `
       <div class="flex items-center gap-1.5 px-2 py-1 rounded-xl bg-white/[0.04] mb-1">
-        <button class="flex-1 text-left font-mono text-[10px] text-zinc-200 hover:text-white truncate tactile-btn" data-world-load="${w.id}">
+        <button class="flex-1 text-left font-mono text-[10px] text-zinc-200 hover:text-white truncate tactile-btn" data-world-load="${w.id}" title="Load this world onto the canvas">
           ${escapeHtml(w.name)} <span class="text-zinc-600">${w.blocks}b ${w.assets}a</span></button>
         <button class="w-5 h-5 rounded-md hover:bg-red-500/25 text-zinc-500 hover:text-red-300 flex items-center justify-center tactile-btn shrink-0" data-world-del="${w.id}" title="Delete">
           <span class="material-symbols-outlined text-[12px]">delete</span></button>

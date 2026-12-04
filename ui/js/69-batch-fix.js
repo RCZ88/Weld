@@ -104,8 +104,16 @@
           <div>
             <label class="font-mono text-[11px] text-zinc-400 uppercase block mb-1">Paste the whole answer</label>
             <textarea class="w-full h-36 px-3.5 py-2.5 rounded-xl recessed-well font-mono text-[11px] leading-relaxed placeholder-zinc-600 focus:outline-none resize-none" id="bw-answer" spellcheck="false"
-              placeholder="One fenced block per asset, same names. Each becomes the NEXT REVISION of that asset - nothing new is created."></textarea>
+              placeholder="One fenced block per asset, same names. Where each one lands is decided under WHERE THE ANSWER LANDS - new versions by default."></textarea>
           </div>
+          <!-- WHERE THE ANSWER LANDS - the shared filing-options block.
+               Batch repair's default is NEW VERSIONS: the fixed versions
+               come back into the same assets, in the same folder. The
+               toggle exists because the operator decides - copies when
+               the reply should stand beside the originals, replace when
+               history should not grow, decide-per-name when the answer
+               names things you are not sure about. -->
+          <div id="bw-filing"></div>
         </div>
         <div class="flex items-center justify-between gap-2 pt-2 border-t border-white/[0.08]">
           <span class="font-mono text-[10px] text-zinc-500 leading-snug" id="bw-note">Nothing is written until the answer is filed.</span>
@@ -139,6 +147,47 @@
     if (root) { root.classList.add('hidden'); root.classList.remove('flex'); }
   }
 
+  /* The file button says the landing out loud, and follows the toggle:
+   * NEW VERSIONS -> FILE AS THE FIXED VERSIONS, copies -> FILE AS NEW
+   * COPIES, and so on. The button is the last thing read before the
+   * click, so it is the one place the placement must be visible. */
+  function bwPaintFileButton() {
+    const btn = document.getElementById('bw-file');
+    if (!btn) return;
+    const fo = readFilingOptions(document.getElementById('bw-filing'));
+    btn.textContent = foFileButtonLabel(BW.mode === 'restyle' ? 'restyle' : 'fix', fo.placement);
+    const note = document.getElementById('bw-note');
+    if (note) {
+      const def = FO_PLACEMENTS[fo.placement] || {};
+      note.textContent = def.short ? `Landing: ${def.short}. Nothing is written until you file.`
+        : 'Nothing is written until the answer is filed.';
+    }
+  }
+
+  /** The filing block for this round. Batch repair ALWAYS re-opens on
+   *  NEW VERSIONS - that is the round's whole point (the fixed versions
+   *  come back to the same assets) - and the toggle is right there when
+   *  a different landing is wanted. `remember: false` makes that default
+   *  stick: one round filed as copies does not silently make every
+   *  future round file as copies too. */
+  function bwRenderFiling() {
+    const host = document.getElementById('bw-filing');
+    if (!host) return;
+    renderFilingOptions(host, {
+      id: 'batchfix',
+      kind: BW.mode === 'restyle' ? 'restyle' : 'fix',
+      placements: ['version', 'replace', 'copy', 'ask'],
+      defaultPlacement: 'version',
+      remember: false,
+      folder: BW.folder || '',
+      folderLabel: (BW.selIds || []).length ? 'Folder for copies & new assets (the selection stays where it is)'
+        : 'Folder for copies & new assets (versions stay where each asset lives)',
+      showTrack: false,
+      onChange: () => bwPaintFileButton(),
+    });
+    bwPaintFileButton();
+  }
+
   function bwOpen(mode, folder) {
     const root = bwDom();
     BW.mode = mode;
@@ -161,6 +210,7 @@
     if (folder && [...sel.options].some(o => o.value === folder)) sel.value = folder;
     BW.folder = sel.value;
     document.getElementById('bw-answer').value = '';
+    bwRenderFiling();
     bwRescan();
   }
 
@@ -273,13 +323,16 @@
     btn.disabled = true; btn.textContent = 'FILING…';
     busyOn('COMPILING THE REPAIRED DOCUMENTS…');
     try {
-      // dup=version: a document whose name matches an existing asset
-      // becomes that asset's NEXT REVISION. That is the whole point of a
-      // batch fix - the same assets come back repaired, nothing new is
-      // created, and every fixed model arrives at once.
+      // The landing is the operator's call now, made where it can be seen:
+      // the shared filing block. NEW VERSIONS (the default) is the whole
+      // point of a batch repair - the same assets come back fixed, nothing
+      // new is created, every repaired model arrives at once. REPLACE, COPY
+      // and DECIDE PER NAME ride the same payload; the folder below feeds
+      // the copies and any document naming nothing known.
+      const fo = readFilingOptions(document.getElementById('bw-filing'));
       const boot = await fileIntake({
-        text, mode: 'auto', dup: 'version',
-        folder: BW.folder, track: 'auto',
+        text, mode: 'auto', dup: fo.placement || 'version',
+        folder: fo.folder || BW.folder, track: 'auto',
         note: (BW.selIds || []).length ? 'selection round'
           : BW.mode === 'fix' ? 'batch repair round' : 'batch restyle round',
       });
@@ -295,7 +348,7 @@
         rows.length - pass ? 'warn' : 'ok');
       if (rows.length - pass) bwRescan(); else bwClose();
     } catch (err) { toast('FILING FAILED', err.message, 'err'); }
-    finally { busyOff(); btn.disabled = false; btn.textContent = 'FILE AS NEW VERSIONS'; }
+    finally { busyOff(); btn.disabled = false; bwPaintFileButton(); }
   }
 
   /* ------------------------------------------------------------------ *

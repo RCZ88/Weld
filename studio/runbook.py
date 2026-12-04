@@ -27,8 +27,10 @@ import json
 from studio.compile_bridge import compile_source
 from studio.dsl import TRACK_KINDS, normalize_folder, detect_kind_from_source
 from studio.extract import extract_json_block
+from studio.prompts import build_engineered_prompt, restyle_prompt
 from studio.prompts_batch import apply_slotmap, _norm_hex
 from studio.util import safe_slug
+from studio.boxmodel_lint import lint_boxmodel, VOX_PER_METRE
 
 RUNBOOK_FORMAT = "strata.plan.v2"
 RUNBOOK_LEGACY_FORMAT = "strata.runbook.v1"
@@ -55,6 +57,21 @@ RUNBOOK_OPS = {
     "relay": {
         "fields": "title, prompt, placeholder?",
         "does": "the EXTERNAL AI turn: the runner shows the prompt to copy, the operator sends it to their AI and pastes the reply back; the reply rides the report to you",
+        "flow": True,
+    },
+    "prompt": {
+        "fields": "asset (or assets, 1-6), instruction?, mode? (edit|new_take|fix)",
+        "does": "the studio builds its own engineered prompt for the named asset(s) - real folders, textures, style lock and all - and stops so the operator copies it to their AI. The single-asset round as a plan step",
+        "flow": True,
+    },
+    "role": {
+        "fields": "role (artist|coder|texture|worldbuilder|automation), brief?",
+        "does": "the studio builds a role BRIEFING (the first message of a fresh chat for that reader) and stops so the operator copies it",
+        "flow": True,
+    },
+    "restyle": {
+        "fields": "folder? or assets, styleLock?, direction?",
+        "does": "the studio builds ONE batch-restyle prompt for a folder or a selection under its style lock, and stops so the operator copies it",
         "flow": True,
     },
     "note": {
@@ -128,6 +145,20 @@ RUNBOOK_OPS = {
         "does": "look assets up without changing anything: is each named asset there, where does it live, what track is it. The FULL findings list rides the report.",
         "read": True,
     },
+    "size": {
+        "fields": "assets (names or ids), metres? (default true)",
+        "does": "the SIZES read: what each named asset measures - width x height x depth in voxels AND in metres (16 vox = 1 m), its part counts, the shapes it is built from, its clips. This is step one of a two-phase plan: measure first, then compute the factor and resize/fit",
+        "read": True,
+    },
+    "lint": {
+        "fields": "json (a boxmodel JSON document)",
+        "does": "lint a boxmodel JSON (the game's bones/sockets/cuboids/animations shape): unknown bone/clip references, parent cycles, out-of-order key times, missing units declaration, overlapping scale sources - the silent-failure killers, each with a did-you-mean. Read-only",
+        "read": True,
+    },
+    "resize": {
+        "fields": "assets, factor (e.g. 1.25) or targetHeight (voxels), note?",
+        "does": "scale every named asset's GEOMETRY by one factor (or fit each to a target height), filed as each asset's next revision - the batch resize. Colours, clips, timings and angles are untouched; the compiler judges the result",
+    },
     "query": {
         "fields": "what (assets|tree|catalog|unfiled|textures), folder?, track?, search?, limit?, offset?, order?",
         "does": "the paged library read behind /api/query: full rows in the report, with total/offset/next so nothing is ever 'and N more'. Read-only, runs identically in preview and apply",
@@ -146,6 +177,11 @@ RUNBOOK_OPS = {
     "snapshot": {
         "fields": "assets (1-4 names), angles? (default front/side/back/iso)",
         "does": "ask the operator's viewport for a turnaround: the runner renders the 4-angle contact sheet as one image the operator pastes back with the JSON, plus geometry metrics in the report. Read-only",
+        "read": True,
+    },
+    "errors": {
+        "fields": "limit? (default 60)",
+        "does": "every failing head revision, counted per folder and per asset - what the red header badge counts. Write the repair plan straight from issues-free data: each row names the asset, its folder, its track and its error count. Read-only",
         "read": True,
     },
     "style_lock": {
@@ -362,12 +398,25 @@ def plan_runbook(storage, payload: dict, text: str, apply: bool = False,
             r = _check_relay(step, title)
             rows.append(r)
             continue
+        if op in ("prompt", "role", "restyle"):
+            # The studio's OWN prompt features as plan stops: the plan names
+            # the feature, the studio builds the real prompt (locks, folders,
+            # textures and all) and the runner shows it with a COPY button -
+            # the operator copies, sends, pastes the reply back. Nothing is
+            # executed, so preview and apply behave identically.
+            try:
+                r = _check_prompt_round(storage, sim, step, op, title)
+            except Exception as exc:
+                r = _mkrow(op, title, False, f"{type(exc).__name__}: {exc}")
+            rows.append(r)          # a stop: never counted done or failed
+            continue
         # The READ ops answer questions about the library (does this exist,
         # what is in that folder, what does its source say, what is broken)
         # in preview AND apply identically, because reading changes nothing.
         # Their FULL data rides the report rows - a count with the names
         # dropped is the bug this whole round exists to kill.
-        if op in ("find", "query", "inspect", "validate", "snapshot"):
+        if op in ("find", "query", "inspect", "validate", "snapshot", "errors",
+                  "size", "lint"):
             try:
                 if op == "find":
                     chk = _check_find(storage, sim, step, title)
@@ -375,8 +424,14 @@ def plan_runbook(storage, payload: dict, text: str, apply: bool = False,
                     chk = _check_query(storage, sim, step, title)
                 elif op == "inspect":
                     chk = _check_inspect(storage, sim, step, title)
+                elif op == "size":
+                    chk = _check_size(storage, sim, step, title)
                 elif op == "validate":
                     chk = _check_validate(storage, sim, step, title)
+                elif op == "errors":
+                    chk = _check_errors(storage, sim, step, title)
+                elif op == "lint":
+                    chk = _check_lint(step, title)
                 else:
                     chk = _check_snapshot(storage, sim, step, title)
                 rows.append(chk)
@@ -439,7 +494,8 @@ def plan_runbook(storage, payload: dict, text: str, apply: bool = False,
         sig = got.get("signature") if isinstance(got.get("signature"), dict) else {}
         try:
             storage.log_automation(
-                kind="plan" if any(s.get("op") in ("stage", "ask_human", "relay")
+                kind="plan" if any(s.get("op") in ("stage", "ask_human", "relay",
+                                                   "prompt", "role", "restyle")
                                    for s in steps if isinstance(s, dict)) else "runbook",
                 summary=(sig.get("note") or
                          f"{done} step(s) ran, {failed} could not"),
@@ -522,6 +578,206 @@ def _check_relay(step, title):
         if step.get(k) is not None:
             out[k] = str(step.get(k))[:200]
     return out
+
+
+def _prompt_payload_enrich(storage, sim, step, name):
+    """One asset's engineered-prompt payload, enriched exactly the way the
+    /api/prompt door enriches it: the real texture names, the real folder
+    tree, where the asset lives, and its animation lock. A prompt built
+    without these teaches an AI to invent names that bind nothing."""
+    payload = {}
+    for k in ("instruction", "brief", "mode", "note", "variantLock",
+              "styleLock", "fullDsl", "runnable"):
+        if step.get(k) is not None:
+            payload[k] = step[k]
+    if step.get("instruction") is None and step.get("brief") is not None:
+        payload["instruction"] = step["brief"]
+    payload.setdefault("mode", "new_take")
+    e = sim.resolve(name) if name else None
+    if e:
+        payload["name"] = e["name"]
+        payload["projectId"] = e["id"]
+        if e.get("kind") and e["kind"] != "auto":
+            payload["kind"] = e["kind"]
+        payload["_openFolder"] = e.get("folder") or ""
+    else:
+        payload["name"] = str(name or "").strip() or "new_asset"
+        if step.get("track"):
+            payload["kind"] = str(step["track"]).lower()
+        payload["_openFolder"] = str(step.get("folder") or "")
+    if "textures" not in payload:
+        payload["textures"] = storage.list_textures()
+    payload["_folders"] = storage.list_folders()
+    pid = payload.get("projectId")
+    if pid:
+        try:
+            alock = storage.resolved_anim_lock(pid)
+            if alock.get("clips"):
+                payload["_animLock"] = alock
+                payload["wantClips"] = True
+                payload["clips"] = [c["name"] for c in alock["clips"]]
+        except Exception:
+            pass
+    return payload
+
+
+def _check_prompt_round(storage, sim, step, op, title):
+    """The studio's own prompt features as plan stops.
+
+    Three ops turn features the operator used to click for into steps an AI
+    can plan for:
+
+      prompt   - the engineered single-asset prompt (the PROMPTS tab's own
+                 builder): real folders, real texture names, style lock,
+                 animation lock, mode edit/new_take/fix. One per asset,
+                 up to 6 assets, each its own copyable block.
+      role     - a role briefing (artist / coder / texture / worldbuilder /
+                 automation): the first message of a fresh chat for that
+                 reader.
+      restyle  - ONE batch-restyle prompt for a folder or an explicit
+                 asset selection, under the folder's resolved style lock.
+
+    All three execute nothing: the row carries the finished prompt in
+    `message` with relay=True, so the runner draws the copy/paste page the
+    same way it draws a relay turn - and the pasted reply rides the report
+    back to the planning AI.
+    """
+    if op == "role":
+        rid = str(step.get("role") or step.get("id") or "").strip().lower()
+        # lazy import: roles.py imports this file for the automation brief
+        from studio.roles import role_prompt, roles_list
+        known = [r.get("id") for r in roles_list()]
+        if not rid:
+            return _mkrow("role", title, False,
+                          'a role step needs "role": one of ' + ", ".join(known))
+        if rid not in known:
+            return _mkrow("role", title, False,
+                          f"unknown role {rid!r} - the roles are: {', '.join(map(str, known))}")
+        payload = {k: v for k, v in step.items()
+                   if k not in ("op", "title")}
+        payload["workspaceId"] = payload.get("workspaceId") or \
+            (getattr(sim, "workspace_id", "") or "")
+        try:
+            txt = role_prompt(storage, rid, payload)
+        except Exception as exc:
+            return _mkrow("role", title, False,
+                          f"the {rid} briefing could not be built: {exc}")
+        if not txt:
+            return _mkrow("role", title, False,
+                          f"the {rid} briefing came back empty")
+        return _mkrow("role", title, True,
+                      f"{rid} briefing built - {len(txt)} chars, copy it to your AI",
+                      message=txt, needsHuman=True, relay=True,
+                      placeholder="paste your AI's reply here - it rides the report back to the planning AI")
+
+    if op == "restyle":
+        folder = normalize_folder(str(step.get("folder") or ""))
+        names = step.get("assets")
+        if isinstance(names, str):
+            names = [x for x in (n.strip() for n in names.split(",")) if x]
+        ids = None
+        if isinstance(names, list) and names:
+            ids, missing = [], []
+            for nm in names[:60]:
+                e = sim.resolve(nm)
+                (ids.append(e["id"]) if e else missing.append(str(nm)))
+            if missing:
+                return _mkrow("restyle", title, False,
+                              f"these assets do not exist: {', '.join(missing[:8])}")
+            if not folder:
+                first = sim.resolve(names[0])
+                folder = (first or {}).get("folder") or ""
+        lock = str(step.get("styleLock") or step.get("lock") or "").strip()
+        if not lock and folder:
+            try:
+                lock = storage.lock_chain_for_folder(folder).get("text") or ""
+            except Exception:
+                lock = ""
+        try:
+            r = restyle_prompt(storage, folder=folder, style_lock=lock,
+                               project_ids=ids,
+                               include_source=bool(step.get("includeSource", False)))
+        except Exception as exc:
+            return _mkrow("restyle", title, False,
+                          f"the restyle prompt could not be built: {exc}")
+        if not r.get("ok"):
+            return _mkrow("restyle", title, False,
+                          r.get("error") or "the restyle prompt came back empty")
+        txt = r.get("prompt") or ""
+        return _mkrow("restyle", title, True,
+                      f"restyle prompt for {r.get('count', '?')} asset(s)"
+                      f"{f' in {folder}' if folder else ''} - {len(txt)} chars, copy it to your AI",
+                      message=txt, needsHuman=True, relay=True,
+                      placeholder="paste your AI's redesigned documents here - each fenced block becomes the asset's next revision")
+
+    # op == "prompt" - the engineered single-asset prompt(s)
+    names = step.get("assets")
+    if not names:
+        names = [step.get("asset")] if step.get("asset") else []
+    if isinstance(names, str):
+        names = [x for x in (n.strip() for n in names.split(",")) if x]
+    names = [str(n) for n in (names or []) if str(n).strip()][:6]
+    if not names:
+        return _mkrow("prompt", title, False,
+                      'a prompt step needs "asset" (or "assets"): the asset(s) to build a round for')
+    unknown = [n for n in names if not sim.resolve(n) and not str(step.get("brief") or step.get("instruction") or "").strip()]
+    if unknown:
+        return _mkrow("prompt", title, False,
+                      f"these assets do not exist: {', '.join(unknown[:6])} - "
+                      "create them first, or carry a brief/instruction so the prompt can describe a new asset")
+    blocks, meta = [], []
+    for nm in names:
+        payload = _prompt_payload_enrich(storage, sim, step, nm)
+        try:
+            r = build_engineered_prompt(payload)
+        except Exception as exc:
+            meta.append({"asset": nm, "error": str(exc)})
+            continue
+        txt = r.get("prompt") or ""
+        if not txt:
+            meta.append({"asset": nm, "error": "empty prompt"})
+            continue
+        blocks.append("=" * 66 + "\n"
+                      + f"ASSET: {nm}   [{payload.get('kind') or 'auto'}]\n"
+                      + "=" * 66 + "\n\n" + txt)
+        meta.append({"asset": nm, "chars": len(txt)})
+    if not blocks:
+        return _mkrow("prompt", title, False,
+                      "no prompt could be built: "
+                      + "; ".join(f"{m.get('asset')}: {m.get('error')}" for m in meta))
+    txt = "\n\n\n".join(blocks)
+    return _mkrow("prompt", title, True,
+                  f"{len(blocks)} engineered prompt(s) built - {len(txt)} chars, copy them to your AI",
+                  message=txt, needsHuman=True, relay=True,
+                  placeholder="paste your AI's document(s) here - each fenced block files as that asset's next revision",
+                  data=meta)
+
+
+def _check_errors(storage, sim, step, title):
+    """The failing head revisions, exactly what the red badge counts.
+
+    Read-only, identical in preview and apply. The report carries every
+    broken asset row (name, folder, track, tag, error count) and the
+    per-folder rollup, so a repair plan can be written from data instead
+    of from an ask_human QA stop."""
+    try:
+        limit = int(step.get("limit") or 60)
+    except (TypeError, ValueError):
+        limit = 60
+    ov = storage.error_overview()
+    assets = ov.get("assets") or []
+    folders = ov.get("folders") or []
+    total = ov.get("total") or 0
+    if not assets:
+        return _mkrow("errors", title, True,
+                      "0 failing assets - the library compiles clean",
+                      data={"total": 0, "assets": [], "folders": []})
+    detail = (f"{len(assets)} failing asset(s), {total} error(s) total - "
+              "every row rides the report")
+    return _mkrow("errors", title, True, detail,
+                  data={"total": total,
+                        "assets": assets[:max(0, limit)],
+                        "folders": folders[:max(0, limit)]})
 
 
 def _head_revisions(storage, sim, entries):
@@ -616,6 +872,139 @@ def _check_inspect(storage, sim, step, title):
     detail = (f"{len(rows)} definition(s) read"
               + (f" - missing: {', '.join(missing[:6])}" if missing else ""))
     return _mkrow("inspect", title, ok, detail, data=rows)
+
+
+def _check_size(storage, sim, step, title):
+    """The SIZES read - step one of a two-phase resize round.
+
+    The AI asked for "smaller stuff" could not compute a factor without a
+    number to divide. This read answers, per named asset: the width x
+    height x depth in VOXELS (parsed from the compiled bounds) AND in
+    METRES (16 vox = 1 m, the one conversion), the part counts, the
+    shapes the document is built from, and its clips. Read-only.
+    """
+    names = step.get("assets")
+    if isinstance(names, str):
+        names = [x for x in (n.strip() for n in names.split(",")) if x]
+    names = names if isinstance(names, list) else []
+    if not names:
+        return _mkrow("size", title, False,
+                      'size needs "assets": ["name", ...] - the assets to measure')
+    want_metres = step.get("metres", True)
+    entries, missing = [], []
+    for nm in names[:24]:
+        e = sim.resolve(nm)
+        if e:
+            entries.append(e)
+        else:
+            missing.append(str(nm))
+    heads = _head_revisions(storage, sim, entries)
+    import re as _re
+    rows = []
+    for e in entries:
+        h = heads.get(e["id"]) or {}
+        b = str(h.get("bounds") or "")
+        m = _re.match(r"\s*([0-9.]+)x([0-9.]+)x([0-9.]+)", b)
+        vox = [float(m.group(i)) for i in (1, 2, 3)] if m else None
+        row = {
+            "asset": e["name"], "id": e["id"],
+            "track": h.get("track") or e["kind"] or "auto",
+            "bounds": b or "-",
+            "status": h.get("status") or "",
+            "clips": _clips_of(h.get("anim")),
+        }
+        if vox:
+            row["vox"] = {"w": vox[0], "h": vox[1], "d": vox[2]}
+            if want_metres:
+                row["metres"] = {"w": round(vox[0] / VOX_PER_METRE, 3),
+                                  "h": round(vox[1] / VOX_PER_METRE, 3),
+                                  "d": round(vox[2] / VOX_PER_METRE, 3)}
+            row["voxPerMetre"] = VOX_PER_METRE
+        # the shape census: what statements the document is built from
+        shapes = {}
+        for ln in str(h.get("dsl") or "").splitlines():
+            w = ln.strip().split()
+            if not w:
+                continue
+            head = w[0].lower()
+            if head in ("box", "cyl", "tube", "dome", "sphere", "cone",
+                        "pyramid", "wedge", "hexagon", "ngon", "prism",
+                        "loft", "room", "wall", "colonnade", "stairs",
+                        "fill", "zone", "arch", "beam", "structure", "material"):
+                shapes[head] = shapes.get(head, 0) + 1
+        if shapes:
+            row["shapes"] = shapes
+        st = str(h.get("struct") or "")
+        m2 = _re.search(r"(\d+)B\s*/\s*(\d+)BX", st)
+        if m2:
+            row["parts"] = {"bones": int(m2.group(1)), "boxes": int(m2.group(2))}
+        rows.append(row)
+    ok = not missing and bool(rows)
+    detail = (f"{len(rows)} asset(s) measured"
+              + (f" - missing: {', '.join(missing[:6])}" if missing else ""))
+    return _mkrow("size", title, ok, detail, data=rows)
+
+
+def _check_lint(step, title):
+    """Lint a boxmodel JSON - the silent-failure killer.
+
+    R1 clip key -> unknown bone. R2 socket -> unknown bone. R3 cuboid ->
+    unknown bone. R4 missing/self parent. R5 parent cycle. R6 t values
+    out of order. R7 empty clip. R8 units not declared. R9 overlapping
+    scale sources. R10 freeform clip names (info). Each error carries a
+    did-you-mean when a near name exists.
+    """
+    text = str(step.get("json") or step.get("text") or "")
+    if not text.strip():
+        return _mkrow("lint", title, False,
+                      'lint needs "json": the boxmodel JSON document to lint')
+    r = lint_boxmodel(text)
+    detail = (f"{r['errors']} error(s), {r['warnings']} warning(s)"
+              + (f", {r['infos']} info" if r.get("infos") else ""))
+    return _mkrow("lint", title, bool(r.get("ok")), detail, data=r)
+
+
+def _check_resize(storage, sim, step, title):
+    """Preview-check a batch resize: names resolve, factor is sane, and
+    each target actually has a revision to scale."""
+    names = step.get("assets") or step.get("ids") or []
+    if isinstance(names, str):
+        names = [x for x in (n.strip() for n in names.split(",")) if x]
+    names = [str(n) for n in names if str(n).strip()][:200]
+    if not names:
+        return _mkrow("resize", title, False,
+                      'resize needs "assets": ["name", ...] and "factor" '
+                      '(e.g. 1.25) or "targetHeight" (voxels)')
+    factor = step.get("factor")
+    target = step.get("targetHeight") or step.get("target")
+    if factor is None and target is None:
+        return _mkrow("resize", title, False,
+                      'resize needs "factor" (multiply, e.g. 0.75) or '
+                      '"targetHeight" (fit each to this height in voxels)')
+    try:
+        f = float(factor) if factor is not None else None
+    except (TypeError, ValueError):
+        return _mkrow("resize", title, False, f"factor {factor!r} is not a number")
+    if f is not None and not (0.05 <= f <= 20.0):
+        return _mkrow("resize", title, False,
+                      f"factor {f} is outside 0.05..20 - resize, not teleport")
+    heads, missing = [], []
+    for nm in names:
+        e = sim.resolve(nm)
+        if e:
+            heads.append(e)
+        else:
+            missing.append(str(nm))
+    revs = _head_revisions(storage, sim, heads)
+    norev = [e["name"] for e in heads
+             if not (revs.get(e["id"]) or {}).get("dsl")]
+    ok = not missing and not norev
+    detail = (f"{len(heads)} asset(s) scaled "
+              + (f"x{f}" if f is not None else f"to h={target} vox")
+              + (f" - missing: {', '.join(missing[:6])}" if missing else "")
+              + (f" - no revision: {', '.join(norev[:6])}" if norev else ""))
+    return _mkrow("resize", title, ok, detail,
+                  assets=[e["name"] for e in heads])
 
 
 def _check_validate(storage, sim, step, title):
@@ -1385,6 +1774,9 @@ def _check_step(storage, sim, step, op, title, notes):
         entry["kind"] = "" if track == "auto" else track
         return _mkrow(op, title, True, f"{entry['name']!r} becomes track {track}")
 
+    elif op == "resize":
+        return _check_resize(storage, sim, step, title)
+
     elif op == "blockshape":
         assets = step.get("assets") or []
         want = step.get("on", step.get("blockShape", True))
@@ -1732,6 +2124,37 @@ def _exec_step(storage, sim, step, op, row, title, notes):
         storage.set_scope_setting(scope, key, value)
         row(op, title, True, f"{key} default set for {label}")
 
+    elif op == "resize":
+        # The batch resize, in the plan: same storage path the selection
+        # door uses, so a plan and a hand round can never disagree.
+        names = step.get("assets") or step.get("ids") or []
+        if isinstance(names, str):
+            names = [n.strip() for n in names.split(",") if n.strip()]
+        ids = []
+        for a in names:
+            e = sim.resolve(a)
+            if not e:
+                raise ValueError(f"no asset called {a!r}")
+            ids.append(e["id"])
+        if not ids:
+            raise ValueError('resize needs "assets"')
+        out = storage.resize_documents({
+            "ids": ids,
+            "factor": step.get("factor"),
+            "targetHeight": step.get("targetHeight") or step.get("target"),
+            "note": str(step.get("note") or "").strip() or "plan resize",
+        })
+        sim.touched.update(ids)
+        rows = out.get("resize") or []
+        good = [r for r in rows if r.get("ok")]
+        bad = [r for r in rows if not r.get("ok")]
+        detail = (f"{len(good)} of {len(rows)} scaled"
+                  + (f" (factor {rows[0].get('factor')})" if good and rows[0].get("factor") else ""))
+        if bad:
+            detail += "; " + "; ".join(f"{r.get('name')}: {r.get('error')}"
+                                       for r in bad[:4])
+        row(op, title, not bad, detail)
+
     elif op == "blockshape":
         assets = step.get("assets") or []
         if isinstance(assets, str):
@@ -2047,6 +2470,25 @@ def _plan_sections(storage, payload: dict):
             "               you, and your NEXT plan can compile it. A plan that needs",
             "               generated material without a relay step is a plan that",
             "               guessed.",
+            "               The studio can BUILD the prompt for you - the three ops",
+            "               below carry the studio's own engineered prompts, so you",
+            "               never have to restate the library state inside a relay.",
+            "  prompt      {'op':'prompt','asset':'watchtower','mode':'new_take',",
+            "               'instruction':'a taller, older watchtower'} - the studio",
+            "               builds its engineered single-asset prompt (real folders,",
+            "               real texture names, style lock, animation lock) and stops",
+            "               so the operator copies it. Up to 6 assets in one step.",
+            "               Use it for one-asset rounds; the pasted documents come",
+            "               back in the report and your next plan compiles them.",
+            "  role        {'op':'role','role':'coder'} - a role briefing (artist,",
+            "               coder, texture, worldbuilder, automation) as the first",
+            "               message of a fresh chat. Use it when the round needs a",
+            "               NEW chat with a specific reader.",
+            "  restyle     {'op':'restyle','folder':'village','direction':'weathered",
+            "               autumn'} - ONE batch-restyle prompt for a folder (or",
+            "               'assets':[...]) under its resolved style lock; the reply",
+            "               is one redesigned document per asset, each filed as the",
+            "               asset's next revision when pasted.",
             "  note        {'op':'note','text':'round 2 widens the arms'} - context",
             "              shown on the page. No action.",
             "  open        {'op':'open','assets':['watchtower']} - puts assets on",
@@ -2095,6 +2537,30 @@ def _plan_sections(storage, payload: dict):
             "            viewport for a 4-angle turnaround image (one contact sheet);",
             "            the report also carries each asset's bounds and clips. The",
             "            operator pastes the image back with the JSON.",
+            "  errors    {'op':'errors'} (or 'limit':100) - every failing head revision,",
+            "            per folder and per asset, exactly what the red badge counts.",
+            "            Write the repair plan from its rows - never a QA ask_human.",
+            "  size      {'op':'size','assets':['watchtower','guard_drone']} - the SIZES",
+            "            read: each asset's width x height x depth in VOXELS and in",
+            "            METRES (16 vox = 1 m), its part counts, the shapes its",
+            "            document is built from, its clips. Step one of any resize",
+            "            or fit round: MEASURE first, then compute.",
+            "  lint      {'op':'lint','json':'<a boxmodel JSON>'} - lints the game-side",
+            "            bones/sockets/cuboids/animations shape: unknown bone",
+            "            references in clip keys (the evaluatePose-null bug),",
+            "            missing or cycling parents, out-of-order key times, missing",
+            "            units declaration, overlapping scale sources - each with a",
+            "            did-you-mean. Read-only.",
+            "",
+            "  THE TWO-PHASE PATTERN - measure, then act. A round that changes",
+            "  sizes or fits things together is TWO phases, never one guess:",
+            "    phase 1  {'op':'size','assets':[...]} (or inspect) - the real",
+            "              numbers land in your report: vox, metres, parts, clips.",
+            "    phase 2  compute from the data you actually got (the factor is",
+            "              target / measured - say the numbers in the note), then",
+            "              {'op':'resize','assets':[...],'factor':0.75} or the compile",
+            "              that uses the measured bounds. Never hardcode a size you",
+            "              did not read: read it, quote it, then scale it.",
         ]
 
     def library_ops():
@@ -2114,7 +2580,7 @@ def _plan_sections(storage, payload: dict):
             '  create   {"op":"create","name":"guard_drone","track":"model","folder":"mobs/guards",',
             '            "brief":"a hovering prison drone"} - an empty asset. The',
             "             name becomes its id; track is model, prop, texture,",
-            "             structure or auto.",
+            "             structure, sfx (a sound bank) or auto.",
             '  compile  {"op":"compile","asset":"guard_drone","source":"<full document>",',
             '            "note":"wider arms"} - the source is a complete design',
             "             document (model/texture/design/structure), exactly as the",
@@ -2122,6 +2588,13 @@ def _plan_sections(storage, payload: dict):
             "             the next revision, PASS or FAIL. Compile the same asset",
             "             several times to iterate; the failing revision keeps its",
             "             report so the next compile can fix it.",
+            "             SELF-CHECK every document before you plan it: say \"run",
+            "             checks/self_check_source.py on my reply and paste the",
+            "             report back\" - it dry-runs each document through the real",
+            "             compiler (PASS/FAIL, diagnostics, colour slots, an ASCII",
+            "             footprint) without saving anything, so a broken document",
+            "             never costs a round. (World ops have their own:",
+            "             checks/self_check_world.py.)",
             '  slotmap  {"op":"slotmap","assets":["a","b"],"bind":{"#3A3F45":"rusted_iron"}}',
             '            or {"op":"slotmap","map":{"a":{"#3A3F45":"rusted_iron"}}}',
             "             - bind colour slots to texture names, per asset. A colour",
@@ -2136,6 +2609,14 @@ def _plan_sections(storage, payload: dict):
             '  texture_intent  {"op":"texture_intent","asset":"rusted_iron","target":"model"}',
             "             - what a TEXTURE asset is for: block, model, prop or any.",
             "             Do this before slotmapping it onto models.",
+            '  resize   {"op":"resize","assets":["watchtower","wall_lamp"],',
+            "             'factor':0.75} or 'targetHeight':32 - the batch resize:",
+            "             every named asset's GEOMETRY scaled by one factor (or",
+            "             each fitted to a target height in voxels), filed as each",
+            "             asset's next revision. Colours, clips, timings and angles",
+            "             are untouched; the compiler judges the result and a bad",
+            "             scale lands as a failing revision you can see. Measure",
+            "             first with a size step - the two-phase pattern above.",
             '  animate  {"op":"animate","asset":"guard_drone",',
             '            "clips":"fx scan_glow aura color=#7dd3fc\\nanimation scan loop=true\\n  key body t=0 rot=(0,20,0)\\n  key body t=1 rot=(0,-20,0)\\n  event fx glow t=0 fx=scan_glow"}',
             "             - clips only, naming the asset's real bones; events",

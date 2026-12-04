@@ -22,13 +22,15 @@ from studio.storage.worlds import WorldMixin
 from studio.storage.cleanup import CleanupMixin
 from studio.storage.library import LibraryMixin
 from studio.storage.vcs import VCSMixin
+from studio.storage.resize import ResizeMixin
+from studio.storage.parts import PartsMixin
 
 
 class StudioStorage(StorageBase, CompileMixin, IntakeMixin, ProjectMixin,
                     TextureMixin, ArtDirMixin, MetaMixin, ExportMixin,
                     ScopeMixin, SceneMixin, BackupMixin, ClipboardMixin,
                     AutoLogMixin, WorldMixin, CleanupMixin, LibraryMixin,
-                    VCSMixin):
+                    VCSMixin, ResizeMixin, PartsMixin):
     """SQLite + Disk Artifact Storage Engine for DesignBridge Studio v2."""
 
     pass

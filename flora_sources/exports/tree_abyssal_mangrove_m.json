@@ -1,0 +1,347 @@
+{
+ "format": "strata.flora.v1",
+ "name": "tree_abyssal_mangrove_m",
+ "size_px": [
+  36,
+  52,
+  36
+ ],
+ "size_m": [
+  2.25,
+  3.25,
+  2.25
+ ],
+ "px_per_m": 16.0,
+ "seed": 21,
+ "triangles": 5928,
+ "materials": {
+  "bark": {
+   "texture": "mangrove_bark_dark",
+   "color": "#6b4a2a"
+  },
+  "leaf": {
+   "texture": "",
+   "color": "#6b4a2a"
+  },
+  "leafdeep": {
+   "texture": "",
+   "color": "#6b4a2a"
+  },
+  "biolum": {
+   "texture": "",
+   "color": "#6b4a2a"
+  },
+  "shelf": {
+   "texture": "",
+   "color": "#6b4a2a"
+  }
+ },
+ "parts": [
+  {
+   "kind": "trunk",
+   "id": "main",
+   "params": {
+    "path": [
+     [
+      18.0,
+      0.0,
+      18.0
+     ],
+     [
+      20.0,
+      8.0,
+      16.0
+     ],
+     [
+      16.0,
+      18.0,
+      20.0
+     ],
+     [
+      18.0,
+      28.0,
+      17.0
+     ],
+     [
+      17.0,
+      34.0,
+      18.0
+     ]
+    ],
+    "radius": 2.4,
+    "taper": 0.45,
+    "lobes": 4,
+    "wobble": 0.9
+   }
+  },
+  {
+   "kind": "root",
+   "id": "stilts",
+   "params": {
+    "count": 8,
+    "on": "main",
+    "at": 0.3,
+    "reach": 7.5,
+    "drop": 9.0,
+    "embed": 1.4,
+    "style": "stilt",
+    "radius": 0.8,
+    "thickening": 1.4
+   }
+  },
+  {
+   "kind": "branch",
+   "id": "b_rift",
+   "params": {
+    "on": "main",
+    "at": 0.55,
+    "direction": [
+     0.75,
+     0.4,
+     0.3
+    ],
+    "length": 10,
+    "radius": 1.1,
+    "taper": 0.55,
+    "curve": 8,
+    "sub": 2
+   }
+  },
+  {
+   "kind": "branch",
+   "id": "b_far",
+   "params": {
+    "on": "main",
+    "at": 0.68,
+    "direction": [
+     -0.65,
+     0.5,
+     -0.4
+    ],
+    "length": 9,
+    "radius": 1.0,
+    "taper": 0.55,
+    "curve": 8,
+    "sub": 1
+   }
+  },
+  {
+   "kind": "branch",
+   "id": "b_high",
+   "params": {
+    "on": "main",
+    "at": 0.8,
+    "direction": [
+     0.45,
+     0.7,
+     0.45
+    ],
+    "length": 8,
+    "radius": 0.9,
+    "taper": 0.5,
+    "curve": 6
+   }
+  },
+  {
+   "kind": "branch",
+   "id": "b_crown",
+   "params": {
+    "on": "main",
+    "at": 0.92,
+    "direction": [
+     -0.4,
+     0.75,
+     -0.35
+    ],
+    "length": 7,
+    "radius": 0.85,
+    "taper": 0.5,
+    "curve": 5
+   }
+  },
+  {
+   "kind": "canopy",
+   "id": "crown",
+   "params": {
+    "on": "main",
+    "at2": 0.9,
+    "offset": [
+     0.0,
+     3.0,
+     0.0
+    ],
+    "lobe": [
+     {
+      "r": [
+       7.0,
+       4.0,
+       7.0
+      ],
+      "at": [
+       0.0,
+       4.0,
+       0.0
+      ],
+      "density": 0.8,
+      "noise": 1.7,
+      "material": "leaf"
+     },
+     {
+      "r": [
+       5.5,
+       3.5,
+       5.5
+      ],
+      "at": [
+       6.5,
+       -1.0,
+       5.5
+      ],
+      "density": 0.75,
+      "noise": 1.5,
+      "material": "leaf"
+     },
+     {
+      "r": [
+       5.0,
+       3.5,
+       5.0
+      ],
+      "at": [
+       -6.5,
+       2.0,
+       -3.5
+      ],
+      "density": 0.75,
+      "noise": 1.5,
+      "material": "leafdeep"
+     },
+     {
+      "r": [
+       4.5,
+       3.0,
+       4.5
+      ],
+      "at": [
+       4.0,
+       5.5,
+       3.5
+      ],
+      "density": 0.7,
+      "noise": 1.4,
+      "material": "leafdeep"
+     },
+     {
+      "r": [
+       4.0,
+       3.0,
+       4.0
+      ],
+      "at": [
+       -3.0,
+       6.0,
+       -2.0
+      ],
+      "density": 0.7,
+      "noise": 1.4,
+      "material": "leaf"
+     }
+    ]
+   }
+  },
+  {
+   "kind": "frond",
+   "id": "hang_l",
+   "params": {
+    "on": "main",
+    "at": 0.62,
+    "count": 5,
+    "length": 5
+   }
+  },
+  {
+   "kind": "frond",
+   "id": "hang_r",
+   "params": {
+    "on": "main",
+    "at": 0.78,
+    "count": 4,
+    "length": 4
+   }
+  },
+  {
+   "kind": "frond",
+   "id": "glow_veil",
+   "params": {
+    "on": "main",
+    "at": 0.84,
+    "count": 5,
+    "length": 4
+   }
+  },
+  {
+   "kind": "shelf",
+   "id": "base_fungus",
+   "params": {
+    "on": "main",
+    "at": 0.12,
+    "r": 1.6,
+    "stack": 3
+   }
+  },
+  {
+   "kind": "float",
+   "id": "spore_motes",
+   "params": {
+    "reason": "the rift draft lifts glowing spores off the crown; they drift before they fall",
+    "at": [
+     20.0,
+     44.0,
+     16.0
+    ],
+    "lobe": [
+     {
+      "r": [
+       2.5,
+       2.0,
+       2.5
+      ],
+      "at": [
+       0.0,
+       0.0,
+       0.0
+      ],
+      "density": 0.35,
+      "noise": 1.8
+     },
+     {
+      "r": [
+       1.5,
+       1.2,
+       1.5
+      ],
+      "at": [
+       4.0,
+       2.0,
+       -2.0
+      ],
+      "density": 0.3,
+      "noise": 1.6
+     }
+    ]
+   }
+  }
+ ],
+ "floats": {
+  "spore_motes": "the rift draft lifts glowing spores off the crown; they drift before they fall"
+ },
+ "notes": [
+  "prototype 2: stilt roots, S-curve trunk, hanging fronds, declared floats"
+ ],
+ "verdicts": {
+  "syntax": "PASS",
+  "geometry": "PASS",
+  "visual": "review",
+  "geometry_reasons": []
+ }
+}

@@ -52,6 +52,10 @@
         title: 'Every selected asset\'s current document, each under its name - for a chat that needs the sources',
         badge: `${n} document(s)`,
         run: () => selBatchCopyContents(ids) },
+      { id: 'resize', icon: 'open_in_full', label: 'BATCH RESIZE',
+        title: 'Scale every selected asset\'s geometry by one factor (or fit each to a height), filed as their next revisions',
+        badge: `${n} asset(s)`,
+        run: () => selBatchResize(ids) },
       { id: 'prompt', icon: 'quiz', label: 'ONE BATCH PROMPT',
         title: 'The batch-create prompt aimed at the selection\'s slots - new takes for each, one reply',
         badge: `${n} target(s)`,
@@ -160,6 +164,125 @@
   window.openSelBatch = openSelBatch;
 
   /* ------------------------------------------------------------------ *
+   * COPY THE CONTENTS, IMPLEMENTED AT LAST. The menu has offered this
+   * since the selection batch was born - and clicking it threw
+   * ReferenceError, because the function was never written. "im unable
+   * to copy the model sources when selecting multiple model" was the
+   * whole bug. Every ticked asset's head document rides one copy, each
+   * fenced and named, so a chat that needs the sources gets them in one
+   * paste.
+   * ------------------------------------------------------------------ */
+  async function selBatchCopyContents(ids) {
+    if (!requireServer()) return;
+    busyOn('COLLECTING THE SOURCES…', `${ids.length} document(s)`);
+    try {
+      const rows = [];
+      for (const id of ids.slice(0, 200)) {
+        const p = state.projects[id];
+        if (!p) continue;
+        const head = (p.commits || []).find(c => c.id === p.headCommitId)
+          || (p.commits || []).slice(-1)[0];
+        if (!head) continue;
+        let src = '';
+        try {
+          // The lazy full view: one asset's whole history, dsl included.
+          const full = await apiCall(`/api/asset/${encodeURIComponent(id)}`, { method: 'GET' });
+          const commits = (full && full.project && full.project.commits) || [];
+          const h = commits.find(c => c.id === p.headCommitId)
+            || commits[commits.length - 1] || {};
+          src = h.dsl || '';
+        } catch (err) {
+          src = `/* could not read: ${err.message} */`;
+        }
+        rows.push({ name: p.name || id, track: resolvedTrack(p),
+                    tag: head.tag || '', status: head.status || '', src });
+      }
+      if (!rows.length) { toast('NOTHING TO COPY', 'The ticked assets have no revisions.', 'warn'); return; }
+      const text = rows.map(r =>
+        `# ${r.name} — ${r.track} — ${r.tag} ${r.status}\n`
+        + '```\n' + (r.src || '').trim() + '\n```').join('\n\n');
+      await copyResultToast(await copyTextRobust(text), 'SOURCES COPIED',
+        `${rows.length} document(s), ${(text.length / 1000).toFixed(1)}k chars - paste them into any chat.`);
+    } catch (err) { toast('COPY FAILED', err.message, 'err'); }
+    finally { busyOff(); }
+  }
+  window.selBatchCopyContents = selBatchCopyContents;
+
+  /* ------------------------------------------------------------------ *
+   * RESTYLE, AIMED AT THE SELECTION - also a ReferenceError until now.
+   * The batch workshop's restyle round with BW.selIds preset, so the
+   * folder select steps aside exactly like the selection's FIX round.
+   * ------------------------------------------------------------------ */
+  async function selBatchRestyle(ids) {
+    const root = bwDom();
+    BW.mode = 'restyle';
+    BW.selIds = ids.slice();
+    root.classList.remove('hidden');
+    root.classList.add('flex');
+    document.getElementById('bw-title').textContent = 'BATCH RESTYLE — THE SELECTION';
+    document.getElementById('bw-sub').textContent =
+      `one style lock, ${ids.length} ticked asset(s), one prompt, one reply, filed as their next revisions`;
+    document.getElementById('bw-lock-wrap').classList.remove('hidden');
+    document.getElementById('bw-lock-wrap').classList.add('flex');
+    const sel = document.getElementById('bw-folder');
+    sel.innerHTML = folderOptionsHtml();
+    const note = sel.parentElement.querySelector('label');
+    if (note) note.textContent = 'Folder (a selection round ignores this)';
+    document.getElementById('bw-lock').value = '';
+    document.getElementById('bw-answer').value = '';
+    const folders = {};
+    (ids || []).forEach(id => {
+      const f = String((state.projects[id] || {}).folder || '').trim();
+      if (f) folders[f] = (folders[f] || 0) + 1;
+    });
+    BW.folder = Object.keys(folders).sort((a, b) => folders[b] - folders[a])[0] || '';
+    bwRenderFiling();
+    await selBatchScan();
+  }
+  window.selBatchRestyle = selBatchRestyle;
+
+  /* ------------------------------------------------------------------ *
+   * BATCH RESIZE - one factor across the ticked set (or a target height
+   * each asset is fitted to), filed as each asset's next revision by
+   * the same /api/assets/resize the plan runner uses.
+   * ------------------------------------------------------------------ */
+  async function selBatchResize(ids) {
+    if (!ids || !ids.length) return;
+    const names = ids.map(id => (state.projects[id] || {}).name || id);
+    const how = await askText({
+      title: `BATCH RESIZE — ${ids.length} ASSET${ids.length === 1 ? '' : 'S'}`,
+      icon: 'open_in_full',
+      label: 'The factor (e.g. 0.75 for 25% smaller), or height=<voxels> to fit each',
+      help: 'Geometry only - colours, clips, timings and angles are untouched. '
+        + 'Each result lands as that asset\'s NEXT REVISION, so the previous size is one checkout away. '
+        + 'Measure first: the size read in a plan answers each asset\'s current voxels and metres.',
+      placeholder: '0.75   (or: height=32)',
+      confirmLabel: 'RESIZE',
+      body: names.slice(0, 6).join(', ') + (names.length > 6 ? `, +${names.length - 6} more` : ''),
+    });
+    if (how === null) return;
+    const v = String(how || '').trim().toLowerCase();
+    if (!v) return;
+    let body = { ids: ids.slice() };
+    const m = v.match(/^height\s*=\s*([0-9.]+)$/);
+    if (m) body.targetHeight = parseFloat(m[1]);
+    else if (/^[0-9.]+$/.test(v)) body.factor = parseFloat(v);
+    else { toast('NOT A FACTOR', 'Type a number like 0.75, or height=32 to fit each to a height.', 'warn'); return; }
+    busyOn('RESIZING…', `${ids.length} asset(s)`);
+    try {
+      const boot = await apiCall('/api/assets/resize', { method: 'POST', body: JSON.stringify(body) });
+      const rows = boot.resize || [];
+      const ok = rows.filter(r => r.ok).length;
+      const bad = rows.filter(r => !r.ok);
+      await afterMutation(boot, 'BATCH RESIZE DONE',
+        `${ok} of ${rows.length} scaled${bad.length ? ` · ${bad.length} refused: ${bad[0].error}` : ''}`,
+        bad.length ? 'warn' : 'ok');
+    } catch (err) { toast('RESIZE FAILED', err.message, 'err'); }
+    finally { busyOff(); }
+  }
+  window.selBatchResize = selBatchResize;
+
+  /* ------------------------------------------------------------------ *
    * FIX, aimed at the selection. The batch-fix modal, preset to the
    * selected ids: the endpoint already accepts an explicit list.
    * ------------------------------------------------------------------ */
@@ -180,6 +303,16 @@
     const note = sel.parentElement.querySelector('label');
     if (note) note.textContent = 'Folder (a selection round ignores this)';
     document.getElementById('bw-answer').value = '';
+    // Versions go back to each ticked asset WHERE IT LIVES; the filing
+    // block's folder field only matters for copies and unmatched names,
+    // and the most common folder among the selection is the default.
+    const folders = {};
+    (ids || []).forEach(id => {
+      const f = String((state.projects[id] || {}).folder || '').trim();
+      if (f) folders[f] = (folders[f] || 0) + 1;
+    });
+    BW.folder = Object.keys(folders).sort((a, b) => folders[b] - folders[a])[0] || '';
+    bwRenderFiling();
     await selBatchScan();
   }
 

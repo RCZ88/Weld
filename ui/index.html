@@ -44,7 +44,8 @@
     }
   };
 </script>
-<link rel="stylesheet" href="ui/css/studio.css">
+<link rel="stylesheet" href="ui/css/studio.css?v=2026.12.4-7">
+<script>window.DB_BUILD = '2026.12.4-7';</script>
 </head>
 <body class="h-screen w-screen relative overflow-hidden bg-[#08090c] cad-technical-workbench font-sans antialiased">
 
@@ -108,7 +109,11 @@
       <span class="font-semibold text-xs tracking-tight text-white font-mono">DESIGNBRIDGE</span>
       <span class="font-mono text-[10.5px] font-semibold px-2 py-0.5 rounded-full bg-white/[0.08] text-zinc-300 border border-white/15 hidden min-[1800px]:inline">CAD·OS</span>
       <span class="font-mono text-[10px] font-semibold px-2 py-0.5 rounded-full bg-white/[0.06] text-zinc-400 border border-white/10 cursor-pointer hover:text-white transition-colors hidden min-[1600px]:inline" id="engine-status-pill" title="Storage engine status — click for Studio settings">CONNECTING…</span>
-      <span class="font-mono text-[10px] font-semibold px-2 py-0.5 rounded-full bg-white/[0.06] text-zinc-400 border border-white/10" id="build-stamp" title="UI build: 2026.12.3-2. If this is older than the bundle you just unzipped, the page is stale — hard-refresh with Ctrl+Shift+R (Cmd+Shift+R on Mac). Click for the changelog.">BUILD 12.3-2</span>
+      <button class="flex items-center gap-1 px-2 py-0.5 rounded-full bg-white/[0.07] hover:bg-white/[0.16] border border-white/15 font-mono text-[10px] font-semibold text-zinc-200 hover:text-white tactile-btn" id="vcs-header-btn" title="Project versions: the whole library as one git — what changed since the last commit, commit a milestone, review or restore the log">
+        <span class="material-symbols-outlined text-[12px]">commit</span><span>VERSIONS</span>
+      </button>
+      <span id="vcs-header-pill" title="Uncommitted working changes vs the last project version" class="hidden min-[1400px]:inline"></span>
+      <span class="font-mono text-[10px] font-semibold px-2 py-0.5 rounded-full bg-white/[0.06] text-zinc-400 border border-white/10 cursor-pointer hover:text-white transition-colors" id="build-stamp" title="UI build: 2026.12.4-7. If this is older than the bundle you just unzipped, the page is stale — hard-refresh with Ctrl+Shift+R (Cmd+Shift+R on Mac). Click for the changelog.">BUILD 12.4-7</span>
     </div>
     <button class="flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-white/[0.07] hover:bg-white/[0.14] border border-white/10 font-mono text-[11px] font-medium text-zinc-200 hover:text-white tactile-btn min-w-0 max-w-[300px] shrink-0" id="top-project-btn" title="Which project you are in — switch, create, or see its history">
       <span class="material-symbols-outlined text-[13px] text-zinc-400">folder_special</span>
@@ -129,7 +134,7 @@
   <div class="pointer-events-auto flex items-center gap-3 glass-pod-panel px-4 py-1.5 rounded-full min-w-0 flex-1 justify-center overflow-hidden">
     <div class="flex items-center gap-2 pl-1 pr-3 border-r border-white/10">
       <span class="relative flex h-2 w-2">
-        <span class="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-60" id="header-led-ping"></span>
+        <span class="absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-0 transition-opacity duration-300" id="header-led-ping" title="flashes once per compile result, otherwise still"></span>
         <span class="relative inline-flex rounded-full h-2 w-2 bg-emerald-400 shadow-[0_0_8px_rgba(16,185,129,0.7)]" id="header-led-dot"></span>
       </span>
       <span class="font-mono text-xs font-semibold text-white truncate max-w-[220px]" id="header-project-name">—</span>
@@ -1158,12 +1163,13 @@
             </div>
             <span class="font-mono text-[9.5px] text-zinc-500 shrink-0">switch any time</span>
           </div>
-          <div class="grid grid-cols-5 gap-1 p-1 rounded-2xl recessed-well">
+          <div class="grid grid-cols-6 gap-1 p-1 rounded-2xl recessed-well">
             <button class="track-btn py-1.5 rounded-xl font-mono text-[9.5px] font-semibold tactile-btn" data-track="auto">AUTO</button>
             <button class="track-btn py-1.5 rounded-xl font-mono text-[9.5px] font-semibold tactile-btn" data-track="model">MODEL</button>
             <button class="track-btn py-1.5 rounded-xl font-mono text-[9.5px] font-semibold tactile-btn" data-track="prop">PROP</button>
             <button class="track-btn py-1.5 rounded-xl font-mono text-[9.5px] font-semibold tactile-btn" data-track="texture">TEX</button>
             <button class="track-btn py-1.5 rounded-xl font-mono text-[9.5px] font-semibold tactile-btn" data-track="structure">BUILD</button>
+            <button class="track-btn py-1.5 rounded-xl font-mono text-[9.5px] font-semibold tactile-btn" data-track="sfx" title="A sound bank: named cues by synthesis, previewed in the studio, exported as real WAV files">SFX</button>
           </div>
           <p class="font-mono text-[10px] text-zinc-400 leading-snug" id="track-note">&mdash;</p>
         </div>
@@ -1537,8 +1543,7 @@
   </div>
   <div class="w-[1px] h-3 bg-white/20"></div>
   <div class="flex items-center gap-1.5">
-    <span class="relative flex h-1.5 w-1.5">
-      <span class="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
+    <span class="relative flex h-1.5 w-1.5" title="Render loop alive">
       <span class="relative inline-flex rounded-full h-1.5 w-1.5 bg-emerald-400"></span>
     </span>
     <span class="text-zinc-400">FPS:</span><span class="text-emerald-400 font-semibold" id="hud-fps">60.0</span>
@@ -2323,34 +2328,20 @@
       </div>
       <textarea class="w-full h-52 px-3.5 py-2.5 rounded-xl recessed-well font-mono text-[10.5px] leading-relaxed placeholder-zinc-500 resize-none" id="intake-input" spellcheck="false" placeholder="Paste the whole answer — six props, or three takes on one mob, prose and all. Fenced blocks are read first; failing that, every `model` / `design` / `texture` line starts a new document."></textarea>
     </div>
-    <div class="grid grid-cols-3 gap-2.5">
-      <div>
-        <label class="font-mono text-[11px] text-zinc-400 uppercase block mb-1">Routing</label>
-        <select class="ds-select w-full px-3 py-2 rounded-xl font-mono text-[11px] focus:outline-none" id="intake-mode">
-          <option value="auto">AUTO &mdash; match by name</option>
-          <option value="versions">ALL VERSIONS of this asset</option>
-          <option value="assets">ALL NEW assets</option>
-        </select>
-      </div>
-      <div>
-        <label class="font-mono text-[11px] text-zinc-400 uppercase block mb-1">New assets land on</label>
-        <select class="ds-select w-full px-3 py-2 rounded-xl font-mono text-[11px] focus:outline-none" id="intake-track">
-          <option value="auto">AUTO track</option>
-          <option value="model">MODEL</option>
-          <option value="prop">PROP</option>
-          <option value="texture">TEXTURE</option>
-          <option value="structure">STRUCTURE</option>
-        </select>
-      </div>
-      <div>
-        <label class="font-mono text-[11px] text-zinc-400 uppercase block mb-1">Folder</label>
-        <select class="ds-select w-full px-3 py-2 rounded-xl font-mono text-[11px] focus:outline-none" id="intake-folder-select"></select>
-        <div class="hidden relative mt-1.5" id="intake-folder-new-wrap">
-          <span class="material-symbols-outlined ds-field-icon text-[13px]">create_new_folder</span>
-          <input class="w-full pl-8 pr-3.5 py-2 rounded-xl recessed-well font-mono text-xs placeholder-zinc-500" id="intake-folder" placeholder="New folder" type="text"/>
-        </div>
-      </div>
+    <div>
+      <label class="font-mono text-[11px] text-zinc-400 uppercase block mb-1">Routing</label>
+      <select class="ds-select w-full px-3 py-2 rounded-xl font-mono text-[11px] focus:outline-none" id="intake-mode">
+        <option value="auto">AUTO &mdash; match by name</option>
+        <option value="versions">ALL VERSIONS of this asset</option>
+        <option value="assets">ALL NEW assets</option>
+      </select>
     </div>
+    <!-- THE FILING OPTIONS BLOCK — the shared module (21b-filing.js).
+         No matter where the studio parses an AI answer, the landing is
+         chosen in the same words, with the complete set: where it lands
+         (new versions / replace heads / new copies / decide per name),
+         the folder location, the track for new assets. -->
+    <div id="intake-filing"></div>
     <!-- WHERE THIS CAME FROM - required, remembered, traceable. The AI model
          and the chat session this paste came from stamp every asset the
          round files (the SOURCES view answers "which AI made this" for
@@ -2449,6 +2440,12 @@
         <span class="opacity-60">3 &middot;</span> PASTE THE ANSWER
       </button>
     </div>
+    <!-- THE FILING OPTIONS BLOCK — the same module INTAKE and the batch
+         workshop render (21b-filing.js): when a pasted document names an
+         asset that already exists, the landing is decided HERE, in the
+         same words, everywhere. It sits OUTSIDE the three stages so the
+         contract stays visible at the step where the answer is pasted. -->
+    <div id="bulk-filing"></div>
 
     <div class="flex-1 min-h-0 overflow-y-auto pr-1 flex flex-col gap-3" id="bulk-scroll">
     <div class="flex flex-col gap-3" id="bulk-stage-1">
@@ -2726,77 +2723,82 @@
 
 <!-- The Studio app: ordered classic scripts sharing one scope.
      01-api.js loads first, 45-boot.js last. See ui/js/ headers. -->
-<script src="ui/js/01-api.js"></script>
-<script src="ui/js/02-state.js"></script>
-<script src="ui/js/03-ui-kit.js"></script>
-<script src="ui/js/04-pods.js"></script>
-<script src="ui/js/05-stage-core.js"></script>
-<script src="ui/js/06-lit-mode.js"></script>
-<script src="ui/js/07-slot-textures.js"></script>
-<script src="ui/js/08-build-inspector.js"></script>
-<script src="ui/js/09-stage-bar.js"></script>
-<script src="ui/js/10-blueprints.js"></script>
-<script src="ui/js/11-components.js"></script>
-<script src="ui/js/12-prompt-engine.js"></script>
-<script src="ui/js/13-dsl-well.js"></script>
-<script src="ui/js/14-style-controls.js"></script>
-<script src="ui/js/15-render.js"></script>
-<script src="ui/js/16-crud.js"></script>
-<script src="ui/js/17-wiring.js"></script>
-<script src="ui/js/18-tracks.js"></script>
-<script src="ui/js/19-forms.js"></script>
-<script src="ui/js/20-reuse.js"></script>
-<script src="ui/js/21-selection.js"></script>
-<script src="ui/js/22-bulk-create.js"></script>
-<script src="ui/js/23-batch-prompts.js"></script>
-<script src="ui/js/24-hover-preview.js"></script>
-<script src="ui/js/25-intake.js"></script>
-<script src="ui/js/26-rename.js"></script>
-<script src="ui/js/27-ctx-menu.js"></script>
-<script src="ui/js/28-versions.js"></script>
-<script src="ui/js/29-split.js"></script>
-<script src="ui/js/30-selbar.js"></script>
-<script src="ui/js/31-find.js"></script>
-<script src="ui/js/32-ask-dialogs.js"></script>
-<script src="ui/js/33-dragdrop.js"></script>
-<script src="ui/js/34-jsonpick.js"></script>
-<script src="ui/js/35-animate.js"></script>
-<script src="ui/js/36-setup-groups.js"></script>
-<script src="ui/js/37-palettes.js"></script>
-<script src="ui/js/38-prompt-shelf.js"></script>
-<script src="ui/js/39-textures-slots.js"></script>
-<script src="ui/js/40-texture-library.js"></script>
-<script src="ui/js/41-blockplan.js"></script>
-<script src="ui/js/42-workspaces.js"></script>
-<script src="ui/js/43-blockshape-mode.js"></script>
-<script src="ui/js/44-slotmap-doors.js"></script>
-<script src="ui/js/46-runbook.js"></script>
-<script src="ui/js/47-scoped-defaults.js"></script>
-<script src="ui/js/48-plan-runner.js"></script>
-<script src="ui/js/50-scene-mode.js"></script>
-<script src="ui/js/51-automate-panel.js"></script>
-<script src="ui/js/52-vfx.js"></script>
-<script src="ui/js/53-prompt-palette.js"></script>
-<script src="ui/js/54-batch-mapping.js"></script>
-<script src="ui/js/56-clipboard-keys.js"></script>
-<script src="ui/js/57-light-controls.js"></script>
-<script src="ui/js/58-automate-extras.js"></script>
-<script src="ui/js/59-style-locks-page.js"></script>
-<script src="ui/js/60-bulk-bar.js"></script>
-<script src="ui/js/61-feature-matrix.js"></script>
-<script src="ui/js/62-hw-stats.js"></script>
-<script src="ui/js/63-world-builder.js"></script>
-<script src="ui/js/64-dates-stats.js"></script>
-<script src="ui/js/65-texture-shapes.js"></script>
-<script src="ui/js/66-identity-card.js"></script>
-<script src="ui/js/67-plan-steps.js"></script>
-<script src="ui/js/68-setup-applied.js"></script>
-<script src="ui/js/69-batch-fix.js"></script>
-<script src="ui/js/70-selbatch.js"></script>
-<script src="ui/js/71-errors-badge.js"></script>
-<script src="ui/js/72-texgroups.js"></script>
-<script src="ui/js/73-windows.js"></script>
-<script src="ui/js/74-project-vcs.js"></script>
-<script src="ui/js/45-boot.js"></script>
+<script src="ui/js/01-api.js?v=2026.12.4-7"></script>
+<script src="ui/js/02-state.js?v=2026.12.4-7"></script>
+<script src="ui/js/03-ui-kit.js?v=2026.12.4-7"></script>
+<script src="ui/js/04-pods.js?v=2026.12.4-7"></script>
+<script src="ui/js/05-stage-core.js?v=2026.12.4-7"></script>
+<script src="ui/js/06-lit-mode.js?v=2026.12.4-7"></script>
+<script src="ui/js/07-slot-textures.js?v=2026.12.4-7"></script>
+<script src="ui/js/08-build-inspector.js?v=2026.12.4-7"></script>
+<script src="ui/js/09-stage-bar.js?v=2026.12.4-7"></script>
+<script src="ui/js/10-blueprints.js?v=2026.12.4-7"></script>
+<script src="ui/js/11-components.js?v=2026.12.4-7"></script>
+<script src="ui/js/12-prompt-engine.js?v=2026.12.4-7"></script>
+<script src="ui/js/13-dsl-well.js?v=2026.12.4-7"></script>
+<script src="ui/js/14-style-controls.js?v=2026.12.4-7"></script>
+<script src="ui/js/15-render.js?v=2026.12.4-7"></script>
+<script src="ui/js/16-crud.js?v=2026.12.4-7"></script>
+<script src="ui/js/17-wiring.js?v=2026.12.4-7"></script>
+<script src="ui/js/18-tracks.js?v=2026.12.4-7"></script>
+<script src="ui/js/19-forms.js?v=2026.12.4-7"></script>
+<script src="ui/js/20-reuse.js?v=2026.12.4-7"></script>
+<script src="ui/js/21-selection.js?v=2026.12.4-7"></script>
+<script src="ui/js/21b-filing.js?v=2026.12.4-7"></script>
+<script src="ui/js/22-bulk-create.js?v=2026.12.4-7"></script>
+<script src="ui/js/23-batch-prompts.js?v=2026.12.4-7"></script>
+<script src="ui/js/24-hover-preview.js?v=2026.12.4-7"></script>
+<script src="ui/js/25-intake.js?v=2026.12.4-7"></script>
+<script src="ui/js/26-rename.js?v=2026.12.4-7"></script>
+<script src="ui/js/27-ctx-menu.js?v=2026.12.4-7"></script>
+<script src="ui/js/28-versions.js?v=2026.12.4-7"></script>
+<script src="ui/js/29-split.js?v=2026.12.4-7"></script>
+<script src="ui/js/30-selbar.js?v=2026.12.4-7"></script>
+<script src="ui/js/31-find.js?v=2026.12.4-7"></script>
+<script src="ui/js/32-ask-dialogs.js?v=2026.12.4-7"></script>
+<script src="ui/js/33-dragdrop.js?v=2026.12.4-7"></script>
+<script src="ui/js/34-jsonpick.js?v=2026.12.4-7"></script>
+<script src="ui/js/35-animate.js?v=2026.12.4-7"></script>
+<script src="ui/js/36-setup-groups.js?v=2026.12.4-7"></script>
+<script src="ui/js/37-palettes.js?v=2026.12.4-7"></script>
+<script src="ui/js/38-prompt-shelf.js?v=2026.12.4-7"></script>
+<script src="ui/js/39-textures-slots.js?v=2026.12.4-7"></script>
+<script src="ui/js/40-texture-library.js?v=2026.12.4-7"></script>
+<script src="ui/js/41-blockplan.js?v=2026.12.4-7"></script>
+<script src="ui/js/42-workspaces.js?v=2026.12.4-7"></script>
+<script src="ui/js/43-blockshape-mode.js?v=2026.12.4-7"></script>
+<script src="ui/js/44-slotmap-doors.js?v=2026.12.4-7"></script>
+<script src="ui/js/46-runbook.js?v=2026.12.4-7"></script>
+<script src="ui/js/47-scoped-defaults.js?v=2026.12.4-7"></script>
+<script src="ui/js/48-plan-runner.js?v=2026.12.4-7"></script>
+<script src="ui/js/50-scene-mode.js?v=2026.12.4-7"></script>
+<script src="ui/js/51-automate-panel.js?v=2026.12.4-7"></script>
+<script src="ui/js/52-vfx.js?v=2026.12.4-7"></script>
+<script src="ui/js/53-prompt-palette.js?v=2026.12.4-7"></script>
+<script src="ui/js/54-batch-mapping.js?v=2026.12.4-7"></script>
+<script src="ui/js/56-clipboard-keys.js?v=2026.12.4-7"></script>
+<script src="ui/js/57-light-controls.js?v=2026.12.4-7"></script>
+<script src="ui/js/58-automate-extras.js?v=2026.12.4-7"></script>
+<script src="ui/js/59-style-locks-page.js?v=2026.12.4-7"></script>
+<script src="ui/js/60-bulk-bar.js?v=2026.12.4-7"></script>
+<script src="ui/js/61-feature-matrix.js?v=2026.12.4-7"></script>
+<script src="ui/js/62-hw-stats.js?v=2026.12.4-7"></script>
+<script src="ui/js/63-world-builder.js?v=2026.12.4-7"></script>
+<script src="ui/js/64-dates-stats.js?v=2026.12.4-7"></script>
+<script src="ui/js/65-texture-shapes.js?v=2026.12.4-7"></script>
+<script src="ui/js/66-identity-card.js?v=2026.12.4-7"></script>
+<script src="ui/js/67-plan-steps.js?v=2026.12.4-7"></script>
+<script src="ui/js/68-setup-applied.js?v=2026.12.4-7"></script>
+<script src="ui/js/69-batch-fix.js?v=2026.12.4-7"></script>
+<script src="ui/js/70-selbatch.js?v=2026.12.4-7"></script>
+<script src="ui/js/71-errors-badge.js?v=2026.12.4-7"></script>
+<script src="ui/js/72-texgroups.js?v=2026.12.4-7"></script>
+<script src="ui/js/73-windows.js?v=2026.12.4-7"></script>
+<script src="ui/js/74-project-vcs.js?v=2026.12.4-7"></script>
+<script src="ui/js/75-world-light.js?v=2026.12.4-7"></script>
+<script src="ui/js/76-parts-batch.js?v=2026.12.4-7"></script>
+<script src="ui/js/77-sfx-track.js?v=2026.12.4-7"></script>
+<script src="ui/js/78-scene-timeline.js?v=2026.12.4-7"></script>
+<script src="ui/js/45-boot.js?v=2026.12.4-7"></script>
 </body>
 </html>

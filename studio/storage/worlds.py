@@ -45,7 +45,10 @@ _EXPR_BIN = {
 
 
 def _tok(expr):
-    return re.findall(r"\$\w+|\d+\.?\d*|[()\[\],]|==|!=|<=|>=|<|>|\band\b|\bor\b|\bnot\b|[-+*/%]",
+    # true/false are literals too: a condition like "while: cond=false"
+    # used to tokenize to NOTHING ("condition is empty") because the
+    # pattern only knew variables, numbers and operators.
+    return re.findall(r"\$\w+|\btrue\b|\bfalse\b|\d+\.?\d*|[()\[\],]|==|!=|<=|>=|<|>|\band\b|\bor\b|\bnot\b|[-+*/%]",
                       str(expr) if expr is not None else "")
 
 
@@ -62,6 +65,10 @@ def _atom(tokens, vars_):
         return not _truthy(_atom(tokens, vars_))
     if t == "-":
         return -_atom(tokens, vars_)
+    if t == "true":
+        return True
+    if t == "false":
+        return False
     if t.startswith("$"):
         if t not in vars_:
             raise ValueError(f"{t} was never set - add a let step first")
@@ -168,9 +175,18 @@ DEFAULT_MATERIALS = {
     "slate":  "#4A5058", "moss": "#5A7A4A",
 }
 
-MAX_WORLD_CELLS = 64000        # a hard ceiling so one bad fill cannot OOM a tab
-MAX_WORLD_XYX = (320, 160, 320)   # the canvas ceiling, per axis
+MAX_WORLD_CELLS = 160000        # a hard ceiling so one bad fill cannot OOM a tab
+                               # (~6 MB of world JSON - big, loadable, savable).
+                               # Ground over a 2000-block canvas: fill it in
+                               # strips, or only where builds stand.
+MAX_WORLD_XYX = (2048, 512, 2048)   # the canvas ceiling, per axis
+DEFAULT_WORLD_SIZE = (2000, 128, 2000)   # a fresh canvas: room for a 90-block
+                                         # boss, a 48x21 building, and plains
+                                         # between them
 MAX_ASSETS = 160
+# Light zones / scenarios: a lighting rig the AI can author wholesale, so
+# the ceiling keeps one paste from turning the world into a strobe rig.
+MAX_LIGHT_ZONES = 64
 
 # What a block-group animation may be. The recipe is fixed; the AI tunes
 # the numbers. 'wind'  sways about the group's base like a tree in a
@@ -189,6 +205,50 @@ WORLD_ANIM_KINDS = {
 # The transient event cues an ops document may fire. They are returned to
 # the client (which plays them once) and never saved into the world.
 WORLD_EVENT_KINDS = ("sfx", "vfx", "projectile", "camera")
+
+# Light zones: local light sources the operator AND the AI can place -
+# "the sun is one lamp; a scene needs more than one lamp." A zone is a
+# named point light with its own colour, reach and animation, and the
+# lighting scenarios are named combinations of sun + zones the AI can
+# switch like a game mode ("dusk_raid", "molten_night").
+WORLD_ZONE_ANIMS = ("none", "pulse", "flicker", "breathe", "spin")
+
+
+def _clean_zone(raw) -> dict | None:
+    """One normalized light zone, or None. at/radius/intensity clamped so
+    a paste cannot put a light outside the canvas or blind the display."""
+    if not isinstance(raw, dict):
+        return None
+    nm = str(raw.get("name") or "").strip().lower().replace(" ", "_")[:32]
+    if not nm:
+        return None
+    at = raw.get("at")
+    if not (isinstance(at, list) and len(at) == 3):
+        return None
+    try:
+        at = [round(float(p), 2) for p in at]
+    except (TypeError, ValueError):
+        return None
+    try:
+        radius = max(1.0, min(64.0, float(raw.get("radius") or 8)))
+    except (TypeError, ValueError):
+        radius = 8.0
+    try:
+        intensity = max(0.0, min(4.0, float(raw.get("intensity") if raw.get("intensity") is not None else 1.2)))
+    except (TypeError, ValueError):
+        intensity = 1.2
+    anim = str(raw.get("anim") or "none").strip().lower()
+    if anim not in WORLD_ZONE_ANIMS:
+        anim = "none"
+    try:
+        speed = max(0.1, min(8.0, float(raw.get("speed") or 1.0)))
+    except (TypeError, ValueError):
+        speed = 1.0
+    zone = {"name": nm, "at": at, "radius": round(radius, 2),
+            "color": _clean_hex(raw.get("color") or "#FFD9A0"),
+            "intensity": round(intensity, 2), "anim": anim,
+            "speed": round(speed, 2)}
+    return zone
 
 
 def _clean_hex(v, fallback="#8A8F98"):
@@ -227,8 +287,9 @@ class WorldMixin:
         return {
             "format": "db.world.v1",
             "name": name,
-            "size": [int(v) for v in (size or (48, 24, 48))][:3],
+            "size": [int(v) for v in (size or DEFAULT_WORLD_SIZE)][:3],
             "sun": {"az": 45, "el": 55, "sky": 1.0, "exposure": 1.15},
+            "lighting": {"zones": [], "scenarios": {}, "active": ""},
             "materials": dict(DEFAULT_MATERIALS),
             "tex": {},
             "blocks": {},
@@ -291,6 +352,20 @@ class WorldMixin:
                 except (TypeError, ValueError):
                     ori = 0
                 entry = {"form": form, "mat": mat, "ori": ori}
+                # THE HALF-CELL LIFT: a slab or a quarter plate can carry
+                # something flush on its top. yoff is the block's own lift
+                # within its cell (0 / 0.25 / 0.5 / 0.75), so a cube with
+                # yoff=0.5 sits exactly on a slab below it - stacked
+                # without the gap. Absent on every old world, which stays
+                # byte-identical.
+                yoff = cell.get("yoff")
+                if yoff not in (None, 0, "0"):
+                    try:
+                        yv = float(yoff)
+                        if yv in (0.25, 0.5, 0.75):
+                            entry["yoff"] = yv
+                    except (TypeError, ValueError):
+                        pass
                 # Per-block texture: what the brush carried when the block
                 # was placed. Changing the brush never repaints the past -
                 # only an explicit paint does.
@@ -377,6 +452,48 @@ class WorldMixin:
                         a[p] = dflt
                 anims[nm] = a
         out["anims"] = anims
+        # LIGHTING: zones (local lights) + scenarios (named sun+zone
+        # combinations the operator and the AI can switch like a mode).
+        lit = w.get("lighting") if isinstance(w.get("lighting"), dict) else {}
+        zones = []
+        seen_z = set()
+        if isinstance(lit.get("zones"), list):
+            for raw in lit["zones"][:MAX_LIGHT_ZONES]:
+                z = _clean_zone(raw)
+                if z and z["name"] not in seen_z:
+                    seen_z.add(z["name"])
+                    zones.append(z)
+        scenarios = {}
+        if isinstance(lit.get("scenarios"), dict):
+            for k, v in lit["scenarios"].items():
+                nm = str(k).strip().lower().replace(" ", "_")[:32]
+                if not nm or not isinstance(v, dict):
+                    continue
+                sc = {"sun": dict(out["sun"])}
+                sn = v.get("sun") if isinstance(v.get("sun"), dict) else {}
+                if sn:
+                    try:
+                        sc["sun"] = {
+                            "az": max(0, min(359, float(sn.get("az", out["sun"]["az"])))),
+                            "el": max(-10, min(90, float(sn.get("el", out["sun"]["el"])))),
+                            "sky": max(0.1, min(4, float(sn.get("sky", out["sun"]["sky"])))),
+                            "exposure": max(0.2, min(3, float(sn.get("exposure", out["sun"]["exposure"])))),
+                        }
+                    except (TypeError, ValueError):
+                        pass
+                szs = []
+                if isinstance(v.get("zones"), list):
+                    for raw in v["zones"][:MAX_LIGHT_ZONES]:
+                        z = _clean_zone(raw)
+                        if z:
+                            szs.append(z)
+                sc["zones"] = szs
+                scenarios[nm] = sc
+        active = str(lit.get("active") or "").strip().lower()[:32]
+        if active not in scenarios:
+            active = ""
+        out["lighting"] = {"zones": zones, "scenarios": scenarios,
+                           "active": active}
         return out
 
     # ------------------------------------------------------------------
@@ -489,6 +606,21 @@ class WorldMixin:
                 ori = 0
             ori = max(0, min(WORLD_FORMS[form] - 1, ori))
             cell = {"form": form, "mat": mat, "ori": ori}
+            # The half-cell lift rides the op: place a cube with
+            # yoff=0.5 and it sits flush on a slab below - stacked
+            # without the gap. Invalid lifts are refused loudly,
+            # because a silent 0.3 would render a hairline seam.
+            yoff = b.get("yoff", step.get("yoff"))
+            if yoff not in (None, ""):
+                try:
+                    yv = float(yoff)
+                except (TypeError, ValueError):
+                    raise ValueError(f"yoff={yoff!r} is not a number")
+                if yv not in (0.25, 0.5, 0.75) and yv != 0:
+                    raise ValueError("yoff must be one of 0, 0.25, 0.5, 0.75 "
+                                     "(quarter-cell steps)")
+                if yv:
+                    cell["yoff"] = yv
             # The block carries the texture it was PLACED with. A later
             # brush change never rewrites history.
             t = str(b.get("tex") or step.get("tex") or "").strip()[:48]
@@ -525,6 +657,45 @@ class WorldMixin:
                 k: v for k, v in doc["sun"].items()
                 if k in ("az", "el", "sky", "exposure")})
             report.append("sun settings updated")
+        # A whole lighting section may ride the document: zones, named
+        # scenarios, and which scenario is live. The op forms edit one
+        # zone at a time; this is the wholesale form, for a paste that
+        # brings a whole lighting rig at once.
+        if isinstance(doc.get("lighting"), dict):
+            lit_in = doc["lighting"]
+            if isinstance(lit_in.get("zones"), list):
+                world["lighting"]["zones"] = [
+                    z for z in (_clean_zone(r) for r in lit_in["zones"][:MAX_LIGHT_ZONES])
+                    if z][:MAX_LIGHT_ZONES]
+                changes += 1
+                report.append(f"{len(world['lighting']['zones'])} light zone(s) set")
+            if isinstance(lit_in.get("scenarios"), dict):
+                keep = world["lighting"]["scenarios"]
+                for k, v in lit_in["scenarios"].items():
+                    nm = str(k).strip().lower().replace(" ", "_")[:32]
+                    if not nm or not isinstance(v, dict):
+                        continue
+                    sn = v.get("sun") if isinstance(v.get("sun"), dict) else {}
+                    merged_sun = dict(world["sun"])
+                    for fld in ("az", "el", "sky", "exposure"):
+                        if sn.get(fld) is not None:
+                            try:
+                                merged_sun[fld] = float(sn[fld])
+                            except (TypeError, ValueError):
+                                pass
+                    szs = [z for z in (_clean_zone(r) for r in
+                                       (v.get("zones") or [])[:MAX_LIGHT_ZONES]) if z]
+                    keep[nm] = {"sun": merged_sun, "zones": szs}
+                changes += 1
+                report.append(f"{len(lit_in['scenarios'])} lighting scenario definition(s) merged")
+            act = str(lit_in.get("active") or "").strip().lower()[:32]
+            if act and act in world["lighting"]["scenarios"]:
+                sc = world["lighting"]["scenarios"][act]
+                world["sun"].update(sc.get("sun") or {})
+                world["lighting"]["zones"] = (sc.get("zones") or [])[:MAX_LIGHT_ZONES]
+                world["lighting"]["active"] = act
+                changes += 1
+                report.append(f"lighting scenario '{act}' is live")
         if isinstance(doc.get("materials"), dict):
             for k, v in doc["materials"].items():
                 nm = str(k).strip().lower().replace(" ", "_")[:24]
@@ -635,8 +806,10 @@ class WorldMixin:
                         guard += 1
                         if guard > 10000 or len(out) > MAX_EXPANSION:
                             raise ValueError(
-                                "while ran past 10000 passes - is the condition "
-                                "ever false? (the loop variable must change)")
+                                "while ran past 10000 passes - the loop is stuck. "
+                                "The body MUST change a variable the condition "
+                                "reads (add a let op inside the body), or replace "
+                                "the while with a for loop with a fixed range")
                         out.extend(_expand(body, depth + 1))
                 elif cop == "if":
                     cond = str(step.get("cond") or step.get("if") or "").strip()
@@ -739,7 +912,9 @@ class WorldMixin:
                     vol = (hi[0] - lo[0] + 1) * (hi[1] - lo[1] + 1) * (hi[2] - lo[2] + 1)
                     if vol > MAX_WORLD_CELLS:
                         raise ValueError(f"fill of {vol} cells is over the "
-                                         f"{MAX_WORLD_CELLS}-block ceiling; split it")
+                                         f"{MAX_WORLD_CELLS}-block ceiling; split it "
+                                         "into strips (from..to bands) or fill only "
+                                         "where builds stand")
                     cell = _cell_from(step)
                     for x in range(lo[0], hi[0] + 1):
                         for y in range(lo[1], hi[1] + 1):
@@ -803,6 +978,101 @@ class WorldMixin:
                     changes += 1
                     report.append(f"sun -> az {world['sun']['az']}, el {world['sun']['el']},"
                                   f" sky {world['sun']['sky']}, exposure {world['sun']['exposure']}")
+                elif op == "light.set":
+                    # The sun under its lighting name. Same fields as 'sun',
+                    # kept as its own op so a lighting round reads as one.
+                    for k in ("az", "el", "sky", "exposure"):
+                        if k in step:
+                            try:
+                                world["sun"][k] = float(step[k])
+                            except (TypeError, ValueError):
+                                raise ValueError(f"light.set {k}={step[k]!r} is not a number")
+                    changes += 1
+                    report.append(f"light.set -> az {world['sun']['az']}, el {world['sun']['el']},"
+                                  f" sky {world['sun']['sky']}, exposure {world['sun']['exposure']}")
+                elif op in ("light.zone", "zone.light"):
+                    # A LOCAL light: named, placed, coloured, with its own
+                    # reach and animation. 'off' removes it. This is the
+                    # light zone the operator AND the AI both control.
+                    nm = str(step.get("name") or "").strip().lower().replace(" ", "_")[:32]
+                    if not nm:
+                        raise ValueError("light.zone needs a name")
+                    zones = world["lighting"]["zones"]
+                    off = str(step.get("off") or "").lower() in ("true", "1", "yes") \
+                        or step.get("off") is True
+                    if off:
+                        before = len(zones)
+                        world["lighting"]["zones"] = [z for z in zones if z["name"] != nm]
+                        if len(world["lighting"]["zones"]) == before:
+                            raise ValueError(f"no light zone called {nm!r} to remove")
+                        changes += 1
+                        report.append(f"light zone {nm} removed")
+                    else:
+                        at = step.get("at")
+                        if not (isinstance(at, list) and len(at) == 3):
+                            raise ValueError("light.zone needs at=[x, y, z]")
+                        z = _clean_zone({"name": nm, "at": at,
+                                         "radius": step.get("radius", 8),
+                                         "color": step.get("color"),
+                                         "intensity": step.get("intensity", 1.2),
+                                         "anim": step.get("anim", "none"),
+                                         "speed": step.get("speed", 1.0)})
+                        if not z:
+                            raise ValueError("light.zone could not be parsed - "
+                                             "name and at=[x,y,z] are required")
+                        existed = [i for i, old in enumerate(zones) if old["name"] == nm]
+                        if existed:
+                            zones[existed[0]] = z
+                        elif len(zones) >= MAX_LIGHT_ZONES:
+                            raise ValueError(f"the world already carries "
+                                             f"{MAX_LIGHT_ZONES} light zones")
+                        else:
+                            zones.append(z)
+                        changes += 1
+                        report.append(f"light zone {nm} at {z['at']} r={z['radius']}"
+                                      + (f" {z['anim']}" if z["anim"] != "none" else ""))
+                elif op in ("light.scenario", "scenario"):
+                    # Named combinations of sun + zones, switched like a
+                    # game mode. save=true snapshots the CURRENT lighting
+                    # under the name; a bare name switches to it; off=true
+                    # deletes the definition; clear=true deactivates.
+                    nm = str(step.get("name") or "").strip().lower().replace(" ", "_")[:32]
+                    if not nm:
+                        raise ValueError("light.scenario needs a name")
+                    scen = world["lighting"]["scenarios"]
+                    off = str(step.get("off") or "").lower() in ("true", "1", "yes") \
+                        or step.get("off") is True
+                    if off:
+                        if nm not in scen:
+                            raise ValueError(f"no lighting scenario called {nm!r}")
+                        del scen[nm]
+                        if world["lighting"]["active"] == nm:
+                            world["lighting"]["active"] = ""
+                        changes += 1
+                        report.append(f"lighting scenario {nm} removed")
+                    elif step.get("clear"):
+                        world["lighting"]["active"] = ""
+                        changes += 1
+                        report.append("lighting scenario cleared - zones stay as they are")
+                    elif str(step.get("save") or "").lower() in ("true", "1", "yes") \
+                            or step.get("save") is True:
+                        scen[nm] = {"sun": {**world["sun"]},
+                                    "zones": [dict(z) for z in world["lighting"]["zones"]]}
+                        changes += 1
+                        report.append(f"lighting scenario {nm} saved"
+                                      + f" ({len(scen[nm]['zones'])} zone(s))")
+                    else:
+                        if nm not in scen:
+                            raise ValueError(f"no lighting scenario called {nm!r} - "
+                                             "save one first (save=true). Defined: "
+                                             + (", ".join(sorted(scen)) or "none yet"))
+                        sc = scen[nm]
+                        world["sun"].update(sc.get("sun") or {})
+                        world["lighting"]["zones"] = [dict(z) for z in (sc.get("zones") or [])]
+                        world["lighting"]["active"] = nm
+                        changes += 1
+                        report.append(f"lighting scenario {nm} is live"
+                                      + f" ({len(world['lighting']['zones'])} zone(s))")
                 elif op == "texture":
                     # The EXPLICIT material-wide bind: every block of that
                     # material (existing and future) wears the texture.
@@ -891,7 +1161,8 @@ class WorldMixin:
                 else:
                     raise ValueError(f"unknown world op '{op}' - place, erase, fill,"
                                      " paint, clear, asset, unasset, sun, texture,"
-                                     " group, ungroup, anim, sfx, vfx, projectile,"
+                                     " group, ungroup, anim, light.set, light.zone,"
+                                     " light.scenario, sfx, vfx, projectile,"
                                      " camera")
             except (TypeError, ValueError) as exc:
                 report.append(f"SKIPPED {op or '?'}: {exc}")

@@ -54,9 +54,9 @@
   function renderIntakeDetect() {
     const docs = intakeSplit(document.getElementById('intake-input').value);
     const mode = document.getElementById('intake-mode').value;
-    const fsel = document.getElementById('intake-folder-select');
-    const folder = fsel && fsel.value !== '__new__' ? fsel.value.trim()
-      : (document.getElementById('intake-folder') || {}).value || '';
+    const fhost = document.getElementById('intake-filing');
+    const fo = readFilingOptions(fhost);
+    const folder = fo.folder || '';
     const el = document.getElementById('intake-detect');
     const explain = document.getElementById('intake-explain');
     const p = getActiveProject();
@@ -68,17 +68,54 @@
       const known = names.filter(n => n && Object.values(state.projects).some(x => x.name === n || x.id === n));
       const at = folder ? ` into ${folder}/` : '';
       let line = `${docs.length} document${docs.length === 1 ? '' : 's'}${at}`;
-      if (mode === 'auto') line += ` · ${known.length} replace/extend existing · ${docs.length - known.length} new`;
+      if (mode === 'auto') line += ` · ${known.length} match an existing asset · landing: ${(FO_PLACEMENTS[fo.placement] || {}).label || '—'}`;
       else if (mode === 'versions') line += ` · ${docs.length} new version${docs.length === 1 ? '' : 's'} of ${p ? p.name : '—'}`;
       else line += ` · all new assets${at}`;
       el.textContent = line + (docs.length > 24 ? ' — over the 24 limit' : '');
       el.className = `font-mono text-[10.5px] ${docs.length > 24 ? 'text-amber-300' : 'text-zinc-300'}`;
     }
+    // The explain line IS the landing contract, in the module's own words
+    // - the same words every other door uses, so filing never surprises.
     explain.innerHTML = mode === 'versions'
       ? `Every document becomes the next version of ${p ? p.name : 'the open asset'}, in the order pasted — that is how you compare three takes on one thing. A document that does not compile is still filed, with its diagnostics.`
       : mode === 'assets'
         ? `Every document becomes its own new asset${folder ? ` in <span class="text-zinc-300">${escapeHtml(folder)}/</span>` : ''}, even when its name matches something you already have. A document that does not compile is still filed, with its diagnostics.`
-        : 'AUTO asks what to do when a document names an asset that already exists — <span class="text-amber-300">REPLACE its head revision</span>, add it as a new version, file it as a new copy, or skip it — and files everything else as new. The dialog names the folder path and the head revision of everything it touches. Nothing is replaced without a choice.';
+        : escapeHtml((FO_PLACEMENTS[fo.placement] || {}).desc
+          || 'Names that already exist stop and ask. Everything else files as new.');
+  }
+
+  /** THE FILING OPTIONS BLOCK (the shared module). The Routing select
+   *  picks the coarse shape; this always renders the COMPLETE landing:
+   *  where it lands, the folder location, the track. AUTO remembers the
+   *  last choice; the two locked modes stand down the fields that do not
+   *  apply instead of hiding the block, so the contract is always on
+   *  screen in the same place. */
+  function renderIntakeFiling() {
+    const host = document.getElementById('intake-filing');
+    if (!host) return;
+    const mode = document.getElementById('intake-mode').value;
+    const p = getActiveProject();
+    if (mode === 'versions') {
+      renderFilingOptions(host, {
+        id: 'intake', kind: 'paste', placements: ['version'], defaultPlacement: 'version',
+        remember: false, showFolder: false, showTrack: false,
+      });
+    } else if (mode === 'assets') {
+      renderFilingOptions(host, {
+        id: 'intake', kind: 'paste', placements: ['new'], defaultPlacement: 'new',
+        remember: false, folderLabel: 'Folder for the new assets', showTrack: true,
+        onChange: renderIntakeDetect,
+      });
+    } else {
+      renderFilingOptions(host, {
+        id: 'intake', kind: 'paste',
+        placements: ['ask', 'version', 'copy', 'replace'],
+        defaultPlacement: 'ask',
+        folderLabel: 'Folder for new assets & copies',
+        showTrack: true,
+        onChange: renderIntakeDetect,
+      });
+    }
   }
 
   /* =====================================================================
@@ -251,9 +288,7 @@
 
   function openIntake() {
     intakeModal.classList.remove('hidden'); intakeModal.classList.add('flex');
-    const sel = document.getElementById('intake-folder-select');
-    sel.innerHTML = folderOptionsHtml();
-    toggleIntakeFolder();
+    renderIntakeFiling();
     // The provenance fields remember the last AI + chat used, so a series
     // of rounds from one conversation never re-types them.
     intakePrefillProv();
@@ -262,12 +297,6 @@
     document.getElementById('intake-input').focus();
   }
   function closeIntake() { intakeModal.classList.add('hidden'); intakeModal.classList.remove('flex'); }
-  function toggleIntakeFolder() {
-    const sel = document.getElementById('intake-folder-select');
-    const isNew = sel.value === '__new__';
-    document.getElementById('intake-folder-new-wrap').classList.toggle('hidden', !isNew);
-    if (!isNew) document.getElementById('intake-folder').value = '';
-  }
   /* Intake can carry whatever is already pasted in the cassette, but it is
    * not a button there: it creates assets and versions across the workspace,
    * so it belongs with the other ways assets arrive, not inside one reply. */
@@ -291,8 +320,10 @@
     }
   });
   document.getElementById('intake-input').addEventListener('input', renderIntakeDetect);
-  document.getElementById('intake-mode').addEventListener('change', renderIntakeDetect);
-  document.getElementById('intake-folder-select').addEventListener('change', toggleIntakeFolder);
+  document.getElementById('intake-mode').addEventListener('change', () => {
+    renderIntakeFiling();
+    renderIntakeDetect();
+  });
   intakeModal.addEventListener('click', e => { if (e.target === intakeModal) closeIntake(); });
 
   /* The provenance fields: remembered across rounds (the last AI + chat
@@ -333,8 +364,8 @@
     const mode = document.getElementById('intake-mode').value;
     const p = getActiveProject();
     if (mode === 'versions' && !p) { toast('NO TARGET', 'Open the asset these are versions of first.', 'warn'); return; }
-    const fsel = document.getElementById('intake-folder-select');
-    const folder = fsel.value === '__new__' ? document.getElementById('intake-folder').value.trim() : fsel.value.trim();
+    const fo = readFilingOptions(document.getElementById('intake-filing'));
+    const folder = fo.folder || '';
     const hand = document.getElementById('intake-handmade').checked;
     const aiModel = (document.getElementById('intake-ai-model').value || '').trim();
     const aiChat = (document.getElementById('intake-ai-chat').value || '').trim();
@@ -345,7 +376,11 @@
     try {
       const boot = await fileIntake({
         text, mode, folder, clean,
-        track: document.getElementById('intake-track').value,
+        // AUTO honours the landing picked in the filing block; the locked
+        // modes carry their own semantics, so the decision field is not
+        // sent at all.
+        dup: mode === 'auto' ? (fo.placement || 'ask') : undefined,
+        track: fo.track || 'auto',
         projectId: mode === 'versions' ? p.id : '',
         style: activeStyle(),
         signature: hand ? { by: 'operator', note: 'hand-made paste' }

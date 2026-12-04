@@ -59,7 +59,7 @@
     // the pod shows for a texture with the shape picker and BORDERS only.
     const kind = (state.mesh && state.mesh.kind) || '';
     const isTex = kind === 'texture' && state.mesh && state.mesh.ok;
-    const is3D = kind === 'model' || kind === 'prop' || kind === 'structure';
+    const is3D = kind === 'model' || kind === 'prop' || kind === 'structure' || kind === 'flora';
     const showPod = is3D || isTex;
     pod.classList.toggle('hidden', !showPod);
     pod.classList.toggle('flex', showPod);

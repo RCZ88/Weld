@@ -107,14 +107,22 @@
       sPill.className = 'font-mono text-[10.5px] font-semibold px-2 py-0.5 rounded-full bg-emerald-950/70 text-emerald-300 border border-emerald-500/30 flex items-center gap-1 shadow-glow-emerald';
       sText.textContent = p.track === 'prop' ? 'WATERTIGHT' : 'VERIFIED';
       dot.className = 'relative inline-flex rounded-full h-2 w-2 bg-emerald-400 shadow-[0_0_8px_rgba(16,185,129,0.7)]';
-      ping.className = 'animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-60';
+      ping.className = ping.className.replace(/bg-(red|emerald)-400/, 'bg-emerald-400');
+      flashLedRing(ping);
     } else {
       sPill.className = 'font-mono text-[10.5px] font-semibold px-2 py-0.5 rounded-full bg-red-950/80 text-red-300 border border-red-500/40 flex items-center gap-1';
       sText.textContent = `${c.errors} ERROR${c.errors === 1 ? '' : 'S'}`;
       dot.className = 'relative inline-flex rounded-full h-2 w-2 bg-red-400';
-      ping.className = 'animate-ping absolute inline-flex h-full w-full rounded-full bg-red-400 opacity-60';
+      ping.className = ping.className.replace(/bg-(red|emerald)-400/, 'bg-red-400');
+      flashLedRing(ping);
     }
     document.getElementById('pipeline-pill').textContent = pass ? 'PIPELINE READY' : 'PIPELINE BLOCKED';
+    // One 1.6s ring flash per compile result; the LED is otherwise still.
+    function flashLedRing(el) {
+      el.style.opacity = '0.6';
+      clearTimeout(flashLedRing._t);
+      flashLedRing._t = setTimeout(() => { el.style.opacity = '0'; }, 1600);
+    }
     document.getElementById('pipeline-pill').className = pass
       ? 'font-mono text-[10.5px] text-emerald-300 font-semibold px-2 py-0.5 rounded-full bg-emerald-950/70 border border-emerald-500/30'
       : 'font-mono text-[10.5px] text-red-300 font-semibold px-2 py-0.5 rounded-full bg-red-950/70 border border-red-500/35';
@@ -238,7 +246,7 @@
       const open = treeOpen(node.path);
       const n = countUnder(node);
       return `
-        <div class="tree-folder group flex items-center gap-1.5 px-1 py-1 rounded-lg hover:bg-white/[0.05] cursor-pointer" data-path="${escapeHtml(node.path)}" data-depth="${depth}">
+        <div class="tree-folder group flex items-center gap-1.5 px-1 py-1 rounded-lg hover:bg-white/[0.05] cursor-pointer" data-path="${escapeHtml(node.path)}" data-depth="${depth}" title="Click to fold/unfold · Ctrl+click to select the whole folder (structure kept) · right-click for the folder menu">
           <button class="tree-caret w-3.5 h-3.5 rounded flex items-center justify-center text-zinc-500 hover:text-white shrink-0" data-node="${escapeHtml(node.path)}">
             <span class="material-symbols-outlined text-[13px]">${open ? 'expand_more' : 'chevron_right'}</span>
           </button>
@@ -427,6 +435,9 @@
     renderSlots();
     buildSetupGroups();
     renderSetupGroups();
+    // The SFX track's own card - the cue list with PLAY buttons - paints
+    // with everything else when a sound bank is on stage (77-sfx-track.js).
+    if (window.__renderSfxCard) { try { window.__renderSfxCard(); } catch {} }
 
     slot.querySelectorAll('[data-more]').forEach(b => b.addEventListener('click', e => {
       e.stopPropagation();
@@ -458,6 +469,27 @@
       row.classList.toggle('folder-paste-target', row.dataset.path === (state.folderTarget || ''));
       row.addEventListener('click', e => {
         if (e.target.closest('.tree-caret')) return;
+        // THE FOLDER IS AN OBJECT. Ctrl/Cmd+click grabs the whole folder
+        // as one unit - every asset inside, sub-folders included - and
+        // turns on the checklist, so bulk actions operate on the folder
+        // exactly like they would on a multi-select of its contents.
+        if (e.metaKey || e.ctrlKey) {
+          e.preventDefault();
+          const ids = assetsUnder(row.dataset.path || '');
+          if (!ids.length) { toast('EMPTY FOLDER', `${row.dataset.path} has no assets yet.`, 'warn'); return; }
+          state.selectMode = true;
+          const alreadyAll = ids.every(id => state.selection.includes(id));
+          if (alreadyAll) {
+            state.selection = state.selection.filter(id => !ids.includes(id));
+          } else {
+            ids.forEach(id => { if (!state.selection.includes(id)) state.selection.push(id); });
+            document.getElementById('left-select-btn').classList.add('bg-white/20');
+          }
+          toast(alreadyAll ? 'FOLDER DESELECTED' : 'FOLDER SELECTED',
+            `${ids.length} asset(s) ${alreadyAll ? 'removed from' : 'added to'} the selection - ${row.dataset.path}`, 'ok');
+          renderAll();
+          return;
+        }
         state.folderTarget = row.dataset.path || '';
         slot.querySelectorAll('.tree-folder').forEach(r =>
           r.classList.toggle('folder-paste-target', r.dataset.path === state.folderTarget));

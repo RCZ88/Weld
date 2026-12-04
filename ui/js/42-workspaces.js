@@ -98,6 +98,7 @@
   async function renameWorkspace() {
     const w = activeWorkspace(); if (!w) return;
     const name = await askText({ title: 'RENAME PROJECT', label: 'Project name', value: w.name,
+      confirmLabel: 'RENAME',
       help: 'The root folder is not changed.' });
     if (!name || !name.trim()) return;
     try {

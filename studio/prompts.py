@@ -693,6 +693,15 @@ def build_engineered_prompt(payload):
         "  one complete document per block. They are split apart and filed\n"
         "  separately, so three fences means three assets - or three takes on one,\n"
         "  if they share a name. Do not put two documents inside one fence.\n"
+        "\n"
+        "  SELF-CHECK (if you can run Python, or the operator can): dry-run every\n"
+        "  document through the real compiler before it is applied -\n"
+        "      python checks/self_check_source.py <your-file>\n"
+        "  - and read the report: PASS/FAIL per document, the compiler's\n"
+        "  diagnostics, the colour slots it produces, and an ASCII top-down\n"
+        "  footprint of the shape. Fix every FAIL and re-run until CLEAN; only\n"
+        "  then hand the documents over. A report pasted back to you is your\n"
+        "  feedback loop - treat a FAIL as your own compile log.\n"
     )
     if HAS_DESIGNBRIDGE and db_core is not None:
         try:
@@ -713,6 +722,11 @@ def build_engineered_prompt(payload):
         # designbridge knows three tracks; the structure grammar is ours, so
         # the prompt has to carry it or the model is guessing at the syntax.
         extra.append(STRUCTURE_GRAMMAR)
+        extra.append("NEW FORMS (2026.12.4-2): ground_extend (a base flare for "
+                     "trunks and posts, ori=base) and diag_brace_45 (a 45 "
+                     "degree strut, ori names its facing). Semantic ori names "
+                     "work everywhere: slab_half ori=top, girder ori=along_z.")
+
         fb = forms_block((payload.get("style") or {}).get("forms"))
         if fb:
             extra.append(fb)
@@ -1541,6 +1555,11 @@ def folders_block(folders: list, open_folder: str = "") -> str:
 # ---------------------------------------------------------------------
 # The world prompt: the Minecraft-style scene builder, as one JSON doc
 # ---------------------------------------------------------------------
+# How many light zones the world prompt lists before "and more" -
+# a 64-zone rig would swamp the paste.
+MAX_LIGHT_ZONES_PROMPT = 24
+
+
 def world_prompt(storage, world: dict = None, assetMode: str = "staged",
                  nameLimit: int = 60, sections: dict = None) -> str:
     """Teach db.world.ops.v1 - with the world as it stands, all of it.
@@ -1622,9 +1641,9 @@ def world_prompt(storage, world: dict = None, assetMode: str = "staged",
     # ---- the world as it stands --------------------------------------
     state = []
     name = str(world.get("name") or "").strip()
-    size = world.get("size") or [48, 24, 48]
+    size = world.get("size") or [2000, 128, 2000]
     state.append(f"  name: {name or '(a new world)'}")
-    state.append(f"  canvas: {size[0]} x {size[1]} x {size[2]} (raise it with a size field, up to 320 x 160 x 320)")
+    state.append(f"  canvas: {size[0]} x {size[1]} x {size[2]} (raise it with a size field, up to 2048 x 512 x 2048; a fresh canvas defaults to 2000 x 128 x 2000)")
     blocks = world.get("blocks") or {}
     mats = world.get("materials") or {}
     tex = world.get("tex") or {}
@@ -1651,6 +1670,27 @@ def world_prompt(storage, world: dict = None, assetMode: str = "staged",
         state.append("  sun: az {az}, el {el}, sky {sky}, exposure {exposure}".format(**{
             "az": sun.get("az", 45), "el": sun.get("el", 55),
             "sky": sun.get("sky", 1.0), "exposure": sun.get("exposure", 1.15)}))
+    # THE LIGHTING RIG AS IT STANDS: zones and scenarios are part of the
+    # world the AI is being asked to extend - it cannot plan a dusk_raid
+    # against a world it cannot see the lights of.
+    lit = world.get("lighting") or {}
+    zones = lit.get("zones") or []
+    if zones:
+        state.append(f"  light zones ({len(zones)}):")
+        for z in zones[:MAX_LIGHT_ZONES_PROMPT]:
+            state.append("    {name} at {at} radius {radius} color {color} "
+                         "intensity {intensity}".format(**z)
+                         + (f' anim {z["anim"]} speed {z["speed"]}'
+                            if z.get("anim") and z["anim"] != "none" else ""))
+    scen = lit.get("scenarios") or {}
+    if scen:
+        active = lit.get("active") or ""
+        state.append("  lighting scenarios ({}active: {}):".format(
+            "" if active else "none ", active or "-"))
+        for nm, sc in list(scen.items())[:24]:
+            sn = sc.get("sun") or {}
+            state.append(f"    {nm}: sun az {sn.get('az')} el {sn.get('el')} "
+                         f"sky {sn.get('sky')} · {len(sc.get('zones') or [])} zone(s)")
     placed = world.get("assets") or []
     if placed:
         state.append(f"  assets standing ({len(placed)}):")
@@ -1682,7 +1722,7 @@ def world_prompt(storage, world: dict = None, assetMode: str = "staged",
         "{",
         '  "format": "db.world.ops.v1",',
         '  "world": "riverside camp",        // the world to build in (made if new)',
-        f'  "size": [{size[0]}, {size[1]}, {size[2]}],  // optional: resize the canvas, up to 320x160x320',
+        f'  "size": [{size[0]}, {size[1]}, {size[2]}],  // optional: resize the canvas, up to 2048x512x2048',
         '  "sun": {"az": 45, "el": 55, "sky": 1.0, "exposure": 1.15},   // optional',
         '  "materials": {"mossy_wall": "#5A7A4A"},   // optional: name -> hex colour',
         '  "ops": [',
@@ -1699,6 +1739,13 @@ def world_prompt(storage, world: dict = None, assetMode: str = "staged",
         '    {"op": "asset", "name": "watchtower", "at": [20,1,20], "rotY": 90, "scale": 1, "anim": "idle", "animSpeed": 1},',
         '    {"op": "unasset", "name": "watchtower"},',
         '    {"op": "sun", "az": 300, "el": 20, "sky": 0.6, "exposure": 1.3},   // sunset, mid-build',
+        '    {"op": "light.set", "az": 300, "el": 20, "sky": 0.6},   // the sun, under its lighting name',
+        '    {"op": "light.zone", "name": "forge_lamp", "at": [20,4,20], "radius": 10, "color": "#FFB56B", "intensity": 1.6, "anim": "flicker", "speed": 1.4},',
+        '    {"op": "light.zone", "name": "arena", "at": [32,6,32], "radius": 18, "color": "#9AD0FF", "intensity": 1.1, "anim": "pulse", "speed": 0.8},',
+        '    {"op": "light.zone", "name": "forge_lamp", "off": true},   // remove a zone',
+        '    {"op": "light.scenario", "name": "dusk_raid", "save": true},   // snapshot the current sun+zones under a name',
+        '    {"op": "light.scenario", "name": "dusk_raid"},   // switch to it - sun AND zones, like a game mode',
+        '    {"op": "light.scenario", "name": "dusk_raid", "off": true},   // delete the definition',
         '    {"op": "group", "name": "canopy", "from": [18,6,18], "to": [22,9,22]},',
         '    {"op": "anim", "group": "canopy", "kind": "wind", "amp": 0.15, "speed": 1.2},',
         '    {"op": "anim", "group": "canopy", "kind": "none"},   // stop it again',
@@ -1712,7 +1759,10 @@ def world_prompt(storage, world: dict = None, assetMode: str = "staged",
         "",
         "OPS",
         "  place    one block at [x,y,z]. block = form + mat + optional ori",
-        "           + optional tex (the texture it is PLACED with).",
+        "           + optional tex (the texture it is PLACED with) + optional",
+        "           yoff - the HALF-CELL LIFT (0 / 0.25 / 0.5 / 0.75): a cube",
+        "           with yoff=0.5 sits flush on a slab below it, stacked with",
+        "           no gap. That is how thin forms stack tight.",
         "  fill     every cell in the from..to box (inclusive); block as above.",
         "  erase    one cell (at) or a box (from..to).",
         "  paint    repaint blocks that already exist - at, a box, or",
@@ -1729,6 +1779,18 @@ def world_prompt(storage, world: dict = None, assetMode: str = "staged",
         "  sun      the light rig, mid-build: az (0..359 around), el (height",
         "           0..90), sky (day strength 0.1..4), exposure (display gain",
         "           0.2..3). Any subset; the rest keep their values.",
+        "  light.set      the same sun fields as 'sun', named for lighting rounds.",
+        "  light.zone     a LOCAL light, placed and named like an asset:",
+        "           at [x,y,z], radius (reach, 1..64), color, intensity",
+        "           (0..4), anim = none | pulse | flicker | breathe | spin,",
+        "           speed (0.1..8). off=true removes it by name. Re-placing a",
+        "           name moves it. These are the lights the operator can also",
+        "           place by hand in the LIGHTING card - same list, both sides.",
+        "  light.scenario  a named MODE combining sun + every zone:",
+        "           save=true snapshots the current lighting under the name;",
+        "           a bare name switches to it (sun AND zones change together);",
+        "           off=true deletes it; clear=true deactivates. Scenarios are",
+        "           how a world carries dawn / storm / molten_night as one switch.",
         "  group    name a box region of the canvas (from..to). Groups are what",
         "           animate - a tree's canopy, a lantern, one wall segment.",
         "  anim     give a group motion, or stop it (kind=none):",
@@ -1784,12 +1846,40 @@ def world_prompt(storage, world: dict = None, assetMode: str = "staged",
         "RULES",
         "  - 1 unit = 1 block = 1 metre. y=0 is the ground. Build UP.",
         "  - Stay inside the canvas: 0..size-1 on every axis. The canvas can",
-        "    be resized with the size field (up to 320 x 160 x 320) - say the",
-        "    new size once at the top when a build does not fit.",
-        "  - A fill is capped at 64000 cells; split bigger terrain into strips.",
+        "    be resized with the size field (up to 2048 x 512 x 2048; a fresh",
+        "    canvas is 2000 x 128 x 2000) - say the new size once at the top",
+        "    when a build does not fit. Big canvas ≠ fill it all: the world",
+        "    carries at most 160000 blocks, so fill only where something",
+        "    stands, or lay ground in strips.",
+        "  - A fill is capped at 160000 cells; split bigger terrain into",
+        "    strips (from..to bands, one band per op or per loop pass).",
         "  - Stacked walls: fill the outline box with cube, then erase the",
         "    interior - two ops instead of thousands of places.",
         "  - Terrain reads better with 2-3 materials mixed by column parity.",
+        "",
+        "BUDGET AND STOP - the guardrails. A reply that never ends is a",
+        "  reply that never runs:",
+        "  - Keep a reply under ~400 real ops (loops count as the ops they",
+        "    expand to). A build that needs more: build the FOUNDATION in this",
+        "    reply, say 'reply DONE - say continue for the next stage', and",
+        "    stop. The world is saved after every apply, so stages compose.",
+        "  - NEVER write the same shape twice by hand - that is what for and",
+        "    repeat exist for. If you feel yourself repeating a line, you are",
+        "    already past the point where a loop is the answer.",
+        "  - A while loop MUST change a variable its condition reads (a let",
+        "    inside the body). If it cannot, use for with a fixed range.",
+        "  - Output the json ONCE. No reprises, no second copy, no 'here it",
+        "    is again'. After the closing brace, stop.",
+        "",
+        "SELF-CHECK - verify before you ship. The studio ships a checker:",
+        "  python checks/self_check_world.py <your-json-file>",
+        "  It dry-runs your document against the real studio (nothing is",
+        "  written): every op is validated, loops are expanded and counted,",
+        "  unknown assets and out-of-bounds cells are listed, and a top-down",
+        "  footprint of what the world would look like is printed. The human",
+        "  runs it on your file and pastes the report back; fix what it",
+        "  flags, then hand the ops over. Use it whenever the build is large,",
+        "  uses loops, or the operator asks for the self-check.",
     ]
     sec_state = ["THE WORLD AS IT STANDS" + (f" - {name}" if name else "")] + state
     if staged:
@@ -2004,9 +2094,9 @@ def feature_brief(storage) -> str:
     L = [
         "DESIGNBRIDGE STUDIO - THE FEATURE BRIEFING",
         "",
-        "Four build types share one studio. Everything below is real, today:",
+        "Five build types share one studio. Everything below is real, today:",
         "",
-        "THE FOUR TYPES",
+        "THE FIVE TYPES",
         "  texture    a 32x32 (or 64x64) tile atlas; layers, noise, bricks,",
         "             gradients, bevels; exports PNG + recipe.json.",
         "  model      blocky 3D: coloured boxes on named bones with pivots,",
@@ -2015,11 +2105,18 @@ def feature_brief(storage) -> str:
         "  prop       smooth parametric 3D: 2D profiles swept by extrude /",
         "             revolve / loft, holes in profiles so parts are watertight;",
         "             exports GLB + OBJ + STEP-ready meshes.",
-        "  structure  a building: a volume of cells, each one of the Core 12",
+        "  structure  a building: a volume of cells, each one of the Core 14",
         "             forms with a material and cladding; seeded ruin",
         "             generators (collapse / rubble / damage); light levels",
         "             0-15 with emitters AND daylight; interior zones; ASCII",
         "             floor plans; exports the engine's 64-bit cell records.",
+        "  flora      ORGANIC VEGETATION - trunks, roots (buttress/stilt/flare,",
+        "             terrain embedding), branches at junctions, canopy lobes,",
+        "             moss/vines/shelves/needles/fronds, declared floats;",
+        "             geometry-aware checks (connected components, ground path,",
+        "             junction distances); 16 px = 1 m; exports STL/OBJ/JSON",
+        "             plus six rendered views. EVERY tree or plant is flora at",
+        "             any size - size never routes a tree to structure.",
         "",
         "WHAT EVERY TYPE CAN DO (studio-wide)",
         "  - compile on paste, with a report: errors with line numbers and a",

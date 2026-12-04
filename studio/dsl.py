@@ -56,6 +56,8 @@ TOP_KEYWORDS = ("model", "texture", "design")
 BODY_KEYWORDS = (
     "model", "texture", "design", "bone", "box", "animation", "key", "event",
     "fx", "note",
+    "cyl", "tube", "sphere", "cone", "pyramid", "wedge", "hexagon", "ngon",
+    "prism", "dome", "socket", "spin", "shake",
     "profile", "solid", "assembly", "part", "fill", "noise", "gradient",
     "brick", "planks", "checker", "stripes", "scatter", "veins", "dither",
     "bevel", "outline", "path", "slot", "hole", "circle", "ellipse", "rect",
@@ -273,7 +275,7 @@ def split_documents(text: str) -> list:
 
 
 
-TRACK_KINDS = ("model", "prop", "texture", "structure")
+TRACK_KINDS = ("model", "prop", "texture", "structure", "flora", "sfx")
 
 
 
@@ -282,6 +284,7 @@ TRACK_ICONS = {
     "prop": "precision_manufacturing",
     "texture": "texture",
     "structure": "domain",
+    "flora": "park",
     "auto": "auto_awesome",
 }
 
@@ -290,11 +293,12 @@ TRACK_ICONS = {
 # The grammar names its track with the first keyword of the document, and the
 # prop grammar spells that keyword `design`, not `prop` - so the map is not
 # the identity it looks like it should be.
-_KIND_DECL_RE = re.compile(r"^(model|prop|texture|design|structure)\b")
+_KIND_DECL_RE = re.compile(r"^(model|prop|texture|design|structure|flora|soundbank|sfx)\b")
 
 
 _DECL_TO_KIND = {"model": "model", "prop": "prop", "texture": "texture",
-                 "design": "prop", "structure": "structure"}
+                 "design": "prop", "structure": "structure", "flora": "flora",
+                 "soundbank": "sfx", "sfx": "sfx"}
 
 
 
@@ -311,6 +315,13 @@ _KIND_HINTS = {
                   "bunker", "bridge", "room", "architecture", "wall section",
                   "foundry hall", "shrine", "outpost", "station", "aqueduct",
                   "jigsaw", "wfc", "floorplan", "colonnade"),
+    # Flora is its own track, never a size question: trees, plants and
+    # everything that grows compile here at any scale, so a big tree is
+    # NOT routed to the grid architecture system.
+    "flora": ("tree", "trees", "flora", "plant", "bush", "shrub", "mangrove",
+              "cedar", "oak", "pine", "banyan", "willow", "palm", "fern",
+              "roots", "canopy", "sapling", "grove", "forest", "vine",
+              "mushroom", "coral", "kelp", "foliage", "trunk"),
 }
 
 

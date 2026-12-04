@@ -4,6 +4,568 @@ Versions are `YYYY.MM.DD-N` (N = subversion within the day). The same
 stamp shows in the UI header, `/api/health`, and `/api/changelog`, so
 "which build is running?" always has one answer.
 
+## 2026.12.4-7 — the dead button brought to life, a lighting rig both hands can drive, and sound as an asset
+
+### The problem this version is about
+Eleven requests in one round, and one of them was a corpse: "im unable to
+copy the model sources when selecting multiple model" — because the menu
+entry that promised it had never had a function under it. The rest: the
+world's lighting was one sun with no zones and no modes; the folder's fix
+was two menus deep; parts could only be selected one at a time; slabs
+stacked with gaps; the tab bar stood on the bottom dock; the paste-ops
+box was a one-line input with a RENAME button; there was no batch resize,
+no sizes read for a multi-phase plan, no way to author sound as an asset,
+and no way to make two assets act as one animation. Plus the implementers'
+JSON-format critique, which deserved a system, not a reply.
+
+### THE DEAD BUTTON (ui/js/70-selbatch.js)
+COPY THE CONTENTS and RESTYLE on a multi-selection threw ReferenceError —
+the functions were never written. Both implemented (per-asset head
+documents via the lazy full view, fenced and named), plus a new BATCH
+RESIZE entry in the same menu. Browser-verified: 3 ticked assets → 3
+named fenced documents on one copy.
+
+### THE LIGHTING RIG (studio/storage/worlds.py, ui/js/75-world-light.js)
+- world doc: `lighting: {zones, scenarios, active}` — normalized,
+  clamped, old worlds untouched.
+- ops: `light.zone` (place/tune/remove, anim = none|pulse|flicker|
+  breathe|spin), `light.scenario` (save=true snapshots the CURRENT
+  sun+zones; a bare name switches the whole rig; off deletes; clear
+  deactivates), `light.set`. The world prompt lists the rig as it stands
+  and teaches the ops.
+- the LIGHTING card in the world panel: add a zone at the screen centre,
+  tune colour/reach/power/animation inline, SAVE MODE AS…, one-click mode
+  chips. Each zone is a real THREE.PointLight with a visible bulb,
+  riding the same worldTick as the block groups.
+
+### THE FLUSH STACK (studio/storage/worlds.py, ui/js/63-world-builder.js)
+Blocks carry an optional `yoff` (0/.25/.5/.75) — the half-cell lift.
+Placing against a block's TOP face snaps flush onto its real surface:
+a cube on a slab sits at y+0.5, a slab on a quarter plate at +0.25 —
+stacked WITHOUT the gap. The ghost shows the flush landing before the
+click; old worlds render byte-identically; invalid yoffs are refused
+loudly; ops may pass yoff on place/fill (the prompt teaches it).
+Structures already stack thin parts flush by coordinates (test_geometry
+keeps proving it).
+
+### THE FIX-ALL, TOP-LEVEL (ui/js/27-ctx-menu.js)
+Right-clicking a folder leads with "Fix all in this folder…" and the
+broken count as the hint, instead of hiding it under Batch rounds.
+
+### MULTI-PART EDITS (ui/js/11-components.js, ui/js/76-parts-batch.js, studio/storage/parts.py)
+ctrl/shift-click builds a SET of parts (viewport or list; the old single
+selection unchanged). The PARTS BATCH bar: RECOLOR / MOVE / SCALE /
+DELETE / COPY across the set, each a transform on the document's own
+text, filed as the asset's NEXT revision via POST /api/parts/action —
+the compiler judges every edit.
+
+### THE CORNER DOCK (ui/css/studio.css, ui/js/73-windows.js)
+The tab bar docks bottom-RIGHT (the bottom-centre is the dock's own
+ground), a corner switch flips it to the left, remembered. Measured in
+the browser: chips span x1057–1268 of 1280; the centre is clear.
+
+### THE PASTE BOX, FIXED AT BOTH ENDS (ui/js/63-world-builder.js, 32-ask-dialogs.js)
+PASTE WORLD JSON is a wide 20-row textarea with "PREVIEW THE OPS", a live
+parse preview (op counts while typing, lighting ops highlighted) and a
+PASTE FROM CLIPBOARD action. The ask dialog's confirm default is the
+neutral OK/SAVE now — RENAME leaked onto every single-line door,
+including paste-AI-JSON boxes, because it was the default; the three
+real rename doors (asset, folder, project) say RENAME explicitly.
+
+### BATCH RESIZE + THE SIZES READ (studio/storage/resize.py, studio/runbook.py)
+- POST /api/assets/resize: factor (e.g. 0.75) or targetHeight (fit each
+  to a height, measured first). Geometry only — tuples and primitive
+  scalars; colours, clips, timings, angles untouched. Filed as each
+  asset's next revision; a bad scale is a visible FAILING revision.
+- plan ops: `resize` (preview + apply, same storage path as the
+  selection door) and `size` — the SIZES read: per asset WxHxD in VOX
+  AND METRES (16 vox = 1 m, the one conversion), part counts, shape
+  census, clips. The plan prompt teaches THE TWO-PHASE PATTERN:
+  measure (size/inspect), compute (factor = target/measured — say the
+  numbers), then act. Never hardcode a size you did not read.
+
+### SFX AS A TRACK (studio/soundbank.py, designbridge.py prompt_sfx, ui/js/77-sfx-track.js)
+`soundbank <name>` documents — the same sfx statement the model track
+knows, standing alone. Compiles as kind 'sfx' ("N s of sound"), the
+SFX track button + AUTO resolution, its own grammar door (voices with
+defaults, params with ranges, naming conventions, craft), the SOUND BANK
+card on stage (PLAY per cue, PLAY ALL), and the WAV bank export
+(fmt 'sfx' — what previewed is, sample for sample, what downloads).
+Events in any model and world ops cue a bank's cues by name.
+
+### THE SCENE TIMELINE (studio/scene_timeline.py, ui/js/78-scene-timeline.js)
+A saved scene now carries a timeline (db.scene.timeline.v1): every
+placed asset is an ACTOR (role auto-named), and timed steps — spawn,
+hide, move (to+dur+ease), rotY, scale, clip (the actor's own, evaluated
+against its own rig), fx, sfx, camera — play them as one vignette. The
+shooter-and-bullet example from the request is the taught shape: the
+bullet is a placed asset, hidden until its t, moved to the target, fx +
+sfx at the impact. PLAY/STOP/LOOP in the scene panel; the AI doors —
+POST /api/scene/prompt (the scene's real actors and their REAL clips)
+and POST /api/scene/timeline (validated: unknown actors refused with
+the real list). Placed scene items now carry their boneSubs/clips/sfx
+defs; old scenes migrate in place.
+
+### THE JSON-FORMAT CRITIQUE, ANSWERED AS A SYSTEM (JSON_FORMATS.md, studio/boxmodel_lint.py)
+The implementers' critique got a lint engine and a spec, not a reply:
+- the LINT (R1–R10): unknown bone/clip/socket/cuboid references, parent
+  cycles, out-of-order t values, empty clips, missing units, overlapping
+  scales — each with a did-you-mean (the rotor_wheel vs rotor example
+  lints to "did you mean 'rotor'?" live). Endpoint POST /api/boxmodel/lint
+  + plan op `lint`.
+- UNITS, DECLARED ONCE: every studio export carries units + voxPerMetre
+  and NO scale of its own; one displayScale, wherever the machine is
+  registered (spec'd for machines.json).
+- the schemas, the idle_*/run_ convention, the explicit-fields spec
+  (blockId/model/animPowered/animIdle preferred over implicit chains),
+  the paint-recipe dictionary spec, the naming-drift table, and the
+  per-cuboid-texture decision (deferred to the asset track, shape
+  reserved): all in JSON_FORMATS.md.
+- FEATURE_SOLUTIONS.md: for EVERY request above — the problem, the
+  approaches considered, the chosen one and WHY, the implementation, and
+  what it does now (the "compile your thoughts" the operator asked for).
+
+### Browser-verified (headless, driving the real studio, zero console errors)
+build 2026.12.4-7; the paste box (20-row wide textarea, "PREVIEW THE
+OPS", live op-count preview "3 op(s) · place×1, light.zone×1,
+light.scenario×1"); the lighting card (zone added via the button, one
+real PointLight in the scene, all tune controls present); the taskbar
+(chip docked x1057–1268/1280, corner toggle flips to x12 and back);
+the folder menu ("Fix all in this folder… / all compile" first);
+the selection batch (COPY THE CONTENTS + BATCH RESIZE present, the copy
+itself exercised end to end); multi-part selection (3 parts, scope row
+"3 PARTS: …", the batch bar with all five actions); the SOUND BANK card
+(auto-rendered, 3 PLAY buttons + PLAY ALL, cue click clean).
+
+### checks/verify_v28.py — 47 assertions, ALL PASS
+world lighting ops + scenarios + prompt; yoff rides/refused/old-world
+compat; resize factor/target/refusal; the size read (vox+metres+
+voxPerMetre); the lint op (rotor_wheel did-you-mean, out-of-order t,
+units warning); the resize plan op; the sfx track (compile, track,
+mesh cues, WAV export); parts actions (recolor/move/scale/copy/delete);
+the scene timeline (roles, prompt, apply/refuse, persistence). The older
+suites all still pass: verify_all 40, test_geometry 35, prompt ops,
+filing options, model prims.
+
+## 2026.12.4-6 — ONE filing module everywhere, and the batch repair says "the fixed versions"
+
+### The problem this version is about
+"why does it say file as new copy? IT SHOULD BE THE FIXED VERSION. THERE
+SHOULD BE A TOGGLE FOR WHERE IT IS BEING PLACED IF IT'S SEPARATE MODEL,
+AND IT SHOULD BE BY DEFAULT A NEW VERSION OF THE SAME FOLDER WHEN WE'RE
+DOING THE BATCH ERROR FIXING, for the menu that we have on the all the
+errors thing. WE SHOULD HAVE A MODULE FOR THE PROMPT STUFF related to the
+model and parsing the model, WHERE NO MATTER WHERE THAT INPUT IS, IT
+SHOULD HAVE ALL THE COMPLETE THINGS LIKE THE FOLDER LOCATION, NEW VERSION
+OR COMPLETELY NEW COPY AND STUFF LIKE THAT."
+
+Three doors filed AI answers (INTAKE, CREATE, the BATCH WORKSHOP) and
+each described the landing differently, in different words, with
+different defaults. The batch repair round — the one reachable from the
+errors panel — never showed WHERE the answer would land at all; the
+operator only found out from the receipt, after the fact, and the one
+word that leaked through ("new copy") was the landing they did not ask
+for.
+
+### THE FILING OPTIONS BLOCK (ui/js/21b-filing.js — new module)
+One block, rendered by every door that parses AI output and files it.
+No matter where the input is, it always carries the COMPLETE set:
+
+- **WHERE IT LANDS** — the placement toggle, one vocabulary everywhere:
+  `NEW VERSIONS` (each document becomes the next revision of the asset
+  whose name it carries — same asset, same folder, nothing new created),
+  `REPLACE HEADS` (overwritten in place, same tag, no history added),
+  `NEW COPIES` (every document becomes a separate model, `<name>_copy`,
+  originals untouched), `DECIDE PER NAME` (names that exist stop and
+  ask: replace / version / copy / skip), and — intake only —
+  `ALL NEW ASSETS`.
+- **THE FOLDER LOCATION** — where new assets and copies land, from the
+  live folder list plus a type-a-new-folder input. For versions and
+  replacements the field LOCKS and says why ("versions stay in each
+  asset's own folder") instead of pretending to matter.
+- **THE TRACK** for new assets (auto / model / prop / texture /
+  structure), wherever the door did not already have its own.
+- A one-line contract under the toggle stating exactly what will
+  happen, before it happens.
+
+`renderFilingOptions(host, cfg)` renders it; `readFilingOptions(host)`
+reads it back; `presetFilingOptions(host, path)` points it at a folder
+(the context menu's "intake here"). Placement choice is remembered per
+door (`designbridge.filing.<id>`), except where the default IS the
+contract (below).
+
+### THE DOORS (what changed in each)
+- **THE BATCH WORKSHOP — fix/restyle (69-batch-fix.js, the "all the
+  errors" menu, reachable from FIX EVERYTHING in the errors panel, the
+  workshop card, folder right-click and the selection batch):**
+  the modal now renders the block above the file button, and the FILE
+  BUTTON ITSELF follows the toggle — `NEW VERSIONS` → **"FILE AS THE
+  FIXED VERSIONS"** (restyle: "FILE AS THE RESTYLED VERSIONS"), copies →
+  "FILE AS NEW COPIES", replace → "REPLACE THEIR HEADS", per-name →
+  "FILE — DECIDE PER NAME". The note line states the landing too.
+  **Default is NEW VERSIONS, and it STAYS the default: the round re-opens
+  on NEW VERSIONS every time (`remember: false`)** — that is the whole
+  point of a batch repair, and one round filed as copies must not
+  silently make every future round file as copies. For a selection
+  round, the folder field defaults to the most common folder among the
+  ticked assets (it only feeds copies and unmatched names).
+- **INTAKE (index.html + 25-intake.js):** the old three-column grid
+  (Routing / New-assets-land-on / Folder) is now the Routing select plus
+  the shared block. AUTO offers ask (default, remembered) / versions /
+  copies / replace; the ALL VERSIONS and ALL NEW modes lock the block to
+  their one semantics instead of hiding it, so the contract is always on
+  screen. The detect line names the landing live
+  ("1 document · 1 match an existing asset · landing: NEW VERSIONS"),
+  and the explain line is generated FROM the placement — the old
+  hand-written "file it as a new copy" sentence is gone.
+- **CREATE (index.html + 22-bulk-create.js):** the block sits outside
+  the three stages, so the landing stays visible at step 3 where the
+  answer is actually pasted; both paste paths (source mode and staged
+  briefs) carry its placement as `dup`. Default DECIDE PER NAME (CREATE
+  is about new things; a collision is unexpected), full toggle one click
+  away. Its own folder and track fields stay where they were, so the
+  block shows placement only.
+
+### Browser-verified (headless, driving the real studio)
+- Batch fix via the errors panel: block renders, NEW VERSIONS picked,
+  button reads "FILE AS THE FIXED VERSIONS"; toggling copies / ask /
+  replace flips the button label and the folder lock each time; filing a
+  repaired `broken_lamp` landed as **v2 of broken_lamp, PASS**, no
+  duplicate dialog, receipt "v2 of broken_lamp".
+- Intake: routing re-renders the block correctly in all three modes;
+  filing a `tower` document under DECIDE PER NAME raised the collision
+  dialog ("village/tower · head v3 · PASS", choices replace / version /
+  copy / skip + ALL: buttons); cancelling wrote nothing; per-name NEW
+  VERSION filed v4 PASS; NEW VERSIONS placement filed straight through,
+  no dialog.
+- Window system regression intact: settings / intake / bulk / batch
+  workshop each still carry exactly ONE controls cluster, ONE minimize,
+  ONE close.
+- API-level (`scripts/verify_filing_options.py`, 25 checks): dup=version
+  advances the head (v1→v2) with no new asset and the folder untouched;
+  dup=replace overwrites in place (tag stays); dup=copy creates exactly
+  one `tower_copy` in the chosen folder with the original head
+  untouched; dup=ask returns needsDecision and writes nothing; a
+  document naming nothing known lands as a new asset in the round
+  folder; per-name decisions still override.
+- Regression floors: `checks/test_geometry.py` 35/35, `--audit` 14
+  revisions agree, `checks/verify_v27.py` 26/26 (SFX bank export, world
+  control ops, Core 12 forms, coordinate handling).
+
+## 2026.12.4-5 — the stale-browser fix, dormant tabs that come back, and true/false
+
+### The problem this version is about
+"IT'S STILL CLOSED AND I'M STILL UNABLE TO EXPAND IT" on a build where
+the window system itself was correct: the browser was still running the
+OLD one. A cached script chain serves last week's JS, last week's JS
+keeps its remembered fold/tab state, and no amount of fixing the new
+code changes what that browser does. Plus two real bugs found by
+DRIVING the studio in a real browser (headless, scripted, 28 popups
+deep): a minimized PLAN RUNNER tab never survived a reload, and a
+dormant tab's chip could never restore it.
+
+### THE STALE-BROWSER FIX (index.html, 73-windows.js)
+- CACHE BUSTING: every `<script src>` and the studio stylesheet now
+  carry `?v=<build>`, so a new build can never inherit an old script
+  from the HTTP cache. The visible stamp (`BUILD 12.4-5`) tells you
+  which build is actually running; its tooltip says what to do.
+- BUILD-STAMP RESET: `window.DB_BUILD` is injected by index.html; at boot,
+  if the stored stamp differs from the running build (including "no
+  stamp at all" - every build before this one), EVERY remembered window
+  state is dropped once: saved positions, fold keys, the whole tab
+  store. A browser that last ran -3 or -4 starts this build as clean as
+  a fresh profile. Same-build reloads keep everything, as intended.
+- Verified in-browser by PLANTING a -4 browser state (stale tabs, an
+  offscreen position, a `dyn` fold key) and reloading: stamp updates,
+  stale keys gone, taskbar empty, every popup openable.
+
+### THE TWO REAL TAB BUGS (73-windows.js)
+- DORMANT TABS NEVER RESTORED: `dbTabFocus` checked for a live card
+  BEFORE running the dormant re-opener - but a dormant tab (a popup
+  built on demand, like the plan runner after a reload) has NO live
+  card. Every dormant chip went straight to "TAB UNAVAILABLE". The
+  re-opener now runs FIRST, then the card it created is resolved.
+- MINIMIZED PLAN RUNNER DID NOT SURVIVE RELOAD: `dbTabPrune` deleted
+  any tab whose modal id was not in the DOM - true at boot for every
+  on-demand popup, so the chip the reload was supposed to restore was
+  deleted by the same boot. A tab with a safe opener (or a live modal)
+  now always survives.
+- Browser-verified end to end: open a plan -> minimize -> reload -> the
+  THE PLAN chip is there -> click -> the runner returns WITH its plan
+  text and pages -> close works.
+
+### TRUE/FALSE IN WORLD CONTROL OPS (studio/storage/worlds.py)
+- `"while": "cond=false"` answered "condition is empty": the
+  expression tokenizer knew variables, numbers and operators but not
+  the boolean literals. `true` and `false` are tokens (and atoms) now.
+- Verified live: for/let/if/while with $variables builds 4 towers at
+  x=8/16/24/32, glass only on even passes, a `while false` body runs
+  never - 706 blocks, exactly as written.
+
+### Browser-verified (28 popups, every one the same drill)
+settings, texture library, find, command palette, intake, bulk,
+branch map, prompt palette, locks, feature matrix, plan steps, stats,
+cleanup, automation history, sources, errors, identity, new design,
+rename, block plan (structure open), folder picker (asset), selection
+batch (ids), animation (its real button), batch workshop (its real
+button), batch mapping (its real button), project history, palette
+sheet, changelog - and the plan runner (with plan text). Each: exactly
+ONE minimize + ONE close, one controls cluster, minimize docks a chip,
+the chip restores, the fixed close closes, no popup left open.
+
+## 2026.12.4-4 — one fixed minimize/close pair, and a real tab bar
+
+### The problem this version is about
+A popup could grow a second minimize button in a different corner: the fold
+control was injected into a guessed header row, then rebuilt on the row the
+geometry check picked, and the old node was never removed. A remembered fold
+could also leave a popup closed with no obvious way back, and there was no
+single place that answered "which popups are open, and which are minimized?"
+
+### THE WINDOW CONTROLS (73-windows.js, studio.css)
+- Every popup now gets exactly ONE minimize + ONE close, in the same place:
+  the end of its real top row. The pair is a single DOM node that is MOVED
+  when the header is re-resolved, never rebuilt - the double-minimize bug
+  cannot return.
+- The popup's own X is hidden and driven from the fixed close, so the real
+  close handler still runs. Popups with no X fall back to CANCEL/CLOSE, then
+  to hiding the backdrop.
+- Every static backdrop is auto-wired at boot, including the ones the old
+  registry skipped (animate, texture library, palette sheet, project
+  history, block plan, folder picker). Runtime modals stay covered by the
+  existing observer, and a rebuilt card gets its pair put back.
+
+### THE TAB STORE & TAB BAR
+- `designbridge.win.tabs` is the single record of which popups are open and
+  which are minimized (title + backdrop id; positions stay in the per-window
+  keys).
+- Minimize docks the popup into a bottom-centre tab bar. The chip restores
+  it, the chip's X closes it properly. Open popups also appear as chips, with
+  minimized ones highlighted. A chip is two real buttons (restore + close),
+  so both are keyboard- and screen-reader-reachable.
+- Minimized tabs survive a reload as dormant chips and re-run their real
+  open function when restored; tabs with no safe opener expire instead of
+  restoring an empty shell.
+- Old `::fold` keys are deleted on boot and any folded card is unfolded, so
+  a stale collapse can never hide the UI again. RESET ALL WINDOWS clears the
+  tab store too.
+- Browser-verified: one minimize/close pair per popup; minimize docks and
+  restores; the chip's X closes both a live and a dormant tab; a minimized
+  command palette survives a reload and comes back with its input and list;
+  the settings native X is hidden and the fixed close drives it; open and
+  close both update the chip list.
+
+## 2026.12.4-3 — the collapse fix, geometric primitives, and the bundle cleaned
+
+### The problem this version is about
+One minimize press folded every dynamic popup at once (they all shared one
+persistence key, "dyn"), a fold could hide the wrong row (a bottom Cancel
+button or a floating X could be picked as the "header", leaving a coloured
+empty card with no way back), and popups rebuilt by their own render
+functions lost their window wiring entirely. On top of that the model track
+spoke only in axis-aligned boxes, and the bundle shipped AI-generated tree
+prototype files the operator never made and did not recognise.
+
+### THE WINDOW SYSTEM, REBUILT (73-windows.js)
+- Per-popup identity: explicit key > backdrop id > card id > title hash >
+  none. No popup ever reads another popup's fold state again - folding one
+  can no longer fold the rest. A popup with no stable identity keeps its
+  fold in memory only, which is still one independent state per element.
+- Top-zone header detection: only a close button in the top band of the card
+  may drive header choice, and the guess is re-verified against real
+  geometry every time the popup actually shows. A footer Cancel or a
+  floating X can never again become the drag/fold row.
+- Guaranteed way back: a fold is only ever applied or restored when a real
+  fold button exists on the same header row; closing a folded popup now
+  closes it instead of silently unfolding it; double-clicking the fold
+  button forgets that panel's saved position and fold state.
+- Self-healing wiring: registry modals re-resolve their card on every DOM
+  rebuild, and runtime-built ID-styled overlays (cleanup, stats) are caught
+  by id even though they carry no fixed/inset classes.
+- RESET ALL WINDOWS in the settings modal (and window.dbWinResetAll() in the
+  console): forgets every saved window position and fold state - no
+  combination of remembered states can leave the UI unreadable.
+- Legacy "dyn" keys written by older builds are deleted on first boot.
+
+### GEOMETRIC PRIMITIVES on the model track (designbridge.py)
+- New statements in the same grammar and the same bones: `cyl` (r2= taper,
+  hole= pipe), `sphere`, `dome`, `cone`, `pyramid`, `wedge` (dir=n|s|e|w),
+  `hexagon`, `prism n=3..64`, `ngon` (n=8 default). Each accepts `spin=`
+  yaw, `tilt=` pitch and `array count= dx= dy= dz=` stamping; boxes accept
+  `array` too. One line can now stamp ribs, spikes, teeth or fence posts.
+- They flow through EVERYTHING with no new plumbing per consumer: the ASCII
+  views, the colour PNG preview, the 3D viewport payload, the GLB and OBJ
+  exports, the model report (boxes + shaped prim counts per bone).
+- Winding is correct by construction (measured: cylinder volume matches
+  pi*r^2*h within tessellation tolerance); every malformed parameter is a
+  loud diagnostic with a FIX line, never silent geometry.
+- 18 new regression tests in checks/test_model_prims.py, all passing; the
+  AI-facing grammar prompts teach the primitives with a choice guide
+  (barrel = cyl, helmet = dome, crystal = hexagon, spikes = cone array...).
+
+### THE BUNDLE, CLEANED
+- flora_sources/ (the two AI-generated prototype trees, their previews and
+  exports) moved OUT of the studio bundle into a separate flora_prototypes/
+  folder next to it - they were review artefacts, not studio content, and
+  they did not match anything the operator had actually made.
+
+### CHECKS (all executed against the running studio)
+- checks/test_model_prims.py 18/18; checks/test_geometry.py 35/35;
+  designbridge selftest, florabridge selftest, verify_prompt_ops.py;
+  checks/verify_all.py 40/40 against a live server on :8777.
+- Browser-verified: fold one popup -> every other popup unaffected; folded
+  state survives close/reopen per popup; unfold restores the contents;
+  RESET ALL WINDOWS clears every saved key.
+
+## 2026.12.4-2 — the flora track, geometry-aware validation, and the relay gaps closed
+
+### The problem this version is about
+Trees compiled as buildings. Track choice was a SIZE rule - small trees to
+the model track, large ones to the structure track - when the real fault was
+vocabulary: the Core 12 is columns, girders and slabs, and no amount of size
+budget turns architecture into botany. The validator agreed with anything
+that filled adjacent cells, the rotation table answered `ori=4` when a human
+meant "flip it", two ops named in every design document (GROUND_EXTEND,
+DIAG_BRACE_45) did not exist in the grammar, and out-of-bounds cells
+vanished without a diagnostic.
+
+### THE FLORA TRACK (florabridge.py, new)
+- Organic vegetation is its own track at ANY size, routed by the first
+  token `flora` and hinted for AUTO assets (tree/mangrove/cedar/...).
+- Trunks, roots (buttress/stilt/flare with terrain embedding), branches at
+  explicit junctions with sub-forks, canopy as noise-displaced watertight
+  lobes centred ON branch tips, and secondary vegetation: moss, vines,
+  fungal shelves, needle tufts, hanging/biolum fronds, and DECLARED floats
+  (`float <id> reason="..."`).
+- Continuous surfaces: parallel-transport rings bridged per section, so a
+  trunk of many sections is ONE tube - no seams, no stacked boxes.
+- Geometry-aware validation over sampled surfaces: connected components,
+  root->trunk->branch path, unintended gaps, junction distance, ground
+  anchoring, out-of-bounds always reported, floats only when declared with
+  a reason. CONTACT_TOL = 1.4 px; an edge kiss never samples.
+- Six preview views per asset (front/rear/side/three-quarter/silhouette/
+  connectivity diagnostic) rendered by designbridge's software renderer,
+  plus STL/OBJ/strata.flora.v1 JSON exports with px_per_m baked in.
+- Units resolved and enforced everywhere: 16 px = 1 m (24x32x24 = 1.5x2x1.5 m,
+  not 3x4x3), printed in every report and asserted in the tests.
+
+### GEOMETRY-AWARE VALIDATION (structurebridge.py)
+- `cells_touch()`: two neighbouring cells connect only when their ACTUAL
+  rotated shapes share surface (5x5 sampled face grids, cached). The
+  slab_half stacking gap, the girder's zero horizontal contact, and floating
+  chunks are now detected and named.
+- Floating geometry and out-of-bounds placements are ERRORS that block
+  READY; `put()` records every discarded coordinate instead of returning
+  False silently.
+- `verdicts = {syntax, geometry, visual}` ride every CompileResult; a
+  geometry FAIL blocks READY exactly like a syntax error (was: warnings
+  sailed past the gate).
+- Semantic orientation names derived at import by probing the rendered
+  pieces (`ori=top`, `ori=along_z`, `ori=solid-low:north`, `channel:x/z`,
+  `cut:<side>`), resolving to VERIFIED engine indices; the lexicographic
+  table itself is untouched (FormLUT compatibility), duplicate names resolve
+  to the identity index, integer oris are range-checked instead of clamped.
+
+### THE MISSING OPS ARE GRAMMAR NOW
+- `ground_extend` and `diag_brace_45` added as forms 12/13 - appended, so
+  engine FormLUT indices 0-11 are byte-identical; the engine needs matching
+  rows with the same piece definitions.
+
+### THE RELAY GAPS (from the operator's list)
+- Clicking an asset in WORLD mode adds it to the world palette (already
+  wired; verified end to end with the palette picker and mesh placement).
+- Plan history rows are clickable RESUME pages (verify pass; the archive
+  carries where each plan stopped and what ran).
+- The mystery glow behind the top panels: the header LED ring, telemetry
+  capsule ping and the hardware card's activity sweep all ran FOREVER.
+  The LED now flashes once per compile result; the telemetry dot is static;
+  a folded hardware card pauses its sweep and dims its dot - folded means
+  visually still.
+- Folders are objects: Ctrl/Cmd+click a folder selects everything inside
+  (structure kept, sub-folders included), matching the context menu's
+  "Select all N inside".
+- Flora taught to the studio: document routing, AUTO hints, UI track
+  icons/labels, self_check_source accepts flora documents (verdicts + ASCII
+  side footprint).
+
+### VERIFIED
+- checks/test_geometry.py (NEW, 35 tests): adjacency (cube/cube, column
+  75%, girder 37.5% + its real horizontal gap), connectivity (stacked slab
+  gap fails, ori=top/bottom stack passes), orientation mapping round-trips,
+  Core 12 index stability, OOB reporting, flora building/junctions/floats/
+  embed/unit math, studio routing. 35/35 PASS.
+- designbridge.py selftest: all good. florabridge.py selftest: PASS
+  (2,860 tris; OOB branch reported).
+- Prototypes: tree_sluice_cedar_m and tree_abyssal_mangrove_m compile PASS
+  on syntax AND geometry, each with six rendered views, STL/OBJ/JSON exports
+  and a distinct silhouette ((moved) flora_prototypes/). Evidence and rubric scoring in
+  QA_REPORT.md; the audit trail in TECHNICAL_AUDIT_FLORA.md.
+
+## 2026.12.4-1 — every studio feature is now an op an AI can plan for
+
+### The problem this version is about
+The last round made plans able to READ and WRITE the library, but the
+studio's prompt features were still click-only: the engineered
+single-asset prompt, the role briefings, the batch restyle round and the
+failing-assets count all lived behind buttons the AI could not ask for.
+A plan that wanted a fresh prompt had to restate the library state
+inside a relay step, guessing at texture names and folder paths. And a
+generated design document had no self-check on the human-relay path: the
+first proof it compiled was the round that failed.
+
+### THE PROMPT FEATURES, AS PLAN OPS
+- **`prompt`** - `{"op":"prompt","asset":"watchtower","mode":"new_take",
+  "instruction":"..."}` builds the studio's own engineered prompt for up
+  to 6 assets, enriched exactly like the /api/prompt door: real folder
+  tree, real texture names, resolved style lock, the asset's animation
+  lock. The runner opens a stop page - COPY THE ENGINEERED PROMPT - with
+  the prompt and a reply box; the pasted documents ride the report back
+  to the planning AI, whose next plan compiles them.
+- **`role`** - `{"op":"role","role":"coder"}` builds a role briefing
+  (artist / coder / texture / worldbuilder / automation) as a stop page:
+  the first message of a fresh chat, built by the studio, not restated
+  by the planner.
+- **`restyle`** - `{"op":"restyle","folder":"village"}` (or an explicit
+  `assets` selection) builds ONE batch-restyle prompt under the folder's
+  resolved style lock; the reply is one redesigned document per asset,
+  each filed as that asset's next revision when pasted.
+- **`errors`** (read op) - `{"op":"errors"}` returns every failing head
+  revision exactly as the red header badge counts them: per-folder and
+  per-asset rows with error counts. The repair plan is written from data,
+  never from a QA ask_human stop.
+- All four are stops that execute nothing: identical in preview and
+  apply, never counted as done or failed, rendered by the same
+  copy/paste page machinery as `relay` (with their own icons and page
+  titles in the plan rail), and taught in the plan prompt and the
+  ops cheat sheet. Plans containing them are archived as `plan` kind.
+
+### THE SOURCE SELF-CHECK (checks/self_check_source.py)
+- A design document an AI writes can now be dry-run through the REAL
+  compiler before it costs a round: `python checks/self_check_source.py
+  <reply>`. It accepts every reply shape - a raw document file, many
+  ```fenced blocks, a {"sources":[{name,source}]} file, a plan's compile
+  steps, or a pipe - and per document reports PASS/FAIL, the compiler's
+  diagnostics, bounds and part/bone/layer counts, the DISTINCT COLOUR
+  SLOTS the next slotmap step can bind, and a TOP-DOWN ASCII FOOTPRINT
+  of the shape (models and structures; top surface per column, one
+  character per colour with a legend). Exit 0 only when everything
+  compiles. World ops keep their own checker (self_check_world.py).
+- Taught where rounds are made: the plan prompt's compile section, and
+  the engineered prompt's OUTPUT CONTRACT now end with the self-check
+  instruction - "run checks/self_check_source.py on my reply and paste
+  the report back" - so every generated code segment is verifiable from
+  the self-check before it is applied. checks/README.md documents both.
+
+### VERIFIED
+- checks/verify_prompt_ops.py (new): seeds a scratch library, then
+  previews AND applies a plan carrying prompt/role/restyle/errors +
+  malformed stops; asserts the built prompts carry real state, the
+  stops are not counted as machine steps, the library is untouched by
+  prompt rounds, the plan prompt teaches the new ops and the self-check,
+  and the errors op sees a failing asset. planPages' stop-splitting is
+  behaviour-tested in node (7 pages from 5 stops). All four track kinds
+  (model / structure / texture / broken) verified through the self-check.
+
 ## 2026.12.3-2 — the relay loop: the AI does the work, you carry the paper
 
 ### The problem this version is about
@@ -923,3 +1485,7 @@ is ever truncated silently again.
 - Freshly inserted batch assets flash in the library (reveal-flash).
 - Modular studio package (studio/), action-JSON envelope protocol with
   human-in-the-loop stops, plan runner pages.
+
+> NOTE (v14): the flora prototype trees were moved OUT of this bundle at the
+> operator's request - they are AI-generated review artefacts, not studio
+> content. They now live beside the bundle in `flora_prototypes/`.

@@ -638,6 +638,7 @@
     const sel = document.getElementById('bulk-folder-select');
     sel.innerHTML = folderOptionsHtml();
     toggleBulkFolder();
+    renderBulkFiling();
     if (opts && typeof opts.have === 'boolean') createMode.have = opts.have;
     if (opts && typeof opts.batch === 'boolean') createMode.batch = opts.batch;
     // A reopened modal starts at the beginning unless it is being resumed.
@@ -655,6 +656,30 @@
     document.getElementById('bulk-input').focus();
   }
   function closeBulk() { bulkModal.classList.add('hidden'); bulkModal.classList.remove('flex'); }
+
+  /** THE FILING OPTIONS BLOCK - the same module INTAKE and the batch
+   *  workshop use, so CREATE answers the same question in the same words:
+   *  when a pasted document names an asset that already exists, what
+   *  happens? DECIDE PER NAME is the default here (CREATE is about new
+   *  things; a collision is unexpected and worth a look), and the full
+   *  toggle set is one click away. */
+  function renderBulkFiling() {
+    const host = document.getElementById('bulk-filing');
+    if (!host) return;
+    renderFilingOptions(host, {
+      id: 'bulk', kind: 'paste',
+      placements: ['ask', 'version', 'copy', 'replace'],
+      defaultPlacement: 'ask',
+      folderLabel: 'Folder (own field above is used for new assets)',
+      showFolder: false,
+      showTrack: false,
+    });
+  }
+  /** The landing the CREATE round files under: the block's placement. */
+  function bulkDupPlacement() {
+    const fo = readFilingOptions(document.getElementById('bulk-filing'));
+    return fo.placement || 'ask';
+  }
 
   document.querySelectorAll('[data-create-have]').forEach(b =>
     b.addEventListener('click', () => {
@@ -706,6 +731,7 @@
       try {
         const boot = await fileIntake({
           text: raw, mode: 'auto', folder, track, style: activeStyle(),
+          dup: bulkDupPlacement(),
           groupBatch: createMode.batch && document.getElementById('bulk-group').checked,
           batchLabel: '' });
         if (boot === null) { toast('INTAKE CANCELLED', 'Nothing was written.', 'warn'); return; }
@@ -760,6 +786,7 @@
       const boot = await fileIntake({
         text: out, mode: 'auto', folder, track, style: activeStyle(),
         briefs,
+        dup: bulkDupPlacement(),
         groupBatch: createMode.batch && document.getElementById('bulk-group').checked,
         batchLabel: '',
       });

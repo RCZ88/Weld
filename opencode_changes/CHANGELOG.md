@@ -1,0 +1,1182 @@
+# DesignBridge Studio — Changelog
+
+Versions are `YYYY.MM.DD-N` (N = subversion within the day). The same
+stamp shows in the UI header, `/api/health`, and `/api/changelog`, so
+"which build is running?" always has one answer.
+
+## 2026.12.4-4 — one fixed minimize/close pair, and a real tab bar
+
+### The problem this version is about
+A popup could grow a second minimize button in a different corner: the fold
+control was injected into a guessed header row, then rebuilt on the row the
+geometry check picked, and the old node was never removed. A remembered fold
+could also leave a popup closed with no obvious way back, and there was no
+single place that answered "which popups are open, and which are minimized?"
+
+### THE WINDOW CONTROLS (73-windows.js, studio.css)
+- Every popup now gets exactly ONE minimize + ONE close, in the same place:
+  the end of its real top row. The pair is a single DOM node that is MOVED
+  when the header is re-resolved, never rebuilt - the double-minimize bug
+  cannot return.
+- The popup's own X is hidden and driven from the fixed close, so the real
+  close handler still runs. Popups with no X fall back to CANCEL/CLOSE, then
+  to hiding the backdrop.
+- Every static backdrop is auto-wired at boot, including the ones the old
+  registry skipped (animate, texture library, palette sheet, project
+  history, block plan, folder picker). Runtime modals stay covered by the
+  existing observer, and a rebuilt card gets its pair put back.
+
+### THE TAB STORE & TAB BAR
+- `designbridge.win.tabs` is the single record of which popups are open and
+  which are minimized (title + backdrop id; positions stay in the per-window
+  keys).
+- Minimize docks the popup into a bottom-centre tab bar. The chip restores
+  it, the chip's X closes it properly. Open popups also appear as chips, with
+  minimized ones highlighted. A chip is two real buttons (restore + close),
+  so both are keyboard- and screen-reader-reachable.
+- Minimized tabs survive a reload as dormant chips and re-run their real
+  open function when restored; tabs with no safe opener expire instead of
+  restoring an empty shell.
+- Old `::fold` keys are deleted on boot and any folded card is unfolded, so
+  a stale collapse can never hide the UI again. RESET ALL WINDOWS clears the
+  tab store too.
+- Browser-verified: one minimize/close pair per popup; minimize docks and
+  restores; the chip's X closes both a live and a dormant tab; a minimized
+  command palette survives a reload and comes back with its input and list;
+  the settings native X is hidden and the fixed close drives it; open and
+  close both update the chip list.
+
+## 2026.12.4-3 — the collapse fix, geometric primitives, and the bundle cleaned
+
+### The problem this version is about
+One minimize press folded every dynamic popup at once (they all shared one
+persistence key, "dyn"), a fold could hide the wrong row (a bottom Cancel
+button or a floating X could be picked as the "header", leaving a coloured
+empty card with no way back), and popups rebuilt by their own render
+functions lost their window wiring entirely. On top of that the model track
+spoke only in axis-aligned boxes, and the bundle shipped AI-generated tree
+prototype files the operator never made and did not recognise.
+
+### THE WINDOW SYSTEM, REBUILT (73-windows.js)
+- Per-popup identity: explicit key > backdrop id > card id > title hash >
+  none. No popup ever reads another popup's fold state again - folding one
+  can no longer fold the rest. A popup with no stable identity keeps its
+  fold in memory only, which is still one independent state per element.
+- Top-zone header detection: only a close button in the top band of the card
+  may drive header choice, and the guess is re-verified against real
+  geometry every time the popup actually shows. A footer Cancel or a
+  floating X can never again become the drag/fold row.
+- Guaranteed way back: a fold is only ever applied or restored when a real
+  fold button exists on the same header row; closing a folded popup now
+  closes it instead of silently unfolding it; double-clicking the fold
+  button forgets that panel's saved position and fold state.
+- Self-healing wiring: registry modals re-resolve their card on every DOM
+  rebuild, and runtime-built ID-styled overlays (cleanup, stats) are caught
+  by id even though they carry no fixed/inset classes.
+- RESET ALL WINDOWS in the settings modal (and window.dbWinResetAll() in the
+  console): forgets every saved window position and fold state - no
+  combination of remembered states can leave the UI unreadable.
+- Legacy "dyn" keys written by older builds are deleted on first boot.
+
+### GEOMETRIC PRIMITIVES on the model track (designbridge.py)
+- New statements in the same grammar and the same bones: `cyl` (r2= taper,
+  hole= pipe), `sphere`, `dome`, `cone`, `pyramid`, `wedge` (dir=n|s|e|w),
+  `hexagon`, `prism n=3..64`, `ngon` (n=8 default). Each accepts `spin=`
+  yaw, `tilt=` pitch and `array count= dx= dy= dz=` stamping; boxes accept
+  `array` too. One line can now stamp ribs, spikes, teeth or fence posts.
+- They flow through EVERYTHING with no new plumbing per consumer: the ASCII
+  views, the colour PNG preview, the 3D viewport payload, the GLB and OBJ
+  exports, the model report (boxes + shaped prim counts per bone).
+- Winding is correct by construction (measured: cylinder volume matches
+  pi*r^2*h within tessellation tolerance); every malformed parameter is a
+  loud diagnostic with a FIX line, never silent geometry.
+- 18 new regression tests in checks/test_model_prims.py, all passing; the
+  AI-facing grammar prompts teach the primitives with a choice guide
+  (barrel = cyl, helmet = dome, crystal = hexagon, spikes = cone array...).
+
+### THE BUNDLE, CLEANED
+- flora_sources/ (the two AI-generated prototype trees, their previews and
+  exports) moved OUT of the studio bundle into a separate flora_prototypes/
+  folder next to it - they were review artefacts, not studio content, and
+  they did not match anything the operator had actually made.
+
+### CHECKS (all executed against the running studio)
+- checks/test_model_prims.py 18/18; checks/test_geometry.py 35/35;
+  designbridge selftest, florabridge selftest, verify_prompt_ops.py;
+  checks/verify_all.py 40/40 against a live server on :8777.
+- Browser-verified: fold one popup -> every other popup unaffected; folded
+  state survives close/reopen per popup; unfold restores the contents;
+  RESET ALL WINDOWS clears every saved key.
+
+## 2026.12.4-2 — the flora track, geometry-aware validation, and the relay gaps closed
+
+### The problem this version is about
+Trees compiled as buildings. Track choice was a SIZE rule - small trees to
+the model track, large ones to the structure track - when the real fault was
+vocabulary: the Core 12 is columns, girders and slabs, and no amount of size
+budget turns architecture into botany. The validator agreed with anything
+that filled adjacent cells, the rotation table answered `ori=4` when a human
+meant "flip it", two ops named in every design document (GROUND_EXTEND,
+DIAG_BRACE_45) did not exist in the grammar, and out-of-bounds cells
+vanished without a diagnostic.
+
+### THE FLORA TRACK (florabridge.py, new)
+- Organic vegetation is its own track at ANY size, routed by the first
+  token `flora` and hinted for AUTO assets (tree/mangrove/cedar/...).
+- Trunks, roots (buttress/stilt/flare with terrain embedding), branches at
+  explicit junctions with sub-forks, canopy as noise-displaced watertight
+  lobes centred ON branch tips, and secondary vegetation: moss, vines,
+  fungal shelves, needle tufts, hanging/biolum fronds, and DECLARED floats
+  (`float <id> reason="..."`).
+- Continuous surfaces: parallel-transport rings bridged per section, so a
+  trunk of many sections is ONE tube - no seams, no stacked boxes.
+- Geometry-aware validation over sampled surfaces: connected components,
+  root->trunk->branch path, unintended gaps, junction distance, ground
+  anchoring, out-of-bounds always reported, floats only when declared with
+  a reason. CONTACT_TOL = 1.4 px; an edge kiss never samples.
+- Six preview views per asset (front/rear/side/three-quarter/silhouette/
+  connectivity diagnostic) rendered by designbridge's software renderer,
+  plus STL/OBJ/strata.flora.v1 JSON exports with px_per_m baked in.
+- Units resolved and enforced everywhere: 16 px = 1 m (24x32x24 = 1.5x2x1.5 m,
+  not 3x4x3), printed in every report and asserted in the tests.
+
+### GEOMETRY-AWARE VALIDATION (structurebridge.py)
+- `cells_touch()`: two neighbouring cells connect only when their ACTUAL
+  rotated shapes share surface (5x5 sampled face grids, cached). The
+  slab_half stacking gap, the girder's zero horizontal contact, and floating
+  chunks are now detected and named.
+- Floating geometry and out-of-bounds placements are ERRORS that block
+  READY; `put()` records every discarded coordinate instead of returning
+  False silently.
+- `verdicts = {syntax, geometry, visual}` ride every CompileResult; a
+  geometry FAIL blocks READY exactly like a syntax error (was: warnings
+  sailed past the gate).
+- Semantic orientation names derived at import by probing the rendered
+  pieces (`ori=top`, `ori=along_z`, `ori=solid-low:north`, `channel:x/z`,
+  `cut:<side>`), resolving to VERIFIED engine indices; the lexicographic
+  table itself is untouched (FormLUT compatibility), duplicate names resolve
+  to the identity index, integer oris are range-checked instead of clamped.
+
+### THE MISSING OPS ARE GRAMMAR NOW
+- `ground_extend` and `diag_brace_45` added as forms 12/13 - appended, so
+  engine FormLUT indices 0-11 are byte-identical; the engine needs matching
+  rows with the same piece definitions.
+
+### THE RELAY GAPS (from the operator's list)
+- Clicking an asset in WORLD mode adds it to the world palette (already
+  wired; verified end to end with the palette picker and mesh placement).
+- Plan history rows are clickable RESUME pages (verify pass; the archive
+  carries where each plan stopped and what ran).
+- The mystery glow behind the top panels: the header LED ring, telemetry
+  capsule ping and the hardware card's activity sweep all ran FOREVER.
+  The LED now flashes once per compile result; the telemetry dot is static;
+  a folded hardware card pauses its sweep and dims its dot - folded means
+  visually still.
+- Folders are objects: Ctrl/Cmd+click a folder selects everything inside
+  (structure kept, sub-folders included), matching the context menu's
+  "Select all N inside".
+- Flora taught to the studio: document routing, AUTO hints, UI track
+  icons/labels, self_check_source accepts flora documents (verdicts + ASCII
+  side footprint).
+
+### VERIFIED
+- checks/test_geometry.py (NEW, 35 tests): adjacency (cube/cube, column
+  75%, girder 37.5% + its real horizontal gap), connectivity (stacked slab
+  gap fails, ori=top/bottom stack passes), orientation mapping round-trips,
+  Core 12 index stability, OOB reporting, flora building/junctions/floats/
+  embed/unit math, studio routing. 35/35 PASS.
+- designbridge.py selftest: all good. florabridge.py selftest: PASS
+  (2,860 tris; OOB branch reported).
+- Prototypes: tree_sluice_cedar_m and tree_abyssal_mangrove_m compile PASS
+  on syntax AND geometry, each with six rendered views, STL/OBJ/JSON exports
+  and a distinct silhouette ((moved) flora_prototypes/). Evidence and rubric scoring in
+  QA_REPORT.md; the audit trail in TECHNICAL_AUDIT_FLORA.md.
+
+## 2026.12.4-1 — every studio feature is now an op an AI can plan for
+
+### The problem this version is about
+The last round made plans able to READ and WRITE the library, but the
+studio's prompt features were still click-only: the engineered
+single-asset prompt, the role briefings, the batch restyle round and the
+failing-assets count all lived behind buttons the AI could not ask for.
+A plan that wanted a fresh prompt had to restate the library state
+inside a relay step, guessing at texture names and folder paths. And a
+generated design document had no self-check on the human-relay path: the
+first proof it compiled was the round that failed.
+
+### THE PROMPT FEATURES, AS PLAN OPS
+- **`prompt`** - `{"op":"prompt","asset":"watchtower","mode":"new_take",
+  "instruction":"..."}` builds the studio's own engineered prompt for up
+  to 6 assets, enriched exactly like the /api/prompt door: real folder
+  tree, real texture names, resolved style lock, the asset's animation
+  lock. The runner opens a stop page - COPY THE ENGINEERED PROMPT - with
+  the prompt and a reply box; the pasted documents ride the report back
+  to the planning AI, whose next plan compiles them.
+- **`role`** - `{"op":"role","role":"coder"}` builds a role briefing
+  (artist / coder / texture / worldbuilder / automation) as a stop page:
+  the first message of a fresh chat, built by the studio, not restated
+  by the planner.
+- **`restyle`** - `{"op":"restyle","folder":"village"}` (or an explicit
+  `assets` selection) builds ONE batch-restyle prompt under the folder's
+  resolved style lock; the reply is one redesigned document per asset,
+  each filed as that asset's next revision when pasted.
+- **`errors`** (read op) - `{"op":"errors"}` returns every failing head
+  revision exactly as the red header badge counts them: per-folder and
+  per-asset rows with error counts. The repair plan is written from data,
+  never from a QA ask_human stop.
+- All four are stops that execute nothing: identical in preview and
+  apply, never counted as done or failed, rendered by the same
+  copy/paste page machinery as `relay` (with their own icons and page
+  titles in the plan rail), and taught in the plan prompt and the
+  ops cheat sheet. Plans containing them are archived as `plan` kind.
+
+### THE SOURCE SELF-CHECK (checks/self_check_source.py)
+- A design document an AI writes can now be dry-run through the REAL
+  compiler before it costs a round: `python checks/self_check_source.py
+  <reply>`. It accepts every reply shape - a raw document file, many
+  ```fenced blocks, a {"sources":[{name,source}]} file, a plan's compile
+  steps, or a pipe - and per document reports PASS/FAIL, the compiler's
+  diagnostics, bounds and part/bone/layer counts, the DISTINCT COLOUR
+  SLOTS the next slotmap step can bind, and a TOP-DOWN ASCII FOOTPRINT
+  of the shape (models and structures; top surface per column, one
+  character per colour with a legend). Exit 0 only when everything
+  compiles. World ops keep their own checker (self_check_world.py).
+- Taught where rounds are made: the plan prompt's compile section, and
+  the engineered prompt's OUTPUT CONTRACT now end with the self-check
+  instruction - "run checks/self_check_source.py on my reply and paste
+  the report back" - so every generated code segment is verifiable from
+  the self-check before it is applied. checks/README.md documents both.
+
+### VERIFIED
+- checks/verify_prompt_ops.py (new): seeds a scratch library, then
+  previews AND applies a plan carrying prompt/role/restyle/errors +
+  malformed stops; asserts the built prompts carry real state, the
+  stops are not counted as machine steps, the library is untouched by
+  prompt rounds, the plan prompt teaches the new ops and the self-check,
+  and the errors op sees a failing asset. planPages' stop-splitting is
+  behaviour-tested in node (7 pages from 5 stops). All four track kinds
+  (model / structure / texture / broken) verified through the self-check.
+
+## 2026.12.3-2 — the relay loop: the AI does the work, you carry the paper
+
+### The problem this version is about
+The automation loop kept asking the OPERATOR to be the eyes: `find`
+returned counts with the names dropped, the report footer pasted a
+60-name library stub, plans closed with no way back, a plan that needed
+something generated had no door for the prompt that would generate it,
+and the whole studio had no project-scale version history. The operator
+was supposed to be a transport pipe - copy the plan in, copy the report
+out - but the protocol kept offloading its own blind spots onto them.
+
+### THE RELAY PROTOCOL (strata.report.v2)
+- **The report carries the DATA, not the summary.** Every read op's full
+  answer rides the report the operator copies back: `find`'s findings,
+  `query`'s page of rows with total/offset/next, `inspect`'s sources,
+  `validate`'s issues[]. Steps carry an honest state - `done` / `failed`
+  / `read` / `not run`. The truncated 60-name `library` footer is GONE:
+  an AI that needs names asks with a query op, it does not get a stale
+  stub.
+- **The read ops the AI never had:**
+  - `query` - the paged library read behind /api/query (`what` is
+    assets / tree / catalog / unfiled / textures, with folder, track,
+    search, limit, offset, order). Runs identically in preview and
+    apply, because reading changes nothing.
+  - `inspect` - asset DEFINITIONS: the head revision's full source, its
+    track, folder, colour slots, animation clips, bounds, compile
+    errors. The AI can finally read what it is asked to fix.
+  - `validate` - automated diagnostics (compile status, never-compiled,
+    no-geometry, unbound colour slots, no-clips) as issues[]; the repair
+    plan is written from it, not from a QA checklist for the operator.
+  - `snapshot` - a turnaround contact sheet of 1-4 assets (head renders
+    + bounds + clips) the runner composes into one image to paste back
+    beside the JSON.
+- **`relay` - the EXTERNAL AI turn.** A plan that needs something only
+  an AI outside the loop can produce carries the prompt for it; the
+  runner's relay page surfaces COPY THE PROMPT -> paste your AI's reply,
+  and the reply rides the report back to the planning AI. A plan that
+  needed generated material without a relay step was a plan that
+  guessed.
+- **`copy`** - duplicate assets with their whole history; **`ask_human`
+  is demoted** in the teaching to what it should be: destructive
+  approvals and creative forks only, never a checklist the studio can
+  answer itself. The prompt's rules now say it out loud.
+- **Read-op data is SHOWN, not only carried**: each read step on a page
+  renders its first rows as a table with COPY THIS DATA, so the operator
+  sees the names too.
+
+### PLANS REOPEN
+- **A closed-but-unfinished plan is reopenable from the AUTOMATE panel**
+  (the PLAN IN PROGRESS card: where it stopped, how much ran, RESUME /
+  DISCARD) - and from ⌘K, and the boot toast still says so.
+- **History entries reopen**: every executed plan stores its own text
+  (`planText` in the automation log), and the history view gains a
+  REOPEN button that loads it back into the runner.
+- The runner's saved plan survives reloads as before; a plan too big
+  for localStorage drops the read data first (re-running a read page
+  brings it back) instead of saving nothing.
+
+### PROJECT VERSIONS - the studio's own git (74-project-vcs.js)
+- **`/api/vcs/status|commit|log|diff|restore`**: the whole library as
+  one versioned thing. Status lists the working changes vs the last
+  commit (added / changed / removed, each named with folder, head,
+  status); a commit freezes every asset's head source, folder and track
+  with a message and an author (the AI signature); the log shows every
+  version with what it changed; a diff names what a commit added,
+  changed and removed; RESTORE rolls the library back through the
+  studio's own doors (recreate, refile, recompile as new revisions), so
+  per-asset history is never rewritten.
+- **The AUTOMATE panel carries the card**: the working-changes line
+  (clean, or N uncommitted: a new · b changed · c gone), COMMIT (message
+  + which AI + which chat, remembered for the next one), and VERSIONS
+  (the log, WHAT CHANGED per commit, RESTORE THIS with a confirm).
+  ⌘K knows it too.
+
+### THE WORLD LANGUAGE GREW LOGIC (worlds.py)
+- **CONTROL OPS in db.world.ops.v1**: `for` (from/to/step, nested),
+  `while` (cond, with a runaway cap of 10000 passes), `if`/`then`/`else`,
+  `repeat`, and `let` for `$variables`. Arithmetic (`+ - * / %`,
+  parentheses) works anywhere a number does - `at`: `["$i", 1, "$w*2"]`.
+  Conditions: `== != < <= > >= and or not`. A wall of 40 identical rows
+  is one loop, not 40 pasted ops; the apply report says how many ops the
+  control layer expanded (and a runaway loop fails with the reason).
+- **The world prompt teaches all of it**, and the example now carries a
+  let+for.
+- **WHAT'S IN THE PROMPT**: the world panel's new door answers it before
+  the copy - every section of the world prompt (vocabulary, the world as
+  it stands, the asset list, style/light/motion) with its real size at
+  the CURRENT library, plus the total. `manifest:true` on
+  /api/world/prompt; a `sections` map can slim the prompt itself.
+- **The AI doors have names that say what they do**: COPY THE AI PROMPT
+  - BUILD/EDIT THIS WORLD · PASTE THE AI'S JSON · COPY THE WORLD AS
+  JSON · AI PICKS THE TEXTURES · COPY ONE FOLDER'S ASSET NAMES. Each
+  with a full tooltip of what lands on the clipboard and what to do
+  with it. "OPS PROMPT / TEX AI / COPY JSON" are gone.
+
+### INTAKE: traceable and clean
+- **WHERE THIS CAME FROM is required**: the intake popup asks WHICH AI
+  and WHICH CHAT (remembered across rounds, prefilled from the last
+  one; a hand-made, no-AI checkbox opts out). Every asset the round
+  files carries the signature - the SOURCES view answers "which model
+  came from which chat" for every asset in the library, not only the
+  ones a plan touched.
+- **KEEP ONLY THE DSL (on by default)**: the compiler reads only the
+  statements of the studio's own grammar; the model's chatter around
+  the documents ("Here are the 4 models", "1. tower - the keep",
+  closing pleasantries) is dropped, and the receipt says how many
+  chatter lines were skipped.
+
+### Also in this round
+- **The 1000-model picker problem, solved as UI**: the scene/world
+  asset picker renders in chunks of 60 cards with a SHOW MORE row and a
+  live "N of M shown" count, plus track filter chips (ALL / model N /
+  prop N / structure N) beside the search - never 1000 img tags in one
+  paint, never "80 cards and the rest is a text line".
+- **Clicking an asset adapts to the mode**: in WORLD mode a library
+  click ADDS the asset to the world canvas; in SCENE mode it adds it to
+  the scene; only CAD mode opens the editor. The click no longer steals
+  the surface you are working on.
+- **The glow behind the center top panel is gone**: the floating HUD
+  capsules (telemetry, lit, ortho, build) now clamp BELOW the frosted
+  header - a dragged capsule used to slide under it (z-10 under z-30)
+  and pulse through the blur forever, unseeable and ungrabbable.
+  Restored positions re-clamp against the current header too.
+- **The plan-steps prompt pane is a real scroll area** (taller cap,
+  contained overscroll) - "the scroll doesn't suffice" is over.
+- **`and N more` spots teach the query door** in the slotmap/batch
+  prompts, so a round that needs the rest can ask for the page instead
+  of guessing.
+
+## 2026.12.3-1 — replace, not just add; windows that move and fold
+
+### The problem this version is about
+A batch import into assets that already exist had no REPLACE at all: the
+choices were add-on-top, copy-beside or skip, and the decision dialog
+named nothing but a bare asset name — no folder path, no head revision,
+so "what is this replacing?" was unanswerable. The floating glass panels
+over the stage could not be moved, the popups could not be folded, and
+a world prompt that carries every asset name grows with the library
+instead of with what the build needs.
+
+### Batch import can now REPLACE the existing models
+- **REPLACE HEAD is a real decision** in the duplicate-names dialog (and
+  `dup=replace` / `decisions[name]=replace` on /api/intake): the head
+  revision's SOURCE is overwritten by the imported document, in place —
+  same revision slot, same tag, new source, new report, new date. No
+  extra revision row appears; the old source stays in chat_history, so
+  nothing is truly lost. The old choices keep their meanings: NEW
+  VERSION (added on top), NEW COPY, SKIP.
+- **The dialog says WHAT is being replaced and WHERE it lives.** Every
+  row now carries the asset's folder path (`village/tower (unfiled)`),
+  its head revision (tag · status · errors · date), and a per-choice
+  effect line spelled out ("the head revision's source is overwritten…
+  same tag, new date"). ALL: REPLACE HEAD joins the one-click row.
+- **The intake detect line names the destination** ("2 documents into
+  village/ · 1 replace/extend existing · 1 new") and the AUTO explainer
+  says REPLACE is on offer. The receipt labels a replaced row
+  "REPLACED v4 of tower" instead of pretending it was a version.
+- **Escape closes the intake popup** like every other door.
+
+### THE WINDOW SYSTEM — free but closed-ended (73-windows.js)
+- **The floating glass panels over the stage move now.** The telemetry
+  capsule and the LIT capsule grow a grip pill; the ortho strip drags by
+  its title row; the BUILD inspector drags by its header (a press that
+  moves is a drag, a press that stays is its existing fold). Each
+  remembers where you put it.
+- **Free while dragging, neat where it lands.** The release snaps to an
+  INVISIBLE 16px GRID — free movement, closed-ended coordinates — and
+  the snap GLIDES there with an ease-out curve. While dragging, the
+  panel chases the pointer through a small smoothing spring: it
+  accelerates to catch up and decelerates as it settles. Windows are
+  clamped inside the viewport, never off it.
+- **Every popup folds.** Each modal card (intake, create, ask, find,
+  command palette, prompt palette, batch mapping, scene picker, stats,
+  cleanup, plan steps, locks page, feature matrix, settings, rename,
+  jsonpick, texlib, branch map — plus every lazily-created modal: batch
+  workshop, selection batch, errors panel, identity card, plan runner,
+  history, sources, texgroups…) gains a "–" beside its close button.
+  Folded, only the header row remains; one click on it unfolds; the
+  fold state and the position are remembered per popup.
+- A real drag eats the click that follows it, so dragging by a fold
+  header does not also fold.
+
+### The world prompt's asset list comes in STAGES
+- **STAGED (the default)**: the ops prompt carries the FOLDER CATALOG
+  (every folder with its counts and tracks) plus ONE page of real names
+  (60). The AI states which folder it needs — "paste the names in
+  <folder>/" — and STOPS; the world panel's new **FOLDER NAME PAGES**
+  door answers that in one click (pick the folder from chips, copy a
+  150-name page with how many are left). The prompt teaches all three
+  stages. A prompt that stays small at a library of any size.
+- **FULL** is one toggle away in the world panel: every placeable name,
+  up to the cap — and the cap is real now. The old 800-request was
+  silently clamped to 500 inside `query_names_page` (the "first 800 of
+  more" line could never fire); the ceiling is 2000 and the full-mode
+  message tells the truth.
+
+### Also fixed
+- **COPY failed everywhere**: `copyTextRobust` called itself recursively
+  instead of `navigator.clipboard.writeText`, so the async clipboard
+  path always threw and every copy fell back to the legacy path. The
+  clipboard works again.
+- **The world canvas's vertical edges sat displaced from the box**: the
+  corner posts were centred ON the corner coordinates, so half of each
+  post hung outside the volume. They are pulled flush inside now.
+- **⌘K knows everything**: Create, Intake, SELECT BATCH PROCESSES,
+  BATCH FIX, RESTYLE FOLDER, map textures, the errors panel, the plan
+  prompt in steps, automation history, sources, the AUTOMATE panel, the
+  identity card, All prompts, and (in world mode) the ops prompt, the
+  FOLDER NAME PAGES door and copy-JSON.
+
+## 2026.12.2-5 — the world, the whole library, and the batch door on the selection
+
+### The problem this version is about
+Six operator reports, one theme each: the world builder's texture change
+repainted everything already placed; its block preview never showed the
+form; the canvas was invisible until a placement bounced off it; the
+batch rounds hid behind folders when the operator had ticked exactly
+what they wanted; the error count was nowhere at the top; and a world
+prompt that listed 60 assets could not place a library whose structures
+sat past the page.
+
+### The world builder — textures that respect the past
+- **The TEXTURE click is a BRUSH.** Click a texture and the NEXT blocks
+  you place wear it; nothing already placed changes. The old behaviour
+  (one click, every block of the material repaints) is now the explicit
+  door: SHIFT-click binds the material, and PAINT applies the brush to
+  blocks that already exist. A placed block carries the texture it was
+  placed with (`tex` on the cell, rides the saved world).
+- **The ghost preview IS the form** - stair, slope, column, rotated by
+  the current ori. A box preview for a stair was a lie.
+- **PICK takes the texture too**; the stats line says the brush is armed.
+
+### The world builder — a canvas you can see and resize
+- **The canvas border is on stage**: bright edges, a faint glass shell,
+  four corner posts - the volume reads as a place with walls. Rebuilt on
+  every resize, never raycast.
+- **CANVAS controls in the panel**: X/Y/Z and RESIZE, plus 64 / 128 /
+  192 / 320 presets. The ceiling is raised to **320 x 160 x 320**
+  (was 192 x 96 x 192); the fill ceiling to 64,000 cells. A shrink says
+  how many blocks outside the new volume were removed.
+- **The OUT OF BOUNDS toast names the canvas** - and now there is
+  something to see when it says so.
+
+### The world builder — motion
+- **Placed assets play their clips**: each placed model with animations
+  gets a clip picker (and speed) in the PLACED list; the clip rides the
+  saved world (`anim`, `animSpeed` on the asset entry). The pose
+  machinery is the same one the stage uses - keys, eases, spins.
+- **BLOCK STRUCTURES MOVE**: tool 6 (GROUP) drags a footprint and names
+  the region - it grows to cover everything standing on the footprint.
+  Give it motion in the panel: **wind** (sway about the base - trees,
+  banners), **bob** (lanterns, drones), **spin** (turbines, signs),
+  **pulse** (cores, hearts), **explode** (every block pushed from the
+  group's centre - the exploded diagram by degree). Groups and anims
+  ride the saved world and the ops vocabulary below.
+
+### The world ops vocabulary grew up
+- `sun` op - the light rig mid-build (az/el/sky/exposure, any subset).
+- `texture` op - the material-wide bind, the only retroactive texture
+  change.
+- `group` / `ungroup` / `anim` ops - the motion above, by name.
+- `sfx` / `vfx` / `projectile` / `camera` ops - the TRANSIENT layer:
+  cues the apply response carries back, the viewport plays once (sound,
+  particles, a shot, a shake), never saved. A moment is not a block.
+- `paint` takes `group=` and `tex=`; `asset` takes `anim`/`animSpeed`.
+
+### The world prompt carries the world, and EVERY placeable asset
+- `/api/world/prompt` rides the CURRENT world document: canvas, sun,
+  materials with colours and counts, what stands where and playing what,
+  groups and their motion. The client sends counts, not the block map -
+  a 60,000-block world costs the same copy as an empty one.
+- **Every placeable asset, grouped by folder, no 60-name page.** The
+  "none of the 33 structures are in the first 60 assets" failure is
+  dead: a name the AI cannot see is a name it cannot place, so it sees
+  them all (up to 800, then the query door).
+- The prompt teaches the whole vocabulary - ops, forms, materials,
+  textures, groups, anims, events, LIGHT, MOTION - and says SAVING IS
+  AUTOMATIC: applying is saving.
+
+### SELECT BATCH PROCESSES - the batch door on the selection
+- **Tick assets, open ⋯, SELECT BATCH PROCESSES**: a menu of every batch
+  operation aimed at exactly what is ticked - fix the errors (one repair
+  prompt for the selection), restyle (the first asset's folder lock is
+  the default contract), map textures, animate, copy the contents (each
+  document under its name), one batch prompt, rename, export, delete.
+  The batch-fix modal runs the selection round through the same
+  scan/prompt/file machinery.
+
+### THE ERRORS BADGE - the count, at every scope
+- **A red pill in the header** with the studio's failing head revisions.
+  Click it: errors per folder (each with a FIX FOLDER round), per asset
+  (click to open it where its report lives), and FIX EVERYTHING - the
+  whole-studio repair round. `GET /api/errors`; the same counts the
+  repair prompt is built from, so the badge, the panel and the round can
+  never disagree.
+
+### Notes that parse, provenance that shows
+- **The `note` statement is in the STRUCTURE grammar** ("the keep
+  predates the wall; the gap is deliberate") - it always existed for
+  props; buildings rejected it. The report prints YOUR NOTES and the
+  payload carries them.
+- **Pasted answers are read for what the AI said**: the one-liner under
+  each `## <asset>` header becomes that revision's NOTE (no more
+  "Intake 3 of 4"), `deviations:` lines ride along, and a
+  `{"signature": {...}}` object stamps every asset the round filed -
+  same provenance machinery plans use. `GET /api/sources` answers
+  "which AI made this" for pasted rounds too.
+- **Revision cards show the full date** (was HH:MM) and an `Ⓐ <model>`
+  chip for revisions that landed under a signature.
+
+### CUSTOM SFX - authored like anything else
+- **`sfx <name> <voice>` is a model-grammar statement**: eight voices
+  (thump slash boom chime whoosh laser roar blip), tuned by
+  wave/freq/freq2/dur/gain/attack/decay/noise/sweep/tune. Events fire
+  one with `sfx=<name>`; the viewport SYNTHESISES it with WebAudio (no
+  files, no loading); `VFX.playSfx` is public for world cues. The
+  worked example fires one; the prompt teaches it; sfx nobody fires is
+  a warning, like fx.
+
+### TEXTURE GROUPS - the library by palette
+- **Named groups of textures, saved server-side** (`/api/texgroups`).
+  The TEXTURE LIBRARY renders per group with filter chips; the world
+  builder's brush grid follows the same filter.
+- **FROM LOCK seeds a group from a folder's style lock**: the lock's
+  named palette (`moss #5A7A4A`...) decides membership by each
+  texture's dominant colour, matched client-side from the thumbnails.
+
+### Also
+- The plan-steps world door and the paste dialog play the events the
+  apply returns; a cue that fails plays nothing and breaks nothing.
+
+## 2026.12.2-4 — batch everything; the craft layer; docks, not overlays
+
+### The problem this version is about
+Five operator reports, one theme: the batch flow did not trust the
+folder's own configuration, the world builder's textures did not exist,
+the two stage UIs floated where nothing could move them, and the AI was
+taught how to be LEGAL but never how to be GOOD.
+
+### The batch popup now confirms the style it will apply
+- **A STYLE CONFIRMATION banner in the batch popup** — stage 1 and
+  stage 2 both. Pick a folder and it states the lock ladder (studio →
+  project → folder, inner over outer, the winner marked), the folder's
+  own shape budget with its provenance, and the palette. The
+  "it applied the wrong style even though the folder has its config"
+  bug had two halves and both are fixed:
+  - **The shape budget followed the OPEN ASSET, not the folder.** A
+    folder can now carry its own scoped style budget (SETUP → PROJECT
+    DEFAULTS → style budget: cx / detail / proportions per scope), and
+    a batch filed into a folder follows THE FOLDER's budget unless the
+    operator bends it in step 2.
+  - **Two silent vocabulary drops**: the shape controls say
+    stubby/even/mixed/lanky and x/y/xy while the budget text says
+    cubic/mixed/elongated and mirror-x/mirror-z/radial. Unknown words
+    silently became "mixed"/"none" — a folder that locked "stubby" or
+    "symmetry x" lost it in every prompt. Both vocabularies now
+    translate.
+- **The include switches from the sidebar's step 1 are mirrored in the
+  batch popup**: BRIEF / SPEC / ANIM / DOCTRINE / LOCK. SPEC off states
+  the grammar once as "already in this chat" instead of pasting it
+  again — a batch prompt in a long conversation was half repeated
+  grammar.
+
+### BATCH FIX — a whole folder's errors, one round
+- **FIX ALL ERRORS** (the AUTOMATE panel's BATCH WORKSHOP card, or the
+  folder's right-click): the studio scans the folder, lists every asset
+  whose head revision fails with its error counts, and compiles ONE
+  repair prompt — the grammar once per track, the compiler's own error
+  lines per asset, their current documents, the folder's lock so a
+  repair cannot restyle. Paste one answer and every fixed model is
+  filed AS THE SAME ASSETS' NEXT REVISIONS, all at once. Worst-first
+  over 24 splits into rounds and says so.
+- **RESTYLE FOLDER** beside it: one style lock applied to every asset
+  in a folder, the same one-prompt round, filed the same way. The lock
+  box is prefilled with the folder's own ladder.
+- The workshop card gathers the rounds that already existed too:
+  MAP TEXTURES, ANIMATE, RENAME FROM A LIST.
+
+### The design doctrine — the craft layer, ON by default
+- The operator's GUIDE DESIGN document is processed into two prompt
+  sections: **ARCHITECTURAL DOCTRINE** (structure track — massing
+  60/30/10, base-shaft-crown, layered passes, material value
+  separation, playable proportions, lighting arithmetic, a
+  pre-send checklist) and **INDUSTRIAL DESIGN DOCTRINE** (prop track —
+  form hierarchy with an area of rest, the no-naked-primitive law for
+  revolve stations and extrudes, bevels and seams without booleans,
+  zero-interpenetration assembly math, ergonomics).
+- Optional but ON: a DOCTRINE switch in the batch popup (and the
+  `doctrine` flag on /api/prompt) turns it off where the chat already
+  carries it. The prompt verifier lists "Design doctrine" as a section.
+- The structure grammar now documents what the compiler actually
+  accepts but never taught: the **`clear`** carve verb (new in this
+  build), **`zone`** declarations, and **`light=0..15`** on materials.
+
+### structurebridge fixes (from the audit in the guide)
+- **`door` no longer punches through the floor slab** — an opening
+  starts one cell above the floor line, so a doorway is a threshold,
+  not a hole.
+- **`window every=N` can no longer eat the corner piers** — a repeated
+  window that would run into the last cell of the wall is skipped.
+- **`clear (x,y,z) (x,y,z)`** — the inverse of fill: interior doorways
+  between abutting rooms, stairwells, mezzanines, skylights.
+
+### The stage UIs are surfaces of the sidebar, not overlays
+- **SCENE and WORLD dock in the right slab** like AUTOMATE always did.
+  They used to float over the stage (absolute, left-6/top-24):
+  immovable, covering the left pod and the build HUD. The slab header
+  now carries a four-way segmented control — CAD | AUTOMATE | SCENE |
+  WORLD — one sidebar, four surfaces, nothing floats, nothing is
+  covered, and both panels gain the slab's width and scrolling.
+
+### The world builder can wear textures
+- **The texture library is in the world panel**: every texture the
+  studio has, thumbnails first, ALL shown by default (the empty grid
+  was the "cannot load textures" report). Click a texture to bind it to
+  the current material; click it again to take it off; bound materials
+  carry a marker.
+- **Textured block rendering**: bound materials draw with the texture
+  (planar UVs per block face — every 1x1 face maps the whole tile),
+  through the same cached tile loader the model slots use.
+- **The binds ride the saved world** (db.world.v1 now carries `tex`),
+  and the world ops prompt says textures exist.
+- **TEX AI**: the JSON round trip for an AI to choose the textures —
+  one prompt lists the world's materials (with block counts) and every
+  texture that exists; the reply is one `db.world.tex.v1` bind object,
+  previewed, then applied.
+
+### SETUP says what applies NOW
+- **WHAT APPLIES NOW** at the top of SETUP: for the open asset, the
+  resolved lock ladder (which level sets what, which one wins), the
+  folder's shape budget, and the animation lock it is judged against —
+  read from the same endpoints the prompt uses, so the card and the
+  prompt cannot disagree.
+- **THE ANIMATION LOCK CARD lives in SETUP** — the required clip set
+  per scope (studio or any folder) was reachable only inside the
+  ANIMATE dialog. Same endpoints, one home on the page whose job is
+  "set these once".
+- **Fixed while there**: reading an anim lock by `scope` (what every
+  client sends) was ignored in favour of `folder` (what nothing sends)
+  — a saved folder lock read back empty, which is why the setup seemed
+  to be missing. Both keys are honoured now.
+
+### Also fixed
+- **`/api/prompt` was raising UnboundLocalError on every call**: a
+  local `from studio.prompts import build_engineered_prompt` inside
+  the `/api/prompt/many` branch shadowed the module-level name for the
+  whole request method. Every single-asset prompt compiled fell back
+  to the offline stub. The shadowing import is gone.
+
+## 2026.12.2-3 — no popup past the screen; the plan prompt, in steps
+
+### The problem this version is about
+Two things the last round could not have shipped more visibly: the
+folder style config (the LOCKS page) could grow PAST THE SCREEN with no
+height limit and nothing to scroll, and the plan prompt was always the
+whole plan prompt — every section, every time, no matter that the round
+only wanted one folder retextured.
+
+### Fixed — no popup may outgrow the screen
+- **The LOCKS page and the FEATURE MATRIX had no height cap at all.**
+  Both cards were built with `h-[90vh]` — a class the frozen Tailwind
+  snapshot never contained, so it silently did nothing: the card grew
+  with its content, the body never scrolled, and everything past the
+  fold (including DONE) was unreachable. The class is compiled now, and
+  both pages additionally get the cap **by ID**, so no future class
+  rename can bring it back.
+- **Two more dead tokens died on the same pages**: `bg-[#0d0f14]` (the
+  card background — the pages were rendering TRANSPARENT behind their
+  blur) and the close button's tint. Plus the dead min-height spacers
+  (`min-h-[52px]`, `min-h-[58px]`, `min-h-[420px]`).
+- A **token audit** now covers every class the UI markup uses against
+  the compiled CSS — the "invented a class the snapshot never had"
+  disease has a checker, and every class in the new stepper passed it
+  before shipping.
+
+### Added — THE PLAN PROMPT, IN STEPS (AUTOMATE)
+A few steps on what this round actually needs, BEFORE any AI is asked
+to plan anything:
+- **STEP 1 — THE SCOPE**: the whole studio, one folder, or one project.
+  A scoped round's library page lists only what lives in that corner,
+  with the count for that corner.
+- **STEP 2 — THE FIELDS THE AI GETS**: every section of the plan prompt
+  as a checkbox with its REAL cost in characters (the contract, the
+  flow ops, find, the op index, every op in detail, the rules, the
+  folders, the library page, the projects, the colour slots, the
+  textures). **ESSENTIALS** and **EVERYTHING** presets; the contract
+  (head) is always in — it is the shape of the reply. NAMES PER PAGE
+  (20/40/80/150) bounds the library page.
+- **STEP 3 — THE ROUND**: one line on what this round is for; it rides
+  at the top of the prompt.
+- The assembled prompt is shown live with its exact size ("4,182 chars
+  · 33% of the full 12,705 — small enough to always copy"), rebuilt as
+  you tick, and **COPY THE PROMPT** / **PASTE ITS REPLY — RUN A PLAN**
+  close the round trip in the same popup. The RUN A PLAN dialog carries
+  **BUILD IT IN STEPS** for the same door from the other side.
+- The card is viewport-capped from birth (see above).
+
+### The server side of small prompts
+- **The plan prompt is assembled from named sections**, and only the
+  asked-for ones are built: `POST /api/runbook/prompt` with
+  `preset`, `sections` (list or id→bool map), `folder` / `project`,
+  `task`, `nameLimit`. No payload is the whole prompt, **byte for byte
+  as before** (verified against the 12.2-2 output).
+- **`POST {"manifest": true}`** answers "which fields can go in this
+  prompt, and what does each cost" — the stepper's opening call, and a
+  tool for agents.
+- **The colour walk only happens when colours were asked for** — it is
+  the slowest part of the whole prompt path, and a slim round skips it
+  entirely.
+- **The prompt was being built TWICE per request**: the handler called
+  `runbook_prompt` once for the text and once for the length. Every
+  plan-prompt copy paid double. Built once now.
+- **MCP**: `plan_prompt` gains `sections` / `folder` / `task` /
+  `nameLimit`, and a new **`plan_manifest`** tool lists the menu. The
+  planner role briefing teaches both doors.
+
+## 2026.12.2-2 — the catalog contract: a library of any size, the folder you meant, the identity card
+
+### The problem this version is about
+A library of thousands broke three things at once: the prompts pasted
+the whole asset list and then truncated it ("... and 233 other assets"),
+the automation copy of that prompt failed on the clipboard, and the UI
+built every card on every paint. The fix is one idea applied everywhere:
+**the catalog contract** — prompts carry COUNTS plus ONE page of names
+plus instructions for fetching exactly the page an AI needs, and nothing
+is ever truncated silently again.
+
+### The catalog contract (prompts that stay small at any library size)
+- **`/api/query` is paginated**: `limit` (default 100, max 500),
+  `offset`, `search` (a substring of the name), and the reply carries
+  `total`, `returned`, and a ready-made `next` URL to follow. It also
+  answers as **POST** with the same keys as JSON, for agents whose tool
+  calls can only POST.
+- **`what=catalog`**: the library at a glance — totals by track, counts
+  per folder — the same size at 40 assets and at 40,000.
+- **Every list-carrying prompt now teaches instead of truncating**: the
+  plan prompt (was a silent 80-asset cap), PICK BY JSON (was "and N
+  more"), the world prompt, and the folder list all show THE LIBRARY AT
+  A GLANCE + a first page of real names + HOW TO SEE THE REST — the GET
+  query, the POST query, the MCP tool, or asking the operator to paste
+  the page. A model can no longer guess at names it was never shown
+  without being told they exist.
+- **The MCP `list_assets` tool pages too** (`folder`, `search`, `track`,
+  `limit`, `offset`, `order`), and a new `catalog` tool answers the
+  summary in one call.
+
+### The copy never dies, and never takes N round trips
+- **`copyTextRobust`** backs every one of the studio's 30 copy sites:
+  the async clipboard API, then the legacy selected-textarea path, then
+  a `.txt` download — a prompt that outgrew the clipboard is handed over
+  as a file with a toast that says so, not lost.
+- **`/api/prompt/many`** compiles every prompt for a set of assets in
+  ONE server round trip (the client used to fire one request per asset
+  and glue the parts). Batch prompt copies of 20 assets are one request.
+
+### The batch prompt styles the folder it files into
+- The batch prompt (bulk modal AND the bulk bar's SELECTED / FOLDER
+  modes) now carries the style lock of the **DESTINATION FOLDER**,
+  resolved by the server through the same ladder an asset inside it
+  would get. It used to carry the ACTIVE asset's lock — the wrong art
+  direction whenever a batch filed anywhere else.
+- **ART DIRECTION panel in the batch popup** (step 2): the style budget
+  (complexity / detail / symmetry / proportions), the palette as
+  swatches, and the destination folder's lock — all editable for this
+  one batch without touching the saved setup, and every change rebuilds
+  the prompt live.
+
+### Style a FOLDER, knowing which folder
+- The style lock card's scope picker offers **every folder in the tree**
+  (a dropdown ordered by depth, with a • on folders that carry a lock
+  and the open asset's folder marked), not just the active asset's. A
+  target line under the row says exactly what is being edited: "the
+  folder village/watch and everything below it".
+- The PROJECT DEFAULTS card gets the same dropdown — defaults can be
+  set on any folder, not just the one the open asset lives in.
+
+### Identity cards — for a model, and for a folder
+- Right-click an asset → **IDENTITY CARD**: track, folder, dates, head
+  status, revisions, source lines, boxes and bones, colours, bound
+  textures, block-shape state, the locks and scoped defaults it
+  inherits (each with its origin), and who signed it.
+- Right-click a folder → **FOLDER CARD**: what it holds (by track,
+  direct and below), oldest and newest, sub-folders — and **THE OVERRIDE
+  LADDER**: for the style lock and for every scoped default, each level
+  from the studio down to this folder, what it set, and which level
+  WINS (the innermost that sets it). "How do inner folders override
+  outer ones" is now a screen you read.
+- `GET /api/identity?asset=NAME` and `?folder=PATH` (and the POST form)
+  answer the same cards for an agent. COPY FOR AI hands the whole card
+  over as JSON.
+
+### Textures preview on real shapes
+- A texture on stage gets a **display shape picker**: CUBE, HALF SLAB,
+  QUARTER PLATE, the 1/8 CUBE, STAIR, COLUMN and a flat PANEL — the
+  standard cuts of one block, on the same 1/8 grid the block-shape mode
+  authors on. The tile is laid on at fixed density: a half slab shows
+  the matching half of the tile, never a squashed whole one, per face.
+- **Every library asset whose one-block-shape switch is on joins the
+  picker automatically** (`GET /api/blockshape/assets`), so each new
+  shape the library gains is a new display option with no code. The
+  choice persists; switching costs no refetch.
+
+### Lighting shows only where it configures something
+- The LIT toggle in the camera bar appears **only for a build that
+  carries light levels** — it used to sit there for every kind and
+  refuse with a toast.
+- In the BRIGHT panel, SUN POWER shows only for the 3D kinds, and the
+  LIT lift / LIT curve rows only for a lit structure. Exposure stays:
+  it is the display itself.
+
+### The library stays fast at thousands
+- Folders render in **chunks of 120** with a per-folder SHOW MORE
+  button that says exactly how many are left (list view and grid view).
+  The DOM is proportional to what you are looking at, not to the size
+  of the library.
+- **The slot walks no longer compile the world.** Three separate
+  scale bugs died, measured on a 607-asset library:
+  - A slotmap paste used to scan (and cold-compile) EVERY model in the
+    studio to validate a reply about three of them — over two minutes,
+    i.e. a dead paste door. It now resolves only the assets the reply
+    actually names (a name lookup, no compile): 0.02s.
+  - The scoped-mapping colour check ("does anything under this folder
+    carry this colour?") unioned every asset's slots. It walks the
+    named assets first, stops the moment every asked-for colour has
+    been seen, and a disproof is capped at 300 with a message that
+    says so: 60s → 0.4s.
+  - Scope resolution hydrated the whole bootstrap state to learn ONE
+    asset's folder, per asset, inside every slot walk. It is one
+    indexed row now: the plan prompt fell from 11s to 1.2s on the same
+    library.
+- **A persistent `slot_cache` table**: colour slots are a pure function
+  of a revision's source, so each revision is compiled once — ever,
+  across restarts — instead of once per cold server. A background
+  warm-up thread fills it at boot while the UI is still loading, so no
+  single request ever pays the whole bill.
+- The prompt doors that list colour targets carry a bounded page (40
+  in the plan prompt, 60 in the batch-mapping prompt, name-sorted so
+  the page is stable) and teach how to reach any other asset's colours
+  (the find op, `/api/query?what=asset&name=X`).
+
+## 2026.12.2-1 — the world builder, the daylight channel, the numbers made real
+
+### Fixed
+- **The compiler rejected the keyframes half the models write.** The
+  grammar taught `key bone t=0.25`, but time-first form (`key 0.25 bone`)
+  parsed the TIME as the bone name and failed with "keyframe targets
+  unknown bone '0'". The key parser now sorts bare words into bone and
+  time in either order, takes `time=` and `frame=` (through the clip's
+  fps) as aliases, and still gives a helpful error for a near-miss bone.
+- **A building's exterior rendered black in the LIGHT mode however bright
+  the sun slider was.** Two causes, both real: the light grid only
+  carried emitter light (no sky), and a structure fills its own bounding
+  box so there was no exterior air cell to be sky-lit anyway. The server
+  now propagates a Minecraft-style sky channel (full level over open
+  sky, seeping under eaves at -1 per step), the survey counts a stand
+  lit when EITHER channel lights it, and the client reads the brighter
+  of the two - with the world outside the grid counted as full day.
+  **SUN POWER now scales the sky channel in the LIGHT mode**, and the
+  mode turns the display sun on by itself (the studio rig it dims to
+  1.5% left nothing to illuminate a correctly-baked exterior).
+- **The BULK bar pushed COPY FULL and RUN AI out of the card.** It was
+  injected INTO the button row; four chips plus a folder picker plus a
+  growing note shoved the buttons past the card edge, unclickable. It is
+  its own full-width row above the buttons now, with a fixed two-line
+  shape: switching THIS ASSET / SELECTED / AI PICKS / FOLDER, or ticking
+  assets, no longer moves anything else by a pixel.
+- **The left pod ran through the bottom dock.** It ends above it now,
+  with the same margin as the right slab.
+
+### Added — the WORLD BUILDER
+- **A third stage mode: BUILD | SCENE | WORLD.** Minecraft-style block
+  construction on a big canvas (up to 192 × 96 × 192). Click a face to
+  place, right-click to erase, R to turn the form, tools 1-5 are place /
+  erase / paint / pick / fill (press-drag a rectangle), ctrl+Z walks
+  back through edits. All twelve Core forms render true (slopes are
+  wedges, slope_corner a pyramid), one merged mesh per material.
+- **Library assets stand in the world** — ADD ASSET places any model,
+  prop or structure on the ground; drag to move; both blocks and
+  placements save with the world.
+- **The AI's door is the world ops JSON** (`db.world.ops.v1`): fill /
+  place / erase / paint / clear / asset / unasset, plus size, materials
+  and sun, previewed then applied. `POST /api/world` (list / load /
+  save / delete), `/api/world/apply`, and the WORLD PROMPT in the shelf
+  that teaches the format with your real asset names.
+- **A `world` plan op** builds or edits a world inside a plan.
+
+### Added — the numbers
+- **Dates on assets, and by them.** SHOW DATES ON CARDS puts the age of
+  every asset on its row (hover for the full stamps); FILTER BY DATE
+  (today / 7 days / since / until / on a date) filters the library, with
+  a chip that says it is on. NEWEST / OLDEST sorts already existed; the
+  read side gained `&after= / &before= / &day= / &order=` so an agent
+  can select by date too.
+- **THE STATISTICS SCREEN** (⌘K → Statistics): assets by track,
+  revisions and pass rate, blocks in buildings (by form), model boxes,
+  distinct colours, lines of source (heads and all revisions), world
+  blocks, automation runs, and the per-day series of what was built.
+  COPY FOR AI hands the same numbers to a model. `GET /api/stats`.
+- **THE HARDWARE READOUT IS REAL.** The fake "128 MB VRAM" ceiling and
+  the invented "MB/s BUS" are gone: FPS and frame time measured in the
+  render loop (worst frame tracked), draw calls, triangles, geometries,
+  textures and shader programs from `renderer.info`, the GPU name from
+  the WebGL debug extension, and the JS heap from `performance.memory`.
+  Three sections, each folds on its own, fold state persists.
+- **THE CLEANUP DOOR** (the broom beside sort, or ⌘K): blank assets
+  (still on their seeded starter, or never compiled), failed-only
+  assets, and empty folders - listed with reasons, ticked by default,
+  gone on your word, one ctrl+z for the assets. `POST /api/cleanup`
+  (scan / apply); a `cleanup` plan op does the same inside a plan.
+
+### Added — the briefings and the JSON contract
+- **THE FEATURE BRIEFING** (prompt shelf, step 2): the whole studio,
+  feature by feature - what every build type can do, which doors exist,
+  what is bulk, what is JSON. The briefing for an AI that will drive
+  the app, not just write one asset. `GET /api/featurebrief`.
+- **EVERY JSON YOU CAN SEND** (prompt shelf, step 3): the tool-call
+  contract - plan ops, world ops, the slot map, pick and rename, the
+  GET read side, settings and locks as plan steps. `GET /api/toolsprompt`.
+- **Five new plan ops**: `style_lock` (set/clear per scope), `settings`
+  (styleLock, targetSize, lightCfg, ...), `world`, `cleanup`, and
+  `delete` (journaled - one ctrl+z brings them back). Everything a
+  human can click now has a JSON.
+- **The three BUILD steps fold** (Say what you want / Hand it to your
+  AI / Paste the reply back), and the fold state persists.
+- `GET /api/query` gained `what=worlds` and `what=stats`, plus the date
+  filters above. The worlds table is created with IF NOT EXISTS on
+  first use; no existing table or row is altered, and the bundle still
+  ships no database file.
+
+## 2026.12.1-2 — the locks page, forward; the folder menu, styling
+
+### Fixed
+- **The LOCKS page was behind every other menu, and could not be
+  closed.** Its layer class (`z-[265]`) was invented after the
+  precompiled Tailwind snapshot was frozen, so it never existed in the
+  CSS: the page rendered with NO z-index at all and stacked under the
+  pods, its close button buried behind them. The whole overlay ladder
+  (250 / 260 / 265 / 270 / 280 / 290) is now hand-compiled into
+  studio.css, and the locks page owns the top rung — `z-[340]`, above
+  every dialog in the app.
+- **The locks page's STYLE LOCK and ANIMATION LOCK cards had no
+  borders and no tint** — eight more classes the snapshot never
+  contained, silently invisible. All eight compile now, so the two
+  cards read as the amber and sky cards they were designed to be.
+- **The automate modals (history, sources, changelog) were on the same
+  missing rung** (`z-[270]`) — they worked only because they happened
+  to be appended late in the DOM. They now have a real layer.
+- **Toasts were buried by every full-screen dialog.** A toast fired by
+  a SAVE inside a modal appeared behind that modal's own backdrop.
+  The toast stack now sits above every overlay (z-500).
+
+### Added
+- **The locks page can actually be closed, three ways**: a labelled
+  CLOSE button in the header (was a 24px icon in the dead layer), a
+  DONE button in a new footer, and Esc / backdrop click as before.
+- **Right-click a folder → "Style palette for this folder…"** — the
+  folder's own art direction, without hunting through SETUP:
+  - *Open this folder's style config* jumps the LOCKS page straight to
+    that folder's scope (style lock, animation lock, scoped defaults).
+  - *Edit the style lock text…* is the one-dialog path: the current
+    dir:-scoped lock prefilled, saved back to the same scope, with the
+    full locks page one click away from inside the dialog.
+  - *Clear this folder's style lock* confirms and reverts the folder to
+    the broader locks.
+  - The menu row shows a `locked` hint when the folder already carries
+    its own lock.
+- **Every SETUP card minimizes.** The STYLE LOCK and STYLE SPEC cards
+  carry long bodies (the lock text, the parsed palette and rules); each
+  card now has a "–" in its header that folds just that card — the
+  group's own collapse stays for folding everything at once. Folded
+  state persists with the other UI settings.
+- **THE FEATURE MATRIX — what every build type can do.** Four build
+  types share one studio, and what each CAN do ("can a prop have
+  animation?", "which types can I batch texture?") was only ever
+  written inside prompts meant for an AI. Now it is a screen: every
+  capability grouped (geometry, colour & texture, motion & FX,
+  studio-wide), each with the exact place in the UI that owns it, and
+  a column per build type with yes / partly / not-this-grammar marks.
+  A track column doubles as a filter — click MODEL and the matrix
+  becomes the MODEL feature list. Doors: ⌘K ("What each build type can
+  do"), the FEATURES chip on the SETUP track card (opens on whatever
+  the open asset resolves to), a link under the new-asset track cards,
+  and "What can a … do?" on an asset's right-click.
+
+## 2026.12.1-1 — the automation, seen; the read side, asked
+
+### Fixed
+- **Batch texture mapping could not be closed.** The dialog's own
+  `display:flex` rule (an ID selector) outranked Tailwind's `.hidden`
+  class, so CLOSE and Esc changed nothing. Hidden state now wins with
+  force, for every centred dialog.
+- **"New project from a folder…" threw `run is not a function`.** The
+  project menu and the scene asset picker used the ctx-menu's older
+  `onPick` callback name, which the menu no longer called. The menu
+  honours both names now; a row that does nothing is fixed by one word.
+- **Scene mode: ADD AN ASSET placed nothing.** Same root cause (`onPick`),
+  plus the picker itself was a text list. It is now a thumbnail grid —
+  the rendered head revision of every placeable asset, with a filter and
+  a NO MESH badge for assets that cannot stand on the stage.
+- **The realistic LIGHT mode painted whole rooms black.** It was honest
+  (level 0 IS dark) and unusable. The BRIGHT panel (below) keeps the
+  honesty and fixes the readability.
+
+### Added — the BRIGHT panel (VIEW pod)
+- **EXPOSURE** — the renderer's tone-mapping exposure, 0.2× to 3×.
+- **SUN POWER** — how strong a day is; scales the sun and the sky fill.
+- **LIT LIFT** — the ambient floor the realistic LIGHT mode leaves in
+  unlit cells (was hard-coded at 1.5%, now 2%–45%).
+- **LIT CURVE** — the light→brightness curve exponent (was 1.6).
+- All four persist with the other UI settings, and RESET is one click.
+
+### Added — the plan runner, un-stuck
+- **RUN 1 STEP** on every multi-step page: walk a plan one step at a
+  time instead of a page at a time.
+- **BACK / NEXT** on every page, and every rail page is clickable,
+  including the ones ahead — the runner is a walker, not a prison.
+- **Failed pages show their error inside the runner**, with COPY THE
+  ERROR FOR YOUR AI and RETRY. An error you cannot copy is an error
+  your AI never sees.
+- **COPY REPORT** on every page: what ran, what failed, the library
+  state, as one JSON block.
+- **RUN A PLAN carries the prompt that writes the plan**: COPY THE PLAN
+  PROMPT and PASTE FROM CLIPBOARD live inside the paste dialog. The
+  whole round trip happens in one popup.
+- **askText/askConfirm dialogs can carry action buttons** — the
+  mechanism the above is built on, available to every door.
+
+### Added — the automation history
+- Every executed plan page is logged server-side (new `automation_log`
+  table; created with IF NOT EXISTS, nothing existing is touched):
+  when, what kind, the summary, every step's outcome, the counts.
+- **HISTORY** (AUTOMATE panel): the log, newest first, with progress
+  bars per entry, expandable step lists, and COPY FOR THE AI.
+- The panel carries a live summary: N automations, X/Y steps, % done.
+- `GET /api/automation/history?limit=N` and `POST` with
+  `{"action":"clear"}` for agents and curl.
+
+### Added — signatures and SOURCES (the trademark)
+- A plan may sign itself:
+  `{"signature":{"by":"model name","chat":"link","note":"…"}}`.
+- The signature rides the history entry AND is stamped onto every asset
+  the plan touched (provenance, kept in asset meta).
+- **SOURCES** (AUTOMATE panel): which asset came from which AI, with the
+  chat link one click away. `GET /api/sources` returns the same.
+- The plan prompt teaches the signature and asks for it.
+
+### Added — the read side of the API (GET, for agents)
+- **`GET /api/query`** — ask without changing anything:
+  - `?what=assets` (filter by name/folder/track) — the asset list
+  - `?what=tree` — the folder arrangement, every folder with its assets
+  - `?what=asset&name=X` — one asset: slots, bindings, anim lock,
+    provenance, and `exists:false` when it is not there
+  - `?what=textures` / `?what=locks` / `?what=scenes` /
+    `?what=sources` / `?what=automation`
+  - `?q={"what":"assets","folder":"mobs"}` — the whole question as one
+    JSON blob, for agents that prefer it
+- **The `find` plan op** — the same answers inside a plan:
+  `{"op":"find","assets":["mob_a","boss"]}` tests existence per name;
+  `{"op":"find","folder":"mobs"}` lists what lives there. Read-only in
+  preview AND apply; the report names what is missing. Taught in the
+  plan prompt under "THE LOOK-UP OP".
+
+### Added — the LOCKS page
+- One page for every lock and scoped config: style locks by scope
+  (studio / project / folder), animation locks by scope (with each
+  required clip's description), and the scoped defaults
+  (slot_bindings, blockshape, target size).
+- Edit and clear in place; a resolver at the top answers "which locks
+  land on THIS asset, and from where".
+- Reachable from the SETUP style-lock card (ALL LOCKS), the ANIMATE
+  dialog's lock card, and the command palette.
+
+### Added — the BULK bar (batch, inside the prompt)
+- The prompt's own card carries a bulk row now:
+  - **THIS ASSET** — the classic single prompt (default)
+  - **SELECTED (N)** — one batch prompt for everything ticked in the
+    library: the human picks
+  - **AI PICKS** — the plan prompt: the AI's JSON names what it touches
+  - **FOLDER** — one batch prompt for everything under a folder
+- COPY FULL copies whichever prompt the chip says. No separate batch
+  place to remember.
+
+### Added — the project palette, navigable
+- The counts (N block types, N materials, …) are buttons: click to
+  scroll to the section and flash it.
+- Block type chips list the assets using them, each clickable.
+- **A MAPPING section**: every model and prop with its colour slots and
+  the texture each wears — which model, which texture, at a glance.
+- Click opens, ctrl-click and middle-click open without closing the
+  sheet, throughout.
+
+### Housekeeping
+- `automation_log` is a new table, created on first use; no existing
+  table or row is altered, and the user's database is never touched by
+  the bundle (the delivery zip contains no DB files, as before).
+
+## 2026.11.30-3 — data safety, the CAD/AUTOMATE sidebar, batch mapping
+
+- Rotating workspace backups (boot + timer), disk→DB rebuild,
+  `--backup-now` / `--restore-backup` / `--list-backups` CLI.
+- The delivery zip no longer contains any SQL DB file.
+- CAD engine and AUTOMATE share one right pod behind a toggle; prompts
+  became a real tab plus a palette popup (Ctrl+K style).
+- Single/batch toggles in the doors; per-asset batch texture mapping
+  builder with preview-then-apply.
+- Full-height left pod, foldable hardware buffer, responsive fit.
+
+## 2026.11.30-2 and earlier
+
+- The animation grammar round: sockets, hit data, the animation report
+  in the compile output, per-clip scrubbing, SFX cues, VFX timeline.
+- Clipboard for files/models/folders: Ctrl+Z/C/X/V with undo/redo.
+- Directory operations from JSON (folder, move, move_folder) and the
+  scoped animation lock with clip descriptions.
+- Intake overwrite protection: a name collision asks — replace, new
+  copy, or new version — instead of silently replacing.
+- Freshly inserted batch assets flash in the library (reveal-flash).
+- Modular studio package (studio/), action-JSON envelope protocol with
+  human-in-the-loop stops, plan runner pages.
+
+> NOTE (v14): the flora prototype trees were moved OUT of this bundle at the
+> operator's request - they are AI-generated review artefacts, not studio
+> content. They now live beside the bundle in `flora_prototypes/`.

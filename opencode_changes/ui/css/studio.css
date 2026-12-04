@@ -1,0 +1,1242 @@
+/* DesignBridge Studio - stylesheet.
+ *
+ * Design tokens, glass pods, form overrides, scrollbars, keyframes,
+ * pod resizers and DSL syntax tokens. Everything visual that is not
+ * Tailwind utility classes lives here.
+ */
+
+  /* ===================================================================
+   * DESIGN TOKENS — strict neutral palette, functional signal discipline
+   * Emerald  = verified / watertight / clean compile ONLY
+   * Amber    = warnings, decisions to judge
+   * Crimson  = errors, non-manifold
+   * White    = primary action keys. Nothing else is saturated.
+   * =================================================================== */
+  :root {
+    --glass-bg: rgba(18, 20, 26, 0.76);
+    --glass-card-bg: rgba(26, 28, 36, 0.68);
+    --glass-border: rgba(255, 255, 255, 0.14);
+    --left-pod-w: 340px;
+    --right-pod-w: 470px;
+  }
+
+  body {
+    margin: 0; padding: 0;
+    overflow: hidden;
+    font-family: 'Geist', -apple-system, sans-serif;
+    background-color: #08090c;
+    color: #f4f4f5;
+    user-select: none;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  /* Micro-tactile IDE switch & key interactions */
+  .tactile-btn {
+    transition: transform 0.16s cubic-bezier(0.16, 1, 0.3, 1), background-color 0.16s ease, border-color 0.16s ease, box-shadow 0.16s ease, color 0.16s ease;
+  }
+  .tactile-btn:hover { transform: translateY(-1px); }
+  .tactile-btn:active { transform: translateY(0.5px) scale(0.97); }
+
+  /* Authentic frosted glass: flat base, optical blur, double specular rim */
+  .glass-pod-panel {
+    background: rgba(18, 20, 26, 0.72);
+    backdrop-filter: blur(28px) saturate(140%);
+    -webkit-backdrop-filter: blur(28px) saturate(140%);
+    border: 1px solid rgba(255, 255, 255, 0.15);
+    box-shadow: 0 16px 40px -8px rgba(0, 0, 0, 0.8), inset 0 1px 0 rgba(255, 255, 255, 0.18), inset 0 0 12px rgba(255, 255, 255, 0.02);
+    transition: all 0.3s cubic-bezier(0.16, 1, 0.3, 1);
+  }
+
+  .glass-card-item {
+    background: rgba(26, 28, 36, 0.62);
+    backdrop-filter: blur(16px);
+    -webkit-backdrop-filter: blur(16px);
+    border: 1px solid rgba(255, 255, 255, 0.09);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
+    transition: background 0.16s ease, border-color 0.16s ease, box-shadow 0.16s ease;
+  }
+  .glass-card-item:hover {
+    background: rgba(36, 39, 50, 0.75);
+    border-color: rgba(255, 255, 255, 0.2);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14), 0 4px 16px rgba(0,0,0,0.3);
+  }
+  /* Active state is NEUTRAL — selection is shown by elevation, not by hue */
+  .glass-card-active {
+    background: rgba(42, 46, 58, 0.82);
+    border-color: rgba(255, 255, 255, 0.24);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.2), 0 8px 24px -4px rgba(0, 0, 0, 0.5);
+  }
+
+  .recessed-well {
+    background: rgba(0, 0, 0, 0.6);
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    box-shadow: inset 0 2px 4px rgba(0, 0, 0, 0.6), inset 0 0 0 1px rgba(255, 255, 255, 0.06);
+  }
+
+  /* ===================================================================
+   * FORM FIELDS — must come out dark with light text.
+   * The Tailwind CDN injects its stylesheet at runtime, after this block,
+   * and its forms plugin sets `background-color: #fff` on [type=...] and
+   * textarea at the same specificity as a class. That beat .recessed-well
+   * and produced white text on a white field in every input in the app.
+   * These rules are deliberately forceful so no later sheet can win.
+   * =================================================================== */
+  input[type="text"], input[type="password"], input[type="number"],
+  input[type="search"], input[type="email"], input[type="url"],
+  textarea, select {
+    background-color: rgba(0, 0, 0, 0.6) !important;
+    background-image: none !important;
+    color: #f4f4f5 !important;
+    -webkit-text-fill-color: #f4f4f5;
+    caret-color: #ffffff;
+    border-color: rgba(255, 255, 255, 0.12);
+    font-family: 'JetBrains Mono', monospace;
+  }
+  input[type="text"]:focus, input[type="password"]:focus, input[type="number"]:focus,
+  textarea:focus, select:focus {
+    outline: none !important;
+    border-color: rgba(255, 255, 255, 0.4) !important;
+    box-shadow: inset 0 2px 4px rgba(0, 0, 0, 0.6), 0 0 0 2px rgba(255, 255, 255, 0.12) !important;
+    background-color: rgba(0, 0, 0, 0.72) !important;
+  }
+  input::placeholder, textarea::placeholder {
+    color: #71717a !important;
+    -webkit-text-fill-color: #71717a;
+    opacity: 1;
+  }
+  /* Native dropdown list on a dark UI */
+  select option { background-color: #15171d; color: #f4f4f5; }
+
+  /* ===================================================================
+   * SELECT CONTROLS — a native <select> dressed as a machined console key.
+   * DESIGN.md: debossed well, rounded-xl bounds, mono label, and an amber
+   * focus halo instead of the browser default chrome.
+   * =================================================================== */
+  .ds-select {
+    -webkit-appearance: none; appearance: none;
+    background-color: rgba(0, 0, 0, 0.6) !important;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%23a1a1aa' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 15 18 9'/%3E%3C/svg%3E") !important;
+    background-repeat: no-repeat !important;
+    background-position: right 0.7rem center !important;
+    background-size: 12px 12px !important;
+    border: 1px solid rgba(255, 255, 255, 0.12) !important;
+    box-shadow: inset 0 2px 4px rgba(0, 0, 0, 0.6), inset 0 0 0 1px rgba(255, 255, 255, 0.06), 0 1px 0 rgba(255, 255, 255, 0.04);
+    padding-right: 2rem !important;
+    cursor: pointer;
+    transition: border-color 0.16s ease, box-shadow 0.16s ease, background-color 0.16s ease;
+  }
+  .ds-select:hover {
+    border-color: rgba(255, 255, 255, 0.28) !important;
+    background-color: rgba(0, 0, 0, 0.72) !important;
+  }
+  .ds-select:focus {
+    border-color: rgba(245, 158, 11, 0.7) !important;
+    box-shadow: inset 0 2px 4px rgba(0, 0, 0, 0.6), 0 0 0 2px rgba(245, 158, 11, 0.16) !important;
+  }
+  .ds-select option { background-color: #15171d; color: #f4f4f5; }
+
+  .ds-field-icon {
+    position: absolute; left: 0.7rem; top: 50%; transform: translateY(-50%);
+    pointer-events: none; color: #71717a;
+  }
+  /* Checkboxes stay legible and show their checked state clearly */
+  input[type="checkbox"] {
+    background-color: rgba(0, 0, 0, 0.6) !important;
+    border-color: rgba(255, 255, 255, 0.28) !important;
+    color: #f4f4f5;
+  }
+  input[type="checkbox"]:checked {
+    background-color: #f4f4f5 !important;
+    border-color: #f4f4f5 !important;
+  }
+  ::selection { background: rgba(255, 255, 255, 0.26); color: #ffffff; }
+
+  /* Range sliders — the forms plugin restyles these too, so pin them down */
+  input[type="range"] {
+    -webkit-appearance: none; appearance: none;
+    height: 6px; border-radius: 9999px;
+    background: rgba(255, 255, 255, 0.12) !important;
+    border: 1px solid rgba(255, 255, 255, 0.1);
+    cursor: pointer;
+  }
+  input[type="range"]::-webkit-slider-thumb {
+    -webkit-appearance: none; appearance: none;
+    width: 14px; height: 14px; border-radius: 9999px;
+    background: #f4f4f5; border: 1px solid rgba(0, 0, 0, 0.4);
+    box-shadow: 0 0 10px rgba(255, 255, 255, 0.4);
+    cursor: grab;
+  }
+  input[type="range"]::-webkit-slider-thumb:active { cursor: grabbing; transform: scale(1.12); }
+  input[type="range"]::-moz-range-thumb {
+    width: 14px; height: 14px; border-radius: 9999px;
+    background: #f4f4f5; border: 1px solid rgba(0, 0, 0, 0.4);
+  }
+
+  /* Precision scrollbars */
+  ::-webkit-scrollbar { width: 3.5px; height: 3.5px; }
+  ::-webkit-scrollbar-track { background: transparent; }
+  ::-webkit-scrollbar-thumb { background: rgba(255, 255, 255, 0.18); border-radius: 9999px; }
+  ::-webkit-scrollbar-thumb:hover { background: rgba(255, 255, 255, 0.35); }
+
+  /* Dual-frequency CAD workbench grid: 10mm minor + 50mm major coordinate divisions */
+  .cad-technical-workbench {
+    background-image:
+      linear-gradient(to right, rgba(255, 255, 255, 0.07) 1px, transparent 1px),
+      linear-gradient(to bottom, rgba(255, 255, 255, 0.07) 1px, transparent 1px),
+      linear-gradient(to right, rgba(255, 255, 255, 0.02) 1px, transparent 1px),
+      linear-gradient(to bottom, rgba(255, 255, 255, 0.02) 1px, transparent 1px);
+    background-size: 50px 50px, 50px 50px, 10px 10px, 10px 10px;
+  }
+
+  @keyframes tech-pulse {
+    0%, 100% { opacity: 1; filter: drop-shadow(0 0 4px currentColor); }
+    50% { opacity: 0.35; filter: none; }
+  }
+  .animate-tech-pulse { animation: tech-pulse 1.8s ease-in-out infinite; }
+
+  @keyframes bus-activity {
+    0% { transform: translateX(-100%); }
+    100% { transform: translateX(200%); }
+  }
+  .animate-bus { animation: bus-activity 1.4s cubic-bezier(0.4, 0, 0.2, 1) infinite; }
+  /* The hardware card folded to its title bar is FURNITURE: no looping
+     glow runs while it is folded, so nothing pulses behind the panels. */
+  #hw-buffer-card.hw-folded .animate-bus { animation-play-state: paused; opacity: 0.15; }
+  #hw-buffer-card.hw-folded .animate-tech-pulse { animation: none; opacity: 0.5; }
+  #hw-buffer-card.hw-folded { box-shadow: none; }
+
+  /* The guide rail and the elbow that say an asset sits inside a folder.
+     A 10px margin was not a signal anyone could see. */
+  /* The stage bar's position is the point of it, so it does not ride on
+     utility classes. */
+  .tree-branch {
+    position: relative;
+    margin-left: 7px;
+    padding-left: 13px;
+    border-left: 1px solid rgba(255, 255, 255, .11);
+  }
+  .tree-branch:hover { border-left-color: rgba(255, 255, 255, .22); }
+  .nested-card::before {
+    content: ''; position: absolute; left: -12px; top: 50%;
+    width: 9px; height: 1px; background: rgba(255,255,255,.17);
+  }
+  .tree-branch > .tree-folder[data-depth]::before {
+    content: ''; position: absolute; left: -12px; top: 50%;
+    width: 9px; height: 1px; background: rgba(255,255,255,.17);
+  }
+  .tree-branch > .tree-folder { position: relative; }
+  .tree-branch:hover > .tree-folder::before,
+  .proj-card.nested-card:hover::before { background: rgba(255,255,255,.34); }
+  /* The row the search or a jump landed on. */
+  @keyframes revealFlash {
+    0%, 100% { box-shadow: 0 0 0 0 rgba(52,211,153,0); }
+    18%      { box-shadow: 0 0 0 2px rgba(52,211,153,.85); }
+    70%      { box-shadow: 0 0 0 2px rgba(52,211,153,.5); }
+  }
+  .reveal-flash { animation: revealFlash 1.5s ease-out; }
+  @keyframes busySweep {
+    0%   { transform: translateX(-100%); }
+    100% { transform: translateX(400%); }
+  }
+  #busy-sweep { animation: busySweep 1.1s cubic-bezier(.4,0,.6,1) infinite; }
+  @keyframes busySpin { to { transform: rotate(360deg); } }
+  #busy-spin { animation: busySpin 1s linear infinite; }
+  @keyframes modalIn {
+    from { opacity: 0; transform: translateY(8px) scale(0.985); }
+    to { opacity: 1; transform: translateY(0) scale(1); }
+  }
+  .animate-modal-in { animation: modalIn 0.18s cubic-bezier(0.16, 1, 0.3, 1); }
+
+  #left-satellite-pod { width: var(--left-pod-w); }
+  #right-prompt-slab { width: var(--right-pod-w); }
+
+  /* =================================================================
+   * LEFT POD — scroll, never crush. The pod is a flex column sized to
+   * the window; #revision-panel is its one flexible child (flex-1 +
+   * min-h-0). On a short window the fixed-height siblings above it
+   * left too little room, min-h-0 let the panel be squeezed to ~11px
+   * — less than its own header — and the header then spilled over the
+   * VIEW pod below it. Two rules end that: the pod content scrolls
+   * when there is not enough room, and the revision panel keeps a
+   * floor (header + branch pills + a few revision rows) instead of
+   * collapsing under its own content.
+   * ================================================================= */
+  #left-pod-content {
+    overflow-y: auto;
+    overflow-x: hidden;
+  }
+  /* Sections keep their natural height — the pod scrolls instead of
+   * crushing them. A flex item with overflow:hidden is allowed to shrink
+   * below its own content (its automatic min-height is 0), which folded
+   * the VIEW pod to a 26px stub with its controls clipped away. */
+  #left-pod-content > * { flex-shrink: 0; }
+  /* The revision rail's floor scales with the window: on a 900px-tall
+   * desktop the pod fits with zero scrolling (header + pills + two
+   * revision rows, the rail scrolls inside for the rest); shorter
+   * windows keep a smaller floor and the pod itself scrolls. */
+  #revision-panel { flex-shrink: 0; min-height: clamp(88px, 12vh, 168px); }
+
+  /* Telemetry capsule — centred in the FREE band between the two pods,
+     not on the viewport: the pods are different widths, so a
+     viewport-centred capsule ran under the wider one on smaller windows.
+     left/right + margin auto + fit-content centres it in the band and
+     never lets it touch either pod; overflow-hidden is the last guard
+     if the band gets narrower than the read-outs. */
+  #telemetry-capsule {
+    left: calc(var(--left-pod-w) + 104px);
+    right: calc(var(--right-pod-w) + 104px);
+    margin: 0 auto;
+    width: -moz-fit-content; width: fit-content;
+    max-width: 100%;
+  }
+
+  /* =================================================================
+   * VIEWPORT HUD LAYER — on-stage read-outs.
+   * Measured facts these anchors obey (1440x900, dock 66px tall):
+   *   - the camera dock occupies the bottom 20..86px, centred;
+   *   - the ortho strip's baseline is bottom-24 = 96px, centred;
+   *   - the telemetry capsule sits at top-24 = 96px, centred in the
+   *     band between the two pods.
+   * The BUILD inspector is anchored to the free stage area beside the
+   * left pod, growing up from the 134px line — above the collapsed
+   * ortho pill (which sits on the 96px line, centred) and well clear
+   * of the dock. When the ortho strip is EXPANDED it owns the centre
+   * of that band, and renderBuildHud() hides the inspector for
+   * exactly that case, so the two never share the stage.
+   * The LIT capsule anchors under the telemetry capsule, centred in
+   * the same band — above the ortho strip, clear of the dock, never
+   * under either pod.
+   * ================================================================= */
+  #viewport-hud-layer #lit-hud {
+    top: 134px;
+    left: calc(var(--left-pod-w) + 40px);
+    right: calc(var(--right-pod-w) + 40px);
+  }
+  /* True band centring: with left+right and width:auto the capsule
+   * stretches across the free band, then centres its one line of
+   * read-outs. (left + width:fit-content silently DROPS the right
+   * constraint — the capsule just hugged the band's left edge.)
+   * :not(.hidden) keeps the plain .hidden toggle in charge of hiding. */
+  #viewport-hud-layer #lit-hud:not(.hidden) {
+    display: flex; justify-content: center;
+  }
+  #viewport-hud-layer #lit-hud > div {
+    display: flex; align-items: center; justify-content: center;
+    flex-wrap: wrap; gap: 4px 12px;
+    width: -moz-fit-content; width: fit-content;
+    max-width: 100%;
+  }
+  #viewport-hud-layer #build-hud {
+    left: calc(var(--left-pod-w) + 56px); bottom: 134px;
+  }
+
+  /* =================================================================
+   * AUTOMATE — the AI round trip is the second surface of the SAME
+   * sidebar. The slab's header (with the CAD / AUTOMATE toggle and the
+   * collapse key) stays on screen in both surfaces; the tab rail and
+   * the tab panels ease out, the automate surface eases in below the
+   * header. Same pod, same width, same aspect ratio: switching CAD ->
+   * AUTOMATE moves nothing else on screen.
+   * ================================================================= */
+  #automate-panel {
+    position: absolute; left: 0; right: 0; top: 78px; bottom: 0; z-index: 30;
+    display: flex; flex-direction: column;
+    opacity: 0; transform: translateX(32px); visibility: hidden;
+    transition: opacity .3s cubic-bezier(.16, 1, .3, 1),
+                transform .3s cubic-bezier(.16, 1, .3, 1),
+                visibility 0s linear .3s;
+  }
+  /* =================================================================
+   * SCENE + WORLD — the same docking contract as AUTOMATE. These two
+   * used to float over the stage (absolute, left-6, top-24): immovable,
+   * covering the left pod and whatever else lived there. They are now
+   * surfaces of the RIGHT SIDEBAR: the slab header stays, the CAD tabs
+   * ease out, the scene/world surface eases in. Nothing floats, nothing
+   * is covered, and the panels gain the slab's own width and scrolling.
+   * ================================================================= */
+  #scene-panel, #world-panel {
+    position: absolute; left: 0; right: 0; top: 78px; bottom: 0; z-index: 30;
+    display: flex; flex-direction: column; gap: 8px;
+    padding: 14px 16px 16px;
+    overflow-y: auto; overscroll-behavior: contain;
+    opacity: 0; transform: translateX(32px); visibility: hidden;
+    transition: opacity .3s cubic-bezier(.16, 1, .3, 1),
+                transform .3s cubic-bezier(.16, 1, .3, 1),
+                visibility 0s linear .3s;
+  }
+  #right-slab-content.scene-open #scene-panel,
+  #right-slab-content.world-open #world-panel {
+    opacity: 1; transform: none; visibility: visible;
+    transition: opacity .3s cubic-bezier(.16, 1, .3, 1) .07s,
+                transform .3s cubic-bezier(.16, 1, .3, 1) .07s,
+                visibility 0s;
+  }
+  /* Only one surface at a time: opening one closes the other two. */
+  #right-slab-content.scene-open #world-panel,
+  #right-slab-content.world-open #scene-panel,
+  #right-slab-content.automate-open #scene-panel,
+  #right-slab-content.automate-open #world-panel,
+  #right-slab-content.scene-open #automate-panel,
+  #right-slab-content.world-open #automate-panel {
+    opacity: 0; visibility: hidden;
+  }
+  #right-slab-content.scene-open > :not(#scene-panel):not(.pod-resizer):not(#slab-header),
+  #right-slab-content.world-open > :not(#world-panel):not(.pod-resizer):not(#slab-header) {
+    opacity: 0; transform: translateX(-20px);
+    pointer-events: none;
+  }
+  #right-slab-content.automate-open #automate-panel {
+    opacity: 1; transform: none; visibility: visible;
+    transition: opacity .3s cubic-bezier(.16, 1, .3, 1) .07s,
+                transform .3s cubic-bezier(.16, 1, .3, 1) .07s,
+                visibility 0s;
+  }
+  #right-slab-content > * {
+    transition: opacity .24s cubic-bezier(.16, 1, .3, 1),
+                transform .24s cubic-bezier(.16, 1, .3, 1);
+  }
+  /* Fade the CAD chrome — the tab rail and the tab panels — but NEVER
+     the header and never the resizer: the header carries the toggle
+     that switches back, so it must stay live in both surfaces. */
+  #right-slab-content.automate-open > :not(#automate-panel):not(.pod-resizer):not(#slab-header) {
+    opacity: 0; transform: translateX(-20px);
+    pointer-events: none;
+  }
+
+  /* COLLAPSE MUST WIN, ALWAYS. The pods toggle `.hidden` on content
+     pods that also carry `flex`/`flex-col`; when the frozen Tailwind
+     snapshot orders `.flex` after `.hidden`, display:none loses and a
+     "collapsed" panel left a glass ghost over whatever was under it.
+     The pods, the hardware buffer body and the collapsed pills each
+     say so again here, with force. */
+  #right-slab-content.hidden,
+  #left-pod-content.hidden,
+  #hw-body.hidden,
+  #prompt-palette.hidden { display: none !important; }
+  /* Same rule, same reason, for every centred dialog that carries its own
+   * display:flex: an ID selector beats Tailwind's .hidden class, so without
+   * this the batch-mapping dialog ignored its CLOSE button and sat on the
+   * studio forever. */
+  #batch-map-modal.hidden,
+  #plan-runner.hidden,
+  #prjhist-modal.hidden,
+  #palsheet-modal.hidden { display: none !important; }
+
+  /* Hardware buffer, folded to its title bar. */
+  #hw-buffer-card { transition: padding .18s ease; }
+
+  /* ===================================================================
+   * PROMPT PALETTE — the popup that lists every prompt in the studio,
+   * accepts a pasted reply, and takes you to the section that owns it.
+   * Centred, capped to the viewport on every aspect ratio, scrollable
+   * inside; it overlays (a popup is allowed to), so nothing behind it
+   * needs to move.
+   * =================================================================== */
+  #prompt-palette {
+    position: fixed; inset: 0; z-index: 260;
+    display: flex; align-items: flex-start; justify-content: center;
+    padding: clamp(12px, 6vh, 72px) clamp(12px, 8vw, 96px);
+    background: rgba(4, 5, 8, 0.62);
+    backdrop-filter: blur(6px);
+    -webkit-backdrop-filter: blur(6px);
+  }
+  #prompt-palette-card {
+    width: min(760px, 100%);
+    max-height: min(78vh, 780px);
+    display: flex; flex-direction: column; min-height: 0;
+    background: rgba(18, 20, 26, 0.92);
+    border: 1px solid rgba(255, 255, 255, 0.16);
+    border-radius: 22px;
+    box-shadow: 0 32px 80px -12px rgba(0, 0, 0, 0.85),
+                inset 0 1px 0 rgba(255, 255, 255, 0.16);
+    overflow: hidden;
+  }
+  #prompt-palette-list { overflow-y: auto; min-height: 0; }
+
+  /* ===================================================================
+   * BATCH MAPPING dialog — same centred, viewport-capped shape.
+   * =================================================================== */
+  #batch-map-modal {
+    position: fixed; inset: 0; z-index: 250;
+    display: flex; align-items: center; justify-content: center;
+    padding: clamp(12px, 5vh, 64px) clamp(12px, 6vw, 80px);
+    background: rgba(4, 5, 8, 0.62);
+    backdrop-filter: blur(6px);
+    -webkit-backdrop-filter: blur(6px);
+  }
+  #batch-map-card {
+    width: min(860px, 100%);
+    max-height: min(84vh, 860px);
+    display: flex; flex-direction: column; min-height: 0;
+    background: rgba(18, 20, 26, 0.94);
+    border: 1px solid rgba(255, 255, 255, 0.16);
+    border-radius: 22px;
+    box-shadow: 0 32px 80px -12px rgba(0, 0, 0, 0.85),
+                inset 0 1px 0 rgba(255, 255, 255, 0.16);
+    overflow: hidden;
+  }
+
+  /* ===================================================================
+   * SCENE ASSET PICKER — thumbnail grid, same centred shape.
+   * =================================================================== */
+  #scene-pick-modal {
+    position: fixed; inset: 0; z-index: 250;
+    display: flex; align-items: center; justify-content: center;
+    padding: clamp(12px, 5vh, 64px) clamp(12px, 6vw, 80px);
+    background: rgba(4, 5, 8, 0.62);
+    backdrop-filter: blur(6px);
+    -webkit-backdrop-filter: blur(6px);
+  }
+  #scene-pick-modal.hidden { display: none !important; }
+  #scene-pick-card {
+    width: min(760px, 100%);
+    max-height: min(80vh, 820px);
+    display: flex; flex-direction: column; min-height: 0;
+    background: rgba(18, 20, 26, 0.94);
+    border: 1px solid rgba(255, 255, 255, 0.16);
+    border-radius: 22px;
+    box-shadow: 0 32px 80px -12px rgba(0, 0, 0, 0.85),
+                inset 0 1px 0 rgba(255, 255, 255, 0.16);
+    overflow: hidden;
+  }
+
+
+  /* Pod resize handles — neutral, revealed on approach */
+  .pod-resizer {
+    position: absolute; top: 24px; bottom: 24px; width: 14px;
+    z-index: 40; cursor: col-resize;
+    display: flex; align-items: center; justify-content: center;
+  }
+  .pod-resizer-left { right: -5px; }
+  .pod-resizer-right { left: -5px; }
+  .pod-resizer-rail {
+    position: absolute; top: 0; bottom: 0; width: 2px;
+    border-radius: 999px; background: transparent;
+    transition: background 0.18s ease;
+  }
+  .pod-resizer-pill {
+    width: 4px; height: 44px; border-radius: 999px;
+    background: rgba(255, 255, 255, 0.16);
+    transition: all 0.18s ease;
+  }
+  .pod-resizer:hover .pod-resizer-rail,
+  .pod-resizer.dragging .pod-resizer-rail { background: rgba(255, 255, 255, 0.22); }
+  .pod-resizer:hover .pod-resizer-pill,
+  .pod-resizer.dragging .pod-resizer-pill {
+    background: #f4f4f5; height: 64px;
+    box-shadow: 0 0 12px rgba(255, 255, 255, 0.45);
+  }
+
+  /* Horizontal splitter between the asset list and the revision rail. */
+  .pane-split {
+    position: relative; height: 11px; margin: 1px 0 2px;
+    cursor: row-resize; flex-shrink: 0;
+    display: flex; align-items: center; justify-content: center;
+  }
+  .pane-split-rail {
+    position: absolute; left: 0; right: 0; height: 2px;
+    border-radius: 999px; background: transparent;
+    transition: background 0.18s ease;
+  }
+  .pane-split-pill {
+    width: 46px; height: 4px; border-radius: 999px;
+    background: rgba(255, 255, 255, 0.16);
+    transition: all 0.18s ease;
+  }
+  .pane-split:hover .pane-split-rail,
+  .pane-split.dragging .pane-split-rail { background: rgba(255, 255, 255, 0.22); }
+  .pane-split:hover .pane-split-pill,
+  .pane-split.dragging .pane-split-pill {
+    background: #f4f4f5; width: 66px;
+    box-shadow: 0 0 12px rgba(255, 255, 255, 0.45);
+  }
+
+  .dag-node { cursor: pointer; transition: opacity 0.15s ease; }
+  .dag-node:hover { opacity: 0.9; }
+
+  /* Syntax well */
+  .dsl-line { display: flex; align-items: baseline; gap: 0.5rem; padding: 1px 4px; border-radius: 3px; }
+  .dsl-line:hover { background: rgba(255, 255, 255, 0.04); }
+  .dsl-gutter { color: #52525b; user-select: none; width: 1.4rem; text-align: right; font-size: 9px; flex-shrink: 0; }
+  .tok-key { color: #a5b4fc; }
+  .tok-name { color: #7dd3fc; }
+  .tok-str { color: #6ee7b7; }
+  .tok-attr { color: #a1a1aa; }
+  .tok-num { color: #e4e4e7; }
+  .tok-hex { color: #fcd34d; }
+  .tok-com { color: #52525b; font-style: italic; }
+
+  /* Event markers on the timeline scrubber - one diamond per animation
+     event, coloured by type (hit crimson, telegraph amber, fx violet...).
+     Click seeks; hover names the moment. */
+  .vfx-marker {
+    position: absolute;
+    top: 50%;
+    width: 8px;
+    height: 8px;
+    margin: -4px 0 0 -4px;
+    transform: rotate(45deg);
+    border: 1px solid rgba(255, 255, 255, 0.55);
+    border-radius: 1.5px;
+    cursor: pointer;
+    z-index: 3;
+    transition: transform .1s ease;
+  }
+  .vfx-marker:hover { transform: rotate(45deg) scale(1.45); }
+
+  /* Grid view folder sections. Every folder — at any depth — gets one
+     full-width header row and its own 2-column grid of cards directly
+     under it. The old grid nested a grid inside a grid for each level of
+     nesting, which halved the card width per folder level: the cards came
+     out in different shapes and sizes and nothing lined up with anything.
+     A flat run of sections keeps every card the same size and keeps the
+     folder alignment legible; depth is shown by the header's indent and
+     the guide rail down the section's left edge. */
+  .grid-folder-head {
+    display: flex; align-items: center; gap: 6px;
+    padding: 6px 4px 4px; cursor: pointer;
+    border-radius: 8px;
+  }
+  .grid-folder-head:hover { background: rgba(255, 255, 255, 0.05); }
+  /* Depth indents the HEADER only, never the card grid: every folder's
+     cards start at the same left edge, so every card is the same size.
+     A rail down the section (the list view's device) would eat 18px of
+     card width per nesting level and the shapes would diverge again. */
+  .grid-folder-head .depth-gutter {
+    flex: none; width: 0; position: relative;
+  }
+  .grid-folder-head .depth-gutter::before {
+    content: ''; position: absolute; right: 5px; top: 50%;
+    width: 9px; height: 1px; background: rgba(255, 255, 255, 0.17);
+  }
+  .grid-empty-folder {
+    border: 1px dashed rgba(255, 255, 255, 0.18);
+    border-radius: 10px; padding: 8px 10px;
+    font-family: 'JetBrains Mono', monospace; font-size: 9.5px;
+    color: #71717a; text-align: center;
+  }
+
+  /* ===================================================================
+   * FROZEN-TAILWIND PATCH — read this before adding any class.
+   *
+   * The Studio does NOT run the Tailwind CDN at runtime. The server
+   * (studio/http_api.py) swaps the CDN <script> for a precompiled
+   * snapshot, ui/css/studio.tailwind.css, so the whole app works
+   * offline. That snapshot cannot grow: a class it does not contain
+   * renders as NOTHING — no error, no fallback, the element simply
+   * misses that one style. Half-invisible controls have shipped this
+   * way more than once.
+   *
+   * So: every utility the UI needs that the snapshot lacks is
+   * hand-compiled here, in Tailwind's own format and colours. When
+   * you add a class to any markup, run
+   *     python3 scripts/audit_tailwind_tokens.py
+   * and if it reports the class missing, add the rule HERE (never to
+   * studio.tailwind.css, which is a generated artifact).
+   * =================================================================== */
+  .z-\[15\] { z-index: 15; }
+  .z-\[280\] { z-index: 280; }
+  /* --- overlay ladder -------------------------------------------------
+   * The snapshot also lacks every rung the later dialogs climb to, so a
+   * dialog invented after the snapshot rendered with NO z-index at all —
+   * which is how the locks page ended up behind the pods it was meant
+   * to cover. Every rung any dialog uses is compiled here:
+   *   250 batch-mapping + scene picker (also #batch-map-modal/#scene-pick-modal)
+   *   260 prompt palette (also #prompt-palette)
+   *   265 reserved (former locks page layer)
+   *   270 automate extras (history, sources, help)
+   *   280 plan runner
+   *   290 the feature matrix (one rung under the locks page)
+   *   300 busy bar (index.html)
+   *   340 THE LOCKS PAGE — the most forward layer in the app; it must
+   *       sit above every dialog because it is the one place that
+   *       configures the scopes all of them read.
+   * ------------------------------------------------------------------ */
+  .z-\[250\] { z-index: 250; }
+  .z-\[260\] { z-index: 260; }
+  .z-\[265\] { z-index: 265; }
+  .z-\[270\] { z-index: 270; }
+  .z-\[290\] { z-index: 290; }
+  .z-\[340\] { z-index: 340; }
+  /* Confirmations must survive every overlay: a toast that fires behind
+   * the very modal whose SAVE button produced it does not exist. */
+  #toast-stack { z-index: 500; }
+  .top-\[86px\] { top: 86px; }
+  .max-w-\[240px\] { max-width: 240px; }
+  .w-\[62px\] { width: 62px; }
+  .w-\[276px\] { width: 276px; }
+  .w-\[248px\] { width: 248px; }
+  .w-\[1\.5px\] { width: 1.5px; }
+  .w-56 { width: 14rem; }
+  .h-\[86vh\] { height: 86vh; }
+  .max-h-\[44\%\] { max-height: 44%; }
+  .max-h-64 { max-height: 16rem; }
+  .max-w-\[220px\] { max-width: 220px; }
+  .max-w-\[300px\] { max-width: 300px; }
+  .mt-4 { margin-top: 1rem; }
+  .pt-5 { padding-top: 1.25rem; }
+  .mr-0\.5 { margin-right: 0.125rem; }
+  .border-l-2 { border-left-width: 2px; }
+  .text-\[8\.5px\] { font-size: 8.5px; line-height: 1.4; }
+  .accent-emerald-400 { accent-color: #34d399; }
+  .border-white\/12 { border-color: rgb(255 255 255 / 0.12); }
+  .border-white\/35 { border-color: rgb(255 255 255 / 0.35); }
+  .bg-black\/25 { background-color: rgb(0 0 0 / 0.25); }
+  .bg-amber-400\/15 { background-color: rgb(251 191 36 / 0.15); }
+  .bg-amber-400\/\[0\.08\] { background-color: rgb(251 191 36 / 0.08); }
+  .border-amber-400\/30 { border-color: rgb(251 191 36 / 0.3); }
+  .text-amber-300\/70 { color: rgb(252 211 77 / 0.7); }
+  .hover\:bg-amber-200:hover { background-color: #fde68a; }
+  .hover\:bg-black\/45:hover { background-color: rgb(0 0 0 / 0.45); }
+  .hover\:bg-emerald-400\/30:hover { background-color: rgb(52 211 153 / 0.3); }
+  .hover\:bg-red-500\/25:hover { background-color: rgb(239 68 68 / 0.25); }
+  .hover\:text-red-300:hover { color: #fca5a5; }
+  .ring-white\/25 { --tw-ring-color: rgb(255 255 255 / 0.25); }
+  .ring-emerald-400\/30 { --tw-ring-color: rgb(52 211 153 / 0.3); }
+  .group:hover .group-hover\:text-white { color: #ffffff; }
+
+  /* Header width tiers. The side clusters of the top bar are pinned
+     (shrink-0) and the middle one flexes, so a narrow window eats the
+     MIDDLE first. These breakpoints decide which optional labels
+     survive, so nothing is ever pushed off screen or clipped mid-glyph:
+       below 1600px  - bare controls only (icons, NEW_ASSET, mode rail)
+       1600px - 1799px - + engine status, search text, AUTOMATE and
+                         ORTHO labels, build stamp
+       1800px - 1999px - + CAD·OS, track pill, status pill, branch map
+       2000px and up  - + CTX meter, BRANCHES group
+     They ride on `hidden` (plain display:none), which they must beat:
+     this sheet loads after the snapshot, so source order wins. */
+  .min-\[1600px\]\:inline,
+  .min-\[1600px\]\:inline-flex,
+  .min-\[1800px\]\:flex,
+  .min-\[1800px\]\:block,
+  .min-\[2000px\]\:flex,
+  .min-\[2000px\]\:inline,
+  .min-\[2000px\]\:inline-flex { display: none; }
+  @media (min-width: 1600px) {
+    .min-\[1600px\]\:inline { display: inline; }
+    .min-\[1600px\]\:inline-flex { display: inline-flex; }
+  }
+  @media (min-width: 1800px) {
+    .min-\[1800px\]\:flex { display: flex; }
+    .min-\[1800px\]\:block { display: block; }
+  }
+  @media (min-width: 2000px) {
+    .min-\[2000px\]\:flex { display: flex; }
+    .min-\[2000px\]\:inline { display: inline; }
+    .min-\[2000px\]\:inline-flex { display: inline-flex; }
+  }
+
+  /* Header tier note, updated: the 1800px tier used to also carry the
+   * CTX meter and the BRANCHES group, which over-stuffed the bar the
+   * moment they appeared — the flexible middle cluster was crushed
+   * below its content and clipped the project name mid-glyph. They now
+   * ride the 2000px tier, and the project name ellipsizes (instead of
+   * the cluster clipping) as the shock absorber for anything in between.
+   * nth-child is safe here: the header's three-cluster structure is
+   * static markup; the middle cluster is the second child. */
+  header > div:nth-child(2) > div:first-child { min-width: 0; }
+  #header-project-name { min-width: 0; }
+
+  /* ===================================================================
+   * BOTTOM DOCK — one row that must always fit the width it is given.
+   * The dock capped at max-w-5xl (1024px) while its fixed clusters
+   * wanted up to ~1255px, so the export keys, ZIP key and the collapse
+   * key were pushed past the rounded edge and silently clipped by
+   * overflow-hidden on EVERY window size. The cap now stretches on
+   * wide windows, and below 1460px the dock sheds bulk in steps so
+   * nothing is ever cut off: word labels first, then the trailing
+   * timecode, then the clip name, then padding. Dots, icons and
+   * tooltips survive every step, so nothing becomes unlabeled.
+   * =================================================================== */
+  #bottom-dock-content {
+    max-width: min(1320px, calc(100vw - 56px));
+  }
+  /* The anim cluster is the dock's one flexible citizen: it may always
+   * compress, and the timeline row inside it shrinks with it instead of
+   * holding the floor at its content width. */
+  #dock-anim-cluster { min-width: 0; }
+  #dock-anim-cluster .flex-1 { min-width: 0; }
+  #anim-name-label {
+    max-width: 110px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }
+  @media (max-width: 1460px) {
+    #bottom-dock-content { gap: 0.5rem; }
+    /* Export keys keep their colour dot, icon and tooltip; the word goes. */
+    #export-key-row .export-btn > span:not([class]) { display: none; }
+    #export-key-row .export-btn { padding-left: 0.55rem; padding-right: 0.55rem; }
+    .export-btn[data-format="zip"] > span:not([class]) { display: none; }
+    .export-btn[data-format="zip"] { padding-left: 0.55rem; padding-right: 0.55rem; }
+  }
+  @media (max-width: 1280px) {
+    #scrubber-total { display: none; }
+    #bottom-dock-content { padding-left: 0.75rem; padding-right: 0.75rem; }
+    #bottom-dock-content .cam-btn { padding-left: 0.55rem; padding-right: 0.55rem; }
+  }
+  @media (max-width: 1150px) {
+    #anim-name-label { display: none; }
+  }
+
+  /* Build stamp — one place that always answers "which build is this?".
+   * Sits in the header cluster next to the engine pill, visible at every
+   * width (it is short), and its tooltip says what to do if the stamp is
+   * older than the bundle you just unzipped. */
+  #build-stamp { cursor: default; }
+  #build-stamp:hover { color: #f4f4f5; }
+
+  /* ===================================================================
+   * ORTHO STRIP — centred in the FREE band between the pods, never in
+   * the middle of the viewport. Viewport-centring made the strip sit
+   * ON the right slab on any window narrower than ~1500px: its cards
+   * are fixed w-44 tiles, three of them plus padding want ~600px, and
+   * the free band at 1366px is ~480px.
+   * Mechanism: the container stretches exactly across the band
+   * (left + right + width:auto — all three apply, nothing is
+   * over-constrained), then centres its content, and the content caps
+   * at the band so the cards shrink (their SVGs scale, nothing is
+   * cropped) instead of sliding under a panel.
+   * =================================================================== */
+  #ortho-blueprint-container {
+    left: calc(var(--left-pod-w) + 64px);
+    right: calc(var(--right-pod-w) + 64px);
+    width: auto;
+    transform: none;
+    display: flex;
+    justify-content: center;
+  }
+  #ortho-blueprint-content,
+  #ortho-blueprint-collapsed {
+    flex: 0 1 auto;
+    min-width: 0;
+    width: -moz-fit-content; width: fit-content;
+    max-width: 100%;
+  }
+  #ortho-svg-strip { min-width: 0; }
+  #ortho-svg-strip > * { min-width: 0; max-width: 100%; }
+  /* Below ~1300px the band is narrow enough that a card's corner and
+   * foot labels no longer fit beside the silhouette. The SVG shape is
+   * the point of the strip, so the chips step aside and the card stays
+   * clean instead of clipping. Full detail returns on wide windows. */
+  @media (max-width: 1300px) {
+    #ortho-svg-strip span.bg-black\/80,
+    #ortho-svg-strip span.text-emerald-400,
+    #ortho-svg-strip span.font-mono.text-\[7px\] { display: none; }
+  }
+
+/* ===================================================================
+   JUST-INSERTED (batch results) — which rows were the batch.
+   A glow ring plus a NEW dot on freshly created or animated assets,
+   fading out on its own after half a minute. Purely visual.
+   =================================================================== */
+.proj-card.just-in {
+  outline: 1.5px solid rgba(52, 211, 153, 0.75);
+  outline-offset: -1.5px;
+  box-shadow: 0 0 0 1px rgba(52, 211, 153, 0.25),
+              0 0 18px rgba(52, 211, 153, 0.22);
+  animation: justInPulse 2.2s ease-in-out infinite;
+}
+.proj-card.just-in .just-in-dot {
+  position: absolute;
+  top: -5px;
+  right: 8px;
+  z-index: 5;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 8px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  color: #052e16;
+  background: #34d399;
+  border: 1px solid rgba(255, 255, 255, 0.55);
+  border-radius: 9999px;
+  padding: 1px 6px;
+  pointer-events: none;
+}
+@keyframes justInPulse {
+  0%, 100% { box-shadow: 0 0 0 1px rgba(52, 211, 153, 0.22), 0 0 10px rgba(52, 211, 153, 0.14); }
+  50%      { box-shadow: 0 0 0 1px rgba(52, 211, 153, 0.34), 0 0 22px rgba(52, 211, 153, 0.30); }
+}
+
+/* The folder a paste will land in (Ctrl+V target), same green read. */
+.tree-folder.folder-paste-target,
+.grid-folder-head.folder-paste-target {
+  background: rgba(52, 211, 153, 0.08);
+  border-radius: 8px;
+  box-shadow: inset 0 0 0 1px rgba(52, 211, 153, 0.35);
+}
+
+  /* --- v2.3 animation round: classes the new markup introduced --------- */
+  .z-\[130\] { z-index: 130; }
+  .max-h-\[86vh\] { max-height: 86vh; }
+  .w-\[760px\] { width: 760px; }
+  .w-\[560px\] { width: 560px; }
+  .w-32 { width: 8rem; }
+  .bg-amber-400\/90 { background-color: rgba(251, 191, 36, 0.9); }
+  .hover\:bg-amber-300:hover { background-color: #fcd34d; }
+  .bg-amber-400\/\[0\.06\] { background-color: rgba(251, 191, 36, 0.06); }
+  .bg-white\/\[0\.02\] { background-color: rgba(255, 255, 255, 0.02); }
+  .bg-white\/\[0\.04\] { background-color: rgba(255, 255, 255, 0.04); }
+  .text-amber-100\/40 { color: rgba(254, 243, 199, 0.4); }
+  .text-amber-100\/50 { color: rgba(254, 243, 199, 0.5); }
+
+  /* --- the locks page + feature matrix round ---------------------------
+   * The locks page shipped with amber/sky card classes the snapshot never
+   * contained, so its STYLE LOCK and ANIMATION LOCK cards rendered with
+   * no border and no tint - invisible chrome on a page that was also
+   * stuck on the wrong layer. Compiled here with them. */
+  .bg-amber-400\/\[0\.03\] { background-color: rgba(251, 191, 36, 0.03); }
+  .bg-sky-400\/\[0\.03\] { background-color: rgba(56, 189, 248, 0.03); }
+  .bg-sky-400\/10 { background-color: rgba(56, 189, 248, 0.1); }
+  .hover\:bg-sky-400\/20:hover { background-color: rgba(56, 189, 248, 0.2); }
+  .border-amber-400\/20 { border-color: rgba(251, 191, 36, 0.2); }
+  .border-sky-400\/20 { border-color: rgba(56, 189, 248, 0.2); }
+  .text-sky-100\/50 { color: rgba(224, 242, 254, 0.5); }
+  .text-amber-200\/70 { color: rgba(253, 230, 138, 0.7); }
+  .py-8 { padding-top: 2rem; padding-bottom: 2rem; }
+  @media (min-width: 768px) { .md\:p-8 { padding: 2rem; } }
+  .hover\:bg-black\/40:hover { background-color: rgba(0, 0, 0, 0.4); }
+  .text-amber-200\/60 { color: rgba(253, 230, 138, 0.6); }
+  .text-amber-200\/90 { color: rgba(253, 230, 138, 0.9); }
+  .hover\:text-amber-100:hover { color: #fef3c7; }
+  .text-sky-200\/90 { color: rgba(186, 230, 253, 0.9); }
+  .text-sky-300\/80 { color: rgba(125, 211, 252, 0.8); }
+  .bg-sky-400\/90 { background-color: rgba(56, 189, 248, 0.9); }
+  .hover\:bg-sky-300:hover { background-color: #7dd3fc; }
+  .bg-sky-400\/\[0\.07\] { background-color: rgba(56, 189, 248, 0.07); }
+  .bg-emerald-400\/\[0\.07\] { background-color: rgba(52, 211, 153, 0.07); }
+
+  /* --- v2.4: the bulk bar keeps a fixed shape --------------------------
+   * The note line reserves its height once, so switching THIS ASSET /
+   * SELECTED / AI PICKS / FOLDER - or ticking assets - never grows or
+   * shrinks the prompt card, and nothing downstream moves. */
+  #bulk-note { min-height: 12px; }
+  #bulk-chips::-webkit-scrollbar { height: 3px; }
+  #bulk-chips::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.18); border-radius: 2px; }
+
+  /* --- v2.4: the real hardware readout ----------------------------------
+   * Classes the frozen Tailwind snapshot never contained, compiled by
+   * hand like the rest of this block. */
+  .col-span-3 { grid-column: span 3 / span 3; }
+  .hw-sec-folded .hw-sec-body { display: none !important; }
+  .hw-sec-folded .hw-sec-chev { transform: rotate(180deg); }
+  .hw-sec-chev { transition: transform .15s ease; }
+
+  /* --- v2.4: the world builder panel ------------------------------------ */
+  #world-panel { max-height: calc(100vh - 200px); }
+  #world-panel .w-2\.5 { width: 0.625rem; }
+  #world-panel .h-2\.5 { height: 0.625rem; }
+  .col-span-full { grid-column: 1 / -1; }
+
+  /* --- v2.4: the stats screen, wider on a wide window ------------------ */
+  .stats-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  @media (min-width: 900px) { .stats-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+
+  /* --- v2.4: the three build steps fold, like every other card -------- */
+  .step-fold-body { display: flex; }
+  .step-folded .step-fold-body { display: none !important; }
+  .step-folded .step-fold-chev { transform: rotate(180deg); }
+  .step-fold-chev { transition: transform .15s ease; }
+
+  /* --- v2.4 round 2: the classes the new markup invented ---------------
+   * Hand-compiled like every block above, because the Tailwind snapshot
+   * is frozen and a class it never contained is a class that silently
+   * does nothing. Verified missing by the token audit. */
+  .max-w-\[130px\] { max-width: 130px; }
+  .max-w-\[45\%\] { max-width: 45%; }
+  .max-h-32 { max-height: 8rem; }
+  .w-\[268px\] { width: 268px; }
+  .w-\[86px\] { width: 86px; }
+  .w-\[70px\] { width: 70px; }
+  .w-\[130px\] { width: 130px; }
+  .aspect-\[16\/10\] { aspect-ratio: 16 / 10; }
+  .bg-\[\#0a0c11\] { background-color: #0a0c11; }
+  .h-2\.5 { height: 0.625rem; }
+  .w-2\.5 { width: 0.625rem; }
+  .min-h-\[12px\] { min-height: 12px; }
+  .max-w-\[94vw\], .max-w-\[95vw\], .max-w-\[96vw\] { max-width: 94vw; }
+  .max-w-\[95vw\] { max-width: 95vw; }
+  .max-w-\[96vw\] { max-width: 96vw; }
+  .max-h-\[calc\(100vh-200px\)\] { max-height: calc(100vh - 200px); }
+
+  /* The STATS and CLEANUP modals borrow the scene picker's card shape. */
+  #stats-modal, #cleanup-modal {
+    position: fixed; inset: 0; z-index: 360;
+    display: flex; align-items: center; justify-content: center;
+    padding: clamp(12px, 5vh, 64px) clamp(12px, 6vw, 80px);
+    background: rgba(4, 5, 8, 0.62);
+    backdrop-filter: blur(6px);
+    -webkit-backdrop-filter: blur(6px);
+  }
+  #stats-modal.hidden, #cleanup-modal.hidden { display: none !important; }
+  #stats-card, #cleanup-card {
+    width: min(720px, 100%);
+    max-height: min(82vh, 840px);
+    display: flex; flex-direction: column; min-height: 0;
+    background: rgba(18, 20, 26, 0.94);
+    border: 1px solid rgba(255, 255, 255, 0.16);
+    border-radius: 22px;
+    box-shadow: 0 32px 80px -12px rgba(0, 0, 0, 0.85),
+                inset 0 1px 0 rgba(255, 255, 255, 0.16);
+    overflow: hidden;
+  }
+  #world-panel { z-index: 20; }
+
+  /* --- v2.4 round 3: no popup may outgrow the screen -------------------
+   * The LOCKS page (the folder style config) and the FEATURE MATRIX were
+   * born with h-[90vh] - a class the frozen Tailwind snapshot never
+   * contained - so BOTH full-screen pages rendered with no height cap at
+   * all: the card grew past the viewport, the body never scrolled, and
+   * everything past the fold was unreachable. The class is compiled here
+   * like every other invented token, and the two pages additionally get
+   * the cap BY ID so no future class rename can bring the bug back.
+   * The min-height spacers that were dead for the same reason ride along. */
+  .h-\[90vh\] { height: 90vh; }
+  @media (max-height: 600px) { .h-\[90vh\] { height: 95vh; } }
+  .min-h-\[52px\] { min-height: 52px; }
+  .min-h-\[58px\] { min-height: 58px; }
+  .min-h-\[420px\] { min-height: 420px; }
+  #locks-page > div, #feature-matrix-modal > div { max-height: 92vh; }
+  /* The same two pages (and the ask dialog's amber notes) carried three
+   * more tokens the snapshot never had: the card background itself
+   * (bg-[#0d0f14] - the page rendered transparent behind its blur), the
+   * close-button tint, and the 80% amber note text. */
+  .bg-\[\#0d0f14\] { background-color: #0d0f14; }
+  .bg-white\/\[0\.09\] { background-color: rgba(255, 255, 255, 0.09); }
+  .text-amber-200\/80 { color: rgba(253, 230, 138, 0.8); }
+
+  /* --- v2.4 round 3: the plan prompt stepper ----------------------------
+   * THE PLAN PROMPT, IN STEPS: scope, fields, task - the popup that
+   * assembles a plan prompt small enough to always copy. Same centred,
+   * viewport-capped shape as every dialog in the app: the card can never
+   * be taller than the screen, and its body scrolls on its own. */
+  #plan-steps-modal {
+    position: fixed; inset: 0; z-index: 300;
+    display: flex; align-items: center; justify-content: center;
+    padding: clamp(12px, 5vh, 64px) clamp(12px, 6vw, 80px);
+    background: rgba(4, 5, 8, 0.62);
+    backdrop-filter: blur(6px);
+    -webkit-backdrop-filter: blur(6px);
+  }
+  #plan-steps-modal.hidden { display: none !important; }
+  #plan-steps-card {
+    width: min(880px, 100%);
+    max-height: min(88vh, 900px);
+    display: flex; flex-direction: column; min-height: 0;
+    background: rgba(18, 20, 26, 0.96);
+    border: 1px solid rgba(255, 255, 255, 0.16);
+    border-radius: 22px;
+    box-shadow: 0 32px 80px -12px rgba(0, 0, 0, 0.85),
+                inset 0 1px 0 rgba(255, 255, 255, 0.16);
+    overflow: hidden;
+  }
+  #plan-steps-body { overflow-y: auto; min-height: 0; }
+  #plan-steps-preview {
+    max-height: 220px; overflow-y: auto; min-height: 0;
+    white-space: pre-wrap; word-break: break-word;
+  }
+  #plan-steps-preview::-webkit-scrollbar, #plan-steps-body::-webkit-scrollbar { width: 6px; }
+  #plan-steps-preview::-webkit-scrollbar-thumb, #plan-steps-body::-webkit-scrollbar-thumb {
+    background: rgba(255, 255, 255, 0.18); border-radius: 3px; }
+
+
+  /* --- the relay round: project versions + the plan-steps preview fix ----
+   * PROJECT VERSIONS: the studio's own git modal. Same centred,
+   * viewport-capped shape as every dialog in the app. */
+  #vcs-modal {
+    position: fixed; inset: 0; z-index: 300;
+    display: flex; align-items: center; justify-content: center;
+    padding: clamp(12px, 5vh, 64px) clamp(12px, 6vw, 80px);
+    background: rgba(4, 5, 8, 0.62);
+    backdrop-filter: blur(6px);
+    -webkit-backdrop-filter: blur(6px);
+  }
+  #vcs-modal.hidden { display: none !important; }
+  #vcs-card {
+    width: min(760px, 100%);
+    max-height: min(88vh, 900px);
+    display: flex; flex-direction: column; min-height: 0;
+    background: rgba(18, 20, 26, 0.96);
+    border: 1px solid rgba(255, 255, 255, 0.16);
+    border-radius: 22px;
+    box-shadow: 0 32px 80px -12px rgba(0, 0, 0, 0.85),
+                inset 0 1px 0 rgba(255, 255, 255, 0.16);
+    overflow: hidden;
+  }
+  /* THE PLAN-STEPS PREVIEW, UNCLIPPED: the prompt pane is a real scroll
+   * area with a taller cap and its own grip of height, inside a body that
+   * scrolls the WHOLE form - "the scroll doesn't suffice" is over. The
+   * pane grows with the prompt up to the cap, then scrolls inside. */
+  #plan-steps-preview {
+    max-height: min(38vh, 420px);
+    min-height: 120px;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+  /* The asset picker at ANY library size: the card grid renders in
+   * chunks (60 at a time) with a SHOW MORE row, instead of building 1000
+   * cards in one paint. */
+  .picker-count-pill {
+    font-size: 9px; padding: 1px 7px; border-radius: 9999px;
+    background: rgba(255,255,255,0.06); border: 1px solid rgba(255,255,255,0.1);
+    color: #a1a1aa;
+  }
+
+  /* --- v13: the paste doors, the minimized taskbar, the header VCS ---- */
+
+  /* THE WIDE PASTE DOOR: RUN A PLAN and PASTE WORLD JSON open the generic
+   * ask dialog with o.wide. The card widens past the 28rem default and
+   * the textarea grows to 20 rows - a plan reply is thousands of chars,
+   * and the round trip no longer happens through a keyhole. */
+  .ask-wide {
+    max-width: min(1080px, 94vw) !important;
+    width: 94vw;
+  }
+  .ask-wide #ask-area {
+    min-height: 300px;
+    font-size: 11.5px;
+    line-height: 1.55;
+  }
+
+  /* THE FIXED WINDOW CONTROLS: one minimize + one close, in the same
+   * corner of every popup. Neutral hardware pills, tactile lift, no
+   * accent colour - the strict palette keeps colour for state only. */
+  .db-win-controls {
+    display: flex; align-items: center; gap: 4px;
+    margin-left: auto; padding-left: 8px; flex: 0 0 auto;
+  }
+  .db-win-controls-float {
+    position: absolute; top: 10px; right: 10px; z-index: 6;
+    margin: 0; padding: 4px; border-radius: 9999px;
+    background: rgba(10, 12, 16, 0.78);
+    border: 1px solid rgba(255,255,255,0.12);
+    backdrop-filter: blur(10px);
+    -webkit-backdrop-filter: blur(10px);
+  }
+  .db-win-ctrl {
+    width: 26px; height: 26px; border-radius: 9999px;
+    display: flex; align-items: center; justify-content: center;
+    background: rgba(255,255,255,0.07);
+    border: 1px solid rgba(255,255,255,0.10);
+    color: #a1a1aa;
+    transition: background .15s ease, color .15s ease, transform .12s ease;
+  }
+  .db-win-ctrl:hover { background: rgba(255,255,255,0.16); color: #fff; transform: translateY(-1px); }
+  .db-win-ctrl:active { transform: translateY(.5px) scale(.97); }
+  .db-win-ctrl .material-symbols-outlined { font-size: 15px; }
+  .db-win-ctrl.db-win-close:hover {
+    color: #fca5a5; background: rgba(248,113,113,0.18);
+    border-color: rgba(248,113,113,0.32);
+  }
+  /* The popup's own X is retired: the fixed close drives it. */
+  .db-win-native-close { display: none !important; }
+
+  /* THE TASKBAR: a minimized popup docks here instead of folding into a
+   * floating header nobody can find again. One chip per minimized popup:
+   * click restores, x closes properly. */
+  #db-taskbar {
+    position: fixed; left: 50%; transform: translateX(-50%);
+    bottom: 10px; z-index: 400;
+    display: flex; align-items: center; gap: 6px;
+    max-width: min(92vw, 900px);
+    padding: 5px 7px;
+    border-radius: 9999px;
+    background: rgba(10, 12, 16, 0.88);
+    border: 1px solid rgba(255,255,255,0.14);
+    box-shadow: 0 18px 44px -12px rgba(0,0,0,0.85);
+    backdrop-filter: blur(10px);
+    -webkit-backdrop-filter: blur(10px);
+  }
+  #db-taskbar.hidden { display: none !important; }
+  /* Reserve the dock's height under every modal while the bar is up, so
+   * the tab chips never sit on a footer button. The card centres inside
+   * the shorter content box and lifts clear of the dock. */
+  body.db-tabs-visible .fixed.inset-0,
+  body.db-tabs-visible #batch-map-modal,
+  body.db-tabs-visible #scene-pick-modal,
+  body.db-tabs-visible #stats-modal,
+  body.db-tabs-visible #cleanup-modal,
+  body.db-tabs-visible #plan-steps-modal,
+  body.db-tabs-visible #prompt-palette,
+  body.db-tabs-visible #locks-page,
+  body.db-tabs-visible #feature-matrix-modal {
+    padding-bottom: 62px;
+  }
+  .db-taskbar-label {
+    display: flex; align-items: center; gap: 4px;
+    padding: 0 7px 0 4px; margin-right: 1px;
+    border-right: 1px solid rgba(255,255,255,0.10);
+    font-family: ui-monospace, monospace;
+    font-size: 9px; font-weight: 600; letter-spacing: .08em;
+    color: #71717a;
+  }
+  .db-taskbar-label b { color: #e4e4e7; font-weight: 700; }
+  .db-taskbar-label .material-symbols-outlined { font-size: 13px; color: #a1a1aa; }
+  .db-task-chip {
+    display: flex; align-items: center; gap: 6px;
+    max-width: 260px; padding: 4px 5px 4px 10px;
+    border-radius: 9999px;
+    background: rgba(255,255,255,0.07);
+    border: 1px solid rgba(255,255,255,0.14);
+    user-select: none;
+    transition: background .15s ease;
+  }
+  .db-task-chip:hover { background: rgba(255,255,255,0.16); }
+  .db-task-open {
+    display: flex; align-items: center; gap: 6px;
+    min-width: 0; padding: 0;
+    background: transparent; border: 0; color: inherit;
+    cursor: pointer;
+  }
+  .db-task-open:focus-visible,
+  .db-task-chip .db-task-close:focus-visible {
+    outline: 2px solid rgba(255,255,255,0.45); outline-offset: 2px;
+    border-radius: 9999px;
+  }
+  .db-task-chip .db-task-title {
+    font-family: ui-monospace, monospace;
+    font-size: 10px; font-weight: 600; color: #e4e4e7;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    max-width: 190px;
+  }
+  .db-task-chip .db-task-close {
+    width: 16px; height: 16px; border-radius: 9999px;
+    display: flex; align-items: center; justify-content: center;
+    color: #71717a; font-size: 13px; line-height: 1;
+    flex: 0 0 auto;
+    background: transparent; border: 0; padding: 0; cursor: pointer;
+  }
+  .db-task-chip .db-task-close:hover { color: #fca5a5; background: rgba(248,113,113,0.18); }
+  .db-task-chip .material-symbols-outlined { font-size: 13px; color: #a1a1aa; flex: 0 0 auto; }
+  /* A minimized chip reads as docked: brighter rim, white title. */
+  .db-task-chip.is-min {
+    background: rgba(255,255,255,0.13);
+    border-color: rgba(255,255,255,0.30);
+    box-shadow: inset 0 1px 0 rgba(255,255,255,0.10);
+  }
+  .db-task-chip.is-min .db-task-title,
+  .db-task-chip.is-min .material-symbols-outlined { color: #fff; }
+
+  /* THE HEADER VERSIONS PILL: the project VCS lives in the project UI now
+   * (next to the build stamp), not in the automate panel. */
+  #vcs-header-pill {
+    font-family: ui-monospace, monospace;
+    font-size: 9px; padding: 1px 7px; border-radius: 9999px;
+    background: rgba(255,255,255,0.06); border: 1px solid rgba(255,255,255,0.1);
+    color: #a1a1aa;
+  }
+  #vcs-header-pill.dirty { color: #fbbf24; border-color: rgba(251,191,36,0.35); background: rgba(251,191,36,0.08); }
+
+  /* THE PLAN-STEPS CARD, WIDE: the EXPAND toggle stretches the card to
+   * nearly the whole screen, so the assembled prompt can be read end to
+   * end instead of squinting through a 220px window. */
+  #plan-steps-card.plan-steps-wide {
+    width: min(96vw, 1600px);
+    max-height: 94vh;
+  }
+  #plan-steps-card.plan-steps-wide #plan-steps-body {
+    flex: 1 1 auto;
+  }
+  #plan-steps-card.plan-steps-wide #plan-steps-preview {
+    flex: 1 1 auto;
+    max-height: none;
+    min-height: 320px;
+  }

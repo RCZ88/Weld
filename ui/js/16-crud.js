@@ -34,6 +34,7 @@
     const p = state.projects[pid]; if (!p || !requireServer()) return;
     const next = await askText({
       icon: 'edit', title: 'Rename asset',
+      confirmLabel: 'RENAME',
       body: p.folder ? `in ${p.folder}` : 'unfiled',
       label: 'Asset name', value: p.name,
       help: 'Lower snake_case. This is what every export is called.',

@@ -67,3 +67,18 @@
 - also, i think a really cool feature is a looping and basic logic functions on the language for the world buidling. so like repeptiive stuff or certain shapes builded by like the blocks, it hsould be able to not be dusplicates of text. for loops and while loops are the most important, then include hte if statement  adn stuff like that wit the varibales so that the syntax for the world simulatio nis not too full of repetition
 
 -it hsouldbe htat i AM ABLE OT SLEECT THE FOLDER AND IT HSOULD  SLEECT EVERYTHIGN IN THAT FOLDER IDIOT I HT FODLER IS USPPOSED OT BE TREATED AS THE OBJECT TO S O I CAN SELCET HAT FOLDER AND MMAINTAIN THE FUCKING STRUCTURE.
+
+
+4/12/2026
+- im unable to copy  the model sources when slecting multiple model ( I HSOUDL BE ABLE TO)
+- the lighting on the world feature is just WRONG ITS STILL ISNDIE AND LIKE I CAN CUSTOMIZE THE SUN SOURCE LIGHT SOURCE LOCATION. it hosuld be that the ai and the user should be able to control the light zone and t o make differnt modes or like differnet scenarios with differnet combinations of lightings animation combinations and stuff liek that on the owlrd mode
+- right clicking on a folder hsoudl show hte fix all in this folder.
+- we should be bale to sleect multiple parts to edit
+- how IS THE HANDLING OF THE SLAB S BLOCKS AND THE THINNER BLCOKS  for the structure? HAVE WE MADE SOTHA TWE CAN STACK SUTFF ONTOP OF THE OTHER IWTHOUT THE GAPS?
+- can we tabs listo f tabs thing to be on like th bottom right or the bottom left so it doesnt cover the bottom center panel?
+- why IS HTE PASTE AI JJSON SITLL A ONE LINER INPUT IDIOT? YOU KNOW ITS GOING TO BE LONG WHY IS IT A ONE LINE INPUT BOX?? AND HWY I DOES IT SAY RENAME???
+- a feature to resize certai nstuff so that is a smalelr thing, so batch resizings.
+- multipl step, inovolving requestinght e sizes and liek shpae and liek stuff of the item and sutff like that. multiply phase. should be available on automation mode
+- why is the sfxi snt somethign tat the ai can create custom? like it should be JUST LIKE ANY OF THE OTHER LIKE THE MODEL AND STRUCTURE AND EVERYTHING
+- and example for the effect and thenew feature which is using like two asset to make like an animatino is like somenoe shooting which means a bullet needs to be there and for example a dummy or a target should be there. that hsould be a feature we can have for the model animation
+

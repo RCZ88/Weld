@@ -1,0 +1,99 @@
+# ==================================================================
+# tree_abyssal_mangrove_m  -  FLORA TRACK PROTOTYPE 2
+# An abyssal mangrove over black water: an S-curved trunk raised on
+# arching stilt roots, sparse hanging fronds, bioluminescent growth
+# on the shaded side, and drifting spore motes caught in the rift
+# draft above the crown.
+#
+# Design plan (flora playbook, all ten points):
+#  1 species  abyssal mangrove - stilt-rooted wetland giant, sparse
+#  2 roots    8 stilt roots arcing from 30% up the trunk, embedded
+#  3 trunk    S-curve through four control points, taper 0.45
+#  4 junctions four branches 55-92% up the trunk
+#  5 canopy   lobes at the branch tips, thin - light through the gaps
+#  6 secondary hanging fronds below the crown, biolum fronds on the
+#             shaded side, fungal shelf at the base
+#  7 negative space  the stilt zone stays OPEN - water shows through
+#  8 materials dark bark, deep teal foliage, one biolum accent
+#  9 floats   spore motes ARE declared, with a reason
+# 10 gameplay the glow marks a safe camp; the open roots are cover
+# ==================================================================
+
+flora tree_abyssal_mangrove_m size=(36,52,36) seed=21
+
+material bark mangrove_bark_dark color=#3A3230
+material leaf mangrove_frond color=#2E5C48
+material leafdeep mangrove_frond_deep color=#1F4436
+material biolum rift_teal color=#3FD9C0
+material shelf fungus_pale color=#8A9B8E
+
+trunk main
+  path (18,0,18) (20,8,16) (16,18,20) (18,28,17) (17,34,18)
+  radius 2.4 taper 0.45
+  lobes 4
+  wobble 0.9
+
+root stilts count=8
+  on=main at=0.30
+  reach 7.5 drop 9.0 embed 1.4
+  style stilt
+  radius 0.8
+  thickening 1.4
+
+branch b_rift
+  on=main at=0.55
+  direction=(0.75,0.4,0.3) length 10
+  radius 1.1 taper 0.55 curve 8
+  sub 2
+
+branch b_far
+  on=main at=0.68
+  direction=(-0.65,0.5,-0.4) length 9
+  radius 1.0 taper 0.55 curve 8
+  sub 1
+
+branch b_high
+  on=main at=0.8
+  direction=(0.45,0.7,0.45) length 8
+  radius 0.9 taper 0.5 curve 6
+
+branch b_crown
+  on=main at=0.92
+  direction=(-0.4,0.75,-0.35) length 7
+  radius 0.85 taper 0.5 curve 5
+
+canopy crown
+  on=main at2=0.9 offset=(0,3,0)
+  lobe r=(7,4,7) at=(0,4,0) density=0.8 noise=1.7 material=leaf
+  lobe r=(5.5,3.5,5.5) at=(6.5,-1,5.5) density=0.75 noise=1.5 material=leaf
+  lobe r=(5,3.5,5) at=(-6.5,2,-3.5) density=0.75 noise=1.5 material=leafdeep
+  lobe r=(4.5,3,4.5) at=(4,5.5,3.5) density=0.7 noise=1.4 material=leafdeep
+  lobe r=(4,3,4) at=(-3,6,-2) density=0.7 noise=1.4 material=leaf
+
+frond hang_l
+  on=main at=0.62
+  count 5 length 5
+  material leafdeep
+
+frond hang_r
+  on=main at=0.78
+  count 4 length 4
+  material leaf
+
+frond glow_veil
+  on=main at=0.84
+  count 5 length 4
+  material biolum
+
+shelf base_fungus
+  on=main at=0.12
+  r 1.6 stack 3
+  material shelf
+
+float spore_motes reason="the rift draft lifts glowing spores off the crown; they drift before they fall"
+  at=(20,44,16)
+  lobe r=(2.5,2,2.5) at=(0,0,0) density=0.35 noise=1.8
+  lobe r=(1.5,1.2,1.5) at=(4,2,-2) density=0.3 noise=1.6
+  material biolum
+
+note "prototype 2: stilt roots, S-curve trunk, hanging fronds, declared floats"

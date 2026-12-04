@@ -31,12 +31,20 @@
   function planPages(rows) {
     const pages = [];
     let cur = null;
+    // relay-like ops: ask_human, relay, and the three prompt-round ops the
+    // studio builds itself (prompt / role / restyle). Each is its own page -
+    // a stop where the operator copies a prompt and pastes a reply.
+    const stopOps = new Set(['ask_human', 'relay', 'prompt', 'role', 'restyle']);
     rows.forEach((r, idx) => {
       const n = idx + 1;                      // 1-based step number
-      if (r.op === 'ask_human' || r.op === 'relay') {
+      if (stopOps.has(r.op)) {
         if (cur) pages.push(cur);
         pages.push({ kind: 'ask', from: n, to: n + 1, title: r.title ||
-          (r.op === 'relay' ? 'ASK YOUR AI' : 'YOUR MOVE'), row: r });
+          (r.op === 'relay' ? 'ASK YOUR AI'
+            : r.op === 'prompt' ? 'COPY THE ENGINEERED PROMPT'
+            : r.op === 'role' ? 'COPY THE ROLE BRIEFING'
+            : r.op === 'restyle' ? 'COPY THE RESTYLE ROUND'
+            : 'YOUR MOVE'), row: r });
         cur = null;
         return;
       }
@@ -56,7 +64,7 @@
   const PLAN_READ_OPS = new Set(['find', 'query', 'inspect', 'validate', 'snapshot']);
 
   function planHasFlowOps(rows) {
-    return rows.some(r => ['ask_human', 'relay', 'stage', 'note', 'open'].includes(r.op));
+    return rows.some(r => ['ask_human', 'relay', 'prompt', 'role', 'restyle', 'stage', 'note', 'open'].includes(r.op));
   }
 
   /* ------------------------------------------------------------------ *
@@ -90,6 +98,55 @@
 
   function planClearSaved() {
     try { localStorage.removeItem(PLAN_STORE_KEY); } catch {}
+  }
+
+  /* ------------------------------------------------------------------ *
+   * PLAN HISTORY: every plan that was OPENED lands here, newest first,
+ * capped at 20. The single in-progress slot above survives a reload;
+ * this list is the archive - the previous automations are reopenable
+ * from the AUTOMATE panel even after they were finished, closed or
+ * replaced. An entry carries where it stopped and how much ran, so the
+ * card can say what each one is before anything is clicked.
+   * ------------------------------------------------------------------ */
+  const PLAN_HISTORY_KEY = 'dbstudio.plan.history';
+  function planHistoryAll() {
+    try {
+      const got = JSON.parse(localStorage.getItem(PLAN_HISTORY_KEY) || '[]');
+      return Array.isArray(got) ? got : [];
+    } catch { return []; }
+  }
+  function planHistoryPush(text, pages, results, cursor) {
+    try {
+      const rows = results || [];
+      const done = rows.filter(r => r.ok === true).length;
+      const failed = rows.filter(r => r.ok === false).length;
+      const entry = {
+        ts: Date.now(),
+        text: String(text || ''),
+        pages: (pages || []).length,
+        cursor: cursor || 0,
+        done, failed,
+        title: ((pages || [])[(cursor || 0)] || {}).title
+          || ((pages || [])[0] || {}).title || 'plan',
+      };
+      const list = planHistoryAll().filter(x => x.text !== entry.text);
+      list.unshift(entry);
+      // A plan text can be huge; keep the archive honest but bounded.
+      let kept = [];
+      let bytes = 0;
+      for (const e of list.slice(0, 20)) {
+        bytes += (e.text || '').length;
+        if (bytes > 2400000) break;
+        kept.push(e);
+      }
+      localStorage.setItem(PLAN_HISTORY_KEY, JSON.stringify(kept));
+    } catch {}
+  }
+  function planHistoryRemove(ts) {
+    try {
+      localStorage.setItem(PLAN_HISTORY_KEY,
+        JSON.stringify(planHistoryAll().filter(x => x.ts !== ts)));
+    } catch {}
   }
 
   /* ------------------------------------------------------------------ *
@@ -150,6 +207,10 @@
     const raw = String(text || '').trim();
     if (!raw) return;
     const root = planRunnerDom();
+    // The window system reads this: a minimized plan tab carries its text
+    // in the tab record, so restoring it after a reload re-runs the whole
+    // plan instead of restoring a hollow shell.
+    root.__planText = raw;
     root.classList.remove('hidden'); root.classList.add('flex');
     document.getElementById('plan-page-body').innerHTML =
       '<div class="font-mono text-[11px] text-zinc-500">checking the plan against the real studio…</div>';
@@ -195,6 +256,7 @@
       + ` · ${pages.filter(p => p.kind === 'ask').length} stop(s) for you`;
     if (opts.resumeFrom !== undefined) planState.cursor = opts.resumeFrom;
     planSave();
+    planHistoryPush(raw, pages, planState.results, planState.cursor);
     renderPlanRunner();
   }
 
@@ -211,7 +273,11 @@
       const active = i === cursor;
       const ran = results.slice(p.from - 1, p.to - 1).some(r => r.ok !== null);
       const isRelay = p.kind === 'ask' && (p.row || {}).relay;
-      const icon = p.kind === 'ask' ? (isRelay ? 'forward_to_inbox' : 'front_hand') : 'bolt';
+      const icon = p.kind === 'ask'
+        ? ((p.row || {}).op === 'prompt' ? 'auto_awesome'
+          : (p.row || {}).op === 'role' ? 'badge'
+          : (p.row || {}).op === 'restyle' ? 'palette'
+          : isRelay ? 'forward_to_inbox' : 'front_hand') : 'bolt';
       const tone = p.kind === 'ask'
         ? (isRelay ? 'text-amber-300' : 'text-amber-300') : (ran ? 'text-emerald-300' : done ? 'text-emerald-300' : 'text-zinc-400');
       // Every page is clickable, including the ones ahead of the cursor:
@@ -236,10 +302,19 @@
     const p = pages[cursor];
     if (!p) return renderPlanDone();
     const isRelay = p.kind === 'ask' && (p.row || {}).relay;
-    document.getElementById('plan-page-icon').textContent =
-      isRelay ? 'forward_to_inbox' : p.kind === 'ask' ? 'front_hand' : 'bolt';
+    const stopOp = (p.row || {}).op;
+    const railIcon = p.kind === 'ask'
+      ? (stopOp === 'prompt' ? 'auto_awesome'
+        : stopOp === 'role' ? 'badge'
+        : stopOp === 'restyle' ? 'palette'
+        : isRelay ? 'forward_to_inbox' : 'front_hand')
+      : 'bolt';
+    document.getElementById('plan-page-icon').textContent = railIcon;
     document.getElementById('plan-page-title').textContent = p.title;
-    document.getElementById('plan-page-sub').textContent = isRelay
+    document.getElementById('plan-page-sub').textContent =
+      (stopOp === 'prompt' || stopOp === 'role' || stopOp === 'restyle')
+      ? 'the studio BUILT this prompt for you - copy it, send it to your AI, paste the reply'
+      : isRelay
       ? 'a turn for an AI OUTSIDE this loop - copy the prompt, send it, paste the reply'
       : p.kind === 'ask'
       ? 'the plan is stopped until you answer'
@@ -731,6 +806,7 @@
     } else if (opts.advanceTo !== undefined) planState.cursor = opts.advanceTo;
     else planState.cursor += 1;
     planSave();
+    planHistoryPush(planState.text, planState.pages, planState.results, planState.cursor);
     renderPlanRunner();
     const c = r.counts || {};
     if (c.failed) toast('PAGE DONE', `${c.done} ran · ${c.failed} could not — see the page`, 'warn');

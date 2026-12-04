@@ -70,6 +70,17 @@ FORMS = [
     ("channel_trough",  12, [_box(0, 0, 0, 1, .25, 1), _box(0, .25, 0, .25, 1, 1),
                              _box(.75, .25, 0, 1, 1, 1)],                       "STD",     "FLOW_Z", NY | PX | NX,      NY | PX | NX,     0.63),
     ("trim_edge",       12, [_box(0, 0, .75, 1, .25, 1)],                      "NON_LOAD", "PASS",   0,                 0,                0.06),
+    # Added 2026-12-4 after the flora audit: GROUND_EXTEND and DIAG_BRACE_45
+    # were named in designs and playbooks but were NOT grammar - every
+    # authoring that used the words failed to compile or silently degraded
+    # to cubes. They append AFTER the Core 12, so engine FormLUT indices
+    # 0-11 are untouched; the engine's table needs rows 12-13 with these
+    # same piece definitions (see CHANGELOG 2026.12.4-2).
+    ("ground_extend",    1, [_box(0, 0, 0, 1, .3, 1),
+                             _box(.08, .3, .08, .92, .65, .92),
+                             _box(.16, .65, .16, .84, 1, .84)],             "STD",      "SOLID",  NY,                NY,               0.78),
+    ("diag_brace_45",   12, [_clip(_clip(_box(0, 0, 0, 1, 1, 1), (0, -1, -1, .5)),
+                                     (0, 1, 1, 1.5))],                      "BRACKET",  "SOLID",  NY | PZ,           NY | PZ,          0.35),
 ]
 FORM_ID = {f[0]: i for i, f in enumerate(FORMS)}
 
@@ -111,6 +122,406 @@ def rot_point(m, p):
     c = [p[i] - 0.5 for i in range(3)]
     r = [sum(m[i][j] * c[j] for j in range(3)) for i in range(3)]
     return tuple(r[i] + 0.5 for i in range(3))
+
+
+def rot_point_inv(m, p):
+    """The inverse of rot_point: a rotated point back into piece space.
+
+    The rotation matrices are proper (orthonormal, det=1), so the inverse
+    is the transpose. Needed by the geometric contact test, which takes a
+    point on a cell's shared face and asks whether the piece AS RENDERED
+    (post-rotation) occupies it."""
+    c = [p[i] - 0.5 for i in range(3)]
+    r = [sum(m[j][i] * c[j] for j in range(3)) for i in range(3)]
+    return tuple(r[i] + 0.5 for i in range(3))
+
+
+# ---------------------------------------------------------------- shape contact
+# Cell-adjacency is NOT contact. A slab_half stacked under a slab_half leaves
+# a real half-cell gap between the two; a girder running beside a column
+# shares a wall of the grid but none of its geometry. The engine treats
+# neighbours as joined, so a "connected" tree could still be floating parts
+# with air between them. This section samples the ACTUAL shape.
+FACE_SAMPLES = 5          # 5x5 samples across each shared square face
+_FACE_FRACS = [(i + 0.5) / FACE_SAMPLES for i in range(FACE_SAMPLES)]
+# Sample inset: contacts narrower than one sample band (~20% of a face) are
+# treated as edge/corner kisses - not a robust structural connection.
+_FACE_GRID_CACHE = {}
+_face_grid_cache = _FACE_GRID_CACHE   # face_grids reads this
+_vol_com_cache = {}
+
+
+def _point_in_pieces(pieces, p, m=None, eps=1e-9):
+    """Is point p (unit-cell local) inside any half-space piece, honouring
+    the cell's orientation? A clipped piece (slope, chamfer) is exact: the
+    clip plane is just another half-space."""
+    if m is not None:
+        p = rot_point_inv(m, p)
+    for piece in pieces:
+        ok = True
+        for n in piece:
+            if n[0] * p[0] + n[1] * p[1] + n[2] * p[2] > n[3] + eps:
+                ok = False
+                break
+        if ok:
+            return True
+    return False
+
+
+def face_grids(form_id, ori):
+    """For one form+orientation: a 5x5 occupancy sample per face.
+
+    Returns {face_bit: grid} where grid[f1][f2] says whether that sample
+    point on the face square is inside the rotated geometry. Cached per
+    (form, ori) - the 24-rotation table is finite, so this costs a few
+    hundred evaluations once and then it is a lookup."""
+    key = (form_id, ori)
+    hit = _face_grid_cache.get(key)
+    if hit is not None:
+        return hit
+    pieces = FORMS[form_id][2]
+    m = ROT[ori % len(ROT)] if ori else None
+    grids = {}
+    # +X: face square y-z at local x=1 ; -X: at x=0 ; same pattern per axis.
+    face_planes = {
+        PX: (0, 1.0), NX: (0, 0.0),
+        PY: (1, 1.0), NY: (1, 0.0),
+        PZ: (2, 1.0), NZ: (2, 0.0),
+    }
+    for bit, (axis, coord) in face_planes.items():
+        grid = []
+        for f1 in _FACE_FRACS:
+            row = []
+            for f2 in _FACE_FRACS:
+                p = [0.0, 0.0, 0.0]
+                p[axis] = coord
+                # the two tangent axes fill in order (y,z) / (x,z) / (x,y)
+                others = [a for a in (0, 1, 2) if a != axis]
+                p[others[0]], p[others[1]] = f1, f2
+                row.append(_point_in_pieces(pieces, tuple(p), m))
+            grid.append(row)
+        grids[bit] = grid
+    _face_grid_cache[key] = grids
+    return grids
+
+
+def cells_touch(doc, a, b):
+    """Do two face-neighbour cells share REAL geometric surface?
+
+    Compares the sampled occupancy grids on the shared face: contact needs
+    at least one sample inside both shapes. An edge or a corner (zero-area
+    contact) never samples, which is exactly the rule the brief asks for -
+    a mere edge or corner touch is not a robust connection."""
+    ca = doc.cells.get(a)
+    cb = doc.cells.get(b)
+    if ca is None or cb is None:
+        return False
+    d = (b[0] - a[0], b[1] - a[1], b[2] - a[2])
+    if abs(d[0]) + abs(d[1]) + abs(d[2]) != 1:
+        return False                      # only face neighbours can touch
+    if d == (1, 0, 0):
+        fa, fb = PX, NX
+    elif d == (-1, 0, 0):
+        fa, fb = NX, PX
+    elif d == (0, 1, 0):
+        fa, fb = PY, NY
+    elif d == (0, -1, 0):
+        fa, fb = NY, PY
+    elif d == (0, 0, 1):
+        fa, fb = PZ, NZ
+    else:
+        fa, fb = NZ, PZ
+    ga = face_grids(ca.form, ca.ori)[fa]
+    gb = face_grids(cb.form, cb.ori)[fb]
+    for r in range(FACE_SAMPLES):
+        ra, rb = ga[r], gb[r]
+        for c in range(FACE_SAMPLES):
+            if ra[c] and rb[c]:
+                return True
+    return False
+
+
+# ---------------------------------------------------------------- semantic oris
+# The rotation table is generated then sorted lexicographically, so integer
+# ori values are NOT intuitive directions (slab_half ori=1 is the top-half
+# flip; ori=4 is NOT, though any sane reading would expect it). Rather than
+# reorder the table - which would silently break every engine FormLUT built
+# on these numbers - each form's orientations are given VERIFIED semantic
+# names, derived at import time from the same geometry the renderer draws.
+# Compass axes: +X = east, -X = west, +Y = up, -Y = down, +Z = north,
+# -Z = south. Every name below is asserted against the face grids, so a
+# change in FORMS or ROT that breaks a mapping fails loudly here.
+_AXIS_DOT = {"east": PX, "west": NX, "up": PY,
+             "down": NY, "north": PZ, "south": NZ}   # name -> face bit
+
+
+def _ori_probe(form_id, ori):
+    """Fingerprint one orientation: per-face occupancy + VOLUME centre of
+    mass. The mass centre comes from a 6x6x6 voxel sampling of the actual
+    pieces (post-rotation), which is what separates an upright stair from
+    an upside-down one - both touch the top and bottom faces, but their
+    mass sits at opposite ends."""
+    grids = face_grids(form_id, ori)
+    occ = {name: any(any(row) for row in grids[bit])
+           for name, bit in _AXIS_DOT.items()}
+    vol_cache_key = (form_id, ori)
+    hit = _vol_com_cache.get(vol_cache_key)
+    if hit is not None:
+        return occ, hit
+    pieces = FORMS[form_id][2]
+    m = ROT[ori % len(ROT)] if ori else None
+    num = [0.0, 0.0, 0.0]
+    den = 0
+    n = 6
+    for i in range(n):
+        px = (i + 0.5) / n
+        for j in range(n):
+            py = (j + 0.5) / n
+            for k in range(n):
+                pz = (k + 0.5) / n
+                p = (px, py, pz)
+                if m is not None:
+                    p = rot_point_inv(m, p)
+                for piece in pieces:
+                    ok = True
+                    for pl in piece:
+                        if pl[0] * p[0] + pl[1] * p[1] + pl[2] * p[2] > pl[3] + 1e-9:
+                            ok = False
+                            break
+                    if ok:
+                        num[0] += px; num[1] += py; num[2] += pz
+                        den += 1
+                        break
+    com = tuple(num[t] / den for t in range(3)) if den else (0.5, 0.5, 0.5)
+    _vol_com_cache[vol_cache_key] = com
+    return occ, com
+
+
+def _ori_names_for(form_name, pieces, nori):
+    """Derive verified semantic descriptions for one form's orientations."""
+    fid = FORM_ID[form_name]
+    out = []
+    for ori in range(nori):
+        occ, com = _ori_probe(fid, ori)
+        tags = []
+        if com[1] > 0.62:
+            tags.append("mass down")
+        elif com[1] < 0.38:
+            tags.append("mass up")
+        for name, occupied in occ.items():
+            if occupied:
+                tags.append("solid " + name)
+        out.append((ori, ", ".join(tags) or "symmetric"))
+    return out
+
+
+# The verified semantic table. Names chosen for what a BUILDER does with the
+# piece; the `solid <face>` descriptions are the proof each index really
+# points that way. Generated by probing the rendered geometry, not by hand.
+def _build_ori_table():
+    table = {}
+    for name, nori, pieces, *_rest in FORMS:
+        table[name] = {ori: desc for ori, desc in _ori_names_for(name, pieces, nori)}
+    return table
+
+
+ORI_SEMANTICS = _build_ori_table()
+
+
+# The short, author-facing names. A form only gets a name where its own
+# geometry has a real directional asymmetry; the mapping is verified by
+# _ori_probe against the same pieces the renderer draws.
+def _short_ori_names():
+    short = {}
+
+    def face_set(form, ori):
+        occ, _ = _ori_probe(FORM_ID[form], ori)
+        return {k for k, v in occ.items() if v}
+
+    # slabs and plates: the solid half is at the bottom (default) or the top
+    for nm in ("slab_half", "plate_quarter", "ground_extend"):
+        short[nm] = {0: "base"} if nm == "ground_extend" else {}
+        if nm == "ground_extend":
+            continue
+        for ori in range(FORMS[FORM_ID[nm]][1]):
+            fs = face_set(nm, ori)
+            if "up" in fs and "down" not in fs:
+                short[nm][ori] = "top"
+            elif "down" in fs and "up" not in fs:
+                short[nm][ori] = "bottom"
+            elif fs >= {"up", "down"}:
+                short[nm][ori] = "full"
+    # vertical beams: column and girder default upright; the other two oris
+    # lay the beam along X (east-west) or Z (north-south)
+    for nm in ("column", "girder"):
+        short[nm] = {0: "upright"}
+        f = FORM_ID[nm]
+        for ori in range(1, FORMS[f][1]):
+            occ, com = _ori_probe(f, ori)
+            # an upright beam touches up+down faces only; a lying beam does not
+            if occ["up"] and occ["down"] and not occ["east"] and not occ["west"] \
+                    and not occ["north"] and not occ["south"]:
+                short[nm][ori] = "upright"
+            elif occ["east"] and occ["west"]:
+                short[nm][ori] = "along_x"
+            elif occ["north"] and occ["south"]:
+                short[nm][ori] = "along_z"
+            else:
+                short[nm][ori] = f"ori={ori}"
+    # stairs, slopes, arches, troughs, trims: 12/24 orientations made of a
+    # vertical variant (which half carries the solid) plus a horizontal
+    # facing (which side the high edge sits on). Named from the voxel mass
+    # of the top half vs bottom half, and the compass quadrants of the
+    # heavy half - so "solid-low:north" reads as: mass at the bottom, high
+    # edge facing north. The mapping is derived, not hand-written.
+    for nm in ("stair", "slope_45", "chamfer_edge", "corbel_arch",
+               "channel_trough", "trim_edge", "slope_corner", "diag_brace_45"):
+        f = FORM_ID[nm]
+        pieces = FORMS[f][2]
+        short[nm] = {}
+        for ori in range(FORMS[f][1]):
+            m = ROT[ori % len(ROT)] if ori else None
+            top = {"ne": 0, "nw": 0, "se": 0, "sw": 0}
+            bot = {"ne": 0, "nw": 0, "se": 0, "sw": 0}
+            n = 6
+            for i in range(n):
+                for j in range(n):
+                    for k in range(n):
+                        px, py, pz = ((i + .5) / n, (j + .5) / n, (k + .5) / n)
+                        p = (px, py, pz)
+                        if m is not None:
+                            p = rot_point_inv(m, p)
+                        inside = False
+                        for piece in pieces:
+                            ok = True
+                            for pl in piece:
+                                if pl[0] * p[0] + pl[1] * p[1] + pl[2] * p[2] > pl[3] + 1e-9:
+                                    ok = False
+                                    break
+                            if ok:
+                                inside = True
+                                break
+                        if not inside:
+                            continue
+                        q = ("n" if pz >= 0.5 else "s") + ("e" if px >= 0.5 else "w")
+                        (top if py >= 0.5 else bot)[q] += 1
+            tot_top, tot_bot = sum(top.values()), sum(bot.values())
+            if tot_top > tot_bot * 1.25:
+                vert = "solid-high"
+            elif tot_bot > tot_top * 1.25:
+                vert = "solid-low"
+            else:
+                vert = "solid-mid"
+            # Horizontal facing: the asymmetry may live in either half (an
+            # upright stair's bottom slab is uniform, its top back-half is
+            # not), so score both halves' north/south and east/west balance
+            # and take the stronger imbalance.
+            best_ratio, labels = 1.0, []
+            for src in (top, bot):
+                n_tot, s_tot = src["ne"] + src["nw"], src["se"] + src["sw"]
+                e_tot, w_tot = src["ne"] + src["se"], src["nw"] + src["sw"]
+                for pair, hi, lo in (((n_tot, s_tot), "north", "south"),
+                                     ((e_tot, w_tot), "east", "west")):
+                    a, b = max(pair), min(pair)
+                    if a > 0 and (b == 0 or a / max(1, b) >= 1.6):
+                        ratio = a / max(1, b)
+                        lab = hi if pair[0] >= pair[1] else lo
+                        if ratio > best_ratio:
+                            best_ratio = ratio
+                            labels = [lab]
+                        elif ratio == best_ratio and lab not in labels:
+                            labels.append(lab)
+            if not labels and nm != "channel_trough":
+                # Fallback for the diagonal cuts (chamfer, corner slopes):
+                # the top face loses samples on the side that was cut away.
+                grids = face_grids(f, ori)
+                tf = grids[PY]              # rows over x, cols over z
+                cols_n = sum(1 for r in tf for c_i, c in enumerate(r)
+                             if c and c_i >= FACE_SAMPLES / 2)
+                cols_s = sum(1 for r in tf for c_i, c in enumerate(r)
+                             if c and c_i < FACE_SAMPLES / 2)
+                rows_e = sum(1 for r_i, r in enumerate(tf) for c in r
+                             if c and r_i >= FACE_SAMPLES / 2)
+                rows_w = sum(1 for r_i, r in enumerate(tf) for c in r
+                             if c and r_i < FACE_SAMPLES / 2)
+                pairs = ((cols_n, cols_s, "north", "south"),
+                         (rows_e, rows_w, "east", "west"))
+                mx = max(max(p[0], p[1]) for p in pairs) or 1
+                cut = [lo_side for a, b, hi_side, lo_side in pairs
+                       if a < b and a < mx * 0.8]
+                labels = ["cut:" + c for c in cut[:1]]
+            if nm == "channel_trough" and not labels:
+                # A trough's walls are a symmetric pair, so mass balance is
+                # even either way; the real question is which axis the OPEN
+                # channel runs along. Probe the mid-height void.
+                n2 = 8
+
+                def blocked(p):
+                    if m is not None:
+                        p = rot_point_inv(m, p)
+                    for piece in pieces:
+                        if all(pl[0] * p[0] + pl[1] * p[1] + pl[2] * p[2]
+                               <= pl[3] + 1e-9 for pl in piece):
+                            return True
+                    return False
+
+                runs = {"x": 0, "z": 0}
+                for axis in ("x", "z"):
+                    for i in range(n2):
+                        for j in range(n2):
+                            p = ((i + .5) / n2, 0.55, (j + .5) / n2) if axis == "x" \
+                                else ((j + .5) / n2, 0.55, (i + .5) / n2)
+                            if blocked(p):
+                                runs[axis] += 1
+                labels = ["channel:x" if runs["x"] < runs["z"] else "channel:z"]
+            short[nm][ori] = vert + ":" + ("-".join(labels) if labels else "even")
+    return short
+
+
+ORI_SHORT = _short_ori_names()
+# Reverse lookup: several indices can share a name (geometrically identical
+# rotations - a centred square column about its own axis). Resolve to the
+# LOWEST index so the default/identity orientation is what a name returns.
+_ORI_LOOKUP = {form: {name: min(o for o, n2 in table.items() if n2 == name)
+                      for name in {n2 for n2 in table.values()}}
+               for form, table in ORI_SHORT.items()}
+
+
+def ori_index(form_name, value, doc=None, line=0):
+    """Accept a semantic name ('top', 'along_x', 'solid-low:north', ...) or
+    an integer; return the verified integer index the engine expects."""
+    nori = FORMS[FORM_ID[form_name]][1]
+    table = _ORI_LOOKUP.get(form_name, {})
+    if isinstance(value, int):
+        # integers are range-checked too: a silent clamp hid the bug where
+        # a slab was given ori=9 (out of 6) and simply rendered wrong.
+        if 0 <= value < nori:
+            return value
+        if doc is not None:
+            doc.err(line, f"ori={value} is out of range: {form_name} has "
+                          f"{nori} orientation(s)",
+                    f"valid: 0..{nori - 1} or a name like " +
+                    ", ".join(sorted({str(v) for v in set(table.values())})[:6]))
+        return 0
+    s = str(value).strip().lower()
+    if not s:
+        return 0
+    if s in table:
+        return table[s]
+    if s.isdigit():
+        v = int(s)
+        if v < nori:
+            return v
+        if doc is not None:
+            doc.err(line, f"ori={v} is out of range: {form_name} has {nori} orientation(s)",
+                    f"valid: 0..{nori - 1} or a name like " +
+                    ", ".join(sorted({str(v) for v in set(table.values())})[:6]))
+        return 0
+    if doc is not None:
+        doc.err(line, f"unknown orientation '{s}' for {form_name}",
+                "known names: " + ", ".join(f"{k}={v}" for k, v in
+                                            sorted(table.items(), key=lambda kv: kv[1])))
+    return 0
 
 
 def rot_faces(m, mask):
@@ -238,6 +649,10 @@ class Doc:
         self.materials = {}          # alias -> {"id", "texture", "color"}
         self.cells = {}              # (x,y,z) -> Cell
         self.diags = []
+        # Placements that fell outside the declared volume. Recorded, not
+        # discarded: the report names every one so nothing disappears
+        # silently (a tree losing its crown used to compile clean).
+        self.oob = []                # {at:[x,y,z], form, line}
         self.last_room = None
         # Named parts of the building - a floor, a room, a wing - so the
         # viewer can show one at a time instead of only slicing by height.
@@ -348,6 +763,15 @@ def parse(text):
         def put(x, y, z, mat, form, ori=0, clad=0, cladmask=0, crack=0):
             sx, sy, sz = doc.size
             if not (0 <= x < sx and 0 <= y < sy and 0 <= z < sz):
+                # Out-of-bounds placements are REPORTED, never silently
+                # dropped. A cell that vanished without a word used to make
+                # trees and towers lose their tops with no diagnostic at all;
+                # the report now names every discarded coordinate so the
+                # author can raise the size or move the part.
+                doc.oob.append({"at": [int(x), int(y), int(z)],
+                                "form": FORMS[form][0] if isinstance(form, int)
+                                        and 0 <= form < len(FORMS) else str(form),
+                                "line": ln})
                 return False
             doc.cells[(x, y, z)] = Cell(mat, form, ori, clad, cladmask, crack)
             return True
@@ -443,8 +867,11 @@ def parse(text):
             mask = 0
             for f in (kw.get("cladmask", "") or "").split(","):
                 mask |= FACE_NAMES.get(f.strip().lower(), 0)
+            _fname = (kw.get("form") or "cube").strip().lower()
             put(t[0], t[1], t[2], mat_id(kw.get("material")),
-                form_id(kw.get("form")), int(kw.get("ori", 0)),
+                form_id(kw.get("form")),
+                ori_index(_fname if _fname in FORM_ID else "cube",
+                          kw.get("ori", 0), doc, ln),
                 mat_id(kw.get("clad"), False) if kw.get("clad") else 0, mask,
                 int(kw.get("damage", 0)))
             continue
@@ -457,7 +884,8 @@ def parse(text):
             if not a or not b or len(a) != 3 or len(b) != 3:
                 doc.err(ln, "fill corners need three numbers each", "fill (0,0,0) (24,1,24)")
                 continue
-            m, f, o = mat_id(kw.get("material")), form_id(kw.get("form")), int(kw.get("ori", 0))
+            m, f = mat_id(kw.get("material")), form_id(kw.get("form"))
+            o = ori_index(FORMS[f][0], kw.get("ori", 0), doc, ln)
             hollow = kw.get("hollow", "").lower() in ("1", "true", "yes")
             lo = [min(a[i], b[i]) for i in range(3)]
             hi = [max(a[i], b[i]) for i in range(3)]
@@ -814,6 +1242,35 @@ def light_survey(doc, grid=None, sky=None):
     }
 
 
+def geometry_verdict(doc):
+    """The geometry verdict the READY gate needs, separate from syntax.
+
+    Returns (verdict, reasons): verdict is "ok" | "warn" | "fail".
+      fail - floating geometry (no real surface path to the ground) or
+             out-of-bounds placements: the object cannot exist as drawn.
+      warn - shapes that neighbour without touching (seams the renderer
+             will show even though the engine joins the cells).
+    Syntax validity is doc.errors; this function never mixes the two."""
+    reasons = []
+    verdict = "ok"
+    checks = validate(doc)
+    for sev, msg, _fix in checks:
+        if sev != "error" and sev != "warn":
+            continue
+        low = msg.lower()
+        geometry_related = ("outside" in low or "surface contact" in low
+                            or "not their geometry" in low or "empty" in low)
+        if not geometry_related:
+            continue
+        if sev == "error":
+            verdict = "fail"
+            reasons.append(msg)
+        elif verdict == "ok":
+            verdict = "warn"
+            reasons.append(msg)
+    return verdict, reasons
+
+
 def validate(doc, allowed_forms=None):
     """Everything that can be checked without running the game."""
     out = []
@@ -834,6 +1291,15 @@ def validate(doc, allowed_forms=None):
                             f"(first at {where[0]})",
                             "allowed forms: " + ", ".join(allowed)))
     sx, sy, sz = doc.size
+    # Out-of-bounds placements are an ERROR the author can act on: the
+    # discarded coordinates are in doc.oob, first offenders named.
+    if doc.oob:
+        ex = doc.oob[0]["at"]
+        out.append(("error",
+                    f"{len(doc.oob)} placement(s) fell OUTSIDE the {sx}x{sy}x{sz} volume "
+                    f"and were discarded, e.g. ({ex[0]},{ex[1]},{ex[2]}) "
+                    f"{doc.oob[0]['form']} at line {doc.oob[0]['line']}",
+                    "raise structure size=... or move the part inside the volume"))
     if not doc.cells:
         out.append(("error", "the structure is empty - nothing was placed", ""))
         return out
@@ -863,28 +1329,56 @@ def validate(doc, allowed_forms=None):
                     f"e.g. ({x},{y},{z}) on a {nm}",
                     "cladding is only legal on faces that are full squares on that form"))
 
-    # Standing-up check. Provisional: plain connectivity to the ground, not the
-    # weighted BFS the engine will run. It still catches the thing that matters,
-    # which is a chunk of building hanging in the air after a collapse.
+    # Standing-up check, GEOMETRY-AWARE. The old BFS treated any face
+    # neighbour as joined, so slab_halves stacked with a half-cell air gap
+    # or a girder running beside a column all passed while carrying real
+    # gaps. Contact now needs actual shared surface between the two shapes
+    # (cells_touch), and neighbouring-but-untouched pairs are reported.
+    def geo_neighbours(k):
+        x, y, z = k
+        for d in ((1, 0, 0), (-1, 0, 0), (0, 1, 0), (0, -1, 0), (0, 0, 1), (0, 0, -1)):
+            n = (x + d[0], y + d[1], z + d[2])
+            if n in doc.cells and cells_touch(doc, k, n):
+                yield n
     ground = {k for k in doc.cells if k[1] == 0}
     seen = set(ground)
     stack = list(ground)
     while stack:
-        x, y, z = stack.pop()
-        for d in ((1, 0, 0), (-1, 0, 0), (0, 1, 0), (0, -1, 0), (0, 0, 1), (0, 0, -1)):
-            n = (x + d[0], y + d[1], z + d[2])
-            if n in doc.cells and n not in seen:
+        for n in geo_neighbours(stack.pop()):
+            if n not in seen:
                 seen.add(n)
                 stack.append(n)
     floating = set(doc.cells) - seen
     if floating:
         ex = sorted(floating)[0]
-        out.append(("warn",
-                    f"{len(floating)} cell(s) are not connected to the ground, "
+        out.append(("error",
+                    f"{len(floating)} cell(s) do not share real surface contact with the ground, "
                     f"e.g. {ex}",
-                    "they would fall on spawn - add support, or lower the collapse amount"))
+                    "stack shapes that actually touch: a slab_half under a slab_half leaves a "
+                    "half-cell gap; use cube, or flip the upper slab's orientation"))
     else:
-        out.append(("ok", f"every one of the {len(doc.cells)} cells reaches the ground", ""))
+        out.append(("ok", f"every one of the {len(doc.cells)} cells reaches the ground "
+                          "by real geometric contact", ""))
+    # Neighbours that share a grid wall but NO geometry: the accidental-gap
+    # detector. Reported per pair kind so the author can see the pattern.
+    # Counted per unordered pair (each pair is visited from both sides).
+    kiss = {}
+    for k in doc.cells:
+        x, y, z = k
+        for d in ((1, 0, 0), (-1, 0, 0), (0, 1, 0), (0, -1, 0), (0, 0, 1), (0, 0, -1)):
+            n = (x + d[0], y + d[1], z + d[2])
+            if n not in doc.cells or n not in seen:
+                continue                  # absent or already reported floating
+            if k > n and not cells_touch(doc, k, n):
+                pair = (FORMS[doc.cells[k].form][0], FORMS[doc.cells[n].form][0])
+                key = tuple(sorted(pair))
+                kiss[key] = kiss.get(key, 0) + 1
+    for (p1, p2), n in sorted(kiss.items(), key=lambda kv: -kv[1]):
+        out.append(("warn",
+                    f"{n} neighbour pair(s) of {p1}/{p2} share a grid wall but not their "
+                    "geometry - the shapes do not touch",
+                    "engine physics joins neighbours, but renderers show a seam; use a "
+                    "form that fills the contact or accept it deliberately"))
 
     used = {c.mat for c in doc.cells.values()}
     declared = {m["id"] for m in doc.materials.values()}

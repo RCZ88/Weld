@@ -134,7 +134,13 @@
     ring.position.y = 0.06;
     grp.add(ring);
     sceneRoot.add(grp);
-    sceneItems.push({ pid, name: proj.name, commit: head.id, grp, ring, radius: built.radius });
+    // The rig's bone subs ride the item (a timeline `clip` step poses
+    // them, exactly like a placed world asset) - the timeline feature
+    // (78-scene-timeline.js) reads them from here.
+    sceneItems.push({ pid, name: proj.name, commit: head.id, grp, ring,
+                       radius: built.radius, boneSubs: built.boneSubs || null,
+                       clips: payload.animations || null,
+                       sfxDefs: payload.sfx || {} });
     sceneSelIdx = sceneItems.length - 1;
     frameScene();
     renderScenePanel();

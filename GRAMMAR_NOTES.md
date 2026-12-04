@@ -124,12 +124,15 @@ answer is to raise the complexity, not to fight the grammar.
 
 ## What the model track genuinely cannot do
 
-No rotated boxes, no mirroring, no repeat, no emissive flag. Every one of these
-exists on the **prop** track (`part` takes `at`, `rot`, `rotate`, `scale`,
-`mirror`), and `rot` exists on animation keys — the gap is specific to voxel
-boxes. Symmetric parts must be written out twice, which is where hand-copy
-mistakes come from. A macro pass that expands `mirror=` and `repeat` into plain
-boxes before compiling is planned; see `ROADMAP.md`.
+(v14 update) The model track now has shaped primitives — `cyl` (r2=taper,
+hole=pipe), `sphere`, `dome`, `cone`, `pyramid`, `wedge` (dir=n|s|e|w),
+`hexagon` / `prism n=3..64` / `ngon` — each with `spin=` yaw, `tilt=` pitch and
+an `array n= dx= dy= dz=` stamp (boxes accept `array` too). Measured: every
+primitive compiles PASS, lands in the ASCII views, the PNG preview, the
+viewport payload and the GLB/OBJ exports. What is still true: no per-box
+rotation (`spin=`/`tilt=` are primitive-level), no `mirror`, no emissive flag —
+those exist on the **prop** track (`part` takes `at`, `rot`, `rotate`, `scale`,
+`mirror`) and `rot` on animation keys. Symmetric boxes still get written twice.
 
 ## Animation — the v2.3 additions, measured
 

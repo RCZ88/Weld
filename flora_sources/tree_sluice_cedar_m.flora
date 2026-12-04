@@ -1,0 +1,81 @@
+# ==================================================================
+# tree_sluice_cedar_m  -  FLORA TRACK PROTOTYPE 1
+# A wind-bent cedar that grows beside the sluice gates: one trunk
+# pushed downstream by years of channel wind, buttressed roots
+# gripping the wet stonework, flat needle sprays in an asymmetric
+# crown, moss on the shaded side.
+#
+# Design plan (flora playbook, all ten points):
+#  1 species  sluice cedar - leaning wetland conifer, flat sprays
+#  2 roots    6 buttress roots, embedded 1.6px into the terrain
+#  3 trunk    single path, lean toward +X (downstream), taper 0.42
+#  4 junctions four branches at 42% / 58% / 72% / 86% up the trunk
+#  5 canopy   lobes centred ON the branch tips - foliage grows
+#             where the branches carry it, crown leans downstream
+#  6 secondary moss carpet on the north (shaded) flank
+#  7 negative space  open gaps between the four spray clusters
+#  8 materials bark / needle / moss from the project texture set
+#  9 floats   none - everything connects
+# 10 gameplay readable from far: the lean points to the water
+# ==================================================================
+
+flora tree_sluice_cedar_m size=(32,48,32) seed=11
+
+material bark cedar_bark_wet color=#5C4632
+material wood cedar_inner color=#7A5C40
+material leaf cedar_needle color=#3E6B3A
+material leafdark cedar_needle_deep color=#2E5230
+material mossmoss moss_green color=#4E7A44
+
+trunk main
+  path (16,0,16) (15,12,16) (13,22,15) (13,30,15)
+  radius 3.0 taper 0.42
+  lobes 5
+  wobble 0.9
+  bend smooth
+
+root grip count=6
+  on=main at=0.04
+  reach 5.5 drop 3.0 embed 1.6
+  style buttress
+  thickening 2.2
+  radius 1.0
+
+branch b_low
+  on=main at=0.42
+  direction=(0.8,0.5,0.3) length 10
+  radius 1.3 taper 0.55 curve 10
+  sub 2
+
+branch b_cross
+  on=main at=0.58
+  direction=(-0.7,0.45,-0.5) length 9
+  radius 1.2 taper 0.55 curve 9
+  sub 2
+
+branch b_up
+  on=main at=0.72
+  direction=(0.5,0.7,-0.5) length 8
+  radius 1.1 taper 0.5 curve 7
+  sub 1
+
+branch b_top
+  on=main at=0.86
+  direction=(-0.3,0.8,0.5) length 7
+  radius 1.0 taper 0.5 curve 5
+
+canopy crown
+  on=main at2=0.92 offset=(0,2,0)
+  lobe r=(8,5,8) at=(0,4,0) density=0.85 noise=1.6 material=leaf
+  lobe r=(6,4,6) at=(9,-1,4) density=0.8 noise=1.5 material=leaf
+  lobe r=(5.5,4,5.5) at=(-6,3,-4) density=0.8 noise=1.5 material=leafdark
+  lobe r=(5,3.5,5) at=(4,5,-4) density=0.75 noise=1.4 material=leaf
+  lobe r=(4.5,3.5,4.5) at=(-2,7,3) density=0.75 noise=1.4 material=leafdark
+  lobe r=(4,3,4) at=(2,1,6) density=0.7 noise=1.3 material=leafdark
+
+moss shade_carpet
+  on=main at=0.30
+  coverage 0.7 r 1.6
+  material mossmoss
+
+note "prototype 1: wind-bent cedar, buttress roots, foliage on branch tips"

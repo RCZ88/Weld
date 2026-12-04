@@ -760,6 +760,9 @@ FX_DEFAULTS = {
 # owns; the AI tunes the numbers. The viewport synthesises them with
 # WebAudio (no audio files, no licensing, no loading); an engine can
 # either do the same from these params or drop in a sample that matches.
+# GENERATION: the studio also RENDERS each cue to a real .wav - the sound
+# bank export (fmt 'sfx') - with the same recipe, so preview and download
+# are the same sound.
 SFX_VOICES = {
     "thump":  "low body hit with a fast drop - impacts, footsteps, slams",
     "slash":  "bright noise swept down - sword swings, claws",
@@ -808,6 +811,10 @@ class Bone:
     def __init__(self, name, pivot, parent, line):
         self.name, self.pivot, self.parent, self.line = name, pivot, parent, line
         self.boxes = []
+        # Shaped primitives (cyl, sphere, hexagon, ...): a list of
+        # (tris, rgba) with world-space triangles, so every consumer that
+        # already walks boxes can also walk these with one extra loop.
+        self.prim_tris = []
 
 
 class Socket:
@@ -950,6 +957,181 @@ def box_tris(box):
     return tris
 
 
+# ------------------------------------------------- shaped primitives
+# The model track used to speak in axis-aligned boxes only - every curve on
+# every asset was a staircase of cubes. These generators add real geometric
+# primitives to the SAME grammar, the SAME bones and the SAME exporters:
+# hexagons / n-gon prisms, cylinders and tubes, spheres, cones, pyramids and
+# wedges, each with yaw (spin), pitch (tilt) and an array stamp. Everything
+# is emitted as world-space triangles and rides `bone.prim_tris`, so the
+# preview renderer, the viewport payload, the GLB/OBJ export and the ASCII
+# views all pick the shapes up with no new plumbing per consumer.
+def _rot_pts(pts, at, spin=0.0, tilt=0.0):
+    """Yaw (around Y) then tilt (around X) about the point `at`. Degrees."""
+    cx, cy, cz = at
+    sr, cr = math.sin(math.radians(spin)), math.cos(math.radians(spin))
+    st, ct = math.sin(math.radians(tilt)), math.cos(math.radians(tilt))
+    out = []
+    for (x, y, z) in pts:
+        dx, dy, dz = x - cx, y - cy, z - cz
+        dx, dz = dx * cr - dz * sr, dx * sr + dz * cr          # yaw
+        dy, dz = dy * ct - dz * st, dy * st + dz * ct          # tilt
+        out.append((dx + cx, dy + cy, dz + cz))
+    return out
+
+
+def _ngon_pts(at, r, n, spin):
+    """The n-gon base ring, Y-up. Angles DECREASE with i - with Y up and Z
+    toward the viewer that is counter-clockwise seen from outside, which is
+    the winding every wall and cap below assumes (inward rings made the
+    signed volume negative). First vertex at angle 0 (east), so a hexagon
+    with spin=30 has flats facing north/south like a tile."""
+    pts = []
+    for i in range(int(n)):
+        a = math.radians(spin) - 2 * math.pi * i / int(n)
+        pts.append((at[0] + r * math.cos(a), at[1], at[2] + r * math.sin(a)))
+    return pts
+
+
+def _quad(a, b, c, d):
+    return [(a, b, c), (a, c, d)]
+
+
+def _ngon_prism_tris(at, r, h, n, spin=0.0, tilt=0.0):
+    """An n-gon prism standing on its base centred at `at` (y = base)."""
+    n = int(max(3, min(64, n)))
+    ring = _ngon_pts(at, r, n, spin)
+    top = [(x, y + h, z) for (x, y, z) in ring]
+    tris = []
+    for i in range(n):
+        j = (i + 1) % n
+        tris += _quad(ring[i], ring[j], top[j], top[i])    # walls
+    for i in range(1, n - 1):                              # caps
+        tris.append((ring[0], ring[i + 1], ring[i]))       # bottom (down)
+        tris.append((top[0], top[i], top[i + 1]))          # top (up)
+    return _rot_tris(tris, at, 0.0, tilt)
+
+
+def _rot_tris(tris, at, spin=0.0, tilt=0.0):
+    """Rotate a triangle list about `at` (yaw then tilt)."""
+    flat = _rot_pts([p for tri in tris for p in tri], at, spin, tilt)
+    return [tuple(flat[i * 3:i * 3 + 3]) for i in range(len(tris))]
+
+
+def _cyl_tris(at, r, h, seg=14, r2=None, hole=0.0, spin=0.0, tilt=0.0):
+    """Cylinder / frustum / tube standing on its base centred at `at`.
+    r2 = top radius (taper); hole = inner radius -> a tube with walls."""
+    seg = int(max(6, min(48, seg)))
+    r2 = r if r2 is None else r2
+    outer, outer_t = _ngon_pts(at, r, seg, spin), _ngon_pts(at, r2, seg, spin)
+    tris = []
+    if hole > 0:
+        inner, inner_t = _ngon_pts(at, hole, seg, spin), _ngon_pts(at, hole, seg, spin)
+        inner_t = [(x, y + h, z) for (x, y, z) in inner]
+        inner = [(x, y, z) for (x, y, z) in inner]
+        for i in range(seg):
+            j = (i + 1) % seg
+            tris += _quad(outer[i], outer[j], outer_t[j], outer_t[i])      # outer wall
+            tris += _quad(inner[j], inner[i], inner_t[i], inner_t[j])      # inner wall
+            tris.append((outer[i], inner[i], inner_t[i]))                  # top ring
+            tris.append((outer[i], inner_t[i], outer_t[i]))
+            tris.append((outer[j], outer[j], inner[j]))                    # base ring
+            tris.append((outer[j], inner[j], inner[j]))
+    else:
+        top = [(x, y + h, z) for (x, y, z) in outer]
+        for i in range(seg):
+            j = (i + 1) % seg
+            tris += _quad(outer[i], outer[j], top[j], top[i])
+        for i in range(1, seg - 1):
+            tris.append((outer[0], outer[i + 1], outer[i]))   # base cap
+            tris.append((top[0], top[i], top[i + 1]))         # top cap
+    return _rot_tris(tris, at, 0.0, tilt)
+
+
+def _sphere_tris(at, r, seg=12):
+    """UV sphere centred at `at`. seg = latitude rings; longitude tracks 2x."""
+    seg = int(max(6, min(32, seg)))
+    sect = max(8, seg * 2)
+    tris = []
+    def pt(i, j):
+        th = math.pi * i / seg          # 0..pi from north pole
+        ph = 2 * math.pi * j / sect
+        return (at[0] + r * math.sin(th) * math.cos(ph),
+                at[1] + r * math.cos(th),
+                at[2] + r * math.sin(th) * math.sin(ph))
+    for i in range(seg):
+        for j in range(sect):
+            jn = (j + 1) % sect
+            tris.append((pt(i, j), pt(i + 1, j), pt(i + 1, jn)))
+            tris.append((pt(i, j), pt(i + 1, jn), pt(i, jn)))
+    return tris
+
+
+def _cone_tris(at, r, h, seg=14, spin=0.0, tilt=0.0):
+    """Cone: base ring at `at`, apex h above it."""
+    seg = int(max(6, min(48, seg)))
+    ring = _ngon_pts(at, r, seg, spin)
+    apex = (at[0], at[1] + h, at[2])
+    tris = []
+    for i in range(seg):
+        j = (i + 1) % seg
+        tris.append((ring[i], ring[j], apex))
+    for i in range(1, seg - 1):
+        tris.append((ring[0], ring[i + 1], ring[i]))
+    return _rot_tris(tris, at, 0.0, tilt)
+
+
+def _pyramid_tris(at, w, d, h, spin=0.0, tilt=0.0):
+    """Square pyramid: base centred at `at` (y = base), apex h above."""
+    x, y, z = at
+    hw, hd = w / 2.0, d / 2.0
+    base = [(x - hw, y, z - hd), (x + hw, y, z - hd),
+            (x + hw, y, z + hd), (x - hw, y, z + hd)]
+    apex = (x, y + h, z)
+    tris = [(base[i], base[(i + 1) % 4], apex) for i in range(4)]
+    tris += _quad(base[0], base[3], base[2], base[1])
+    return _rot_tris(tris, at, spin, tilt)
+
+
+def _wedge_tris(at, w, h, d, direction="north", spin=0.0, tilt=0.0):
+    """Ramp: full height at the back, sloping down to the `direction` side.
+    north = -Z, south = +Z, east = +X, west = -X (same compass the box
+    faces use). Base centred at `at`."""
+    x, y, z = at
+    hw, hd = w / 2.0, d / 2.0
+    dirv = str(direction).lower()
+    if dirv == "north":   axis, sign = "z", -1
+    elif dirv == "south": axis, sign = "z", 1
+    elif dirv == "east":  axis, sign = "x", 1
+    elif dirv == "west":  axis, sign = "x", -1
+    else:                 axis, sign = "z", -1
+    if axis == "z":
+        g1, g2 = (x - hw, y, z + sign * hd), (x + hw, y, z + sign * hd)
+        b1, b2 = (x - hw, y, z - sign * hd), (x + hw, y, z - sign * hd)
+        t1, t2 = (x - hw, y + h, z - sign * hd), (x + hw, y + h, z - sign * hd)
+        slope_a, slope_b = (x - hw, y + h, z + sign * hd), (x + hw, y + h, z + sign * hd)
+        tris = [
+            (g1, g2, slope_b), (g1, slope_b, slope_a),            # slope
+            (b1, t2, t1), (b1, b2, t2),                            # back wall
+            (g1, slope_a, t1), (g1, t1, b1),                       # side -x
+            (g2, b2, t2), (g2, t2, slope_b),                       # side +x
+            (g1, b1, b2), (g1, b2, g2),                            # base
+        ]
+    else:
+        g1, g2 = (x + sign * hw, y, z - hd), (x + sign * hw, y, z + hd)
+        b1, b2 = (x - sign * hw, y, z - hd), (x - sign * hw, y, z + hd)
+        t1, t2 = (x - sign * hw, y + h, z - hd), (x - sign * hw, y + h, z + hd)
+        slope_a, slope_b = (x + sign * hw, y + h, z - hd), (x + sign * hw, y + h, z + hd)
+        tris = [
+            (g1, g2, slope_b), (g1, slope_b, slope_a),
+            (b1, t2, t1), (b1, b2, t2),
+            (g1, slope_a, t1), (g1, t1, b1),
+            (g2, b2, t2), (g2, t2, slope_b),
+            (g1, b1, b2), (g1, b2, g2),
+        ]
+    return _rot_tris(tris, at, spin, tilt)
+
+
 def colored_tris(doc):
     """All triangles with their part colour, for the software preview render."""
     out = []
@@ -957,12 +1139,18 @@ def colored_tris(doc):
         for box in doc.bones[name].boxes:
             for t in box_tris(box):
                 out.append((t, box.color))
+        for tris, color in getattr(doc.bones[name], "prim_tris", []) or []:
+            for t in tris:
+                out.append((t, color))
     return out
 
 
 def bbox(doc):
     pts = [c for name in doc.order for box in doc.bones[name].boxes
            for c in (box.lo, box.hi)]
+    pts += [p for name in doc.order for tris, _c in
+            (getattr(doc.bones[name], "prim_tris", []) or [])
+            for tri in tris for p in tri]
     if not pts:
         return (0, 0, 0), (0, 0, 0)
     return (tuple(min(p[i] for p in pts) for i in range(3)),
@@ -971,8 +1159,9 @@ def bbox(doc):
 
 # ---------------------------------------------------------------- GLB export
 def _pack_mesh(doc):
-    """Flatten every box into interleaved position+normal+color vertices,
-    grouped per bone so glTF nodes can carry the animation."""
+    """Flatten every box and shaped primitive into interleaved
+    position+normal+color vertices, grouped per bone so glTF nodes can
+    carry the animation."""
     bone_prims = []
     for name in doc.order:
         bone = doc.bones[name]
@@ -994,6 +1183,23 @@ def _pack_mesh(doc):
                     col.append((r / 255.0, g / 255.0, b / 255.0, a / 255.0))
                 idx += [n, n + 1, n + 2, n, n + 2, n + 3]
                 n += 4
+        # Shaped primitives: one flat-shaded triangle each, normal from the
+        # cross product - the same convention the prop mesh export uses.
+        for prims, rgba in getattr(bone, "prim_tris", []) or []:
+            r, g, b, a = rgba
+            for tri in prims:
+                u = (tri[1][0] - tri[0][0], tri[1][1] - tri[0][1], tri[1][2] - tri[0][2])
+                w = (tri[2][0] - tri[0][0], tri[2][1] - tri[0][1], tri[2][2] - tri[0][2])
+                nx, ny, nz = (u[1] * w[2] - u[2] * w[1], u[2] * w[0] - u[0] * w[2],
+                              u[0] * w[1] - u[1] * w[0])
+                ln = math.sqrt(nx * nx + ny * ny + nz * nz) or 1.0
+                nv = (nx / ln, ny / ln, nz / ln)
+                for v in tri:
+                    pos.append((v[0] - bone.pivot[0], v[1] - bone.pivot[1], v[2] - bone.pivot[2]))
+                    nrm.append(nv)
+                    col.append((r / 255.0, g / 255.0, b / 255.0, a / 255.0))
+                idx += [n, n + 1, n + 2]
+                n += 3
         bone_prims.append((name, bone, pos, nrm, col, idx))
     return bone_prims
 
@@ -1262,11 +1468,24 @@ def export_obj(doc, path):
                     f.write(f"f {n} {n+1} {n+2}\n"); n += 3
 
 
+# THE ONE CONVERSION, declared once: 16 vox = 1 metre = 1 block.
+# Every export carries it; no consumer ever re-derives it.
+VOX_PER_METRE = 16
+
+
 def export_strata_json(doc, path):
     """Box-model JSON close to STRATA's MobRenderer blocky models: a list of
     bones, each with a pivot and axis-aligned cubes (origin+size) and colour.
-    STRATA already renders boxes with per-vertex colour, so this maps directly."""
-    out = {"name": doc.name, "format": "designbridge.boxmodel.v1", "bones": []}
+    STRATA already renders boxes with per-vertex colour, so this maps directly.
+
+    THE UNITS LINE answers the implementers' critique ("pivots are in
+    voxels, cuboid from/to are voxel units, some models carry a scale
+    root... three overlapping scale sources"): every export declares its
+    own units once, and NO scale rides the file - the ONE display scale
+    lives wherever the machine is registered, never here.
+    """
+    out = {"name": doc.name, "format": "designbridge.boxmodel.v1",
+           "units": "vox", "voxPerMetre": VOX_PER_METRE, "bones": []}
     for name in doc.order:
         bone = doc.bones[name]
         out["bones"].append({
@@ -1362,6 +1581,33 @@ def _tuple(s):
     return None
 
 
+def _array_copies(words, kw, line, doc):
+    """Parse `array count=5 dx=2 dy=0 dz=1` (array is a bare word) into a
+    list of copy offsets. Bad numbers are loud errors, never silent ones."""
+    if "array" not in [w.lower() for w in words]:
+        return [(0.0, 0.0, 0.0)]
+    n_arr = _num_or(kw.get("count"), None, line, doc, "array count=5 dx=2")
+    if n_arr is None:
+        return [(0.0, 0.0, 0.0)]
+    n_arr = int(max(1, min(64, n_arr)))
+    dx = _num_or(kw.get("dx"), 0.0, line, doc, "dx=2") or 0.0
+    dy = _num_or(kw.get("dy"), 0.0, line, doc, "dy=0") or 0.0
+    dz = _num_or(kw.get("dz"), 0.0, line, doc, "dz=0") or 0.0
+    return [(dx * i, dy * i, dz * i) for i in range(n_arr)]
+
+
+def _num_or(v, default, line, doc, example):
+    """Parse a number keyword; a non-number is an error with a FIX line,
+    never a silent 0 - a silent 0 turns a typo into invisible geometry."""
+    if v is None:
+        return default
+    try:
+        return float(str(v).strip())
+    except (TypeError, ValueError):
+        doc.err(line, f"'{v}' is not a number", example, "NUM")
+        return None
+
+
 def _time(v):
     v = str(v).strip()
     if v.endswith("s"):
@@ -1431,7 +1677,134 @@ def parse_model(text, doc=None):
             if cur_bone is None:
                 doc.err(ln, "box is outside any bone",
                         "declare a bone first:  bone body\\n  box from=... to=...", "ORDER"); continue
-            cur_bone.boxes.append(box)
+            # array count= dx= dy= dz= - stamp copies stepping by the offset,
+            # so ribs, spikes, teeth and fence posts are one line. `array` is
+            # a bare word (it carries no =), count= names how many; n= stays
+            # reserved for prism side counts.
+            copies = _array_copies(words, kw, ln, doc)
+            for off in copies:
+                blo = tuple(lo[i] + off[i] for i in range(3))
+                bhi = tuple(hi[i] + off[i] for i in range(3))
+                cur_bone.boxes.append(Box(blo, bhi, color, ln))
+            continue
+        if head in ("cyl", "tube", "sphere", "cone", "pyramid", "wedge",
+                    "hexagon", "ngon", "prism", "dome"):
+            # SHAPED PRIMITIVES - real geometry in the same grammar. Every
+            # command:  <shape> at=(x,y,z) <size params> [spin=deg] [tilt=deg]
+            #           [array n= dx= dy= dz=] color=#hex
+            if cur_bone is None:
+                doc.err(ln, f"{head} is outside any bone",
+                        "declare a bone first:  bone body", "ORDER"); continue
+            at = _tuple(kw.get("at", "")) or (0.0, 0.0, 0.0)
+            at = tuple(list(at) + [0.0] * (3 - len(at)))[:3]
+            color = parse_color(kw.get("color", "#b0b0b0"))
+            spin = _num_or(kw.get("spin"), 0.0, ln, doc, "spin=30") or 0.0
+            tilt = _num_or(kw.get("tilt"), 0.0, ln, doc, "tilt=15") or 0.0
+            seg = _num_or(kw.get("seg"), None, ln, doc, "seg=16")
+            bad = False
+
+            def need(key, label, example):
+                nonlocal bad
+                if kw.get(key) is None:
+                    doc.err(ln, f"{head} needs {key}=", example, "DIM")
+                    bad = True
+                    return 0.0
+                v = _num_or(kw.get(key), None, ln, doc, example)
+                if v is None:
+                    bad = True
+                    return 0.0
+                if v <= 0:
+                    doc.err(ln, f"{head} {key}={kw.get(key)} must be positive",
+                            example, "DIM")
+                    bad = True
+                    return 0.0
+                return v
+
+            try:
+                tris = []
+                if head in ("cyl", "tube", "dome"):
+                    r = need("r", "radius", "cyl at=(0,0,0) r=4 h=12")
+                    h = need("h", "height", "cyl at=(0,0,0) r=4 h=12")
+                    r2 = kw.get("r2")
+                    r2v = _num_or(r2, None, ln, doc, "r2=2") if r2 is not None else None
+                    hole = 0.0
+                    if kw.get("hole") is not None:
+                        hole = _num_or(kw.get("hole"), 0.0, ln, doc, "hole=2") or 0.0
+                        if hole >= r:
+                            doc.err(ln, f"hole={hole} must be smaller than r={r}",
+                                    "hole=2 with r=4", "DIM")
+                            bad = True
+                    if not bad:
+                        if head == "dome":
+                            # a dome is the upper half of a sphere, built as
+                            # a tapered cylinder closing to a small flat top
+                            tris = _cyl_tris(at, r, h, seg=seg or 16, r2=r * 0.02,
+                                             spin=spin, tilt=tilt)
+                        else:
+                            tris = _cyl_tris(at, r, h, seg=seg or 14, r2=r2v,
+                                             hole=hole, spin=spin, tilt=tilt)
+                elif head == "sphere":
+                    r = need("r", "radius", "sphere at=(0,8,0) r=5")
+                    if not bad:
+                        tris = _sphere_tris(at, r, seg=seg or 12)
+                elif head == "cone":
+                    r = need("r", "radius", "cone at=(0,0,0) r=4 h=10")
+                    h = need("h", "height", "cone at=(0,0,0) r=4 h=10")
+                    if not bad:
+                        tris = _cone_tris(at, r, h, seg=seg or 14, spin=spin, tilt=tilt)
+                elif head == "pyramid":
+                    w = need("w", "width", "pyramid at=(0,0,0) w=6 d=6 h=8")
+                    d = need("d", "depth", "pyramid at=(0,0,0) w=6 d=6 h=8")
+                    h = need("h", "height", "pyramid at=(0,0,0) w=6 d=6 h=8")
+                    if not bad:
+                        tris = _pyramid_tris(at, w, d, h, spin=spin, tilt=tilt)
+                elif head == "wedge":
+                    w = need("w", "width", "wedge at=(0,0,0) w=6 h=4 d=8 dir=north")
+                    h = need("h", "height", "wedge at=(0,0,0) w=6 h=4 d=8 dir=north")
+                    d = need("d", "depth", "wedge at=(0,0,0) w=6 h=4 d=8 dir=north")
+                    direction = (kw.get("dir") or "north").strip()
+                    if direction.lower() not in ("north", "south", "east", "west"):
+                        doc.err(ln, f"dir='{direction}' is not a compass point",
+                                "dir=north | south | east | west", "ARG")
+                        bad = True
+                    if not bad:
+                        tris = _wedge_tris(at, w, h, d, direction, spin=spin, tilt=tilt)
+                else:   # hexagon / ngon / prism - the n-gon prism family
+                    r = need("r", "radius", "hexagon at=(0,0,0) r=5 h=2")
+                    h = need("h", "height", "hexagon at=(0,0,0) r=5 h=2")
+                    if head == "hexagon":
+                        n_sides, ex = 6, ""
+                    elif head == "ngon":
+                        n_sides, ex = 8, ""
+                    else:   # prism
+                        n_sides = 4
+                        ex = ""
+                    if kw.get("n") is not None:
+                        nv = _num_or(kw.get("n"), None, ln, doc, "n=8")
+                        if nv is None:
+                            bad = True
+                        else:
+                            if nv < 3 or nv > 64:
+                                doc.err(ln, f"n={int(nv)} is outside 3..64 (a prism needs 3+ sides)",
+                                        "n=6", "DIM")
+                                bad = True
+                            n_sides = int(nv)
+                    if not bad:
+                        tris = _ngon_prism_tris(at, r, h, n_sides, spin=spin, tilt=tilt)
+            except Exception:
+                tris = []
+                doc.err(ln, f"{head} could not be built with these parameters",
+                        "check the numbers: " + line.strip(), "NUM")
+                bad = True
+            if bad:
+                continue
+            # array stamping works on prims exactly like on boxes.
+            copies = _array_copies(words, kw, ln, doc)
+            for off in copies:
+                moved = [tuple(p[i] + off[i] for i in range(3))
+                         for tri in tris for p in tri]
+                cur_bone.prim_tris.append(
+                    ([tuple(moved[i * 3:i * 3 + 3]) for i in range(len(tris))], color))
             continue
         if head in ("animation", "anim"):
             if not words:
@@ -1759,10 +2132,13 @@ def parse_model(text, doc=None):
                 doc.fx[fname] = FXDef(fname, fkind, params, ln)
             continue
 
-        alt = _suggest_m(head, ["model", "bone", "box", "animation", "key", "event", "fx", "sfx"])
+        alt = _suggest_m(head, ["model", "bone", "box", "cyl", "tube", "sphere",
+                                "cone", "pyramid", "wedge", "hexagon", "prism",
+                                "animation", "key", "event", "fx", "sfx"])
         doc.err(ln, f"unknown statement '{head}'",
                 f"did you mean '{alt}'?" if alt else
-                "statements: model, bone, box, animation, key, event, fx, sfx", "STMT")
+                "statements: model, bone, box, cyl, tube, sphere, cone, pyramid, "
+                "wedge, hexagon, prism, animation, key, event, fx, sfx", "STMT")
 
     # validation
     for nm, b in doc.bones.items():
@@ -3983,22 +4359,43 @@ def prompt_model(brief, runnable=False):
     P.append("THE BRIEF\n  " + brief.strip())
     P.append("")
     P.append("""HOW TO THINK ABOUT A MODEL
-  1. PARTS. List the body parts as boxes: body, head, two arms, two legs, tail...
+  1. PARTS. List the body parts as bones: body, head, two arms, two legs, tail...
   2. SIZES in pixels (16 px = 1 block). A humanoid mob is about 12 wide, 30 tall.
      Anchor to that: a boss is just bigger. Head ~8 cube, limbs ~4 thick.
   3. BONES and PIVOTS. Each movable part is a bone. Its pivot is the joint it
      rotates about - a shoulder pivot sits at the top of the arm, not its centre.
      Parent limbs to the body so moving the body moves everything.
-  4. PLACEMENT. A box is two opposite corners in world space (from and to). Put
-     the model's feet near y=0 and build upward; centre it on x=0.
+  4. PLACEMENT. A box is two opposite corners (from and to). A shaped primitive
+     (cyl, sphere, hexagon, ...) is placed by its centre at= and sized by r= h=
+     w= d=. Feet near y=0, build upward, centre on x=0. Boxes for chunky limbs;
+     prims for round and tapered masses: shoulders, domes, pipes, horns, gems.
   5. ANIMATION. A keyframe rotates or moves one bone at a time t (seconds). Two
      or three keys make a swing: rest -> extreme -> rest.""")
     P.append("")
-    P.append("""THE LANGUAGE (two-space indent puts a box inside the bone above it)
+    P.append("""THE LANGUAGE (two-space indent puts geometry inside the bone above it)
   model "<name>"
   bone <name> [parent=<bone>] [pivot=(x,y,z)]
     box from=(x,y,z) to=(x,y,z) color=#rrggbb
     box ...                                      # a bone can hold several boxes
+    SHAPED PRIMITIVES - round geometry in the same bones, Y is up:
+    cyl at=(x,y,z) r=<rad> h=<h> [r2=<top rad>] [hole=<inner rad>] [seg=6..48]
+        color=#rrggbb        # r2 smaller = taper; hole makes a pipe/tube
+    sphere at=(x,y,z) r=<rad> [seg=6..32] color=#rrggbb   # centred on at
+    dome at=(x,y,z) r=<rad> h=<h> color=#rrggbb           # rounded cap, base at
+    cone at=(x,y,z) r=<rad> h=<h> color=#rrggbb           # apex straight up
+    pyramid at=(x,y,z) w=<w> d=<d> h=<h> color=#rrggbb    # square base, apex up
+    wedge at=(x,y,z) w=<w> h=<h> d=<d> [dir=north|south|east|west]
+        color=#rrggbb        # a ramp: full height at the back, slopes down to dir
+    hexagon at=(x,y,z) r=<rad> h=<h> [spin=deg] color=#rrggbb   # 6-sided prism
+    prism at=(x,y,z) r=<rad> h=<h> n=<3..64> [spin=deg] color=#rrggbb
+        color=#rrggbb        # any n-gon prism; ngon defaults n=8
+    Every primitive also takes [spin=<deg>] (yaw), [tilt=<deg>] (pitch) and
+    [array count=<n> dx=.. dy=.. dz=..] (stamp n copies stepping by the
+    offset - ribs, spikes, teeth, fence posts in ONE line). Boxes accept
+    array too. seg= is smoothness (cyl 14, sphere 12 by default).
+    CHOICE: barrel = cyl; helmet = dome; trunk = cyl with r2 smaller; crystal =
+    hexagon or prism n=6; spikes = cone array; ramp/roof slope = wedge. Mix
+    boxes and prims freely in one bone.
   socket <name> bone=<bone> offset=(x,y,z)       # a named tip point: fist, muzzle
   animation "<name>" [loop=true|false] [dur=<s>] [mirror=true] [close=true] [fps=12]
     key <bone> t=<seconds> rot=(rx,ry,rz)        # degrees, XYZ, about the pivot
@@ -4102,7 +4499,82 @@ def prompt_for(kind, brief, runnable=False):
         return prompt_texture(brief, runnable)
     if kind == "model":
         return prompt_model(brief, runnable)
+    if kind == "sfx":
+        return prompt_sfx(brief, runnable)
     return prompt(brief, runnable=runnable)
+
+
+def prompt_sfx(brief, runnable=False):
+    """THE SFX TRACK'S OWN GRAMMAR - a sound bank as the asset itself.
+
+    The AI authors CUES, not files: every voice is a recipe the studio
+    synthesises for preview and renders to real WAV on export, so what
+    was heard is what ships. Same statement shape as the model track's
+    sfx lines - one grammar, two homes."""
+    P = []
+    P.append("You are designing a SOUND BANK. You will not write audio, notes or "
+             "file names -\nyou write named cues by synthesis, and the studio "
+             "renders each one to a\nreal WAV whose preview and whose download "
+             "are the same samples.")
+    P.append("")
+    P.append("THE BRIEF\n  " + brief.strip())
+    P.append("")
+    P.append("THE DOCUMENT")
+    P.append("  soundbank <name>_bank")
+    P.append("    sfx <cue_name> <voice> [params]")
+    P.append("    note \"what this bank is for\"       # optional, one line")
+    P.append("  # comments with #, blank lines, nothing else.")
+    P.append("")
+    P.append("THE VOICES - each is a recipe; you tune the numbers")
+    for v, desc in SFX_VOICES.items():
+        d = SFX_DEFAULTS[v]
+        P.append(f"  {v:<8} {desc}")
+        P.append(f"           defaults: wave={d.get('wave')} freq={d.get('freq')} "
+                 f"freq2={d.get('freq2')} dur={d.get('dur')} gain={d.get('gain')} "
+                 f"noise={d.get('noise', 0)}")
+    P.append("")
+    P.append("THE PARAMS (all optional; each voice's defaults fill the gaps)")
+    P.append("  wave = sine | square | saw | triangle | noise   the oscillator")
+    P.append("  freq, freq2 = 20..12000 Hz     the sweep start and end")
+    P.append("  sweep = exp | lin             how freq reaches freq2")
+    P.append("  dur = 0.01..4 s               the hold")
+    P.append("  gain = 0..1                   loudness")
+    P.append("  attack, decay = seconds       the envelope's rise and fall")
+    P.append("  noise = 0..1                  the bandpassed noise layer riding it")
+    P.append("  tune = 1..8                   a harmonic shimmer at 0.4 gain")
+    P.append("")
+    P.append("NAMING - the convention that lets any player pick the right cue")
+    P.append("  ui_* (menu ticks), hit_*, swing_*, cast_*, loop_* (ambient, "
+             "machinery - long\n  dur), step_* (footsteps: vary with a second cue, "
+             "not with random fields).\n  A cue name is forever: it is what models "
+             "reference in events (sfx=<name>) and\n  what world ops cue.")
+    P.append("")
+    P.append("CRAFT")
+    P.append("  - A bank is a SET, not a pile: one per machine/zone/character, "
+             "every cue named\n    for its trigger.")
+    P.append("  - Loudness is relative: leave headroom (gain 0.35..0.7 for "
+             "regular cues, 0.8+\n    reserved for the one boom).")
+    P.append("  - Duration is the cue's cost: impacts die fast (dur <= 0.2), "
+             "ambients loop long.")
+    P.append("  - freq sweeps give motion: a falling sweep reads as a hit, a "
+             "rising one as a\n    charge, a flat one as a hum.")
+    P.append("  - 3..10 cues per bank. More belongs in a second bank with its "
+             "own theme.")
+    P.append("")
+    P.append("OUTPUT CONTRACT")
+    P.append("One fenced block, one complete document, the bank's own name on "
+             "the first line.")
+    P.append("```")
+    P.append("soundbank foundry_bank")
+    P.append("  sfx press_slam   thump  dur=0.4 gain=0.9")
+    P.append("  sfx steam_hiss   whoosh dur=0.8 noise=1.0 freq=400 freq2=900")
+    P.append("  sfx alarm_chime  chime  freq=880 tune=2.0")
+    P.append("```")
+    if runnable:
+        P.append("")
+        P.append("SELF-CHECK: checks/self_check_source.py dry-runs this document "
+                 "through the real\ncompiler - say so, and ask for its report.")
+    return "\n".join(P)
 
 
 def prompt(brief, tier="high", runnable=False, tokens=True):
@@ -4213,6 +4685,9 @@ def _model_mesh(doc):
     for name in doc.order:
         for box in doc.bones[name].boxes:
             for t in box_tris(box):
+                m.add(*t)
+        for tris, _c in (getattr(doc.bones[name], "prim_tris", []) or []):
+            for t in tris:
                 m.add(*t)
     return m
 
@@ -4392,12 +4867,16 @@ def model_report(doc, width=40):
     lo, hi = bbox(doc)
     size = [round(hi[i] - lo[i], 1) for i in range(3)]
     nboxes = sum(len(doc.bones[n].boxes) for n in doc.order)
+    nprims = sum(len(getattr(doc.bones[n], "prim_tris", []) or []) for n in doc.order)
     nevents = sum(len(a.events) for a in doc.anims.values())
     L.append(bar)
-    L.append(f"MODEL '{doc.name}'   {len(doc.order)} bones, {nboxes} boxes, "
+    shape_word = (f"{nboxes} boxes" + (f", {nprims} shaped prim(s)" if nprims else "")
+                  if (nboxes or nprims) else "no geometry")
+    L.append(f"MODEL '{doc.name}'   {len(doc.order)} bones, {shape_word}, "
              f"{len(doc.anims)} animation(s)"
              + (f", {nevents} event(s)" if nevents else "")
-             + (f", {len(doc.fx)} fx" if doc.fx else ""))
+             + (f", {len(doc.fx)} fx" if doc.fx else "")
+             + (f", {len(doc.sfx)} sfx cue(s)" if getattr(doc, "sfx", None) else ""))
     L.append(f"STATUS: {'PASS' if ok else 'FAIL'}   {len(doc.errors)} error(s), "
              f"{len(doc.warnings)} warning(s)")
     L.append(bar)
@@ -4430,8 +4909,10 @@ def model_report(doc, width=40):
     def walk(parent, depth):
         for n in kids.get(parent, []):
             b = doc.bones[n]
+            prims_n = len(getattr(b, "prim_tris", []) or [])
             L.append("  " + "  " * depth + f"{n}  pivot=({b.pivot[0]:.0f},{b.pivot[1]:.0f},"
-                     f"{b.pivot[2]:.0f})  {len(b.boxes)} box(es)")
+                     f"{b.pivot[2]:.0f})  {len(b.boxes)} box(es)"
+                     + (f", {prims_n} prim(s)" if prims_n else ""))
             walk(n, depth + 1)
     walk(None, 0)
     for n in doc.order:                     # orphans whose parent is unknown
@@ -4449,7 +4930,14 @@ def model_report(doc, width=40):
         for f in doc.fx.values():
             ps = " ".join(f"{k}={v}" for k, v in f.params.items()) or "(all defaults)"
             L.append(f"  {f.name}  {f.kind}  {ps}")
-    if not doc.errors and nboxes:
+    if getattr(doc, "sfx", None):
+        L.append("")
+        L.append("SFX  (sound cues the viewport previews and the export GENERATES as .wav)")
+        for s in doc.sfx.values():
+            ps = " ".join(f"{k}={v}" for k, v in (s.params or {}).items()) or "(all defaults)"
+            L.append(f"  {s.name}  {s.voice}  {ps}")
+        L.append("  export fmt 'sfx' -> every cue as a real .wav file (bank zip + sfx.json)")
+    if not doc.errors and (nboxes or nprims):
         m = _model_mesh(doc)
         L.append("")
         L.append("VIEWS - three orthographic silhouettes. Each char is a ray fired through")
@@ -4464,7 +4952,8 @@ def model_report(doc, width=40):
     L.append(bar)
     if ok:
         L.append("PASS. Check the bone tree, the views and the colour preview, then this\n"
-                 "model exports to GLB (web/Blender/engine) + box JSON (STRATA) + OBJ.")
+                 "model exports to GLB (web/Blender/engine) + box JSON (STRATA) + OBJ"
+                 + (" + the sound bank as .wav (fmt 'sfx')" if getattr(doc, "sfx", None) else "") + ".")
     else:
         L.append("Fix the errors and resend the whole model between <<<DESIGN and >>>.")
     L.append(bar)

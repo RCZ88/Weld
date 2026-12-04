@@ -49,7 +49,7 @@ SCRIPT_DIR = Path(__file__).resolve().parent.parent
 # shows it in the header (#build-stamp) and /api/health reports it, so
 # "which build is running?" always has a one-glance answer. Keep it in
 # sync with the stamp in ui/index.html when you bump it.
-BUILD_ID = "2026.12.3-2"
+BUILD_ID = "2026.12.4-7"
 
 
 
@@ -921,6 +921,76 @@ def make_handler(storage: StudioStorage, html_path: Path):
                     return self._send_json(storage.save_scene(body))
                 if path == "/api/scenes/delete":
                     return self._send_json(storage.delete_scene(body))
+                # ---- THE SCENE TIMELINE: the AI's vignette door -------
+                # The prompt teaches db.scene.timeline.v1 with the scene's
+                # real actors and their real clips; the apply door
+                # validates + saves a pasted timeline onto its scene.
+                if path == "/api/scene/prompt":
+                    from studio.scene_timeline import scene_timeline_prompt
+                    sc = body.get("scene") or body.get("doc")
+                    if not isinstance(sc, dict):
+                        # a name: the stored scene, or the CURRENT scene
+                        # the client carries in items+timeline
+                        nm = str(body.get("name") or "").strip()
+                        found = None
+                        for s in storage.list_scenes():
+                            if s.get("name") == nm:
+                                found = s
+                                break
+                        if not found:
+                            found = {"name": nm or "", "items":
+                                     body.get("items") or [], "timeline": []}
+                        sc = found
+                    return self._send_json({"ok": True,
+                                            "prompt": scene_timeline_prompt(storage, sc)})
+                if path == "/api/scene/timeline":
+                    import json as _json
+                    from studio.scene_timeline import clean_timeline, TIMELINE_FORMAT
+                    text = str(body.get("json") or body.get("text") or "")
+                    sid = str(body.get("id") or "").strip()
+                    if not text.strip():
+                        return self._send_json(
+                            {"ok": False,
+                             "error": "the timeline needs json: the "
+                                      "db.scene.timeline.v1 reply"}, 400)
+                    try:
+                        m = None
+                        import re as _re
+                        m = _re.search(r"\{[\s\S]*\}", text)
+                        doc = _json.loads(m.group(0) if m else text)
+                    except Exception as exc:
+                        return self._send_json({"ok": False,
+                                                "error": f"not JSON: {exc}"}, 400)
+                    scene = next((s for s in storage.list_scenes()
+                                  if s["id"] == sid), None)
+                    if scene is None:
+                        scene = next((s for s in storage.list_scenes()
+                                      if s.get("name") == str(doc.get("scene") or "")), None)
+                    if scene is None and str(doc.get("scene") or "").strip():
+                        # a NEW scene may be named by the timeline alone:
+                        # it lands with the client's carried items, else empty
+                        scene = {"id": "", "name": str(doc["scene"]),
+                                 "items": body.get("items") or [], "timeline": []}
+                    if scene is None:
+                        return self._send_json(
+                            {"ok": False,
+                             "error": "no scene named - open the scene, or "
+                                      "name one in the reply's \"scene\""},
+                            400)
+                    roles = [str(it.get("role") or "").lower()
+                             for it in (scene.get("items") or [])]
+                    try:
+                        tl = clean_timeline(doc.get("steps"), roles)
+                    except ValueError as exc:
+                        return self._send_json({"ok": False,
+                                                "error": str(exc)}, 400)
+                    save = storage.save_scene({
+                        "id": scene["id"], "name": scene["name"],
+                        "items": scene.get("items") or [],
+                        "timeline": tl})
+                    return self._send_json({"ok": True, "id": save["id"],
+                                            "timeline": tl,
+                                            "scenes": save["scenes"]})
 
                 # ---- block worlds (the Minecraft-style scene builder) ----
                 if path == "/api/world":
@@ -1042,6 +1112,33 @@ def make_handler(storage: StudioStorage, html_path: Path):
                     return self._send_json(storage.save_texgroup(body))
                 if path == "/api/texgroups/delete":
                     return self._send_json(storage.delete_texgroup(body))
+
+                # ---- BATCH RESIZE: one factor across many assets -------
+                # Both doors - the selection's BATCH PROCESSES and the plan
+                # runner's resize step - end up here, so they can never
+                # disagree about what a resize does.
+                if path == "/api/assets/resize":
+                    return self._send_json(storage.resize_documents(body))
+
+                # ---- MULTI-PART EDITS: several parts, one command ------
+                # recolor / move / scale / delete / copy, aimed at the
+                # selected parts of one asset's current document.
+                if path == "/api/parts/action":
+                    return self._send_json(storage.parts_action(body))
+
+                # ---- BOXMODEL LINT: the boot-time validator ------------
+                # The game-side bones/sockets/cuboids/animations JSON,
+                # checked for the silent failures (unknown bone refs,
+                # parent cycles, out-of-order keys, missing units).
+                if path == "/api/boxmodel/lint":
+                    from studio.boxmodel_lint import lint_boxmodel
+                    text = str(body.get("json") or body.get("text") or "")
+                    if not text.strip():
+                        return self._send_json(
+                            {"ok": False,
+                             "error": "lint needs json: the boxmodel "
+                                      "document to lint"}, 400)
+                    return self._send_json(lint_boxmodel(text))
 
                 if path == "/api/cleanup":
                     action = str(body.get("action") or "scan").lower()

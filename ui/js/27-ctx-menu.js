@@ -88,6 +88,9 @@
   let ctxOpenedAt = 0;
   document.addEventListener('click', e => {
     if (performance.now() - ctxOpenedAt < 250) return;
+    // a synthetic or focus-driven click can carry document (or a text node)
+    // as its target, which has no closest - close on those too.
+    if (!(e.target && e.target.closest)) { closeCtxMenu(); return; }
     if (!e.target.closest('#ctx-menu')) closeCtxMenu();
   });
   document.addEventListener('keydown', e => { if (e.key === 'Escape') closeCtxMenu(); }, true);
@@ -99,6 +102,10 @@
     { fmt: 'obj', label: 'Wavefront (.obj)' },
     { fmt: 'json', label: 'Engine JSON' },
     { fmt: 'png', label: 'Texture PNG' },
+    // SFX GENERATION: the authored sound cues rendered as real .wav files
+    // (bank zip + sfx.json manifest). Assets without sfx statements get an
+    // honest error from the server, same as any other missing export.
+    { fmt: 'sfx', label: 'Sound bank (.wav zip)' },
   ];
 
   function assetMenuItems(pid) {
@@ -128,7 +135,7 @@
           run: () => openFolderPicker('__selection__') },
         {
           label: `Set track on ${n}`, icon: 'category',
-          children: ['auto', 'model', 'prop', 'texture', 'structure'].map(tk => ({
+          children: ['auto', 'model', 'prop', 'texture', 'structure', 'sfx'].map(tk => ({
             label: TRACK_LABELS[tk], icon: TRACK_ICONS[tk],
             run: () => selectionAction('track', { track: tk }, 'TRACK CHANGED'),
           })),
@@ -177,7 +184,7 @@
       { label: 'Move to folder…', icon: 'drive_file_move', run: () => openFolderPicker(pid) },
       { label: 'Duplicate', icon: 'content_copy', run: () => duplicateProject(pid) },
       {
-        label: 'Set track', icon: 'category', children: ['auto', 'model', 'prop', 'texture', 'structure'].map(tk => ({
+        label: 'Set track', icon: 'category', children: ['auto', 'model', 'prop', 'texture', 'structure', 'sfx'].map(tk => ({
           label: TRACK_LABELS[tk], icon: TRACK_ICONS[tk], hint: p.track === tk ? 'current' : '',
           disabled: p.track === tk,
           run: async () => {
@@ -224,6 +231,21 @@
     // reads, so the two can never disagree.
     const folderLock = ((state.locks || []).find(l => l.scope === 'dir:' + path) || {}).body || '';
     return [
+      // FIX ALL IN THIS FOLDER, top-level and first. It used to hide two
+      // menus deep (Batch rounds -> Fix all errors in this folder), which
+      // reads as "not there" to anyone who is not already looking for it.
+      // The hint shows the broken count before the dialog opens.
+      { label: 'Fix all in this folder…', icon: 'healing',
+        hint: (() => {
+          const broken = ids.filter(id => {
+            const p = state.projects[id] || {};
+            const head = (p.commits || []).find(c => c.id === p.headCommitId)
+              || (p.commits || []).slice(-1)[0];
+            return head && (head.status || 'PASS') !== 'PASS';
+          }).length;
+          return broken ? `${broken} broken` : 'all compile';
+        })(),
+        run: () => bwOpen('fix', path) },
       { label: `Select all ${n} inside`, icon: 'checklist', disabled: !n,
         run: () => { state.selectMode = true; state.selection = ids; renderAll(); } },
       { label: 'Folder card', icon: 'badge',
@@ -274,7 +296,7 @@
       { label: 'New sub-folder here…', icon: 'create_new_folder', run: () => newFolder(path) },
       { label: 'New asset here', icon: 'add', run: () => openNewDesign(path) },
       { label: 'New batch here', icon: 'playlist_add', run: () => { openBulk(); presetFolder('bulk-folder-select', 'bulk-folder', path); } },
-      { label: 'Intake here', icon: 'move_to_inbox', run: () => { openIntake(); presetFolder('intake-folder-select', 'intake-folder', path); } },
+      { label: 'Intake here', icon: 'move_to_inbox', run: () => { openIntake(); presetFilingOptions(document.getElementById('intake-filing'), path); } },
       '-',
       { label: 'Rename folder…', icon: 'drive_file_rename_outline', run: () => renameFolder(path, leaf) },
       { label: 'Remove folder', icon: 'folder_delete', danger: true, disabled: !!n,
@@ -418,6 +440,7 @@
     const typed = await askText({
       icon: 'drive_file_rename_outline',
       title: 'Rename folder',
+      confirmLabel: 'RENAME',
       body: n ? `${n} asset${n === 1 ? '' : 's'} inside, and everything nested under it, keep their place.`
               : 'This folder is empty.',
       label: 'Folder name',

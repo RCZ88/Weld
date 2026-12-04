@@ -429,7 +429,7 @@ was two metres away behind a copy-paste boundary.
 
 ## Tier 3 — the grammar decision, which is yours
 
-The model track has no `rot`, no `mirror`, no `repeat`, no emissive flag; the
+The model track has no per-box `rot`, no `mirror`, no emissive flag (v14 added shaped primitives `cyl/sphere/dome/cone/pyramid/wedge/hexagon/prism` with `spin=`/`tilt=` and `array n= dx= dy= dz=` stamping on boxes and prims, which removes most of the practical need for `repeat`); the
 texture track has no grid/hex/rivet primitive, no per-layer PBR, no seam mask.
 Two independent reviews now name this as the ceiling on quality. Extending it
 means editing `designbridge.py`, which you asked to keep intact.

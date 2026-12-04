@@ -46,13 +46,20 @@ HOW YOU FIND OUT WHAT YOU ACTUALLY MADE
   watching a real 3D render of the same asset, so the report and the render
   always agree - if the report says watertight, it is watertight.
 
-THE THREE KINDS OF ASSET
+THE FOUR KINDS OF ASSET
   model    a rigged blocky/voxel object - bones, boxes, keyframe animation.
            Characters, mobs, machines, anything with moving parts.
   prop     a CAD solid swept from a 2D profile - revolve, extrude, loft.
            Vessels, tools, furniture; anything turned or extruded.
   texture  a layered procedural pixel texture plus a material map.
            Block faces, surfaces, tiles.
+  structure  a grid architecture document - the Core 14 forms placed into
+           cells; buildings, ruins, walls (structurebridge.py).
+  flora    organic vegetation - trunks, roots, branches, foliage lobes,
+           vines, moss, fronds, declared floats (florabridge.py). EVERY
+           plant is a flora document at any size; never route a tree to the
+           structure track because it is big, nor to the model track
+           because it is small.
   You are told which kind you are writing. Use that grammar and no other.
 
 WHAT COMES OUT THE OTHER END - the COMPILER writes these, never you

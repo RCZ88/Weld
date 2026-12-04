@@ -172,7 +172,7 @@
     if (/"rename"\s*:|"newName"\s*:|"new_name"\s*:|"renames"\s*:\s*\[/.test(t)) return 'rename';
     if (/"action"\s*:\s*"(copy|move|export|download)"/.test(t)
         || /"format"\s*:\s*"strata\.pick/.test(t)) return 'jsonpick';
-    if (/^\s*(model|prop|texture|structure|block)\s+"[^"]+"/m.test(t)) return 'dsl';
+    if (/^\s*(model|prop|texture|structure|flora|block)\s+"[^"]+"/m.test(t)) return 'dsl';
     if (/\{[\s\S]*\}/.test(t)) return 'json';
     return null;
   }

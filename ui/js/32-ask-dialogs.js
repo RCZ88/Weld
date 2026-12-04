@@ -109,7 +109,7 @@
     renderAskScope(o);
     renderAskActions(o);
     document.getElementById('ask-icon').textContent = o.icon || 'edit';
-    document.getElementById('ask-title').textContent = o.title || 'Rename';
+    document.getElementById('ask-title').textContent = o.title || 'Enter a value';
     document.getElementById('ask-body').textContent = o.body || '';
     document.getElementById('ask-label').textContent = o.label || 'Name';
     document.getElementById('ask-help').textContent = o.help || '';
@@ -117,17 +117,26 @@
     pre.textContent = o.prefix || '';
     pre.classList.toggle('hidden', !o.prefix);
     pre.classList.toggle('flex', !!o.prefix);
-    // A palette body or a style text is many lines; a name is one. Same
-    // dialog either way, so there is still only one way to be asked for text.
+    // o.wide: the paste doors (RUN A PLAN, PASTE WORLD JSON) get a card
+    // three times wider and a textarea three times taller - a plan reply
+    // is thousands of characters, and a 28rem box with 9 rows forced the
+    // whole round trip through a keyhole.
+    const card = askModal.querySelector(':scope > div');
+    if (card) card.classList.toggle('ask-wide', !!o.wide);
     const area = document.getElementById('ask-area');
     const single = document.getElementById('ask-input').parentElement;
     const input = o.multiline ? area : document.getElementById('ask-input');
     area.classList.toggle('hidden', !o.multiline);
     single.classList.toggle('hidden', !!o.multiline);
+    area.rows = o.multiline ? (o.wide ? 20 : 9) : 9;
     input.value = o.value || '';
     input.placeholder = o.placeholder || '';
     document.getElementById('ask-field').classList.remove('hidden');
-    document.getElementById('ask-ok').textContent = o.confirmLabel || (o.multiline ? 'SAVE' : 'RENAME');
+    // The confirm button says what THIS dialog does. 'RENAME' leaked onto
+    // every single-line door (a paste-AI-JSON box with a RENAME button)
+    // because it was the default; the default is the neutral OK/SAVE now
+    // and the three rename doors say RENAME explicitly.
+    document.getElementById('ask-ok').textContent = o.confirmLabel || (o.multiline ? 'SAVE' : 'OK');
     document.getElementById('ask-ok').className = 'px-5 py-2 rounded-full bg-white hover:bg-zinc-100 '
       + 'text-zinc-950 font-mono text-xs font-bold shadow-glow-white tactile-btn';
     // A JSON reply can be checked as it is pasted: which asset each colour

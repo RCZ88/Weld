@@ -84,7 +84,7 @@ _API_ROUTES = [
     ("POST", "/api/scopes/set", "set a scoped default: slot_bindings, blockshape, target_size"),
     ("GET",  "/api/mesh/<pid>/<cid>", "real triangles for a revision (positions, colours, groups)"),
     ("GET",  "/api/thumb/<pid>/<cid>", "a rendered PNG of a revision"),
-    ("GET",  "/api/export/<pid>/<cid>/<fmt>", "export a revision: glb, obj, stl, zip, dsl, report"),
+    ("GET",  "/api/export/<pid>/<cid>/<fmt>", "export a revision: glb, obj, stl, zip, dsl, report, sfx (the sound bank as .wav)"),
     ("GET",  "/api/export/bulk.zip?ids=a,b&fmt=obj", "export a set"),
     ("POST", "/api/textures/import", "import a PNG texture (multipart)"),
     ("GET",  "/api/health", "is the server up"),

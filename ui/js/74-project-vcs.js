@@ -261,3 +261,46 @@
       host.innerHTML = `<div class="font-mono text-[10px] text-red-300">${escapeHtml(err.message)}</div>`;
     }
   }
+
+  /* ------------------------------------------------------------------ *
+   * THE HEADER DOOR: the project VCS lives in the PROJECT UI - the top
+   * bar, next to the build stamp that announces the version - not in the
+   * automate panel. The button opens the versions; the pill beside it
+   * says how many working changes are uncommitted, refreshed on boot and
+   * after every mutation the studio counts.
+   * ------------------------------------------------------------------ */
+  (function wireVcsHeader() {
+    const btn = document.getElementById('vcs-header-btn');
+    if (btn) btn.addEventListener('click', () => openProjectVersions());
+  })();
+
+  async function refreshVcsHeaderPill() {
+    const pill = document.getElementById('vcs-header-pill');
+    if (!pill || !API.LIVE) return;
+    try {
+      const r = await apiCall('/api/vcs/status', { method: 'GET' }, true);
+      const c = r.counts || {};
+      const sum = (c.added || 0) + (c.changed || 0) + (c.removed || 0);
+      if (r.clean) {
+        pill.textContent = 'CLEAN';
+        pill.classList.remove('dirty');
+        pill.title = 'Everything matches ' + (r.headMessage || 'the last commit');
+      } else {
+        pill.textContent = `${sum} UNCOMMITTED`;
+        pill.classList.add('dirty');
+        pill.title = `${c.added || 0} new · ${c.changed || 0} changed · ${c.removed || 0} gone — click to commit or review`;
+      }
+    } catch {
+      pill.textContent = '';
+    }
+  }
+  if (typeof afterMutation === 'function') {
+    const _origAfterMutationVcs = afterMutation;
+    afterMutation = function (...args) {
+      const r = _origAfterMutationVcs(...args);
+      try { refreshVcsHeaderPill(); } catch {}
+      return r;
+    };
+  } else {
+    setTimeout(() => { try { refreshVcsHeaderPill(); } catch {} }, 2500);
+  }

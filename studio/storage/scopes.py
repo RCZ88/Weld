@@ -30,6 +30,8 @@ import uuid
 
 from studio.util import now_iso
 
+from studio.scene_timeline import clean_timeline
+
 SCOPE_KEYS = {
     "slot_bindings": {
         "kind": "object",
@@ -398,17 +400,41 @@ class SceneMixin:
     """
 
     def list_scenes(self) -> list:
+        self._ensure_scene_cols()
         try:
             with self._connect() as conn:
                 rows = conn.execute("SELECT * FROM scenes ORDER BY updated_at DESC").fetchall()
             return [{"id": r["id"], "name": r["name"],
                      "items": json.loads(r["items_json"] or "[]"),
+                     "timeline": json.loads(self._scene_timeline_of(r)),
                      "at": r["updated_at"]} for r in rows]
         except Exception:
             return []
 
+    def _ensure_scene_cols(self):
+        """The timeline columns arrived after the first scenes did; add
+        them in place so an old library keeps every scene it saved."""
+        if getattr(self, "_scene_cols_ok", False):
+            return
+        try:
+            with self._connect() as conn:
+                cols = {r[1] for r in conn.execute("PRAGMA table_info(scenes)")}
+                if "timeline_json" not in cols:
+                    conn.execute("ALTER TABLE scenes ADD COLUMN timeline_json TEXT DEFAULT '[]'")
+        except Exception:
+            pass
+        self._scene_cols_ok = True
+
+    @staticmethod
+    def _scene_timeline_of(row) -> str:
+        try:
+            return row["timeline_json"] or "[]"
+        except (IndexError, KeyError):
+            return "[]"
+
     def save_scene(self, payload: dict) -> dict:
         import uuid as _uuid
+        self._ensure_scene_cols()
         sid = (payload.get("id") or "").strip() or "sc_" + _uuid.uuid4().hex[:8]
         name = (payload.get("name") or "").strip() or "untitled scene"
         items = payload.get("items")
@@ -422,20 +448,29 @@ class SceneMixin:
             if not pid or pid not in self._project_index():
                 continue
             pos = it.get("pos") if isinstance(it.get("pos"), list) and len(it.get("pos")) == 3 else [0, 0, 0]
-            clean.append({
+            entry = {
                 "asset": pid,
                 "commit": str(it.get("commit") or ""),
                 "pos": [round(float(pos[0]), 2), round(float(pos[1]), 2), round(float(pos[2]), 2)],
                 "rotY": round(float(it.get("rotY") or 0), 1),
                 "scale": max(0.05, round(float(it.get("scale") or 1), 3)),
-            })
+            }
+            # THE ROLE: the actor name the timeline addresses. Auto-named
+            # from the asset when absent, so a timeline can always name it.
+            role = str(it.get("role") or "").strip().lower().replace(" ", "_")[:32]
+            entry["role"] = role
+            clean.append(entry)
+        timeline = clean_timeline(payload.get("timeline"),
+                                   [e["role"] for e in clean])
         with self._connect() as conn:
             conn.execute(
-                "INSERT INTO scenes (id, name, items_json, updated_at) VALUES (?,?,?,?)"
+                "INSERT INTO scenes (id, name, items_json, timeline_json, updated_at) VALUES (?,?,?,?,?)"
                 " ON CONFLICT(id) DO UPDATE SET name=excluded.name,"
-                " items_json=excluded.items_json, updated_at=excluded.updated_at",
-                (sid, name, json.dumps(clean), now_iso()))
-        return {"ok": True, "id": sid, "scenes": self.list_scenes()}
+                " items_json=excluded.items_json,"
+                " timeline_json=excluded.timeline_json, updated_at=excluded.updated_at",
+                (sid, name, json.dumps(clean), json.dumps(timeline), now_iso()))
+        return {"ok": True, "id": sid, "timeline": timeline,
+                "scenes": self.list_scenes()}
 
     def delete_scene(self, payload: dict) -> dict:
         with self._connect() as conn:

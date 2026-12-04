@@ -37,17 +37,37 @@ try:
 except Exception:
     db_core = None
 
+# The flora track: its own compiler for organic vegetation, wired the same
+# way structurebridge is - a sibling, not a fork.
+try:
+    import florabridge as fb_core
+    HAS_FLORABRIDGE = True
+except Exception:
+    fb_core = None
+    HAS_FLORABRIDGE = False
+
 
 
 class CompileResult:
-    """The real compiler's verdict on one revision."""
+    """The real compiler's verdict on one revision.
+
+    verdicts separates the three judgement layers the READY gate needs:
+      syntax   - did the document compile at all (status / errors)
+      geometry - do the shapes actually connect, rest on the ground, and
+                 stay inside the volume ("ok" / "warn" / "fail")
+      visual   - review notes that need eyes, never a hard block
+    A plan that compiles clean but fails geometry is NOT ready."""
 
     __slots__ = ("kind", "doc", "status", "report", "errors", "warnings",
-                 "bounds", "struct", "anim", "ok")
+                 "bounds", "struct", "anim", "ok",
+                 "verdicts")
 
-    def __init__(self, kind, doc, status, report, errors, warnings, bounds, struct, anim):
+    def __init__(self, kind, doc, status, report, errors, warnings, bounds, struct, anim,
+                 verdicts=None):
         self.kind, self.doc = kind, doc
         self.status, self.report = status, report
+        self.verdicts = verdicts or {"syntax": "PASS" if status == "PASS" else "FAIL",
+                                     "geometry": "unchecked", "visual": "unchecked"}
         self.errors, self.warnings = errors, warnings
         self.bounds, self.struct, self.anim = bounds, struct, anim
         self.ok = status == "PASS"
@@ -98,6 +118,55 @@ def compile_source(dsl: str, style: dict = None) -> CompileResult:
     # not a fork of it: a document that declares itself a structure is routed
     # there and comes back wearing the same CompileResult the rest of the
     # Studio already understands.
+    if detect_kind_from_source(body) == "flora":
+        if fb_core is None:
+            raise RuntimeError(
+                "This is a flora document, but florabridge.py was not "
+                "importable. Put it next to designbridge.py and restart.")
+        doc = fb_core.parse(body)
+        report = fb_core.report(doc)
+        errors = len(doc.errors)
+        issues, _comps = fb_core.validate(doc)
+        geo_fail = [i for i in issues if i[0] == "error"]
+        geo_warn = [i for i in issues if i[0] == "warn"]
+        tris = fb_core.build(doc)
+        verdicts = {
+            "syntax": "PASS" if errors == 0 else "FAIL",
+            "geometry": "FAIL" if geo_fail else ("WARN" if geo_warn else "PASS"),
+            "visual": "review" if tris else "no geometry",
+            "geometry_reasons": [m for _s, m, _f in geo_fail][:6],
+        }
+        blocked = errors > 0 or bool(geo_fail)
+        sx, sy, sz = doc.size
+        n_parts = len(doc.parts)
+        return CompileResult(
+            "flora", doc, "PASS" if not blocked else "FAIL", report,
+            errors, len(doc.warnings) + len(geo_warn),
+            f"{sx}x{sy}x{sz}px = {sx / 16:.2f}x{sy / 16:.2f}x{sz / 16:.2f} m",
+            f"{n_parts}P / {len(tris)}T",
+            f"{len(doc.materials)} materials", verdicts)
+
+    if detect_kind_from_source(body) == "sfx":
+        # THE SFX TRACK: a sound bank as the asset itself - the same sfx
+        # statements the model track knows, standing alone. It compiles
+        # like any other document, previews its cues in the viewport door,
+        # and exports real WAV files through the same renderer.
+        from studio.soundbank import parse_soundbank, soundbank_report, bank_seconds
+        doc = parse_soundbank(body)
+        report = soundbank_report(doc)
+        errors = len(doc.errors)
+        warnings = len(doc.warnings)
+        verdicts = {
+            "syntax": "PASS" if errors == 0 else "FAIL",
+            "geometry": "n/a (sound)",
+            "visual": "listen" if doc.sfx else "no cues",
+        }
+        return CompileResult(
+            "sfx", doc, "PASS" if errors == 0 else "FAIL", report,
+            errors, warnings,
+            f"{bank_seconds(doc)} s of sound", f"{len(doc.sfx)} cue(s)",
+            f"{len(doc.sfx)} cue(s)", verdicts)
+
     if detect_kind_from_source(body) == "structure":
         if sb_core is None:
             raise RuntimeError(
@@ -107,16 +176,31 @@ def compile_source(dsl: str, style: dict = None) -> CompileResult:
         allowed = (style or {}).get("forms") if isinstance(style, dict) else None
         report = sb_core.report(doc, allowed)
         checks = sb_core.validate(doc, allowed)
+        # Syntax and geometry are counted SEPARATELY now: parse diagnostics
+        # are syntax; the validate() checks are geometry. A document that
+        # parses but floats still fails the compile, with the reason in
+        # verdicts["geometry_reasons"] instead of looking like bad grammar.
         errors = len(doc.errors) + len([c for c in checks if c[0] == "error"])
         warnings = len([d for d in doc.diags if d[0] == "warn"]) \
             + len([c for c in checks if c[0] == "warn"])
         sx, sy, sz = doc.size
         forms = len({c.form for c in doc.cells.values()})
+        geo, geo_reasons = sb_core.geometry_verdict(doc)
+        syntax_errors = len(doc.errors)
+        verdicts = {
+            "syntax": "PASS" if syntax_errors == 0 else "FAIL",
+            "geometry": geo,
+            "visual": "review" if warnings else "ok",
+            "geometry_reasons": geo_reasons[:6],
+        }
+        # A geometry FAIL blocks READY exactly like a syntax error: the
+        # compile status stays PASS only when the shapes exist as drawn.
+        blocked = errors > 0 or geo == "fail"
         return CompileResult(
-            "structure", doc, "PASS" if errors == 0 else "FAIL", report,
+            "structure", doc, "PASS" if blocked == False else "FAIL", report,
             errors, warnings, f"{sx}x{sy}x{sz} cells",
             f"{len(doc.cells)}C / {forms}F",
-            f"{len(doc.materials)} materials")
+            f"{len(doc.materials)} materials", verdicts)
 
     kind, doc = db_core.compile_any(body)
     report = db_core.report_any(kind, doc)

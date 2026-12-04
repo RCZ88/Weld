@@ -131,7 +131,7 @@
         run: () => openFolderPicker('__selection__') },
       {
         label: 'Set track', icon: 'category', disabled: !n,
-        children: ['auto', 'model', 'prop', 'texture', 'structure'].map(tk => ({
+        children: ['auto', 'model', 'prop', 'texture', 'structure', 'sfx'].map(tk => ({
           label: TRACK_LABELS[tk], icon: TRACK_ICONS[tk],
           run: () => selectionAction('track', { track: tk }, 'TRACK CHANGED'),
         })),

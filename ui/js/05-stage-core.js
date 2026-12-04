@@ -48,7 +48,10 @@
 
   if (HAS3D) {
     scene = new THREE.Scene();
-    camera = new THREE.PerspectiveCamera(40, window.innerWidth / window.innerHeight, 0.1, 4000);
+    // far 12000: the world canvas is 2048 blocks across now - a diagonal
+    // view of it is ~2900 units, and the camera may sit outside the canvas,
+    // so the old 4000 far plane clipped the corners of big worlds.
+    camera = new THREE.PerspectiveCamera(40, window.innerWidth / window.innerHeight, 0.1, 12000);
     renderer = new THREE.WebGLRenderer({
       antialias: true, alpha: true, preserveDrawingBuffer: true, powerPreference: 'high-performance',
     });
@@ -112,8 +115,14 @@
       g.geometry.dispose();
       g.material.dispose();
     });
-    gridMajor = new THREE.GridHelper(span, Math.max(4, Math.round(span / 4)), 0x475569, 0x1e222d);
-    gridSub = new THREE.GridHelper(span, Math.max(10, Math.round(span)), 0x27272a, 0x14161f);
+    // A 2000-block canvas cannot draw one line per block (4000 lines of
+    // noise); past 400 the grid falls back to 8- and 16-block spacing so
+    // the floor stays readable and the line count stays sane.
+    const coarse = span > 400;
+    const majorDiv = coarse ? Math.max(4, Math.round(span / 16)) : Math.max(4, Math.round(span / 4));
+    const subDiv = coarse ? Math.max(8, Math.round(span / 8)) : Math.max(10, Math.round(span));
+    gridMajor = new THREE.GridHelper(span, majorDiv, 0x475569, 0x1e222d);
+    gridSub = new THREE.GridHelper(span, subDiv, 0x27272a, 0x14161f);
     gridMajor.position.y = -0.02;
     gridSub.position.y = -0.04;
     gridMajor.visible = showFloor;
@@ -427,6 +436,11 @@
     // The texture display remembers the payload so the shape picker can
     // re-render instantly, with no refetch (65-texture-shapes.js).
     if (window._rememberTexturePayload) window._rememberTexturePayload(payload);
+    // The SFX track's cue card paints when the mesh lands - a sound bank
+    // has no geometry, so the card IS its display (77-sfx-track.js).
+    if (window.__renderSfxCard) { try { window.__renderSfxCard(); } catch {} }
+    // The parts batch bar follows the asset on stage (76-parts-batch.js).
+    if (window.__renderPartsBatchBar) { try { window.__renderPartsBatchBar(); } catch {} }
     // The clip list and the duration are DOM, so they are populated here
     // rather than inside the 3D builder - a machine with no working WebGL
     // should still be able to see which clips a revision carries.

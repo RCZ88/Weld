@@ -117,21 +117,39 @@
     }, 260);
   }
 
-  /* Does this reply carry flow ops (stages, ask_human, opens)? If so it is
-   * a PLAN, and it goes to the plan runner - walked page by page with stops
-   * for the operator - rather than the one-lump apply. Plain runbooks keep
-   * the classic door. */
+  /* Does this reply carry flow ops (stages, stops, prompt rounds)? If so
+   * it is a PLAN, and it goes to the plan runner - walked page by page with
+   * stops for the operator - rather than the one-lump apply. Plain runbooks
+   * keep the classic door. */
   function replyIsAPlan(txt) {
-    return /"op"\s*:\s*"(stage|ask_human|note|open)"/.test(String(txt || ''));
+    return /"op"\s*:\s*"(stage|ask_human|note|open|relay|prompt|role|restyle)"/.test(String(txt || ''));
   }
+
+  /* THE OPS CHEAT SHEET: what the AI can put in a plan, as one dialog.
+   * Mirrors the server's RUNBOOK_OPS so picking a feature for a round is
+   * a read, not a guess - the human sees what exists, the AI is told to
+   * emit it. */
+  const RUNBOOK_OPS_CHEATSHEET = [
+    ['flow', 'STAGE / ASK_HUMAN / RELAY / NOTE / OPEN', 'pages, stops for you, external-AI turns, context lines, put assets on the stage'],
+    ['built prompts', 'PROMPT / ROLE / RESTYLE', 'the studio builds its own copy-ready prompt: the engineered single-asset round, a role briefing, or one batch-restyle round - each a stop with a COPY button'],
+    ['assets', 'folder / create / compile', 'make folders, make assets, compile source into a new version'],
+    ['surfaces', 'slotmap / texture_intent / animate / blockshape', 'bind textures to colour slots, say what a texture is for, merge animation clips, one-block-shape mode'],
+    ['organize', 'rename / move / copy / track / move_folder', 'rename, file, duplicate, re-track assets; rename a whole folder'],
+    ['read', 'find / query / inspect / validate / errors / snapshot', 'look up assets, page the library, read source + clips + bounds, run diagnostics, count every failing asset, ask for a 4-angle turnaround image'],
+    ['scope', 'scope / style_lock / anim_lock / settings', 'scoped defaults, locked colours and rules, required clips, studio settings'],
+    ['world', 'world', 'build a block world (place, fill, erase, paint, asset, group, anim, loops - the world prompt teaches it)'],
+    ['danger', 'cleanup / delete', 'tidy the library; delete assets (needs your approval at a stop)'],
+  ];
 
   async function openRunbook() {
     const text = await askText({
-      title: 'RUN A WHOLE PLAN', label: 'the plan / runbook JSON reply',
-      help: 'One JSON object with a "steps" array. Add stage and ask_human steps and it '
-          + 'runs as a walked plan - machine pages run on their own, ask_human pages stop '
-          + 'for you. The whole reply is fine; the JSON is found inside it. Ctrl+Enter to run.',
-      value: '', multiline: true, confirmLabel: 'RUN IT',
+      title: 'RUN A PLAN', label: 'the plan / runbook JSON reply',
+      wide: true, multiline: true, confirmLabel: 'RUN IT',
+      icon: 'route',
+      help: 'One JSON object with a "steps" array - the AI\u2019s reply, or any text containing it. '
+          + 'With stage / ask_human / relay steps it walks as a PLAN (pages, stops). Every step is '
+          + 'checked against the real studio before anything runs. Ctrl+Enter to run.',
+      value: '',
       previewLabel: 'WHAT WILL RUN',
       previewHint: '<span class="text-zinc-500">Paste the plan. Every step is checked before anything runs.</span>',
       onInput: (txt) => previewRunbook(txt),
@@ -153,6 +171,20 @@
         { label: 'BUILD IT IN STEPS', icon: 'checklist',
           title: 'Scope, fields, task — pick what this round needs BEFORE the AI plans anything. The prompt that comes out is as small as the round itself, so it always copies',
           run: async () => { askClose(null); openPlanSteps(); } },
+        { label: 'WHAT CAN THE AI DO?', icon: 'menu_book',
+          title: 'Every operation the AI can put in a plan — the full vocabulary, so you know what to ask for',
+          run: () => {
+            askInfo({
+              icon: 'menu_book', title: 'THE PLAN VOCABULARY', ok: 'GOT IT',
+              body: `<div class="flex flex-col gap-1.5">`
+                + `<div class="font-mono text-[10px] text-zinc-400 leading-relaxed">Every feature of this studio is an op the AI can emit in its plan JSON. Ask for them by name; the plan prompt teaches them with your real library state.</div>`
+                + RUNBOOK_OPS_CHEATSHEET.map(([, name, what]) =>
+                  `<div class="px-2.5 py-1.5 rounded-xl bg-black/30 border border-white/[0.07] flex flex-col">`
+                  + `<span class="font-mono text-[10px] font-bold text-emerald-300">${escapeHtml(name)}</span>`
+                  + `<span class="font-mono text-[9.5px] text-zinc-400 leading-snug">${escapeHtml(what)}</span></div>`).join('')
+                + `</div>`,
+            });
+          } },
         { label: 'PASTE FROM CLIPBOARD', icon: 'content_paste',
           title: 'Paste the clipboard into the field',
           run: async () => {

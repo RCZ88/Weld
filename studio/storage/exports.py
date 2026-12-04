@@ -254,6 +254,46 @@ class ExportMixin:
 
 
 
+    def build_sfx_zip(self, project_id: str, commit_id: str) -> tuple[bytes, str]:
+        """The authored sound bank, GENERATED: every `sfx` cue of the
+        revision rendered to a real WAV file, plus a manifest with the
+        resolved definitions. The renderer mirrors the viewport synth
+        (studio/sfxgen.py), so what previewed in the browser is, sample
+        for sample, what the engine downloads."""
+        from studio.sfxgen import safe_cue_name, sfx_wav_bytes, sfx_wav_duration
+
+        commit = self._commit_row(project_id, commit_id)
+        result = compile_source(commit["dsl"])
+        if getattr(result, "errors", None):
+            raise ValueError("This revision does not compile, so it has no bank.")
+        # compile_source wraps the real document: the sfx dict lives on the
+        # inner model doc (.doc), keyed by cue name.
+        defs = (getattr(result, "doc", None) and getattr(result.doc, "sfx", None)) or {}
+        if not defs:
+            raise ValueError(
+                "This revision has no sound yet - no `sfx` statements to "
+                "generate from. Add one first, e.g. "
+                "`sfx slam boom dur=0.5 noise=0.6`.")
+        base = self._slug_for(project_id, commit)
+        buf = io.BytesIO()
+        manifest = {}
+        with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
+            for name in sorted(defs):
+                resolved = db_core.sfx_resolved(defs[name])
+                wav = sfx_wav_bytes(resolved, name)
+                fname = safe_cue_name(name) + ".wav"
+                zf.writestr(f"{base}_sfx/{fname}", wav)
+                manifest[name] = {
+                    "file": fname,
+                    "voice": resolved.get("voice"),
+                    "dur_rendered": sfx_wav_duration(resolved),
+                    "def": resolved,
+                }
+            zf.writestr(f"{base}_sfx/sfx.json", json.dumps(
+                {"units": "seconds", "sampleRate": 44100,
+                 "bank": base, "cues": manifest}, indent=2))
+        return buf.getvalue(), f"{base}_sfx_bank.zip"
+
     def build_export_bytes(self, project_id: str, commit_id: str, fmt: str) -> tuple[bytes, str, str]:
         commit = self._commit_row(project_id, commit_id)
         fmt = (fmt or "").lower()
@@ -263,6 +303,13 @@ class ExportMixin:
             return commit["dsl"].encode("utf-8"), "text/plain; charset=utf-8", f"{base}.db"
         if fmt == "report":
             return commit["report"].encode("utf-8"), "text/plain; charset=utf-8", f"{base}_report.txt"
+
+        # SFX GENERATION: fmt "sfx" (or its alias "wav") renders the sound
+        # bank - every authored cue as a real .wav - instead of geometry.
+        # Early, and additive: no existing export path changes at all.
+        if fmt in ("sfx", "wav"):
+            data, fname = self.build_sfx_zip(project_id, commit_id)
+            return data, "application/zip", fname
 
         files = self.real_exports(project_id, commit)
 
@@ -330,6 +377,21 @@ class ExportMixin:
             return {"ok": True, "kind": "texture", "triangles": 0,
                     "size": getattr(result.doc, "size", 0),
                     "preview": f"/api/preview/{project_id}/{commit_id}"}
+        if result.kind == "sfx":
+            # A bank is heard, not seen: the cues ride the mesh payload and
+            # the viewport door plays them (same synth the WAV export uses).
+            from designbridge import sfx_resolved
+            from studio.sfxgen import sfx_wav_duration
+            cues = []
+            for nm, d in (getattr(result.doc, "sfx", None) or {}).items():
+                r = sfx_resolved(d)
+                cues.append({"name": nm, "voice": r.get("voice"),
+                             "def": r, "seconds": sfx_wav_duration(r)})
+            cues.sort(key=lambda c: c["name"])
+            return {"ok": True, "kind": "sfx", "triangles": 0,
+                    "cues": cues,
+                    "notes": list(getattr(result.doc, "notes", []) or []),
+                    "bank": getattr(result.doc, "name", "") or ""}
         out = mesh_payload(result)
         out.update(_slot_payload(self, project_id, result.kind))
         # A structure declares its textures in the document itself, so resolve

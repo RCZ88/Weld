@@ -1,0 +1,285 @@
+{
+ "format": "strata.flora.v1",
+ "name": "tree_sluice_cedar_m",
+ "size_px": [
+  32,
+  48,
+  32
+ ],
+ "size_m": [
+  2.0,
+  3.0,
+  2.0
+ ],
+ "px_per_m": 16.0,
+ "seed": 11,
+ "triangles": 4540,
+ "materials": {
+  "bark": {
+   "texture": "cedar_bark_wet",
+   "color": "#6b4a2a"
+  },
+  "wood": {
+   "texture": "cedar_inner",
+   "color": "#6b4a2a"
+  },
+  "leaf": {
+   "texture": "cedar_needle",
+   "color": "#6b4a2a"
+  },
+  "leafdark": {
+   "texture": "cedar_needle_deep",
+   "color": "#6b4a2a"
+  },
+  "mossmoss": {
+   "texture": "",
+   "color": "#6b4a2a"
+  }
+ },
+ "parts": [
+  {
+   "kind": "trunk",
+   "id": "main",
+   "params": {
+    "path": [
+     [
+      16.0,
+      0.0,
+      16.0
+     ],
+     [
+      15.0,
+      12.0,
+      16.0
+     ],
+     [
+      13.0,
+      22.0,
+      15.0
+     ],
+     [
+      13.0,
+      30.0,
+      15.0
+     ]
+    ],
+    "radius": 3.0,
+    "taper": 0.42,
+    "lobes": 5,
+    "wobble": 0.9,
+    "bend": "smooth"
+   }
+  },
+  {
+   "kind": "root",
+   "id": "grip",
+   "params": {
+    "count": 6,
+    "on": "main",
+    "at": 0.04,
+    "reach": 5.5,
+    "drop": 3.0,
+    "embed": 1.6,
+    "style": "buttress",
+    "thickening": 2.2,
+    "radius": 1.0
+   }
+  },
+  {
+   "kind": "branch",
+   "id": "b_low",
+   "params": {
+    "on": "main",
+    "at": 0.42,
+    "direction": [
+     0.8,
+     0.5,
+     0.3
+    ],
+    "length": 10,
+    "radius": 1.3,
+    "taper": 0.55,
+    "curve": 10,
+    "sub": 2
+   }
+  },
+  {
+   "kind": "branch",
+   "id": "b_cross",
+   "params": {
+    "on": "main",
+    "at": 0.58,
+    "direction": [
+     -0.7,
+     0.45,
+     -0.5
+    ],
+    "length": 9,
+    "radius": 1.2,
+    "taper": 0.55,
+    "curve": 9,
+    "sub": 2
+   }
+  },
+  {
+   "kind": "branch",
+   "id": "b_up",
+   "params": {
+    "on": "main",
+    "at": 0.72,
+    "direction": [
+     0.5,
+     0.7,
+     -0.5
+    ],
+    "length": 8,
+    "radius": 1.1,
+    "taper": 0.5,
+    "curve": 7,
+    "sub": 1
+   }
+  },
+  {
+   "kind": "branch",
+   "id": "b_top",
+   "params": {
+    "on": "main",
+    "at": 0.86,
+    "direction": [
+     -0.3,
+     0.8,
+     0.5
+    ],
+    "length": 7,
+    "radius": 1.0,
+    "taper": 0.5,
+    "curve": 5
+   }
+  },
+  {
+   "kind": "canopy",
+   "id": "crown",
+   "params": {
+    "on": "main",
+    "at2": 0.92,
+    "offset": [
+     0.0,
+     2.0,
+     0.0
+    ],
+    "lobe": [
+     {
+      "r": [
+       8.0,
+       5.0,
+       8.0
+      ],
+      "at": [
+       0.0,
+       4.0,
+       0.0
+      ],
+      "density": 0.85,
+      "noise": 1.6,
+      "material": "leaf"
+     },
+     {
+      "r": [
+       6.0,
+       4.0,
+       6.0
+      ],
+      "at": [
+       9.0,
+       -1.0,
+       4.0
+      ],
+      "density": 0.8,
+      "noise": 1.5,
+      "material": "leaf"
+     },
+     {
+      "r": [
+       5.5,
+       4.0,
+       5.5
+      ],
+      "at": [
+       -6.0,
+       3.0,
+       -4.0
+      ],
+      "density": 0.8,
+      "noise": 1.5,
+      "material": "leafdark"
+     },
+     {
+      "r": [
+       5.0,
+       3.5,
+       5.0
+      ],
+      "at": [
+       4.0,
+       5.0,
+       -4.0
+      ],
+      "density": 0.75,
+      "noise": 1.4,
+      "material": "leaf"
+     },
+     {
+      "r": [
+       4.5,
+       3.5,
+       4.5
+      ],
+      "at": [
+       -2.0,
+       7.0,
+       3.0
+      ],
+      "density": 0.75,
+      "noise": 1.4,
+      "material": "leafdark"
+     },
+     {
+      "r": [
+       4.0,
+       3.0,
+       4.0
+      ],
+      "at": [
+       2.0,
+       1.0,
+       6.0
+      ],
+      "density": 0.7,
+      "noise": 1.3,
+      "material": "leafdark"
+     }
+    ]
+   }
+  },
+  {
+   "kind": "moss",
+   "id": "shade_carpet",
+   "params": {
+    "on": "main",
+    "at": 0.3,
+    "coverage": 0.7,
+    "r": 1.6
+   }
+  }
+ ],
+ "floats": {},
+ "notes": [
+  "prototype 1: wind-bent cedar, buttress roots, foliage on branch tips"
+ ],
+ "verdicts": {
+  "syntax": "PASS",
+  "geometry": "PASS",
+  "visual": "review",
+  "geometry_reasons": []
+ }
+}

@@ -199,6 +199,11 @@
     100% { transform: translateX(200%); }
   }
   .animate-bus { animation: bus-activity 1.4s cubic-bezier(0.4, 0, 0.2, 1) infinite; }
+  /* The hardware card folded to its title bar is FURNITURE: no looping
+     glow runs while it is folded, so nothing pulses behind the panels. */
+  #hw-buffer-card.hw-folded .animate-bus { animation-play-state: paused; opacity: 0.15; }
+  #hw-buffer-card.hw-folded .animate-tech-pulse { animation: none; opacity: 0.5; }
+  #hw-buffer-card.hw-folded { box-shadow: none; }
 
   /* The guide rail and the elbow that say an asset sits inside a folder.
      A 10px margin was not a signal anyone could see. */
@@ -1073,4 +1078,172 @@
     font-size: 9px; padding: 1px 7px; border-radius: 9999px;
     background: rgba(255,255,255,0.06); border: 1px solid rgba(255,255,255,0.1);
     color: #a1a1aa;
+  }
+
+  /* --- v13: the paste doors, the minimized taskbar, the header VCS ---- */
+
+  /* THE WIDE PASTE DOOR: RUN A PLAN and PASTE WORLD JSON open the generic
+   * ask dialog with o.wide. The card widens past the 28rem default and
+   * the textarea grows to 20 rows - a plan reply is thousands of chars,
+   * and the round trip no longer happens through a keyhole. */
+  .ask-wide {
+    max-width: min(1080px, 94vw) !important;
+    width: 94vw;
+  }
+  .ask-wide #ask-area {
+    min-height: 300px;
+    font-size: 11.5px;
+    line-height: 1.55;
+  }
+
+  /* THE FIXED WINDOW CONTROLS: one minimize + one close, pinned to the
+   * top-right corner of EVERY popup card. The cluster is absolutely
+   * positioned chrome over the card's own content - it never joins a
+   * header row's flex layout, so it cannot be pushed to a footer or a
+   * left rail (the plan runner once pinned it at the bottom-left).
+   * Neutral hardware pills, tactile lift, no accent colour - the strict
+   * palette keeps colour for state only. */
+  .db-win-controls {
+    position: absolute; top: 8px; right: 8px; z-index: 8;
+    display: flex; align-items: center; gap: 4px;
+    padding: 4px; border-radius: 9999px;
+    background: rgba(10, 12, 16, 0.82);
+    border: 1px solid rgba(255,255,255,0.13);
+    box-shadow: 0 6px 18px -6px rgba(0, 0, 0, 0.7);
+    backdrop-filter: blur(10px);
+    -webkit-backdrop-filter: blur(10px);
+  }
+  .db-win-ctrl {
+    width: 26px; height: 26px; border-radius: 9999px;
+    display: flex; align-items: center; justify-content: center;
+    background: rgba(255,255,255,0.07);
+    border: 1px solid rgba(255,255,255,0.10);
+    color: #a1a1aa;
+    transition: background .15s ease, color .15s ease, transform .12s ease;
+  }
+  .db-win-ctrl:hover { background: rgba(255,255,255,0.16); color: #fff; transform: translateY(-1px); }
+  .db-win-ctrl:active { transform: translateY(.5px) scale(.97); }
+  .db-win-ctrl .material-symbols-outlined { font-size: 15px; }
+  .db-win-ctrl.db-win-close:hover {
+    color: #fca5a5; background: rgba(248,113,113,0.18);
+    border-color: rgba(248,113,113,0.32);
+  }
+  /* The popup's own X is retired: the fixed close drives it. */
+  .db-win-native-close { display: none !important; }
+
+  /* THE TASKBAR: a minimized popup docks here instead of folding into a
+   * floating header nobody can find again. One chip per minimized popup:
+   * click restores, x closes properly.
+   * IT DOCKS IN A CORNER, not the bottom centre: the centre-bottom is
+   * the bottom dock's own ground (the stage controls live there), and a
+   * tab bar sitting on top of it covered the panel the operator was
+   * using. Default: bottom-right; the corner toggle on the bar flips it
+   * to the left, and the choice is remembered. */
+  #db-taskbar {
+    position: fixed; right: 12px; bottom: 10px; z-index: 400;
+    display: flex; align-items: center; gap: 6px;
+    max-width: min(46vw, 640px);
+    padding: 5px 7px;
+    border-radius: 9999px;
+    background: rgba(10, 12, 16, 0.88);
+    border: 1px solid rgba(255,255,255,0.14);
+    box-shadow: 0 18px 44px -12px rgba(0,0,0,0.85);
+    backdrop-filter: blur(10px);
+    -webkit-backdrop-filter: blur(10px);
+  }
+  #db-taskbar.db-corner-left { right: auto; left: 12px; }
+  #db-taskbar.hidden { display: none !important; }
+  /* Reserve the dock's height under every modal while the bar is up, so
+   * the tab chips never sit on a footer button. The card centres inside
+   * the shorter content box and lifts clear of the dock. */
+  body.db-tabs-visible .fixed.inset-0,
+  body.db-tabs-visible #batch-map-modal,
+  body.db-tabs-visible #scene-pick-modal,
+  body.db-tabs-visible #stats-modal,
+  body.db-tabs-visible #cleanup-modal,
+  body.db-tabs-visible #plan-steps-modal,
+  body.db-tabs-visible #prompt-palette,
+  body.db-tabs-visible #locks-page,
+  body.db-tabs-visible #feature-matrix-modal {
+    padding-bottom: 62px;
+  }
+  .db-taskbar-label {
+    display: flex; align-items: center; gap: 4px;
+    padding: 0 7px 0 4px; margin-right: 1px;
+    border-right: 1px solid rgba(255,255,255,0.10);
+    font-family: ui-monospace, monospace;
+    font-size: 9px; font-weight: 600; letter-spacing: .08em;
+    color: #71717a;
+  }
+  .db-taskbar-label b { color: #e4e4e7; font-weight: 700; }
+  .db-taskbar-label .material-symbols-outlined { font-size: 13px; color: #a1a1aa; }
+  .db-task-chip {
+    display: flex; align-items: center; gap: 6px;
+    max-width: 260px; padding: 4px 5px 4px 10px;
+    border-radius: 9999px;
+    background: rgba(255,255,255,0.07);
+    border: 1px solid rgba(255,255,255,0.14);
+    user-select: none;
+    transition: background .15s ease;
+  }
+  .db-task-chip:hover { background: rgba(255,255,255,0.16); }
+  .db-task-open {
+    display: flex; align-items: center; gap: 6px;
+    min-width: 0; padding: 0;
+    background: transparent; border: 0; color: inherit;
+    cursor: pointer;
+  }
+  .db-task-open:focus-visible,
+  .db-task-chip .db-task-close:focus-visible {
+    outline: 2px solid rgba(255,255,255,0.45); outline-offset: 2px;
+    border-radius: 9999px;
+  }
+  .db-task-chip .db-task-title {
+    font-family: ui-monospace, monospace;
+    font-size: 10px; font-weight: 600; color: #e4e4e7;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    max-width: 190px;
+  }
+  .db-task-chip .db-task-close {
+    width: 16px; height: 16px; border-radius: 9999px;
+    display: flex; align-items: center; justify-content: center;
+    color: #71717a; font-size: 13px; line-height: 1;
+    flex: 0 0 auto;
+    background: transparent; border: 0; padding: 0; cursor: pointer;
+  }
+  .db-task-chip .db-task-close:hover { color: #fca5a5; background: rgba(248,113,113,0.18); }
+  .db-task-chip .material-symbols-outlined { font-size: 13px; color: #a1a1aa; flex: 0 0 auto; }
+  /* A minimized chip reads as docked: brighter rim, white title. */
+  .db-task-chip.is-min {
+    background: rgba(255,255,255,0.13);
+    border-color: rgba(255,255,255,0.30);
+    box-shadow: inset 0 1px 0 rgba(255,255,255,0.10);
+  }
+  .db-task-chip.is-min .db-task-title,
+  .db-task-chip.is-min .material-symbols-outlined { color: #fff; }
+
+  /* THE HEADER VERSIONS PILL: the project VCS lives in the project UI now
+   * (next to the build stamp), not in the automate panel. */
+  #vcs-header-pill {
+    font-family: ui-monospace, monospace;
+    font-size: 9px; padding: 1px 7px; border-radius: 9999px;
+    background: rgba(255,255,255,0.06); border: 1px solid rgba(255,255,255,0.1);
+    color: #a1a1aa;
+  }
+  #vcs-header-pill.dirty { color: #fbbf24; border-color: rgba(251,191,36,0.35); background: rgba(251,191,36,0.08); }
+
+  /* THE PLAN-STEPS CARD, WIDE: the EXPAND toggle stretches the card to
+   * nearly the whole screen, so the assembled prompt can be read end to
+   * end instead of squinting through a 220px window. */
+  #plan-steps-card.plan-steps-wide {
+    width: min(96vw, 1600px);
+    max-height: 94vh;
+  }
+  #plan-steps-card.plan-steps-wide #plan-steps-body {
+    flex: 1 1 auto;
+  }
+  #plan-steps-card.plan-steps-wide #plan-steps-preview {
+    flex: 1 1 auto;
+    max-height: none;
+    min-height: 320px;
   }

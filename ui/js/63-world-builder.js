@@ -1081,12 +1081,132 @@
     try {
       // The prompt rides the CURRENT world: its canvas, materials, sun,
       // what stands where, what moves. An AI asked to extend a place it
-      // cannot see invents a parallel one.
+      // cannot see invents a parallel one. The asset list size is the
+      // operator's: STAGED (catalog + one name page, the AI asks for the
+      // folder pages it needs) or FULL (every name, up to the cap).
+      const mode = worldAssetMode();
       const r = await apiCall('/api/world/prompt', {
-        method: 'POST', body: JSON.stringify({ world: worldPromptDoc() }) });
+        method: 'POST', body: JSON.stringify({
+          world: worldPromptDoc(),
+          assetMode: mode,
+          nameLimit: 60,
+        }) });
       await copyTextRobust(r.prompt || '');
-      toast('WORLD PROMPT COPIED', 'It carries this world as it stands + every placeable asset.', 'ok');
+      toast('WORLD PROMPT COPIED', mode === 'staged'
+        ? 'The catalog + one name page - the AI asks for a folder\'s names, answer with COPY ONE FOLDER\'S ASSET NAMES.'
+        : 'It carries this world as it stands + every placeable asset.', 'ok');
     } catch (err) { toast('COPY FAILED', err.message, 'err'); }
+  }
+
+  /* WHAT'S IN THE PROMPT - the manifest door. Every section of the world
+   * prompt with its real size, measured at the CURRENT library, so the
+   * operator knows what their AI will (and will not) see BEFORE copying -
+   * and can flip the asset list size knowing what it costs. */
+  async function worldPromptManifest() {
+    let m;
+    try {
+      m = await withBusy('MEASURING THE PROMPT…', () => apiCall('/api/world/prompt', {
+        method: 'POST', body: JSON.stringify({
+          world: worldPromptDoc(), assetMode: worldAssetMode(), nameLimit: 60,
+          manifest: true }) }));
+    } catch (err) { toast('COULD NOT MEASURE', err.message, 'err'); return; }
+    const rows = (m.sections || []).map(s => `
+      <div class="flex items-start gap-2 px-3 py-2 rounded-xl bg-black/25 border border-white/[0.06]">
+        <span class="material-symbols-outlined text-[13px] text-sky-300 shrink-0 mt-0.5">segment</span>
+        <div class="min-w-0 flex-1 flex flex-col gap-0.5">
+          <div class="flex items-center gap-1.5">
+            <span class="font-mono text-[10px] font-bold text-zinc-100">${escapeHtml(s.label)}</span>
+            <span class="picker-count-pill">${(s.chars || 0).toLocaleString()} ch</span>
+          </div>
+          <div class="font-mono text-[9px] text-zinc-500 leading-snug">${escapeHtml(s.what)}</div>
+        </div>
+      </div>`).join('');
+    const mode = worldAssetMode() === 'staged' ? 'STAGED (catalog + one name page)' : 'FULL (every name, up to the cap)';
+    askInfo({
+      title: `WHAT'S IN THE WORLD PROMPT — ${(m.length || 0).toLocaleString()} chars`,
+      body: `<div class="flex flex-col gap-1.5">${rows}
+        <div class="font-mono text-[9px] text-zinc-500 leading-snug mt-1 px-1">The asset list is ${escapeHtml(mode)} - flip it under ASSET LIST in the panel. Every section is always in: a smaller prompt is a different question to ask, not a hidden part of the contract.</div></div>`,
+      ok: 'CLOSE',
+    });
+  }
+
+  /** The asset-list mode of the world prompt, remembered like the rest
+   *  of the studio's settings. */
+  function worldAssetMode() {
+    return (state.settings.worldAssetMode === 'full') ? 'full' : 'staged';
+  }
+
+  /* STAGE 2'S DOOR: the AI asked for "the names in <folder>/" - this
+   * dialog answers it. Pick the folder (chips, the open one marked), the
+   * page of real names is built from the library, one COPY puts it on the
+   * clipboard, paginated so a huge folder still answers in one paste. */
+  async function worldFolderPages() {
+    const paths = folderPaths();
+    const PLACEABLE = t => t !== 'texture';
+    const rowsOf = path => Object.values(state.projects)
+      .filter(p => {
+        const f = (p.folder || '').replace(/^\/+|\/+$/g, '');
+        return PLACEABLE(resolvedTrack(p)) && (f === path || f.startsWith(path + '/'));
+      })
+      .sort((a, b) => (a.name || '').localeCompare(b.name || ''));
+    const total = Object.values(state.projects).filter(p => PLACEABLE(resolvedTrack(p))).length;
+    if (!total) { toast('NO ASSETS', 'Nothing placeable in the library yet.', 'warn'); return; }
+    const PAGE = 150;
+    const buildPage = (path, offset) => {
+      const rows = rowsOf(path);
+      const slice = rows.slice(offset, offset + PAGE);
+      const L = [
+        `ASSET NAMES — ${path ? path + '/' : 'unfiled'} (page ${Math.floor(offset / PAGE) + 1} of ${Math.max(1, Math.ceil(rows.length / PAGE))})`,
+        `${rows.length} placeable asset(s) in this folder, ${total} in the library.`,
+        '',
+      ];
+      for (let i = 0; i < slice.length; i += 4) {
+        L.push('  ' + slice.slice(i, i + 4)
+          .map(p => `${p.name} [${resolvedTrack(p)}]`).join(', '));
+      }
+      if (rows.length > offset + PAGE) {
+        L.push('', `... ${rows.length - offset - PAGE} more in this folder - ask for "${path || 'unfiled'} page ${Math.floor(offset / PAGE) + 2}".`);
+      }
+      L.push('', 'Place with {"op":"asset","name":"<one of these>","at":[x,y,z]}.');
+      return L.join('\n');
+    };
+    const reply = await askText({
+      title: 'FOLDER NAME PAGES — ANSWER STAGE 2',
+      label: 'pick the folder the AI asked for, then COPY THE PAGE',
+      help: 'The chips are every folder in the tree. The page carries real names, 150 per paste, with how many are left.',
+      multiline: true, confirmLabel: 'COPY THE PAGE', placeholder: 'pick a folder above, the page shows here',
+      value: buildPage('', 0),
+      scopeLabel: 'FOLDER',
+      scopeChoices: [
+        { id: '', label: '(unfiled)' },
+        ...paths.map(p => ({ id: p, label: p + '/', title: rowsOf(p).length + ' placeable' })),
+      ],
+      onScopeChange: f => {
+        const ta = document.getElementById('ask-area');
+        if (ta) ta.value = buildPage(f, 0);
+      },
+      actions: [],
+    });
+    if (reply === null) return;
+    try {
+      await copyTextRobust(reply);
+      toast('NAME PAGE COPIED', 'Paste it into the AI\'s chat - its stage 2 is answered.', 'ok');
+    } catch (err) { toast('COPY FAILED', err.message, 'err'); }
+  }
+
+  function paintWorldAssetMode() {
+    const panel = document.getElementById('world-panel');
+    if (!panel) return;
+    const mode = worldAssetMode();
+    panel.querySelectorAll('[data-world-assetmode]').forEach(b => {
+      const on = b.dataset.worldAssetmode === mode;
+      b.classList.toggle('bg-white', on);
+      b.classList.toggle('text-zinc-950', on);
+      b.classList.toggle('border-white', on);
+      b.classList.toggle('bg-white/[0.05]', !on);
+      b.classList.toggle('text-zinc-300', !on);
+      b.classList.toggle('border-white/[0.1]', !on);
+    });
   }
 
   /* ------------------------------------------------------------------ *
@@ -1119,12 +1239,19 @@
       new THREE.MeshBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.045,
                                     side: THREE.BackSide, depthWrite: false }));
     // Corner posts: the four verticals, thicker and brighter, so the
-    // silhouette survives at a glance from any angle.
-    const postGeo = new THREE.BoxGeometry(0.35, sy, 0.35);
+    // silhouette survives at a glance from any angle. Each post is pulled
+    // INSIDE the volume so its outer faces sit flush with the box walls -
+    // a post centred on the corner coordinate straddles it, and the
+    // vertical edges read displaced from the actual box.
+    const PW = 0.35;
+    const postGeo = new THREE.BoxGeometry(PW, sy, PW);
     const postMat = new THREE.MeshBasicMaterial({ color: 0x7dd3fc, transparent: true, opacity: 0.65 });
     [[0, 0], [0, sz], [sx, 0], [sx, sz]].forEach(([px, pz]) => {
       const post = new THREE.Mesh(postGeo, postMat);
-      post.position.set(px, sy / 2, pz);
+      post.position.set(
+        px === 0 ? PW / 2 : sx - PW / 2,
+        sy / 2,
+        pz === 0 ? PW / 2 : sz - PW / 2);
       worldBounds.add(post);
     });
     worldBounds.add(shell);
@@ -1406,11 +1533,36 @@
         <button id="world-save" class="px-2 py-1.5 rounded-xl bg-sky-400/15 hover:bg-sky-400/25 border border-sky-400/30 font-mono text-[10px] font-bold text-sky-200 tactile-btn">SAVE</button>
       </div>
       <div class="flex flex-col gap-1 max-h-32 overflow-y-auto pr-0.5" id="world-list"></div>
-      <div class="pt-1.5 border-t border-white/[0.08] grid grid-cols-2 gap-1">
-        <button id="world-prompt" class="px-1.5 py-1.5 rounded-xl bg-white/[0.07] hover:bg-white/[0.15] border border-white/[0.1] font-mono text-[9px] font-semibold text-zinc-200 tactile-btn" title="The prompt that teaches the world ops format">OPS PROMPT</button>
-        <button id="world-paste" class="px-1.5 py-1.5 rounded-xl bg-white/[0.07] hover:bg-white/[0.15] border border-white/[0.1] font-mono text-[9px] font-semibold text-zinc-200 tactile-btn" title="Paste a db.world.ops.v1 document">PASTE OPS</button>
-        <button id="world-copy" class="px-1.5 py-1.5 rounded-xl bg-white/[0.07] hover:bg-white/[0.15] border border-white/[0.1] font-mono text-[9px] font-semibold text-zinc-200 tactile-btn" title="Copy this world as one JSON document">COPY JSON</button>
-        <button id="world-tex-prompt" class="px-1.5 py-1.5 rounded-xl bg-white/[0.07] hover:bg-white/[0.15] border border-white/[0.1] font-mono text-[9px] font-semibold text-zinc-200 tactile-btn" title="Copy the JSON prompt that lets an AI pick the textures for these materials">TEX AI</button>
+      <!-- THE AI SECTION: every door named for what it DOES, not what it is.
+           'OPS PROMPT' / 'TEX AI' / 'COPY JSON' were three ways of saying
+           'copy a prompt' with no hint of which prompt; each button now
+           says what lands on the clipboard and what to do with it. -->
+      <div class="pt-1.5 border-t border-white/[0.08] flex flex-col gap-1">
+        <div class="flex items-center gap-1.5">
+          <span class="material-symbols-outlined text-[13px] text-sky-300">smart_toy</span>
+          <span class="font-mono text-[9px] font-bold text-zinc-300 uppercase tracking-wider">The AI doors</span>
+          <div class="flex-1"></div>
+          <button id="world-prompt-manifest-btn" class="px-2 py-0.5 rounded-full bg-white/[0.05] hover:bg-white/[0.14] border border-white/10 font-mono text-[8.5px] font-semibold text-zinc-300 tactile-btn" title="What's in the prompt - every section with its real size, before you copy it">WHAT'S IN IT?</button>
+        </div>
+        <button id="world-prompt" class="w-full px-2.5 py-1.5 rounded-xl bg-sky-400/15 hover:bg-sky-400/25 border border-sky-400/30 font-mono text-[10px] font-bold text-sky-200 tactile-btn" title="Builds the full world prompt (the ops vocabulary + this world as it stands + the asset list) and puts it on the clipboard. Send it to your AI; its reply is a world-ops JSON you paste with PASTE THE AI'S JSON.">COPY THE AI PROMPT — BUILD/EDIT THIS WORLD</button>
+        <div class="grid grid-cols-2 gap-1">
+          <button id="world-paste" class="px-1.5 py-1.5 rounded-xl bg-white/[0.07] hover:bg-white/[0.15] border border-white/[0.1] font-mono text-[9px] font-semibold text-zinc-200 tactile-btn" title="Paste a db.world.ops.v1 document (your AI's reply). It is PREVIEWED - what each op changes - before anything is written, and applying IS saving.">PASTE THE AI'S JSON</button>
+          <button id="world-copy" class="px-1.5 py-1.5 rounded-xl bg-white/[0.07] hover:bg-white/[0.15] border border-white/[0.1] font-mono text-[9px] font-semibold text-zinc-200 tactile-btn" title="Copy this world's whole saved document - canvas, materials, blocks, placed assets, groups, motion - as one JSON you can keep, share, or feed to any tool.">COPY THE WORLD AS JSON</button>
+          <button id="world-tex-prompt" class="px-1.5 py-1.5 rounded-xl bg-white/[0.07] hover:bg-white/[0.15] border border-white/[0.1] font-mono text-[9px] font-semibold text-zinc-200 tactile-btn" title="A round for an AI that picks TEXTURES: the prompt lists this world's materials (with block counts) and every texture that exists; the reply is a small JSON binding each material to a texture.">AI PICKS THE TEXTURES</button>
+          <button id="world-folder-pages" class="px-1.5 py-1.5 rounded-xl bg-white/[0.07] hover:bg-white/[0.15] border border-white/[0.1] font-mono text-[9px] font-semibold text-zinc-200 tactile-btn" title="When your AI answers 'paste the names in <folder>/' - pick the folder here and copy its real asset names, 150 at a time with how many are left.">COPY ONE FOLDER'S ASSET NAMES</button>
+        </div>
+        <div class="font-mono text-[8.5px] text-zinc-600 leading-snug px-0.5">The prompt carries the current world + the asset list; the AI's JSON builds, edits and saves the world in one paste. Loops (for/while/if) are in the language it is taught.</div>
+      </div>
+      <!-- THE ASSET LIST, IN STAGES. A prompt that carries every name is
+           huge; a prompt that carries a catalog + one name page stays
+           small, and the AI states which folder it needs before it
+           builds. STAGED is the default; FULL carries every name. -->
+      <div class="flex items-center gap-1.5 px-2 py-1.5 rounded-xl bg-black/30 border border-white/[0.07]">
+        <span class="font-mono text-[9px] text-zinc-500 uppercase tracking-wider shrink-0">Asset list</span>
+        <div class="flex-1"></div>
+        <button data-world-assetmode="staged" class="px-1.5 py-0.5 rounded-full font-mono text-[9px] font-semibold border tactile-btn bg-white text-zinc-950 border-white" title="The prompt carries the folder catalog + ONE page of real names; the AI asks for the folders it needs - the prompt stays small at any library size">STAGED</button>
+        <button data-world-assetmode="full" class="px-1.5 py-0.5 rounded-full font-mono text-[9px] font-semibold border tactile-btn bg-white/[0.05] text-zinc-300 border-white/[0.1]" title="The prompt carries EVERY placeable name (up to 2000) - one paste, but long on a big library">FULL</button>
+        <span class="font-mono text-[8.5px] text-zinc-600" id="world-names-count" title="How many names the STAGED page carries"></span>
       </div>
       <div class="font-mono text-[9px] text-zinc-500 leading-snug" id="world-stats-line"></div>`;
     // The slab, not the body: the same dock AUTOMATE and SCENE use.
@@ -1430,6 +1582,20 @@
     panel.querySelector('#world-paste').addEventListener('click', worldPasteOps);
     panel.querySelector('#world-copy').addEventListener('click', worldCopyJson);
     panel.querySelector('#world-tex-prompt').addEventListener('click', worldTexAiRound);
+    panel.querySelectorAll('[data-world-assetmode]').forEach(b =>
+      b.addEventListener('click', () => {
+        state.settings.worldAssetMode = b.dataset.worldAssetmode;
+        syncSettings({ worldAssetMode: b.dataset.worldAssetmode });
+        paintWorldAssetMode();
+        toast('ASSET LIST: ' + b.dataset.worldAssetmode.toUpperCase(),
+          b.dataset.worldAssetmode === 'staged'
+            ? 'The ops prompt carries the folder catalog + one name page.'
+            : 'The ops prompt carries every placeable name.', 'ok');
+      }));
+    panel.querySelector('#world-folder-pages').addEventListener('click', worldFolderPages);
+    const manifestBtn = panel.querySelector('#world-prompt-manifest-btn');
+    if (manifestBtn) manifestBtn.addEventListener('click', worldPromptManifest);
+    paintWorldAssetMode();
     // The slab header's WORLD segment enters the surface.
     const seg = document.getElementById('slab-mode-world');
     if (seg) seg.addEventListener('click', () => setWorldMode(!window.__worldModeOn));

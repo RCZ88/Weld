@@ -4,6 +4,216 @@ Versions are `YYYY.MM.DD-N` (N = subversion within the day). The same
 stamp shows in the UI header, `/api/health`, and `/api/changelog`, so
 "which build is running?" always has one answer.
 
+## 2026.12.3-2 — the relay loop: the AI does the work, you carry the paper
+
+### The problem this version is about
+The automation loop kept asking the OPERATOR to be the eyes: `find`
+returned counts with the names dropped, the report footer pasted a
+60-name library stub, plans closed with no way back, a plan that needed
+something generated had no door for the prompt that would generate it,
+and the whole studio had no project-scale version history. The operator
+was supposed to be a transport pipe - copy the plan in, copy the report
+out - but the protocol kept offloading its own blind spots onto them.
+
+### THE RELAY PROTOCOL (strata.report.v2)
+- **The report carries the DATA, not the summary.** Every read op's full
+  answer rides the report the operator copies back: `find`'s findings,
+  `query`'s page of rows with total/offset/next, `inspect`'s sources,
+  `validate`'s issues[]. Steps carry an honest state - `done` / `failed`
+  / `read` / `not run`. The truncated 60-name `library` footer is GONE:
+  an AI that needs names asks with a query op, it does not get a stale
+  stub.
+- **The read ops the AI never had:**
+  - `query` - the paged library read behind /api/query (`what` is
+    assets / tree / catalog / unfiled / textures, with folder, track,
+    search, limit, offset, order). Runs identically in preview and
+    apply, because reading changes nothing.
+  - `inspect` - asset DEFINITIONS: the head revision's full source, its
+    track, folder, colour slots, animation clips, bounds, compile
+    errors. The AI can finally read what it is asked to fix.
+  - `validate` - automated diagnostics (compile status, never-compiled,
+    no-geometry, unbound colour slots, no-clips) as issues[]; the repair
+    plan is written from it, not from a QA checklist for the operator.
+  - `snapshot` - a turnaround contact sheet of 1-4 assets (head renders
+    + bounds + clips) the runner composes into one image to paste back
+    beside the JSON.
+- **`relay` - the EXTERNAL AI turn.** A plan that needs something only
+  an AI outside the loop can produce carries the prompt for it; the
+  runner's relay page surfaces COPY THE PROMPT -> paste your AI's reply,
+  and the reply rides the report back to the planning AI. A plan that
+  needed generated material without a relay step was a plan that
+  guessed.
+- **`copy`** - duplicate assets with their whole history; **`ask_human`
+  is demoted** in the teaching to what it should be: destructive
+  approvals and creative forks only, never a checklist the studio can
+  answer itself. The prompt's rules now say it out loud.
+- **Read-op data is SHOWN, not only carried**: each read step on a page
+  renders its first rows as a table with COPY THIS DATA, so the operator
+  sees the names too.
+
+### PLANS REOPEN
+- **A closed-but-unfinished plan is reopenable from the AUTOMATE panel**
+  (the PLAN IN PROGRESS card: where it stopped, how much ran, RESUME /
+  DISCARD) - and from ⌘K, and the boot toast still says so.
+- **History entries reopen**: every executed plan stores its own text
+  (`planText` in the automation log), and the history view gains a
+  REOPEN button that loads it back into the runner.
+- The runner's saved plan survives reloads as before; a plan too big
+  for localStorage drops the read data first (re-running a read page
+  brings it back) instead of saving nothing.
+
+### PROJECT VERSIONS - the studio's own git (74-project-vcs.js)
+- **`/api/vcs/status|commit|log|diff|restore`**: the whole library as
+  one versioned thing. Status lists the working changes vs the last
+  commit (added / changed / removed, each named with folder, head,
+  status); a commit freezes every asset's head source, folder and track
+  with a message and an author (the AI signature); the log shows every
+  version with what it changed; a diff names what a commit added,
+  changed and removed; RESTORE rolls the library back through the
+  studio's own doors (recreate, refile, recompile as new revisions), so
+  per-asset history is never rewritten.
+- **The AUTOMATE panel carries the card**: the working-changes line
+  (clean, or N uncommitted: a new · b changed · c gone), COMMIT (message
+  + which AI + which chat, remembered for the next one), and VERSIONS
+  (the log, WHAT CHANGED per commit, RESTORE THIS with a confirm).
+  ⌘K knows it too.
+
+### THE WORLD LANGUAGE GREW LOGIC (worlds.py)
+- **CONTROL OPS in db.world.ops.v1**: `for` (from/to/step, nested),
+  `while` (cond, with a runaway cap of 10000 passes), `if`/`then`/`else`,
+  `repeat`, and `let` for `$variables`. Arithmetic (`+ - * / %`,
+  parentheses) works anywhere a number does - `at`: `["$i", 1, "$w*2"]`.
+  Conditions: `== != < <= > >= and or not`. A wall of 40 identical rows
+  is one loop, not 40 pasted ops; the apply report says how many ops the
+  control layer expanded (and a runaway loop fails with the reason).
+- **The world prompt teaches all of it**, and the example now carries a
+  let+for.
+- **WHAT'S IN THE PROMPT**: the world panel's new door answers it before
+  the copy - every section of the world prompt (vocabulary, the world as
+  it stands, the asset list, style/light/motion) with its real size at
+  the CURRENT library, plus the total. `manifest:true` on
+  /api/world/prompt; a `sections` map can slim the prompt itself.
+- **The AI doors have names that say what they do**: COPY THE AI PROMPT
+  - BUILD/EDIT THIS WORLD · PASTE THE AI'S JSON · COPY THE WORLD AS
+  JSON · AI PICKS THE TEXTURES · COPY ONE FOLDER'S ASSET NAMES. Each
+  with a full tooltip of what lands on the clipboard and what to do
+  with it. "OPS PROMPT / TEX AI / COPY JSON" are gone.
+
+### INTAKE: traceable and clean
+- **WHERE THIS CAME FROM is required**: the intake popup asks WHICH AI
+  and WHICH CHAT (remembered across rounds, prefilled from the last
+  one; a hand-made, no-AI checkbox opts out). Every asset the round
+  files carries the signature - the SOURCES view answers "which model
+  came from which chat" for every asset in the library, not only the
+  ones a plan touched.
+- **KEEP ONLY THE DSL (on by default)**: the compiler reads only the
+  statements of the studio's own grammar; the model's chatter around
+  the documents ("Here are the 4 models", "1. tower - the keep",
+  closing pleasantries) is dropped, and the receipt says how many
+  chatter lines were skipped.
+
+### Also in this round
+- **The 1000-model picker problem, solved as UI**: the scene/world
+  asset picker renders in chunks of 60 cards with a SHOW MORE row and a
+  live "N of M shown" count, plus track filter chips (ALL / model N /
+  prop N / structure N) beside the search - never 1000 img tags in one
+  paint, never "80 cards and the rest is a text line".
+- **Clicking an asset adapts to the mode**: in WORLD mode a library
+  click ADDS the asset to the world canvas; in SCENE mode it adds it to
+  the scene; only CAD mode opens the editor. The click no longer steals
+  the surface you are working on.
+- **The glow behind the center top panel is gone**: the floating HUD
+  capsules (telemetry, lit, ortho, build) now clamp BELOW the frosted
+  header - a dragged capsule used to slide under it (z-10 under z-30)
+  and pulse through the blur forever, unseeable and ungrabbable.
+  Restored positions re-clamp against the current header too.
+- **The plan-steps prompt pane is a real scroll area** (taller cap,
+  contained overscroll) - "the scroll doesn't suffice" is over.
+- **`and N more` spots teach the query door** in the slotmap/batch
+  prompts, so a round that needs the rest can ask for the page instead
+  of guessing.
+
+## 2026.12.3-1 — replace, not just add; windows that move and fold
+
+### The problem this version is about
+A batch import into assets that already exist had no REPLACE at all: the
+choices were add-on-top, copy-beside or skip, and the decision dialog
+named nothing but a bare asset name — no folder path, no head revision,
+so "what is this replacing?" was unanswerable. The floating glass panels
+over the stage could not be moved, the popups could not be folded, and
+a world prompt that carries every asset name grows with the library
+instead of with what the build needs.
+
+### Batch import can now REPLACE the existing models
+- **REPLACE HEAD is a real decision** in the duplicate-names dialog (and
+  `dup=replace` / `decisions[name]=replace` on /api/intake): the head
+  revision's SOURCE is overwritten by the imported document, in place —
+  same revision slot, same tag, new source, new report, new date. No
+  extra revision row appears; the old source stays in chat_history, so
+  nothing is truly lost. The old choices keep their meanings: NEW
+  VERSION (added on top), NEW COPY, SKIP.
+- **The dialog says WHAT is being replaced and WHERE it lives.** Every
+  row now carries the asset's folder path (`village/tower (unfiled)`),
+  its head revision (tag · status · errors · date), and a per-choice
+  effect line spelled out ("the head revision's source is overwritten…
+  same tag, new date"). ALL: REPLACE HEAD joins the one-click row.
+- **The intake detect line names the destination** ("2 documents into
+  village/ · 1 replace/extend existing · 1 new") and the AUTO explainer
+  says REPLACE is on offer. The receipt labels a replaced row
+  "REPLACED v4 of tower" instead of pretending it was a version.
+- **Escape closes the intake popup** like every other door.
+
+### THE WINDOW SYSTEM — free but closed-ended (73-windows.js)
+- **The floating glass panels over the stage move now.** The telemetry
+  capsule and the LIT capsule grow a grip pill; the ortho strip drags by
+  its title row; the BUILD inspector drags by its header (a press that
+  moves is a drag, a press that stays is its existing fold). Each
+  remembers where you put it.
+- **Free while dragging, neat where it lands.** The release snaps to an
+  INVISIBLE 16px GRID — free movement, closed-ended coordinates — and
+  the snap GLIDES there with an ease-out curve. While dragging, the
+  panel chases the pointer through a small smoothing spring: it
+  accelerates to catch up and decelerates as it settles. Windows are
+  clamped inside the viewport, never off it.
+- **Every popup folds.** Each modal card (intake, create, ask, find,
+  command palette, prompt palette, batch mapping, scene picker, stats,
+  cleanup, plan steps, locks page, feature matrix, settings, rename,
+  jsonpick, texlib, branch map — plus every lazily-created modal: batch
+  workshop, selection batch, errors panel, identity card, plan runner,
+  history, sources, texgroups…) gains a "–" beside its close button.
+  Folded, only the header row remains; one click on it unfolds; the
+  fold state and the position are remembered per popup.
+- A real drag eats the click that follows it, so dragging by a fold
+  header does not also fold.
+
+### The world prompt's asset list comes in STAGES
+- **STAGED (the default)**: the ops prompt carries the FOLDER CATALOG
+  (every folder with its counts and tracks) plus ONE page of real names
+  (60). The AI states which folder it needs — "paste the names in
+  <folder>/" — and STOPS; the world panel's new **FOLDER NAME PAGES**
+  door answers that in one click (pick the folder from chips, copy a
+  150-name page with how many are left). The prompt teaches all three
+  stages. A prompt that stays small at a library of any size.
+- **FULL** is one toggle away in the world panel: every placeable name,
+  up to the cap — and the cap is real now. The old 800-request was
+  silently clamped to 500 inside `query_names_page` (the "first 800 of
+  more" line could never fire); the ceiling is 2000 and the full-mode
+  message tells the truth.
+
+### Also fixed
+- **COPY failed everywhere**: `copyTextRobust` called itself recursively
+  instead of `navigator.clipboard.writeText`, so the async clipboard
+  path always threw and every copy fell back to the legacy path. The
+  clipboard works again.
+- **The world canvas's vertical edges sat displaced from the box**: the
+  corner posts were centred ON the corner coordinates, so half of each
+  post hung outside the volume. They are pulled flush inside now.
+- **⌘K knows everything**: Create, Intake, SELECT BATCH PROCESSES,
+  BATCH FIX, RESTYLE FOLDER, map textures, the errors panel, the plan
+  prompt in steps, automation history, sources, the AUTOMATE panel, the
+  identity card, All prompts, and (in world mode) the ops prompt, the
+  FOLDER NAME PAGES door and copy-JSON.
+
 ## 2026.12.2-5 — the world, the whole library, and the batch door on the selection
 
 ### The problem this version is about

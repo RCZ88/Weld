@@ -177,6 +177,30 @@
     return new Promise(res => { askResolve = v => res(v !== null); });
   }
 
+  /** An information dialog with HTML body (a manifest, a summary, a legend).
+   *  The generic ask dialog is for questions; this one is for answers the
+   *  operator asked to see - "WHAT'S IN THE PROMPT?" and friends. */
+  function askInfo(opts) {
+    const o = opts || {};
+    renderAskActions(o);
+    document.getElementById('ask-icon').textContent = o.icon || 'info';
+    document.getElementById('ask-icon-wrap').className = 'w-7 h-7 rounded-lg flex items-center justify-center shrink-0 border bg-sky-400/15 border-sky-400/30 text-sky-200';
+    document.getElementById('ask-title').textContent = o.title || 'About this';
+    const body = document.getElementById('ask-body');
+    body.innerHTML = o.body || '';
+    document.getElementById('ask-field').classList.add('hidden');
+    const _sr = document.getElementById('ask-scope-row');
+    _sr.classList.add('hidden'); _sr.classList.remove('flex'); _sr.innerHTML = '';
+    askScopeChoices = []; askScopePick = '';
+    const ok = document.getElementById('ask-ok');
+    ok.textContent = o.ok || 'CLOSE';
+    ok.className = 'px-5 py-2 rounded-full bg-white hover:bg-zinc-100 text-zinc-950 font-mono text-xs font-bold shadow-glow-white tactile-btn';
+    askModal.classList.remove('hidden');
+    askModal.classList.add('flex');
+    setTimeout(() => ok.focus(), 20);
+    return new Promise(res => { askResolve = v => res(v !== null); });
+  }
+
   document.getElementById('ask-cancel').addEventListener('click', () => askClose(null));
   document.getElementById('ask-ok').addEventListener('click', () => {
     const field = document.getElementById('ask-field');

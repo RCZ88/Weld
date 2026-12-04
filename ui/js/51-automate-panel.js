@@ -54,6 +54,26 @@
         </button>
       </div>
       <div class="flex-1 min-h-0 overflow-y-auto px-4 py-3 flex flex-col gap-3" id="automate-body">
+        <!-- THE PLAN IN PROGRESS: a closed-but-unfinished plan is REOPENABLE
+             from here, not only from a ⌘K search nobody remembers. The card
+             says where it stopped and how much of it has run. -->
+        <div class="p-3 rounded-2xl bg-amber-400/[0.06] border border-amber-400/25 flex flex-col gap-2 hidden" id="automate-plan-card">
+          <div class="flex items-center gap-1.5">
+            <span class="material-symbols-outlined text-[14px] text-amber-300">resume</span>
+            <div class="font-mono text-[10px] font-bold text-amber-200 uppercase tracking-wide">PLAN IN PROGRESS</div>
+            <div class="flex-1"></div>
+            <span class="font-mono text-[9px] text-zinc-400" id="automate-plan-at">—</span>
+          </div>
+          <div class="font-mono text-[9.5px] text-zinc-400 leading-snug" id="automate-plan-line">—</div>
+          <div class="grid grid-cols-2 gap-1.5">
+            <button class="w-full flex items-center justify-center gap-1.5 py-2 rounded-full bg-amber-400/90 hover:bg-amber-300 font-mono text-[10px] font-bold text-zinc-950 tactile-btn" id="automate-plan-resume">
+              <span class="material-symbols-outlined text-[13px]">play_arrow</span><span>RESUME IT</span>
+            </button>
+            <button class="w-full flex items-center justify-center gap-1.5 py-2 rounded-full bg-white/[0.07] hover:bg-white/[0.15] border border-white/[0.12] font-mono text-[10px] font-semibold text-zinc-200 tactile-btn" id="automate-plan-discard">
+              <span class="material-symbols-outlined text-[13px]">delete</span><span>DISCARD</span>
+            </button>
+          </div>
+        </div>
         <!-- Prompt shortcuts: the shelf itself lives in the CAD engine's
              PROMPTS tab (the traditional place); these take you straight
              to the prompts that an automation round actually uses, with
@@ -67,6 +87,29 @@
           <div class="grid grid-cols-2 gap-1.5" id="automate-prompt-links"></div>
         </div>
         <div class="p-3 rounded-2xl bg-white/[0.04] border border-white/[0.08] flex flex-col gap-2" id="automate-plan-slot"></div>
+        <!-- PROJECT VERSIONS: the studio's own git, for the whole library.
+             The card always shows the working changes vs the last commit:
+             what was added, changed or removed since the last milestone. -->
+        <div class="p-3 rounded-2xl bg-white/[0.04] border border-white/[0.08] flex flex-col gap-2" id="automate-vcs-card">
+          <div class="flex items-center gap-1.5">
+            <span class="material-symbols-outlined text-[14px] text-zinc-300">commit</span>
+            <div class="font-mono text-[10px] font-bold text-zinc-300 uppercase tracking-wide">PROJECT VERSIONS</div>
+          </div>
+          <p class="font-mono text-[9.5px] text-zinc-500 leading-snug">
+            The whole library as one git: every change since the last commit
+            is listed here, a commit freezes the milestone, and the log can
+            restore any earlier state.
+          </p>
+          <div class="font-mono text-[9.5px] text-zinc-400 leading-snug" id="vcs-card-line">reading…</div>
+          <div class="grid grid-cols-2 gap-1.5">
+            <button class="w-full flex items-center justify-center gap-1.5 py-2 rounded-full bg-emerald-400/90 hover:bg-emerald-300 font-mono text-[10px] font-bold text-black tactile-btn" id="vcs-commit-btn" title="Freeze the current library state as a version">
+              <span class="material-symbols-outlined text-[13px]">save_as</span><span>COMMIT</span>
+            </button>
+            <button class="w-full flex items-center justify-center gap-1.5 py-2 rounded-full bg-white/[0.08] hover:bg-white/[0.16] border border-white/[0.12] font-mono text-[10px] font-bold text-zinc-100 tactile-btn" id="vcs-open-btn" title="The versions: the log, the diffs, the restore">
+              <span class="material-symbols-outlined text-[13px]">history</span><span>VERSIONS</span>
+            </button>
+          </div>
+        </div>
         <div class="p-3 rounded-2xl bg-white/[0.04] border border-white/[0.08] flex flex-col gap-2">
           <div class="font-mono text-[10px] font-bold text-zinc-300 uppercase tracking-wide">BATCH MAPPING</div>
           <p class="font-mono text-[9.5px] text-zinc-500 leading-snug">
@@ -123,6 +166,23 @@
       if (!saved) { toast('NO PLAN SAVED', 'Paste one first — RUN A PLAN.', 'warn'); return; }
       openPlanRunner(saved.text, { resumeFrom: saved.cursor || 0 });
     });
+    const planCard = root.querySelector('#automate-plan-card');
+    if (planCard) {
+      planCard.querySelector('#automate-plan-resume').addEventListener('click', () => {
+        const saved = planLoadSaved();
+        if (!saved) { refreshAutomatePlanCard(); return; }
+        openPlanRunner(saved.text, { resumeFrom: saved.cursor || 0 });
+      });
+      planCard.querySelector('#automate-plan-discard').addEventListener('click', () => {
+        planClearSaved();
+        refreshAutomatePlanCard();
+        toast('PLAN DISCARDED', 'The saved plan is gone. Nothing that ran is undone.', 'ok');
+      });
+    }
+    const vcsOpen = root.querySelector('#vcs-open-btn');
+    if (vcsOpen) vcsOpen.addEventListener('click', () => openProjectVersions());
+    const vcsCommit = root.querySelector('#vcs-commit-btn');
+    if (vcsCommit) vcsCommit.addEventListener('click', () => openProjectVersions('commit'));
     root.querySelector('#automate-batch-map').addEventListener('click', () => openBatchMapping());
     root.querySelector('#automate-history').addEventListener('click', () => openAutomationHistory());
     root.querySelector('#automate-sources').addEventListener('click', () => openSourcesView());
@@ -168,10 +228,55 @@
         (AUTOMATE_LINKS.find(x => x.id === b.dataset.autoLink) || {}).go()));
   }
 
+  /* The PLAN IN PROGRESS card: says where the saved plan stopped and how
+   * much of it ran, with RESUME / DISCARD one click away. A plan that was
+   * closed but not finished is reopened from HERE, not from memory. */
+  function refreshAutomatePlanCard() {
+    const card = document.getElementById('automate-plan-card');
+    if (!card) return;
+    const saved = planLoadSaved();
+    if (!saved) { card.classList.add('hidden'); return; }
+    card.classList.remove('hidden');
+    const total = (saved.pages || []).length;
+    const cursor = saved.cursor || 0;
+    const ran = (saved.results || []).filter(r => r.ok === true).length;
+    const bad = (saved.results || []).filter(r => r.ok === false).length;
+    const title = ((saved.pages || [])[cursor] || {}).title || '—';
+    document.getElementById('automate-plan-at').textContent =
+      `page ${Math.min(cursor + 1, total)} of ${total}`;
+    document.getElementById('automate-plan-line').innerHTML =
+      `Stopped at <span class="text-amber-200">${escapeHtml(title)}</span> · ${ran} step(s) ran`
+      + (bad ? `, <span class="text-red-300">${bad} failed</span>` : '')
+      + ' · it survived the runner closing.';
+  }
+
+  /* The PROJECT VERSIONS card: the working changes vs the last commit,
+   * refreshed whenever the surface comes up. */
+  async function refreshVcsCard() {
+    const line = document.getElementById('vcs-card-line');
+    if (!line || !API.LIVE) return;
+    try {
+      const r = await apiCall('/api/vcs/status', { method: 'GET' }, true);
+      const c = r.counts || {};
+      const sum = (c.added || 0) + (c.changed || 0) + (c.removed || 0);
+      if (r.clean) {
+        line.innerHTML = `<span class="text-emerald-300">clean</span> — everything matches <span class="text-zinc-300">${escapeHtml(r.headMessage || '')}</span>`;
+      } else {
+        line.innerHTML = `<span class="text-amber-300">${sum} uncommitted change(s)</span>`
+          + ` — ${c.added || 0} new · ${c.changed || 0} changed · ${c.removed || 0} gone`
+          + ` · head: <span class="text-zinc-300">${escapeHtml(r.headMessage || '(none)')}</span>`;
+      }
+    } catch { line.textContent = 'the versions service did not answer'; }
+  }
+
   function setAutomateOpen(open) {
     automateOpen = open;
     automateDom();
     renderAutomateLinks();
+    if (open) {
+      refreshAutomatePlanCard();
+      refreshVcsCard();
+    }
     // The slab now has four surfaces: CAD, AUTOMATE, SCENE, WORLD. Entering
     // AUTOMATE leaves the stage modes; the segmented control and the slab
     // title are repainted by the one painter that knows all four.

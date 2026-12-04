@@ -108,7 +108,7 @@
       <span class="font-semibold text-xs tracking-tight text-white font-mono">DESIGNBRIDGE</span>
       <span class="font-mono text-[10.5px] font-semibold px-2 py-0.5 rounded-full bg-white/[0.08] text-zinc-300 border border-white/15 hidden min-[1800px]:inline">CAD·OS</span>
       <span class="font-mono text-[10px] font-semibold px-2 py-0.5 rounded-full bg-white/[0.06] text-zinc-400 border border-white/10 cursor-pointer hover:text-white transition-colors hidden min-[1600px]:inline" id="engine-status-pill" title="Storage engine status — click for Studio settings">CONNECTING…</span>
-      <span class="font-mono text-[10px] font-semibold px-2 py-0.5 rounded-full bg-white/[0.06] text-zinc-400 border border-white/10" id="build-stamp" title="UI build: 2026.12.2-5. If this is older than the bundle you just unzipped, the page is stale — hard-refresh with Ctrl+Shift+R (Cmd+Shift+R on Mac). Click for the changelog.">BUILD 12.2-5</span>
+      <span class="font-mono text-[10px] font-semibold px-2 py-0.5 rounded-full bg-white/[0.06] text-zinc-400 border border-white/10" id="build-stamp" title="UI build: 2026.12.3-2. If this is older than the bundle you just unzipped, the page is stale — hard-refresh with Ctrl+Shift+R (Cmd+Shift+R on Mac). Click for the changelog.">BUILD 12.3-2</span>
     </div>
     <button class="flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-white/[0.07] hover:bg-white/[0.14] border border-white/10 font-mono text-[11px] font-medium text-zinc-200 hover:text-white tactile-btn min-w-0 max-w-[300px] shrink-0" id="top-project-btn" title="Which project you are in — switch, create, or see its history">
       <span class="material-symbols-outlined text-[13px] text-zinc-400">folder_special</span>
@@ -2351,6 +2351,36 @@
         </div>
       </div>
     </div>
+    <!-- WHERE THIS CAME FROM - required, remembered, traceable. The AI model
+         and the chat session this paste came from stamp every asset the
+         round files (the SOURCES view answers "which AI made this" for
+         every one of them); a hand-made paste opts out with one checkbox.
+         CLEAN keeps only the DSL lines - the model's chatter around the
+         documents is ignored by the compiler instead of failing it. -->
+    <div class="p-2.5 rounded-xl bg-black/25 border border-white/[0.07] flex flex-col gap-1.5">
+      <div class="flex items-center gap-1.5">
+        <span class="material-symbols-outlined text-[13px] text-zinc-400">fingerprint</span>
+        <span class="font-mono text-[10px] font-bold text-zinc-300 uppercase tracking-wide">Where this came from</span>
+        <span class="font-mono text-[9px] text-amber-300/80">required</span>
+        <div class="flex-1"></div>
+        <label class="flex items-center gap-1 cursor-pointer font-mono text-[9px] text-zinc-500 hover:text-zinc-300">
+          <input type="checkbox" id="intake-handmade" class="rounded focus:ring-0 w-3 h-3 accent-amber-400"/>
+          hand-made, no AI
+        </label>
+      </div>
+      <div class="grid grid-cols-2 gap-2">
+        <input id="intake-ai-model" spellcheck="false" value=""
+          class="w-full px-3 py-1.5 rounded-lg bg-black/50 border border-white/10 font-mono text-[10px] text-zinc-200 placeholder-zinc-600 focus:outline-none focus:border-white/25"
+          placeholder="which AI — e.g. glm-4.7, claude…"/>
+        <input id="intake-ai-chat" spellcheck="false" value=""
+          class="w-full px-3 py-1.5 rounded-lg bg-black/50 border border-white/10 font-mono text-[10px] text-zinc-200 placeholder-zinc-600 focus:outline-none focus:border-white/25"
+          placeholder="chat link / session id — traces the asset back to the conversation"/>
+      </div>
+      <label class="flex items-start gap-2 cursor-pointer font-mono text-[9.5px] text-zinc-400 leading-snug" title="The compiler reads only the DSL statements. The AI's chatter around the documents - names, numbering, counts, pleasantries - is dropped, and the receipt says how many lines went.">
+        <input type="checkbox" id="intake-clean" checked class="mt-0.5 rounded focus:ring-0 w-3 h-3 accent-emerald-400"/>
+        <span>KEEP ONLY THE DSL — ignore the model's chatter around the documents (names, numbering, counts). The receipt says how many chatter lines were skipped.</span>
+      </label>
+    </div>
     <p class="font-mono text-[10px] text-zinc-500 leading-snug" id="intake-explain">
       AUTO files a document under the asset whose name it carries, and starts a new asset when it
       recognises none. A document that does not compile is still filed, with its diagnostics.
@@ -2765,6 +2795,8 @@
 <script src="ui/js/70-selbatch.js"></script>
 <script src="ui/js/71-errors-badge.js"></script>
 <script src="ui/js/72-texgroups.js"></script>
+<script src="ui/js/73-windows.js"></script>
+<script src="ui/js/74-project-vcs.js"></script>
 <script src="ui/js/45-boot.js"></script>
 </body>
 </html>

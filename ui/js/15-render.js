@@ -534,6 +534,22 @@
         // only the second card.
         assetAnchor = el.dataset.proj;
         hoverHide();
+        // THE CLICK ADAPTS TO THE MODE THE STUDIO IS IN. A click that
+        // always opened the editor was a trap: in WORLD mode you are
+        // placing, in SCENE mode you are arranging - so a model click
+        // THERE adds it to the canvas instead of stealing the surface.
+        if (window.__worldModeOn) {
+          if (typeof worldAddAsset === 'function') {
+            worldAddAsset(el.dataset.proj);
+            toast('ADDED TO THE WORLD', `${((state.projects[el.dataset.proj] || {}).name) || 'the asset'} is on the block canvas - place it with the ASSET tool.`, 'ok');
+            return;
+          }
+        } else if (typeof sceneModeOn !== 'undefined' && sceneModeOn) {
+          if (typeof addAssetToScene === 'function') {
+            addAssetToScene(el.dataset.proj);
+            return;
+          }
+        }
         state.activeProjectId = el.dataset.proj;
         state.branchFilter = 'ALL';
         selectedPart = null;

@@ -440,6 +440,11 @@
     // rendered head revision tells you what you are placing at a glance.
     // The render is the same one the library cards use, so it is always
     // the current geometry.
+    //
+    // AT ANY LIBRARY SIZE: the grid renders in CHUNKS of 60 cards with a
+    // SHOW MORE row and a live count - not 1000 <img> tags in one paint,
+    // and never "80 cards + 'and 920 more'" with the rest unreachable.
+    // The search box and the track chips narrow it before you scroll.
     const all = Object.values(state.projects)
       .filter(p => !['texture'].includes(resolvedTrack(p)))
       .sort((a, b) => a.name.localeCompare(b.name));
@@ -452,16 +457,17 @@
       root.className = 'hidden';
       root.innerHTML = `
         <div id="scene-pick-card">
-          <div class="flex items-center gap-2.5 px-5 pt-4 pb-3 border-b border-white/[0.08] shrink-0">
+          <div class="flex items-center gap-2.5 px-5 pt-4 pb-3 border-b border-white/[0.08] shrink-0 flex-wrap">
             <div class="w-7 h-7 rounded-lg bg-white/10 border border-white/20 text-zinc-100 flex items-center justify-center shrink-0">
               <span class="material-symbols-outlined text-[15px]">add_location_alt</span>
             </div>
             <div class="min-w-0 flex-1">
-              <div class="font-mono text-xs font-semibold text-white tracking-wide uppercase">PLACE AN ASSET</div>
+              <div class="font-mono text-xs font-semibold text-white tracking-wide uppercase" id="scene-pick-title">PLACE AN ASSET</div>
               <div class="font-mono text-[9.5px] text-zinc-400">click a card to put it on the stage · its current head revision</div>
             </div>
-            <input id="scene-pick-search" placeholder="filter…" spellcheck="false"
-              class="w-36 bg-black/50 border border-white/[0.1] rounded-full px-3 py-1 font-mono text-[10px] text-zinc-200 placeholder:text-zinc-600 focus:outline-none focus:border-white/25"/>
+            <div class="flex items-center gap-1" id="scene-pick-tracks"></div>
+            <input id="scene-pick-search" placeholder="filter by name or folder…" spellcheck="false"
+              class="w-40 bg-black/50 border border-white/[0.1] rounded-full px-3 py-1 font-mono text-[10px] text-zinc-200 placeholder:text-zinc-600 focus:outline-none focus:border-white/25"/>
             <button id="scene-pick-close" class="w-6 h-6 rounded-full bg-white/[0.06] hover:bg-white/[0.15] border border-white/10 flex items-center justify-center text-zinc-400 hover:text-white tactile-btn shrink-0" title="Close (Esc)">
               <span class="material-symbols-outlined text-[14px]">close</span>
             </button>
@@ -476,9 +482,13 @@
         if (e.key === 'Escape' && !root.classList.contains('hidden')) root.classList.add('hidden');
       });
       root.querySelector('#scene-pick-search').addEventListener('input', e =>
-        paintScenePicker(e.target.value));
+        paintScenePicker(e.target.value, null, true));
     }
     root.classList.remove('hidden');
+    if (window._worldPickerArmed)
+      document.getElementById('scene-pick-title').textContent = 'ADD AN ASSET TO THE WORLD';
+    else
+      document.getElementById('scene-pick-title').textContent = 'PLACE AN ASSET';
 
     const headOf = p => (p.commits || []).find(c => c.id === p.headCommitId)
       || (p.commits || []).slice(-1)[0];
@@ -492,12 +502,30 @@
         folder: p.folder || '',
       };
     });
-    function paintScenePicker(filter) {
-      const f = String(filter || '').trim().toLowerCase();
-      const grid = root.querySelector('#scene-pick-grid');
-      const rows = f ? cards.filter(c =>
-        c.name.toLowerCase().includes(f) || c.folder.toLowerCase().includes(f)) : cards;
-      grid.innerHTML = rows.map(c => `
+    const tracks = {};
+    cards.forEach(c => { tracks[c.kind] = (tracks[c.kind] || 0) + 1; });
+
+    const PICKER_PAGE = 60;
+    let shown = PICKER_PAGE;
+    let trackFilter = '';
+
+    function wirePicks(grid) {
+      grid.querySelectorAll('[data-scene-pick]').forEach(b =>
+        b.addEventListener('click', () => {
+          root.classList.add('hidden');
+          // The world builder borrows this picker: when its flag is armed,
+          // the choice lands in the world instead of the scene.
+          if (window._worldPickerArmed) {
+            window._worldPickerArmed = false;
+            if (typeof worldAddAsset === 'function') worldAddAsset(b.dataset.scenePick);
+            return;
+          }
+          addAssetToScene(b.dataset.scenePick);
+        }));
+    }
+
+    function cardHtml(c) {
+      return `
         <button class="scene-pick-card relative rounded-2xl border overflow-hidden text-left tactile-btn group ${
           c.ok ? 'border-white/[0.1] hover:border-white/35 bg-white/[0.03] hover:bg-white/[0.07]'
                : 'border-red-400/20 bg-red-400/[0.04] opacity-60 cursor-not-allowed'}"
@@ -515,22 +543,44 @@
           </div>
           ${c.ok ? '<span class="absolute top-1.5 right-1.5 w-5 h-5 rounded-full bg-black/60 border border-white/15 hidden group-hover:flex items-center justify-center"><span class="material-symbols-outlined text-[12px] text-white">add</span></span>'
                  : '<span class="absolute top-1.5 right-1.5 font-mono text-[8px] px-1.5 py-0.5 rounded-full bg-red-400/15 text-red-200 border border-red-400/30">NO MESH</span>'}
-        </button>`).join('')
-        || '<div class="col-span-full text-center font-mono text-[10.5px] text-zinc-500 py-8">nothing matches that filter</div>';
-      grid.querySelectorAll('[data-scene-pick]').forEach(b =>
-        b.addEventListener('click', () => {
-          root.classList.add('hidden');
-          // The world builder borrows this picker: when its flag is armed,
-          // the choice lands in the world instead of the scene.
-          if (window._worldPickerArmed) {
-            window._worldPickerArmed = false;
-            if (typeof worldAddAsset === 'function') worldAddAsset(b.dataset.scenePick);
-            return;
-          }
-          addAssetToScene(b.dataset.scenePick);
-        }));
+        </button>`;
     }
-    paintScenePicker('');
+
+    function paintScenePicker(filter, more, reset) {
+      const f = String(filter !== null ? filter : (root.querySelector('#scene-pick-search') || {}).value || '').trim().toLowerCase();
+      if (reset) { shown = PICKER_PAGE; trackFilter = ''; }
+      if (more) shown += PICKER_PAGE;
+      const grid = root.querySelector('#scene-pick-grid');
+      let rows = cards;
+      if (trackFilter) rows = rows.filter(c => c.kind === trackFilter);
+      if (f) rows = rows.filter(c =>
+        c.name.toLowerCase().includes(f) || c.folder.toLowerCase().includes(f));
+      const page = rows.slice(0, shown);
+      const host = document.getElementById('scene-pick-tracks');
+      if (host) {
+        host.innerHTML = ['', ...Object.keys(tracks).sort()].map(t =>
+          `<button data-scene-track="${escapeHtml(t)}" class="px-2 py-0.5 rounded-full font-mono text-[9px] font-semibold border tactile-btn ${
+            trackFilter === t ? 'bg-white text-zinc-950 border-white' : 'bg-white/[0.05] text-zinc-400 border-white/[0.1] hover:bg-white/[0.12]'}">${t ? escapeHtml(t) : 'ALL'}${t ? ' ' + tracks[t] : ' ' + cards.length}</button>`).join('');
+        host.querySelectorAll('[data-scene-track]').forEach(b =>
+          b.addEventListener('click', () => {
+            trackFilter = b.dataset.sceneTrack;
+            shown = PICKER_PAGE;
+            paintScenePicker(null, false, false);
+          }));
+      }
+      grid.innerHTML = page.map(cardHtml).join('')
+        + (rows.length > page.length
+          ? `<div class="col-span-full flex items-center justify-center gap-2 py-3">
+              <span class="picker-count-pill">${page.length} of ${rows.length} shown</span>
+              <button id="scene-pick-more" class="px-4 py-1.5 rounded-full bg-white/[0.08] hover:bg-white/[0.16] border border-white/[0.12] font-mono text-[10px] font-bold text-zinc-100 tactile-btn">SHOW ${Math.min(PICKER_PAGE, rows.length - page.length)} MORE</button>
+             </div>`
+          : (rows.length ? `<div class="col-span-full text-center font-mono text-[9px] text-zinc-600 py-2">${rows.length} asset(s) · all shown</div>` : ''))
+        || '<div class="col-span-full text-center font-mono text-[10.5px] text-zinc-500 py-8">nothing matches that filter</div>';
+      wirePicks(grid);
+      const moreBtn = grid.querySelector('#scene-pick-more');
+      if (moreBtn) moreBtn.addEventListener('click', () => paintScenePicker(null, true, false));
+    }
+    paintScenePicker('', null, true);
     const search = root.querySelector('#scene-pick-search');
     search.value = '';
     setTimeout(() => search.focus(), 50);

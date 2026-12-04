@@ -107,7 +107,10 @@ def query_names_page(storage, folder: str = "", track: str = "",
     """One page of real asset rows for a prompt: name, track, folder.
 
     The same _asset_row shape /api/query returns, so what a model reads in
-    a prompt and what it gets from a query never disagree.
+    a prompt and what it gets from a query never disagree. The internal
+    ceiling is 2000 - the world prompt's full mode asks for far more than
+    the old 500, and a cap the caller never asked for is a silent
+    truncation: names past it simply vanished from the prompt.
     """
     boot = storage.get_bootstrap_state()
     out = []
@@ -123,7 +126,7 @@ def query_names_page(storage, folder: str = "", track: str = "",
         out.append({"id": pid, "name": p.get("name") or pid,
                     "folder": f, "track": tr})
     out.sort(key=lambda r: (r["folder"], r["name"].lower()))
-    return out[:max(1, min(500, limit))]
+    return out[:max(1, min(2000, limit))]
 
 
 
@@ -422,6 +425,9 @@ def textures_block(textures: list) -> str:
         lines.append(f"  {t['name']}{where}{cols}")
     if len(textures) > 40:
         lines.append(f"  ... and {len(textures) - 40} more")
+        lines.append("  (the rest are one query away: /api/query?what=textures")
+        lines.append("   with search= / limit= / offset= - or a plan")
+        lines.append('   query op: {"op":"query","what":"textures","limit":100})')
     lines.append("")
     lines.append("  material <alias> <one of the names above> color=#RRGGBB")
     lines.append("  The color is for the preview only; the texture is what the game shows.")
@@ -1535,37 +1541,83 @@ def folders_block(folders: list, open_folder: str = "") -> str:
 # ---------------------------------------------------------------------
 # The world prompt: the Minecraft-style scene builder, as one JSON doc
 # ---------------------------------------------------------------------
-def world_prompt(storage, world: dict = None) -> str:
+def world_prompt(storage, world: dict = None, assetMode: str = "staged",
+                 nameLimit: int = 60, sections: dict = None) -> str:
     """Teach db.world.ops.v1 - with the world as it stands, all of it.
 
     Three things a world-building AI must be able to see, none of which
     could be guessed: the CURRENT state of the named world (canvas,
-    materials, what stands where, what moves, the light), EVERY placeable
-    asset in the library (a 60-name page is why "I cannot place the
-    watchtower" happened - the structures were simply past the page), and
-    the whole op vocabulary: blocks, assets, animations, groups, lighting,
-    textures, transient cues.
+    materials, what stands where, what moves, the light), the placeable
+    assets of the library, and the whole op vocabulary: blocks, assets,
+    animations, groups, lighting, textures, transient cues, and now the
+    CONTROL OPS (for / while / if / let + $variables) so a repeated build
+    is written once.
+
+    THE ASSET LIST HAS TWO SIZES, and the operator picks:
+      staged (the default) - the catalog first: folders with counts and
+        one compact page of real names. The AI states which folders it
+        needs, the operator hands over that folder's name page (the world
+        panel has a door that copies one), and THEN it builds. A prompt
+        that stays small at a library of any size.
+      full - every placeable name, up to the cap. One paste, no stages,
+        at the cost of a long prompt on a big library.
+
+    sections (an id -> bool map) assembles only the asked-for parts - the
+    same mechanism the plan prompt has, so a round that only needs the
+    vocabulary can skip the library, and a round that only needs names can
+    skip the lecture.
     """
     world = world if isinstance(world, dict) else {}
-    # Every placeable asset, grouped by folder. No page, no cap-at-60: the
-    # structures the AI is asked to place are usually the majority of a
-    # library, and a name it cannot see is a name it cannot use.
-    page = query_names_page(storage, limit=800, placeable_only=True)
+    staged = (str(assetMode or "staged").lower() != "full")
+    name_limit = max(10, min(300, int(nameLimit or 60)))
+    page = query_names_page(storage, limit=2000 if not staged else name_limit,
+                            placeable_only=True)
     by_folder = {}
     for r in page:
         by_folder.setdefault(r.get("folder") or "(unfiled)", []).append(r)
-    folder_bits = []
-    for f in sorted(by_folder):
-        rows = by_folder[f]
-        folder_bits.append(f"  {f}/  ({len(rows)})")
-        # Compact lines: up to 4 names per line keeps a 200-asset library
-        # readable instead of 200 lines of noise.
-        for i in range(0, len(rows), 4):
-            folder_bits.append("    " + ", ".join(
+
+    if staged:
+        # The catalog: every folder with its count, then ONE page of names
+        # (most-used folders first) so the first answer already has real
+        # names to work with when the library is small.
+        all_rows = query_names_page(storage, limit=2000, placeable_only=True)
+        cat = {}
+        for r in all_rows:
+            cat.setdefault(r.get("folder") or "(unfiled)", []).append(r)
+        cat_bits = []
+        for f in sorted(cat):
+            rows = cat[f]
+            tracks = {}
+            for r in rows:
+                tracks[r.get("track") or "auto"] = tracks.get(r.get("track") or "auto", 0) + 1
+            track_bit = ", ".join(f"{k} x{v}" for k, v in sorted(tracks.items()))
+            cat_bits.append(f"  {f}/  ({len(rows)}: {track_bit})")
+        catalog_block = "\n".join(cat_bits) if cat_bits else \
+            "  (no placeable assets yet - build with blocks only)"
+        # The name page: a slice across the folders, alphabetically stable.
+        page_bits = []
+        for i in range(0, min(len(page), name_limit), 4):
+            page_bits.append("  " + ", ".join(
                 f'{r["name"]} [{r.get("track") or "auto"}]'
-                for r in rows[i:i + 4]))
-    assets_block = "\n".join(folder_bits) if folder_bits else \
-        "  (no placeable assets yet - build with blocks only)"
+                for r in page[i:i + 4]))
+        names_block = "\n".join(page_bits) if page_bits else \
+            "  (none)"
+        total_placeable = len(all_rows)
+    else:
+        folder_bits = []
+        for f in sorted(by_folder):
+            rows = by_folder[f]
+            folder_bits.append(f"  {f}/  ({len(rows)})")
+            # Compact lines: up to 4 names per line keeps a 200-asset library
+            # readable instead of 200 lines of noise.
+            for i in range(0, len(rows), 4):
+                folder_bits.append("    " + ", ".join(
+                    f'{r["name"]} [{r.get("track") or "auto"}]'
+                    for r in rows[i:i + 4]))
+        catalog_block = ""
+        names_block = "\n".join(folder_bits) if folder_bits else \
+            "  (no placeable assets yet - build with blocks only)"
+        total_placeable = len(page)
 
     # ---- the world as it stands --------------------------------------
     state = []
@@ -1634,6 +1686,10 @@ def world_prompt(storage, world: dict = None) -> str:
         '  "sun": {"az": 45, "el": 55, "sky": 1.0, "exposure": 1.15},   // optional',
         '  "materials": {"mossy_wall": "#5A7A4A"},   // optional: name -> hex colour',
         '  "ops": [',
+        '    {"op": "let",   "var": "$h",  "value": 4},                     // CONTROL: set a variable',
+        '    {"op": "for",   "var": "$i",  "from": 0, "to": 7, "body": [           // CONTROL: a loop',
+        '      {"op": "place", "at": ["$i", 1, "$h"], "block": {"form": "cube", "mat": "planks"}}',
+        '    ]},',
         '    {"op": "fill",  "from": [0,0,0],  "to": [63,0,63],  "block": {"form": "cube", "mat": "grass", "tex": "moss_lawn"}},',
         '    {"op": "place", "at": [10,1,10],  "block": {"form": "stair", "mat": "stone", "ori": 3}},',
         '    {"op": "erase", "at": [11,1,10]},',
@@ -1691,6 +1747,26 @@ def world_prompt(storage, world: dict = None) -> str:
         "           once, not saved.",
         "  camera   shake the camera (strength 0..1) - once, not saved.",
         "",
+        "CONTROL OPS - write it once, stamp it many times. A wall of 40",
+        "  identical rows is one loop, not 40 pasted ops. Variables start with",
+        "  $; arithmetic (+ - * / % and parentheses) works anywhere a number",
+        "  does - in at/from/to and inside nested blocks:",
+        '  let      {"op":"let","var":"$h","value":4} - set a variable (a number,',
+        '           or "$other+1").',
+        '  for      {"op":"for","var":"$i","from":0,"to":7,"step":1,"body":[...]}',
+        "           - runs body with $i = from, from+step, ... to (inclusive).",
+        "           step omitted is 1; negative counts down. Loops nest.",
+        '  while    {"op":"while","cond":"$i < 10","body":[...]} - while a',
+        "           condition holds. The body MUST change a variable the",
+        "           condition reads, or the loop never ends (capped at 10000",
+        "           passes, then it fails with that reason).",
+        '  if       {"op":"if","cond":"$i % 2 == 0","then":[...],"else":[...]} -',
+        "           pick a branch. else is optional.",
+        '  repeat   {"op":"repeat","times":4,"body":[...]} - a loop with no',
+        "           counter.",
+        "  Conditions: ==  !=  <  <=  >  >=  and  or  not. Values are numbers,",
+        '  $variables, or arithmetic on them ("$i*2+1").',
+        "",
         "FORMS (the Core 12) - cube, slab_half, plate_quarter, stair, slope_45,",
         "  slope_corner, chamfer_edge, column, girder, corbel_arch,",
         "  channel_trough, trim_edge. ori rotates the form (0..11 or 0..23",
@@ -1714,23 +1790,45 @@ def world_prompt(storage, world: dict = None) -> str:
         "  - Stacked walls: fill the outline box with cube, then erase the",
         "    interior - two ops instead of thousands of places.",
         "  - Terrain reads better with 2-3 materials mixed by column parity.",
-        "",
-        "THE WORLD AS IT STANDS" + (f" - {name}" if name else ""),
     ]
-    L += state
-    L += [
-        "",
-        "ASSETS YOU CAN PLACE - every placeable asset in the library,",
-        "grouped by folder. Real names only; a name not in this list places",
-        "nothing (the op is skipped and the report says so).",
-        "",
-    ]
-    L.append(assets_block)
-    if len(page) >= 800:
-        L.append(f"  ... the first 800 of more; ask the operator for /api/query")
-        L.append("      with a folder filter when you need the rest.")
-    L += [
-        "",
+    sec_state = ["THE WORLD AS IT STANDS" + (f" - {name}" if name else "")] + state
+    if staged:
+        sec_library = [
+            "THE LIBRARY, IN STAGES - a catalog first, names on request.",
+            f"The library holds {total_placeable} placeable asset(s). This prompt carries",
+            "the FOLDER CATALOG (what lives where) and ONE PAGE of real names. That",
+            "keeps the prompt small at a library of any size - and it means you",
+            "SELECT BEFORE YOU PLACE, in stages:",
+            "  STAGE 1 (now):    read the catalog; if the names you need are on the",
+            "                    name page below, you can place them already.",
+            "  STAGE 2 (ask):    if the folder you need is NOT on the page, say so",
+            "                    in plain words - 'paste the names in <folder>/' -",
+            "                    and STOP. The operator's world panel has a",
+            "                    FOLDER NAME PAGES door that answers exactly that.",
+            "  STAGE 3 (build):  place only names you have actually seen. A name",
+            "                    you have not seen places nothing - the op is",
+            "                    skipped and the report says so.",
+            "  (If you can run queries yourself: GET /api/query?what=assets",
+            "   &folder=<f>&limit=150 gives the same page without asking.)",
+            "",
+            "FOLDER CATALOG - every folder with what it holds:",
+            catalog_block,
+            "",
+            f"NAME PAGE 1 (the first {min(len(page), name_limit)} of {total_placeable}, alphabetical):",
+            names_block,
+        ]
+    else:
+        sec_library = [
+            "ASSETS YOU CAN PLACE - every placeable asset in the library,",
+            "grouped by folder. Real names only; a name not in this list places",
+            "nothing (the op is skipped and the report says so).",
+            "",
+            names_block,
+        ]
+        if total_placeable >= 2000:
+            sec_library.append("  ... the first 2000 of more; ask the operator for /api/query")
+            sec_library.append("      with a folder filter when you need the rest.")
+    sec_style = [
         "STYLE: follow the style lock and palette the operator gave you.",
         "LIGHT: sun az is degrees around, el is height (0..90), sky is day",
         "  strength (0.1..4), exposure is the display gain (0.2..3). The sun",
@@ -1743,7 +1841,64 @@ def world_prompt(storage, world: dict = None) -> str:
         "If the request cannot be honoured, say so in plain words and return",
         "no json.",
     ]
-    return "\n".join(L)
+    # The sections, in order. `sections` (id -> bool) drops the ones the
+    # round does not need - the same door the plan prompt has.
+    parts = {"vocab": L, "state": sec_state, "library": sec_library,
+             "style": sec_style}
+    if isinstance(sections, dict):
+        keep = {k: v for k, v in parts.items()
+                if str(sections.get(k, sections.get(k.replace("library", "assets"), True))).lower()
+                not in ("false", "0", "no", "off", "")}
+    else:
+        keep = parts
+    out = []
+    for k in ("vocab", "state", "library", "style"):
+        block = keep.get(k)
+        if block:
+            if out:
+                out.append("")
+            out += block
+    return "\n".join(out)
+
+
+def world_prompt_manifest(storage, world: dict = None, assetMode: str = "staged",
+                          nameLimit: int = 60) -> dict:
+    """What's in the world prompt, with each part's real cost.
+
+    The world panel's WHAT'S IN THE PROMPT card: every section, what it
+    carries, and its size at the CURRENT library size - before anything is
+    copied - so the operator knows what their AI will (and will not) see.
+    """
+    try:
+        txt = world_prompt(storage, world, assetMode=assetMode,
+                           nameLimit=nameLimit)
+    except Exception:
+        txt = ""
+    # Measure each section by building with it dropped, then subtracting.
+    sizes = {}
+    for sid in ("vocab", "state", "library", "style"):
+        try:
+            without = world_prompt(storage, world, assetMode=assetMode,
+                                   nameLimit=nameLimit,
+                                   sections={sid: False})
+        except Exception:
+            without = ""
+        sizes[sid] = max(0, len(txt) - len(without))
+    rows = [
+        {"id": "vocab", "label": "The vocabulary",
+         "what": "the contract, every op incl. the CONTROL OPS (for/while/if/let), the Core 12 forms, materials, the rules"},
+        {"id": "state", "label": "The world as it stands",
+         "what": "canvas size, materials with counts and textures, sun, what stands where and playing what, groups + motion"},
+        {"id": "library", "label": "The asset list",
+         "what": ("the folder catalog + one name page (STAGED) - the AI asks for the folders it needs"
+                  if str(assetMode) != "full" else "every placeable name, up to the cap") },
+        {"id": "style", "label": "Style / light / motion / saving",
+         "what": "the closing contract: style lock, light rig, motion vocabulary, that applying is saving"},
+    ]
+    for r in rows:
+        r["chars"] = sizes.get(r["id"]) or 0
+    return {"ok": True, "sections": rows, "length": len(txt),
+            "assetMode": assetMode, "nameLimit": nameLimit}
 
 
 def world_tex_prompt(storage, world: dict = None) -> str:
@@ -1820,6 +1975,9 @@ def world_tex_prompt(storage, world: dict = None) -> str:
             L.append(f'  {t["name"]}' + (f'  ({tgt}{", " + dim if dim else ""})' if tgt else ""))
         if len(textures) > 80:
             L.append(f'  ... and {len(textures) - 80} more.')
+            L.append('  (the rest are one query away: /api/query?what=textures')
+            L.append('   with search= / limit= / offset=, or a plan query op:',)
+            L.append('   {"op":"query","what":"textures","limit":100})')
     else:
         L.append("  none - the library has no textures yet. Say so in a note")
         L.append("  after the JSON instead of inventing names.")

@@ -84,7 +84,7 @@
   async function copyTextRobust(text) {
     const s = String(text ?? '');
     if (navigator.clipboard && window.isSecureContext) {
-      try { await copyTextRobust(s); return 'clipboard'; } catch {}
+      try { await navigator.clipboard.writeText(s); return 'clipboard'; } catch {}
     }
     try {
       const ta = document.createElement('textarea');

@@ -192,6 +192,41 @@ def document_name(dsl: str) -> str:
 
 
 
+CLEAN_STATEMENTS = frozenset(BODY_KEYWORDS) | {
+    # the structure grammar's statements
+    "structure", "zone", "material", "place", "room", "door", "window",
+    "colonnade", "stairs", "collapse", "rubble", "damage", "clear",
+    # model extras
+    "sfx", "light",
+}
+
+
+def clean_dsl_text(text: str) -> tuple:
+    """Keep ONLY the DSL, drop the prose around it.
+
+    A pasted .txt round carries the AI's chatter - "Here are the 4 models",
+    "1. tower - the keep", closing pleasantries - and when it rides the
+    document the compiler reads it as broken statements. This keeps one
+    document's real lines (declarations, statements, comments, blanks) and
+    drops everything whose first word is not one of ours. Returns
+    (clean_text, dropped_line_count); the caller SAYS how much it dropped.
+    """
+    kept, dropped = [], 0
+    for raw in (text or "").splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#") or line.startswith("//"):
+            kept.append(raw)
+            continue
+        head = line.split()[0].lower().strip('",').rstrip(":")
+        if head in CLEAN_STATEMENTS or head in TOP_KEYWORDS:
+            kept.append(raw)
+        else:
+            dropped += 1
+    while kept and not kept[-1].strip():
+        kept.pop()
+    return "\n".join(kept), dropped
+
+
 def split_documents(text: str) -> list:
     """Cut one pasted blob into the separate documents it holds.
 

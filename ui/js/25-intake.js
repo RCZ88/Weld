@@ -48,10 +48,15 @@
   }
 
   /** Say what will happen before it happens — the whole point of a batch
-   *  operation is seeing the plan while it is still editable. */
+   *  operation is seeing the plan while it is still editable. Every line
+   *  names the PATH it will land on, and the replace count is said out
+   *  loud, because 'known asset' hides what actually happens to it. */
   function renderIntakeDetect() {
     const docs = intakeSplit(document.getElementById('intake-input').value);
     const mode = document.getElementById('intake-mode').value;
+    const fsel = document.getElementById('intake-folder-select');
+    const folder = fsel && fsel.value !== '__new__' ? fsel.value.trim()
+      : (document.getElementById('intake-folder') || {}).value || '';
     const el = document.getElementById('intake-detect');
     const explain = document.getElementById('intake-explain');
     const p = getActiveProject();
@@ -61,18 +66,19 @@
     } else {
       const names = docs.map(intakeDocName);
       const known = names.filter(n => n && Object.values(state.projects).some(x => x.name === n || x.id === n));
-      let line = `${docs.length} document${docs.length === 1 ? '' : 's'}`;
-      if (mode === 'auto') line += ` · ${known.length} known asset${known.length === 1 ? '' : 's'} · ${docs.length - known.length} new`;
+      const at = folder ? ` into ${folder}/` : '';
+      let line = `${docs.length} document${docs.length === 1 ? '' : 's'}${at}`;
+      if (mode === 'auto') line += ` · ${known.length} replace/extend existing · ${docs.length - known.length} new`;
       else if (mode === 'versions') line += ` · ${docs.length} new version${docs.length === 1 ? '' : 's'} of ${p ? p.name : '—'}`;
-      else line += ' · all new assets';
+      else line += ` · all new assets${at}`;
       el.textContent = line + (docs.length > 24 ? ' — over the 24 limit' : '');
       el.className = `font-mono text-[10.5px] ${docs.length > 24 ? 'text-amber-300' : 'text-zinc-300'}`;
     }
-    explain.textContent = mode === 'versions'
+    explain.innerHTML = mode === 'versions'
       ? `Every document becomes the next version of ${p ? p.name : 'the open asset'}, in the order pasted — that is how you compare three takes on one thing. A document that does not compile is still filed, with its diagnostics.`
       : mode === 'assets'
-        ? 'Every document becomes its own new asset, even when its name matches something you already have. A document that does not compile is still filed, with its diagnostics.'
-        : 'AUTO asks what to do when a document names an asset that already exists — add it as a new version, file it as a new copy, or skip it — and files everything else as new. Nothing is replaced without a choice.';
+        ? `Every document becomes its own new asset${folder ? ` in <span class="text-zinc-300">${escapeHtml(folder)}/</span>` : ''}, even when its name matches something you already have. A document that does not compile is still filed, with its diagnostics.`
+        : 'AUTO asks what to do when a document names an asset that already exists — <span class="text-amber-300">REPLACE its head revision</span>, add it as a new version, file it as a new copy, or skip it — and files everything else as new. The dialog names the folder path and the head revision of everything it touches. Nothing is replaced without a choice.';
   }
 
   /* =====================================================================
@@ -81,23 +87,30 @@
    * A document whose model name matches an existing asset used to become
    * that asset's next version silently - replacing the head wherever the
    * asset was, without asking. Now the intake comes back carrying the
-   * collisions and NOTHING is written until each one is decided: ADD AS
-   * NEW VERSION, CREATE A COPY, or SKIP, per name or all at once.
+   * collisions and NOTHING is written until each one is decided:
+   * REPLACE THE HEAD (overwrite it in place, same tag), ADD AS NEW
+   * VERSION, CREATE A COPY, or SKIP, per name or all at once.
+   *
+   * Every row says WHAT is being replaced and WHERE it lives: the asset's
+   * folder path, the head revision's tag/date/status - and, for a copy,
+   * the folder the copy would land in. A batch decision made blind is a
+   * batch decision regretted.
    * ===================================================================== */
-  function askIntakeDuplicates(collisions, message) {
+  function askIntakeDuplicates(collisions, message, destination) {
     return new Promise(resolve => {
       let root = document.getElementById('dup-decide-modal');
       if (root) root.remove();
       root = document.createElement('div');
       root.id = 'dup-decide-modal';
       root.className = 'fixed inset-0 z-[130] hidden items-center justify-center bg-black/70 backdrop-blur-sm';
-      const choice = {};          // name -> 'version' | 'copy' | 'skip'
+      const choice = {};          // name -> 'replace' | 'version' | 'copy' | 'skip'
+      const dest = String(destination || '').trim();
       root.innerHTML = `
-        <div class="w-[560px] max-w-[94vw] max-h-[86vh] flex flex-col rounded-3xl bg-[#0d0f14] border border-amber-400/25 shadow-2xl overflow-hidden" style="animation:modalIn .16s ease-out">
+        <div class="w-[640px] max-w-[94vw] max-h-[88vh] flex flex-col rounded-3xl bg-[#0d0f14] border border-amber-400/25 shadow-2xl overflow-hidden" style="animation:modalIn .16s ease-out">
           <div class="px-5 pt-4 pb-3 border-b border-white/[0.08] flex items-center gap-2">
             <span class="material-symbols-outlined text-[16px] text-amber-300">warning</span>
             <div class="min-w-0">
-              <div class="font-mono text-[11px] font-bold text-white">NAME${collisions.length === 1 ? '' : 'S'} ALREADY EXIST${collisions.length === 1 ? 'S' : ''}</div>
+              <div class="font-mono text-[11px] font-bold text-white">NAME${collisions.length === 1 ? '' : 'S'} ALREADY EXIST${collisions.length === 1 ? 'S' : ''} — WHAT REPLACES WHAT</div>
               <div class="font-mono text-[10px] text-zinc-400">nothing has been written yet</div>
             </div>
             <button class="ml-auto p-1 rounded-lg hover:bg-white/10 tactile-btn" id="dup-close">
@@ -108,22 +121,42 @@
             ${escapeHtml(message || '')}
           </div>
           <div class="flex-1 overflow-y-auto px-5 py-3 flex flex-col gap-2">
-            ${collisions.map(c => `
-              <div class="p-2.5 rounded-xl bg-white/[0.03] border border-white/[0.08] flex items-center gap-2 flex-wrap" data-dup-row="${escapeHtml(c.name)}">
-                <div class="flex flex-col min-w-0 flex-1">
-                  <span class="font-mono text-[10.5px] font-semibold text-zinc-100 truncate">${escapeHtml(c.name)}</span>
-                  <span class="font-mono text-[9px] text-zinc-500">exists · ${c.revisions || 0} revision(s) on file</span>
+            ${collisions.map(c => {
+              const fp = String(c.folder || '').trim();
+              const path = fp ? `${fp}/${c.name}` : `${c.name}  (unfiled)`;
+              const headBit = c.headTag
+                ? `head ${escapeHtml(c.headTag)} · ${escapeHtml(String(c.headStatus || 'PASS'))}${c.headErrors ? ` · ${c.headErrors} err` : ''}${c.headDate ? ` · ${escapeHtml(String(c.headDate))}` : ''}`
+                : `${c.revisions || 0} revision(s) on file`;
+              return `
+              <div class="p-2.5 rounded-xl bg-white/[0.03] border border-white/[0.08] flex flex-col gap-1.5" data-dup-row="${escapeHtml(c.name)}">
+                <div class="flex items-center gap-2 flex-wrap">
+                  <div class="flex flex-col min-w-0 flex-1">
+                    <span class="font-mono text-[10.5px] font-semibold text-zinc-100 truncate" title="${escapeHtml(path)}">${escapeHtml(c.name)}</span>
+                    <span class="font-mono text-[9px] text-zinc-500 truncate">
+                      <span class="material-symbols-outlined text-[9px] align-middle text-zinc-500">folder_open</span>
+                      ${escapeHtml(path)} · ${headBit}
+                    </span>
+                  </div>
+                  <div class="flex items-center gap-1 shrink-0 flex-wrap" data-dup-choice="${escapeHtml(c.name)}">
+                    ${[['replace', 'REPLACE HEAD'], ['version', 'NEW VERSION'], ['copy', 'NEW COPY'], ['skip', 'SKIP']].map(([v, lab]) => `
+                      <button class="px-2 py-1 rounded-lg font-mono text-[9.5px] font-bold border tactile-btn"
+                              data-dup-pick="${escapeHtml(c.name)}" data-dup-val="${v}"
+                              title="${v === 'replace'
+                                ? 'The head revision\u2019s SOURCE is overwritten by this document - same revision, same tag, new date. The model on file becomes this document.'
+                                : v === 'version'
+                                  ? 'Compile this document as the asset\u2019s NEXT revision - the head moves to it, the old one stays in history'
+                                  : v === 'copy'
+                                    ? `File it as a NEW asset${dest ? ` in ${dest}/` : ''}; the original is untouched`
+                                    : 'File nothing for this name'}">${lab}</button>`).join('')}
+                  </div>
                 </div>
-                <div class="flex items-center gap-1 shrink-0" data-dup-choice="${escapeHtml(c.name)}">
-                  ${[['version', 'NEW VERSION'], ['copy', 'NEW COPY'], ['skip', 'SKIP']].map(([v, lab]) => `
-                    <button class="px-2 py-1 rounded-lg font-mono text-[9.5px] font-bold border tactile-btn"
-                            data-dup-pick="${escapeHtml(c.name)}" data-dup-val="${v}"
-                            title="${v === 'version' ? 'Compile this document as the asset\u2019s next revision — the head moves to it' : v === 'copy' ? 'File it as a NEW asset; the original is untouched' : 'File nothing for this name'}">${lab}</button>`).join('')}
-                </div>
-              </div>`).join('')}
+                <div class="font-mono text-[8.5px] text-zinc-600 leading-snug" data-dup-effect="${escapeHtml(c.name)}">pick what happens to ${escapeHtml(path)}</div>
+              </div>`;
+            }).join('')}
           </div>
           <div class="px-5 py-3 border-t border-white/[0.08] flex items-center gap-2 flex-wrap">
             <span class="font-mono text-[9.5px] text-zinc-500 flex-1">apply one choice to all:</span>
+            <button class="px-2 py-1 rounded-lg bg-white/[0.06] hover:bg-white/[0.14] border border-white/10 font-mono text-[9.5px] font-semibold text-zinc-200 tactile-btn" id="dup-all-replace" title="Every collision's head revision is overwritten by its document, in place">ALL: REPLACE HEAD</button>
             <button class="px-2 py-1 rounded-lg bg-white/[0.06] hover:bg-white/[0.14] border border-white/10 font-mono text-[9.5px] font-semibold text-zinc-200 tactile-btn" id="dup-all-version">ALL: NEW VERSION</button>
             <button class="px-2 py-1 rounded-lg bg-white/[0.06] hover:bg-white/[0.14] border border-white/10 font-mono text-[9.5px] font-semibold text-zinc-200 tactile-btn" id="dup-all-copy">ALL: NEW COPY</button>
             <button class="px-2 py-1 rounded-lg bg-white/[0.06] hover:bg-white/[0.14] border border-white/10 font-mono text-[9.5px] font-semibold text-zinc-200 tactile-btn" id="dup-all-skip">ALL: SKIP</button>
@@ -138,6 +171,12 @@
       document.body.appendChild(root);
       root.classList.remove('hidden'); root.classList.add('flex');
 
+      const EFFECT = {
+        replace: n => `REPLACE HEAD: ${n}'s current head revision is overwritten by this document — same revision, same tag, new source & date. History count unchanged.`,
+        version: n => `NEW VERSION: this document becomes ${n}'s next revision — the head moves to it, the previous one stays in history.`,
+        copy: n => `NEW COPY: files a new asset (a free name is derived from ${n})${dest ? ` in ${dest}/` : ' in the chosen folder'} — the original is untouched.`,
+        skip: n => `SKIP: nothing is filed for ${n} — the import simply passes it over.`,
+      };
       const paint = () => {
         collisions.forEach(c => {
           const picked = choice[c.name];
@@ -148,16 +187,26 @@
                   ? 'bg-zinc-500/30 border-zinc-400/50 text-zinc-200'
                   : picked === 'copy'
                     ? 'bg-sky-400/20 border-sky-400/50 text-sky-200'
-                    : 'bg-amber-400/20 border-amber-400/50 text-amber-200')
+                    : picked === 'version'
+                      ? 'bg-emerald-400/20 border-emerald-400/50 text-emerald-200'
+                      : 'bg-amber-400/20 border-amber-400/50 text-amber-200')
                 : 'bg-white/[0.04] border-white/10 text-zinc-400 hover:text-zinc-200');
           });
+          const eff = root.querySelector(`[data-dup-effect="${CSS.escape(c.name)}"]`);
+          if (eff) {
+            eff.textContent = picked ? EFFECT[picked](c.name)
+              : `pick what happens to ${String(c.folder ? c.folder + '/' : '')}${c.name}`;
+            eff.className = 'font-mono text-[8.5px] leading-snug '
+              + (picked === 'replace' ? 'text-amber-300/90' : picked ? 'text-zinc-500' : 'text-zinc-600');
+          }
         });
         const done = collisions.every(c => choice[c.name]);
         const btn = root.querySelector('#dup-file');
         btn.disabled = !done;
         btn.classList.toggle('opacity-40', !done);
+        const reps = collisions.filter(c => choice[c.name] === 'replace').length;
         root.querySelector('#dup-note').textContent = done
-          ? 'ready to file'
+          ? `ready to file${reps ? ` — ${reps} head revision(s) will be REPLACED` : ''}`
           : `pick for every name (${collisions.length - Object.keys(choice).filter(k => choice[k]).length} left)`;
       };
       root.querySelectorAll('[data-dup-pick]').forEach(b =>
@@ -165,7 +214,7 @@
           choice[b.dataset.dupPick] = b.dataset.dupVal;
           paint();
         }));
-      [['#dup-all-version', 'version'], ['#dup-all-copy', 'copy'], ['#dup-all-skip', 'skip']]
+      [['#dup-all-replace', 'replace'], ['#dup-all-version', 'version'], ['#dup-all-copy', 'copy'], ['#dup-all-skip', 'skip']]
         .forEach(([sel, val]) => root.querySelector(sel).addEventListener('click', () => {
           collisions.forEach(c => { choice[c.name] = val; });
           paint();
@@ -174,6 +223,7 @@
       root.querySelector('#dup-close').addEventListener('click', () => finish(null));
       root.querySelector('#dup-cancel').addEventListener('click', () => finish(null));
       root.addEventListener('click', e => { if (e.target === root) finish(null); });
+      root.addEventListener('keydown', e => { if (e.key === 'Escape') { e.preventDefault(); finish(null); } });
       root.querySelector('#dup-file').addEventListener('click', () => {
         if (collisions.every(c => choice[c.name])) finish(choice);
       });
@@ -187,7 +237,8 @@
     let boot = await apiCall('/api/intake', { method: 'POST', body: JSON.stringify(payload) });
     let guard = 0;
     while (boot && boot.needsDecision && guard++ < 4) {
-      const decisions = await askIntakeDuplicates(boot.collisions || [], boot.message);
+      const decisions = await askIntakeDuplicates(
+        boot.collisions || [], boot.message, boot.destination || payload.folder || '');
       if (!decisions) return null;
       boot = await apiCall('/api/intake', {
         method: 'POST',
@@ -203,6 +254,9 @@
     const sel = document.getElementById('intake-folder-select');
     sel.innerHTML = folderOptionsHtml();
     toggleIntakeFolder();
+    // The provenance fields remember the last AI + chat used, so a series
+    // of rounds from one conversation never re-types them.
+    intakePrefillProv();
     document.getElementById('intake-results').classList.add('hidden');
     renderIntakeDetect();
     document.getElementById('intake-input').focus();
@@ -227,13 +281,50 @@
   }
   document.getElementById('close-intake-btn').addEventListener('click', closeIntake);
   document.getElementById('cancel-intake-btn').addEventListener('click', closeIntake);
+  // Esc closes the intake like every other door - a popup that ignores the
+  // keyboard is a popup you have to mouse-hunt closed. (The ask dialogs stop
+  // propagation on their own Escape handling, so a nested ask wins first.)
+  window.addEventListener('keydown', e => {
+    if (e.key === 'Escape' && !intakeModal.classList.contains('hidden')
+        && !document.getElementById('dup-decide-modal')) {
+      closeIntake();
+    }
+  });
   document.getElementById('intake-input').addEventListener('input', renderIntakeDetect);
   document.getElementById('intake-mode').addEventListener('change', renderIntakeDetect);
   document.getElementById('intake-folder-select').addEventListener('change', toggleIntakeFolder);
   intakeModal.addEventListener('click', e => { if (e.target === intakeModal) closeIntake(); });
 
+  /* The provenance fields: remembered across rounds (the last AI + chat
+   * used), required unless the paste is hand-made. Every asset this round
+   * files carries the signature, so "which model came from which chat"
+   * has an answer at the SOURCES view for every asset in the library. */
+  function intakeProvReady() {
+    const hand = document.getElementById('intake-handmade');
+    if (hand && hand.checked) return true;
+    const m = document.getElementById('intake-ai-model');
+    return !!(m && (m.value || '').trim());
+  }
+  function intakePrefillProv() {
+    const s = (state && state.settings) || {};
+    const m = document.getElementById('intake-ai-model');
+    const c = document.getElementById('intake-ai-chat');
+    if (m && !m.value) m.value = s.provModel || '';
+    if (c && !c.value) c.value = s.provChat || '';
+  }
+  document.getElementById('intake-handmade').addEventListener('change', e => {
+    const wrap = e.target.closest('.p-2\.5');
+    if (wrap) wrap.style.opacity = e.target.checked ? '0.55' : '1';
+  });
+
   document.getElementById('confirm-intake-btn').addEventListener('click', async () => {
     if (!requireServer()) return;
+    intakePrefillProv();
+    if (!intakeProvReady()) {
+      toast('WHICH AI MADE THIS?', 'Name the AI model (or tick hand-made, no AI) - every asset this round files carries the signature, so its source can be traced.', 'warn');
+      document.getElementById('intake-ai-model').focus();
+      return;
+    }
     const text = document.getElementById('intake-input').value;
     if (!intakeSplit(text).length) {
       toast('NOTHING TO FILE', 'No design document found in that text.', 'warn');
@@ -244,25 +335,34 @@
     if (mode === 'versions' && !p) { toast('NO TARGET', 'Open the asset these are versions of first.', 'warn'); return; }
     const fsel = document.getElementById('intake-folder-select');
     const folder = fsel.value === '__new__' ? document.getElementById('intake-folder').value.trim() : fsel.value.trim();
+    const hand = document.getElementById('intake-handmade').checked;
+    const aiModel = (document.getElementById('intake-ai-model').value || '').trim();
+    const aiChat = (document.getElementById('intake-ai-chat').value || '').trim();
+    const clean = document.getElementById('intake-clean').checked;
+    if (aiModel && !hand) syncSettings({ provModel: aiModel, provChat: aiChat });
     const btn = document.getElementById('confirm-intake-btn');
     btn.disabled = true; btn.textContent = 'COMPILING…';
     try {
       const boot = await fileIntake({
-        text, mode, folder,
+        text, mode, folder, clean,
         track: document.getElementById('intake-track').value,
         projectId: mode === 'versions' ? p.id : '',
         style: activeStyle(),
+        signature: hand ? { by: 'operator', note: 'hand-made paste' }
+          : { by: aiModel || 'unknown AI', chat: aiChat, note: 'pasted intake round' },
       });
       if (boot === null) { toast('INTAKE CANCELLED', 'Nothing was written.', 'warn'); return; }
       renderIntakeResults(boot.intake || []);
       const rows = boot.intake || [];
       const pass = rows.filter(r => r.status === 'PASS').length;
       const failed = rows.filter(r => r.status !== 'PASS').length;
+      const cleaned = boot.cleanedLines || 0;
       document.getElementById('intake-input').value = '';
       renderIntakeDetect();
       markFresh(rows.filter(r => r.projectId).map(r => r.projectId));
       await afterMutation(boot, 'INTAKE FILED',
-        `${rows.length} document${rows.length === 1 ? '' : 's'} · ${pass} compiling${failed ? ` · ${failed} with errors` : ''}`,
+        `${rows.length} document${rows.length === 1 ? '' : 's'} · ${pass} compiling${failed ? ` · ${failed} with errors` : ''}`
+        + (cleaned ? ` · ${cleaned} chatter line${cleaned === 1 ? '' : 's'} ignored (KEEP ONLY THE DSL)` : ''),
         failed ? 'warn' : 'ok');
     } catch (err) { toast('INTAKE FAILED', err.message, 'err'); }
     finally { btn.disabled = false; btn.textContent = 'FILE EVERYTHING'; }
@@ -276,7 +376,8 @@
     box.classList.remove('hidden'); box.classList.add('flex');
     box.innerHTML = rows.map(r => {
       const ok = r.status === 'PASS';
-      const routeLabel = r.route === 'version' ? `${r.tag} of ${r.projectId}`
+      const routeLabel = r.route === 'replace' ? `REPLACED ${r.tag} of ${r.projectId}`
+        : r.route === 'version' ? `${r.tag} of ${r.projectId}`
         : r.route === 'asset' ? `new asset · ${r.tag}` : 'skipped';
       return `
         <div class="px-2.5 py-1.5 rounded-xl bg-black/40 border ${ok ? 'border-white/[0.09]' : 'border-red-500/25'} flex items-center gap-2">

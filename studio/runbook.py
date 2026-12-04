@@ -49,7 +49,12 @@ RUNBOOK_OPS = {
     },
     "ask_human": {
         "fields": "title, message, expect, checklist?, choices?, placeholder?",
-        "does": "STOP for the operator: an instruction, a checklist or a question they must answer before the plan continues",
+        "does": "STOP for the operator - RESERVED for destructive approvals and creative forks (delete, overwrite, a judgement call). Never a checklist the studio can answer itself",
+        "flow": True,
+    },
+    "relay": {
+        "fields": "title, prompt, placeholder?",
+        "does": "the EXTERNAL AI turn: the runner shows the prompt to copy, the operator sends it to their AI and pastes the reply back; the reply rides the report to you",
         "flow": True,
     },
     "note": {
@@ -106,6 +111,10 @@ RUNBOOK_OPS = {
         "fields": "assets, folder",
         "does": "file assets into a folder (make it first with a folder step)",
     },
+    "copy": {
+        "fields": "assets, folder?, suffix?",
+        "does": "duplicate assets: every copy is a new asset with its own history, named <name>_2, <name>_3... unless 'suffix' is given",
+    },
     "track": {
         "fields": "asset, track",
         "does": "change an asset's track, AUTO included",
@@ -116,7 +125,27 @@ RUNBOOK_OPS = {
     },
     "find": {
         "fields": "assets (or name/folder filter), detail?",
-        "does": "look assets up without changing anything: is each named asset there, where does it live, what track is it. Also answers folder queries (what is inside mobs/). Use it to test before you act.",
+        "does": "look assets up without changing anything: is each named asset there, where does it live, what track is it. The FULL findings list rides the report.",
+        "read": True,
+    },
+    "query": {
+        "fields": "what (assets|tree|catalog|unfiled|textures), folder?, track?, search?, limit?, offset?, order?",
+        "does": "the paged library read behind /api/query: full rows in the report, with total/offset/next so nothing is ever 'and N more'. Read-only, runs identically in preview and apply",
+        "read": True,
+    },
+    "inspect": {
+        "fields": "assets (names or ids), source? (default true)",
+        "does": "read asset definitions: the head revision's FULL source code, track, folder, colour slots, animation clips, bounds, compile errors. Read-only",
+        "read": True,
+    },
+    "validate": {
+        "fields": "assets? or folder? (blank = the whole studio), limit?",
+        "does": "automated diagnostics, no eyes needed: compile status, error counts, failing assets per folder, unbound colour slots, track mismatches. Returns issues[] in the report. Read-only",
+        "read": True,
+    },
+    "snapshot": {
+        "fields": "assets (1-4 names), angles? (default front/side/back/iso)",
+        "does": "ask the operator's viewport for a turnaround: the runner renders the 4-angle contact sheet as one image the operator pastes back with the JSON, plus geometry metrics in the report. Read-only",
         "read": True,
     },
     "style_lock": {
@@ -326,12 +355,30 @@ def plan_runbook(storage, payload: dict, text: str, apply: bool = False,
             r = _check_ask_human(step, title)
             rows.append(r)          # never counted as done or failed
             continue
-        # find is the read-only op: it answers questions about the library
-        # (does this exist, what is in that folder) in preview AND apply
-        # identically, because it changes nothing either way.
-        if op == "find":
+        if op == "relay":
+            # The external AI turn: the operator copies the prompt, sends it
+            # to their own AI, pastes the reply back. The reply rides the
+            # report; the plan waits.
+            r = _check_relay(step, title)
+            rows.append(r)
+            continue
+        # The READ ops answer questions about the library (does this exist,
+        # what is in that folder, what does its source say, what is broken)
+        # in preview AND apply identically, because reading changes nothing.
+        # Their FULL data rides the report rows - a count with the names
+        # dropped is the bug this whole round exists to kill.
+        if op in ("find", "query", "inspect", "validate", "snapshot"):
             try:
-                chk = _check_find(storage, sim, step, title)
+                if op == "find":
+                    chk = _check_find(storage, sim, step, title)
+                elif op == "query":
+                    chk = _check_query(storage, sim, step, title)
+                elif op == "inspect":
+                    chk = _check_inspect(storage, sim, step, title)
+                elif op == "validate":
+                    chk = _check_validate(storage, sim, step, title)
+                else:
+                    chk = _check_snapshot(storage, sim, step, title)
                 rows.append(chk)
                 done += 1 if chk["ok"] else 0
                 failed += 0 if chk["ok"] else 1
@@ -392,7 +439,7 @@ def plan_runbook(storage, payload: dict, text: str, apply: bool = False,
         sig = got.get("signature") if isinstance(got.get("signature"), dict) else {}
         try:
             storage.log_automation(
-                kind="plan" if any(s.get("op") in ("stage", "ask_human")
+                kind="plan" if any(s.get("op") in ("stage", "ask_human", "relay")
                                    for s in steps if isinstance(s, dict)) else "runbook",
                 summary=(sig.get("note") or
                          f"{done} step(s) ran, {failed} could not"),
@@ -400,7 +447,8 @@ def plan_runbook(storage, payload: dict, text: str, apply: bool = False,
                        for r in rows],
                 counts=out["counts"],
                 signature=sig,
-                ok=failed == 0)
+                ok=failed == 0,
+                plan_text=text[:30000])
         except Exception:
             pass                       # history must never break an apply
         if sig and touched:
@@ -450,6 +498,401 @@ def _check_ask_human(step, title):
             return _mkrow("ask_human", title, False,
                           'expect:"choice" needs "choices": ["option a", "option b"]')
     return out
+
+
+def _check_relay(step, title):
+    """The EXTERNAL AI turn - the plan hands the operator a prompt to copy.
+
+    This is the op the relay loop is built on: a plan that needs something
+    generated by the operator's own AI (a model, an opinion, an image)
+    carries the PROMPT to send, the operator copies it, sends it from their
+    own chat, and pastes the reply back into the runner. The reply rides
+    the report back to the planning AI - which can then continue with the
+    real answer instead of a guess. Nothing is executed by the server.
+    """
+    prompt = str(step.get("prompt") or step.get("text") or "").strip()
+    if not prompt:
+        return _mkrow("relay", title, False,
+                     'a relay step needs "prompt" - the text the operator sends to their AI')
+    out = _mkrow("relay", title, True, prompt[:160], expect="text",
+                 message=prompt, needsHuman=True, relay=True,
+                 placeholder=str(step.get("placeholder") or
+                                  "paste your AI's reply here"))
+    for k in ("placeholder", "title"):
+        if step.get(k) is not None:
+            out[k] = str(step.get(k))[:200]
+    return out
+
+
+def _head_revisions(storage, sim, entries):
+    """The head revision row (source included) for each resolved entry."""
+    out = {}
+    if not entries:
+        return out
+    ids = [e["id"] for e in entries if not str(e["id"]).startswith("(new)")]
+    if not ids:
+        return out
+    q = ("SELECT p.id AS pid, p.name, p.track, p.folder, c.tag, c.status,"
+         "       c.errors, c.report, c.bounds, c.anim, c.params_json, c.dsl,"
+         "       c.created_at, c.struct"
+         " FROM projects p LEFT JOIN commits c ON c.id = p.head_commit_id"
+         " WHERE p.id IN (%s)" % ",".join("?" * len(ids)))
+    with storage._connect() as conn:
+        for r in conn.execute(q, ids).fetchall():
+            row = dict(r)
+            # "no mesh" is a head that compiled but drew nothing: the
+            # struct column carries the cell count as text ("-" = none).
+            row["no_geometry"] = bool(row.get("status")) and str(
+                row.get("struct") or "-").strip(" ()") in ("-", "", "0", "none")
+            out[row["pid"]] = row
+    return out
+
+
+def _clips_of(anim_json):
+    """The clip names of a revision's anim payload, best effort."""
+    import json as _json
+    try:
+        got = _json.loads(anim_json) if anim_json else None
+    except Exception:
+        got = None
+    if isinstance(got, dict):
+        clips = got.get("clips") or got.get("animations") or {}
+        if isinstance(clips, dict):
+            return sorted(clips.keys())
+        if isinstance(clips, list):
+            return [str(c.get("name") if isinstance(c, dict) else c)
+                    for c in clips][:24]
+    if isinstance(got, list):
+        return [str(c.get("name") if isinstance(c, dict) else c) for c in got][:24]
+    return []
+
+
+def _check_inspect(storage, sim, step, title):
+    """Read asset definitions - the source the AI never could see.
+
+    Given names (or ids), returns per asset: the head revision's FULL source
+    (unless source:false), its track, folder, head tag, compile status,
+    error text, colour slots, animation clips, bounds and dates. Read-only;
+    identical in preview and apply, because reading changes nothing.
+    """
+    names = step.get("assets")
+    if isinstance(names, str):
+        names = [x for x in (n.strip() for n in names.split(",")) if x]
+    names = names if isinstance(names, list) else []
+    if not names:
+        return _mkrow("inspect", title, False,
+                      'inspect needs "assets": ["name", ...] - the assets to read')
+    want_source = step.get("source", True)
+    entries, missing = [], []
+    for nm in names[:24]:
+        e = sim.resolve(nm)
+        if e:
+            entries.append(e)
+        else:
+            missing.append(str(nm))
+    heads = _head_revisions(storage, sim, entries)
+    rows = []
+    for e in entries:
+        h = heads.get(e["id"]) or {}
+        try:
+            slots = [s.get("hex") for s in (sim.slots_for(e) or [])][:24]
+        except Exception:
+            slots = []
+        row = {
+            "asset": e["name"], "id": e["id"],
+            "track": h.get("track") or e["kind"] or "auto",
+            "folder": h.get("folder") if h.get("folder") is not None else e["folder"],
+            "head": h.get("tag") or "", "status": h.get("status") or "",
+            "errors": h.get("errors") or 0,
+            "slots": slots, "clips": _clips_of(h.get("anim")),
+            "bounds": h.get("bounds") or "", "noGeometry": bool(h.get("no_geometry")),
+            "updated": h.get("created_at") or "",
+        }
+        if want_source:
+            row["source"] = h.get("dsl") or ""
+            row["sourceChars"] = len(row["source"])
+        rows.append(row)
+    ok = not missing
+    detail = (f"{len(rows)} definition(s) read"
+              + (f" - missing: {', '.join(missing[:6])}" if missing else ""))
+    return _mkrow("inspect", title, ok, detail, data=rows)
+
+
+def _check_validate(storage, sim, step, title):
+    """Automated diagnostics - the QA checklist a machine can run.
+
+    Scope: named assets, one folder, or the whole studio (capped). Every
+    issue is objective - a failing compile, a head with no geometry, an
+    unbound colour slot, a track the compiler disagrees with - so the AI
+    reads issues[] and writes the repair round itself; no operator eyes
+    were ever needed for these.
+    """
+    names = step.get("assets")
+    if isinstance(names, str):
+        names = [x for x in (n.strip() for n in names.split(",")) if x]
+    names = names if isinstance(names, list) else []
+    folder = str(step.get("folder") or "").strip().rstrip("/")
+    try:
+        limit = max(1, min(300, int(step.get("limit") or 100)))
+    except (TypeError, ValueError):
+        limit = 100
+
+    try:
+        overview = storage.error_overview() or {}
+    except Exception:
+        overview = {}
+    by_asset = {str(a.get("name")): a for a in (overview.get("assets") or [])}
+
+    if names:
+        scope = []
+        for nm in names[:limit]:
+            e = sim.resolve(nm)
+            scope.append(e if e else {"name": str(nm), "id": "", "kind": "",
+                                      "folder": "", "missing": True})
+    elif folder:
+        pre = folder + "/"
+        scope = [e for e in sorted(sim.projects.values(), key=lambda x: x["name"].lower())
+                 if e["folder"] == folder or e["folder"].startswith(pre)][:limit]
+        scope = scope or [{"name": "(nothing in that folder)", "id": "",
+                           "kind": "", "folder": folder, "empty": True}]
+    else:
+        scope = sorted(sim.projects.values(), key=lambda x: x["name"].lower())[:limit]
+
+    issues, clean = [], 0
+    for e in scope:
+        if e.get("missing") or e.get("empty"):
+            issues.append({"asset": e["name"], "folder": e.get("folder") or "",
+                           "track": "", "status": "missing",
+                           "problems": [{"code": "missing",
+                                          "msg": "no such asset in this studio"}]})
+            continue
+        problems = []
+        a = by_asset.get(e["name"]) or {}
+        errs = a.get("errors") or 0
+        if a or errs:
+            problems.append({"code": "compile",
+                              "msg": f"{errs} compile error(s) on the head revision"
+                              + (f" - first: {str(a.get('first') or '')[:90]}"
+                                 if a.get("first") else "")})
+        heads = _head_revisions(storage, sim, [e])
+        h = heads.get(e["id"]) or {}
+        if h and not h.get("status"):
+            problems.append({"code": "never-compiled",
+                              "msg": "no revision has ever compiled"})
+        elif h and h.get("no_geometry"):
+            problems.append({"code": "no-geometry",
+                              "msg": "the head revision compiled no mesh"})
+        try:
+            slots = sim.slots_for(e) or []
+        except Exception:
+            slots = []
+        if slots and not any((s.get("texture") for s in slots)):
+            problems.append({"code": "unbound-slots",
+                              "msg": f"{len(slots)} colour slot(s), none bound to a texture"
+                                    " (flat colours - fine, but a slotmap would dress them)"})
+        if h and h.get("status") == "PASS" and not (h.get("anim") or "").strip():
+            if (e["kind"] or "") in ("model", "prop"):
+                problems.append({"code": "no-clips",
+                                  "msg": "no animation clips on the head revision"
+                                        " (an anim lock may require them)"})
+        if problems:
+            issues.append({"asset": e["name"], "folder": e["folder"],
+                           "track": e["kind"] or "auto",
+                           "status": h.get("status") or "",
+                           "problems": problems})
+        else:
+            clean += 1
+    detail = (f"{clean} clean, {len(issues)} with issues"
+              + (f" (scope capped at {limit})" if len(scope) == limit else ""))
+    return _mkrow("validate", title, True, detail,
+                  issues=issues, data=issues, clean=clean)
+
+
+def _check_query(storage, sim, step, title):
+    """The paged library read - /api/query as a plan op.
+
+    Returns FULL rows (never a count with the names dropped) plus
+    total/count/offset and a ready-made `next` object, so a loop that
+    needs all 1000 names pages through the plan itself. Read-only and
+    identical in preview and apply.
+    """
+    what = str(step.get("what") or "assets").strip().lower()
+    if what in ("list", "items"):
+        what = "assets"
+    if what in ("folders", "arrangement", "placement"):
+        what = "tree"
+    if what in ("summary",):
+        what = "catalog"
+    folder = str(step.get("folder") or "").strip().rstrip("/")
+    track = str(step.get("track") or "").strip().lower()
+    search = str(step.get("search") or step.get("name") or "").strip()
+    order = str(step.get("order") or "").strip().lower()
+    try:
+        limit = max(1, min(500, int(step.get("limit") or 100)))
+    except (TypeError, ValueError):
+        limit = 100
+    try:
+        offset = max(0, int(step.get("offset") or 0))
+    except (TypeError, ValueError):
+        offset = 0
+
+    def _row(pid, p):
+        return {"id": pid, "name": p.get("name") or pid,
+                "folder": p.get("folder") or "", "track": p.get("track") or "auto",
+                "head": p.get("headCommitId") or "",
+                "updated": p.get("updated") or "", "created": p.get("createdAt") or ""}
+
+    out = {"what": what, "limit": limit, "offset": offset}
+    if what == "tree":
+        boot = storage.get_bootstrap_state()
+        tree = {}
+        for pid, p in (boot.get("projects") or {}).items():
+            tree.setdefault(p.get("folder") or "", []).append(_row(pid, p))
+        for f in (storage.list_folders() or []):
+            path = f.get("path") if isinstance(f, dict) else str(f)
+            tree.setdefault(path, [])
+        out["folders"] = sorted(tree.keys())
+        out["tree"] = {k: sorted(v, key=lambda r: r["name"].lower())
+                       for k, v in sorted(tree.items())}
+        detail = f"{len(out['folders'])} folder(s), {sum(len(v) for v in out['tree'].values())} asset(s)"
+        return _mkrow("query", title, True, detail, data=out)
+
+    if what == "catalog":
+        boot = storage.get_bootstrap_state()
+        by_track, by_folder = {}, {}
+        for pid, p in (boot.get("projects") or {}).items():
+            r = _row(pid, p)
+            by_track[r["track"]] = by_track.get(r["track"], 0) + 1
+            fp = r["folder"] or "(unfiled)"
+            by_folder[fp] = by_folder.get(fp, 0) + 1
+        out["total"] = len(boot.get("projects") or {})
+        out["tracks"] = by_track
+        out["folders"] = [{"path": k, "count": v}
+                          for k, v in sorted(by_folder.items(),
+                                             key=lambda kv: (-kv[1], kv[0]))]
+        return _mkrow("query", title, True,
+                      f"{out['total']} asset(s) in {len(out['folders'])} folder(s)", data=out)
+
+    if what == "unfiled":
+        rows = sorted((e for e in sim.projects.values() if not e["folder"]),
+                      key=lambda x: x["name"].lower())
+        page = rows[offset:offset + limit]
+        out.update({"assets": [{"name": e["name"], "id": e["id"],
+                               "track": e["kind"] or "auto", "folder": ""}
+                              for e in page],
+                    "total": len(rows), "count": len(page)})
+        if offset + len(page) < len(rows):
+            out["next"] = {"op": "query", "what": "unfiled",
+                           "limit": limit, "offset": offset + len(page)}
+        else:
+            out["next"] = None
+        return _mkrow("query", title, True,
+                      f"{len(page)} of {len(rows)} unfiled asset(s)", data=out)
+
+    if what == "textures":
+        tex = sorted(sim.textures.values(),
+                     key=lambda t: str(t.get("name") or ""))
+        if search:
+            s = search.lower()
+            tex = [t for t in tex if s in str(t.get("name") or "").lower()]
+        page = tex[offset:offset + limit]
+        out.update({"textures": [{"name": t.get("name"),
+                                  "w": t.get("w"), "h": t.get("h"),
+                                  "intent": (t.get("intent") or {}).get("target", "block")}
+                                 for t in page],
+                    "total": len(tex), "count": len(page)})
+        if offset + len(page) < len(tex):
+            out["next"] = {"op": "query", "what": "textures",
+                           "limit": limit, "offset": offset + len(page)}
+        else:
+            out["next"] = None
+        return _mkrow("query", title, True,
+                      f"{len(page)} of {len(tex)} texture(s)"
+                      + (f" matching {search!r}" if search else ""), data=out)
+
+    # what == assets (the default)
+    pre = folder + "/" if folder else ""
+    rows = []
+    for e in sorted(sim.projects.values(), key=lambda x: x["name"].lower()):
+        if folder and not (e["folder"] == folder or e["folder"].startswith(pre)):
+            continue
+        if track and track not in ("any",) and (e["kind"] or "auto") != track:
+            continue
+        if search and search.lower() not in e["name"].lower():
+            continue
+        rows.append({"name": e["name"], "id": e["id"],
+                     "track": e["kind"] or "auto", "folder": e["folder"]})
+    if order in ("newest", "oldest"):
+        boot = storage.get_bootstrap_state()
+        stamp = {pid: (p.get("createdAt") or "")
+                 for pid, p in (boot.get("projects") or {}).items()}
+        rows.sort(key=lambda r: stamp.get(r["id"], ""), reverse=(order == "newest"))
+    total = len(rows)
+    page = rows[offset:offset + limit]
+    out.update({"assets": page, "total": total, "count": len(page)})
+    if offset + len(page) < total:
+        out["next"] = {"op": "query", "what": "assets", "limit": limit,
+                       "offset": offset + len(page)}
+        if folder:
+            out["next"]["folder"] = folder
+        if search:
+            out["next"]["search"] = search
+        if track:
+            out["next"]["track"] = track
+    else:
+        out["next"] = None
+    detail = f"{len(page)} of {total} asset(s)"
+    if folder:
+        detail += f" in {folder}/"
+    if search:
+        detail += f" matching {search!r}"
+    if out["next"]:
+        detail += f" - next offset {offset + len(page)}"
+    return _mkrow("query", title, True, detail, data=out)
+
+
+def _check_snapshot(storage, sim, step, title):
+    """A 4-angle turnaround, rendered by the operator's own viewport.
+
+    The server validates the names and returns the request + geometry
+    metrics; the plan runner renders the contact sheet (one image, four
+    angles, a unit scale) the operator pastes back to the AI alongside
+    the JSON report. Read-only.
+    """
+    names = step.get("assets")
+    if isinstance(names, str):
+        names = [names]
+    names = [str(n).strip() for n in (names or []) if str(n).strip()]
+    if not names:
+        return _mkrow("snapshot", title, False,
+                      'snapshot needs "assets": ["name"] (1 to 4 assets)')
+    names = names[:4]
+    angles = step.get("angles")
+    if isinstance(angles, str):
+        angles = [a.strip() for a in angles.split(",") if a.strip()]
+    angles = angles if isinstance(angles, list) else ["front", "side", "back", "iso"]
+    angles = [str(a).lower() for a in angles][:6] or ["front", "side", "back", "iso"]
+    entries, missing, metrics = [], [], []
+    for nm in names:
+        e = sim.resolve(nm)
+        if not e:
+            missing.append(str(nm))
+            continue
+        entries.append(e)
+    heads = _head_revisions(storage, sim, entries)
+    for e in entries:
+        h = heads.get(e["id"]) or {}
+        metrics.append({"asset": e["name"], "track": e["kind"] or "auto",
+                        "head": h.get("tag") or "", "status": h.get("status") or "",
+                        "bounds": h.get("bounds") or "",
+                        "clips": _clips_of(h.get("anim")),
+                        "noGeometry": bool(h.get("no_geometry"))})
+    ok = not missing
+    detail = ("turnaround of " + ", ".join(e["name"] for e in entries)
+              + (f" - missing: {', '.join(missing)}" if missing else ""))
+    return _mkrow("snapshot", title, ok, detail,
+                  assets=[e["name"] for e in entries], angles=angles,
+                  data=metrics, snapshot=True)
 
 
 def _check_find(storage, sim, step, title):
@@ -908,6 +1351,30 @@ def _check_step(storage, sim, step, op, title, notes):
         shown = repr(folder) if folder else "(root)"
         return _mkrow(op, title, True, f"file {len(assets)} asset(s) into {shown}")
 
+    elif op == "copy":
+        assets = step.get("assets") or []
+        folder = normalize_folder(step.get("folder"))
+        if isinstance(assets, str):
+            assets = [assets]
+        if not assets:
+            return _mkrow(op, title, False, 'a copy step needs "assets" (a list of names)')
+        missing = [a for a in assets if not sim.resolve(a)]
+        if missing:
+            return _mkrow(op, title, False, "no such asset(s): " + ", ".join(repr(m) for m in missing))
+        if folder and folder not in sim.folders:
+            return _mkrow(op, title, False, f"folder {folder!r} does not exist yet - add a folder step for it first")
+        suffix = str(step.get("suffix") or "").strip()
+        for a in assets:
+            e = sim.resolve(a)
+            nm = e["name"] + (suffix or "_copy")
+            sim.projects[nm.lower()] = {"id": "(new)", "name": nm,
+                                        "kind": e["kind"],
+                                        "folder": folder or e["folder"]}
+        shown = f" as {suffix!r} copies" if suffix else ""
+        return _mkrow(op, title, True,
+                      f"duplicate {len(assets)} asset(s){shown}"
+                      + (f" into {folder!r}" if folder else ""))
+
     elif op == "track":
         asset, track = str(step.get("asset") or "").strip(), str(step.get("track") or "").strip().lower()
         entry = sim.resolve(asset)
@@ -1208,6 +1675,41 @@ def _exec_step(storage, sim, step, op, row, title, notes):
         shown = repr(folder) if folder else "(root)"
         row(op, title, True, f"moved {len(moved)} asset(s) to {shown}")
 
+    elif op == "copy":
+        assets = step.get("assets") or []
+        if isinstance(assets, str):
+            assets = [assets]
+        folder = normalize_folder(step.get("folder")) or None
+        suffix = str(step.get("suffix") or "").strip()
+        made = []
+        for a in assets:
+            entry = sim.resolve(a)
+            if not entry:
+                raise ValueError(f"no asset called {a!r}")
+            out = storage.duplicate_project(entry["id"], folder=folder) or {}
+            new_id = out.get("newId") or ""
+            new_name = ((out.get("projects") or {}).get(new_id) or {}) \
+                .get("name") or (entry["name"] + "_copy")
+            if suffix:
+                try:
+                    out2 = storage.rename_project(new_id,
+                                                  f"{entry['name']}{suffix}") or {}
+                    nm = ((out2.get("projects") or {}).get(new_id) or {}).get("name")
+                    if nm:
+                        new_name = nm
+                except Exception:
+                    pass
+            if new_id:
+                sim.touched.add(new_id)
+                sim.projects[new_name.lower()] = {
+                    "id": new_id, "name": new_name,
+                    "kind": entry["kind"], "folder": folder or entry["folder"]}
+                sim.by_id[new_id] = sim.projects[new_name.lower()]
+            made.append(new_name)
+        row(op, title, True,
+            f"copied {len(made)} asset(s): " + ", ".join(made)
+            + (f" into {folder!r}" if folder else ""))
+
     elif op == "track":
         entry = sim.resolve(str(step.get("asset") or ""))
         if not entry:
@@ -1487,12 +1989,14 @@ def _plan_sections(storage, payload: dict):
             "",
             "Instead of one prompt per asset and one copy/paste per answer, answer",
             "this once with a PLAN: a JSON list of operations the studio executes",
-            "in order. The plan is walked PAGE BY PAGE - your machine steps (make,",
-            "compile, bind) run on their own, and your ask_human steps STOP for the",
-            "operator to do the part only a person can do: look at the result,",
-            "choose, confirm, answer a question. You get the real state below -",
-            "assets, folders, colours, textures, projects - so every step can name",
-            "things that exist.",
+            "in order. The loop is a RELAY: the operator only copies between you",
+            "and the studio. Your machine steps (make, compile, bind) run on their",
+            "own; after every batch the studio emits a REPORT you get back with",
+            "each step's full outcome and data. Your ask_human steps STOP only for",
+            "destructive approvals and creative forks; your relay steps hand the",
+            "operator a prompt to send to an AI outside this loop. You get the",
+            "real state below - assets, folders, colours, textures, projects -",
+            "so every step can name things that exist.",
             "",
             "Return ONLY one JSON object, in a ```json fence. No prose outside the",
             "fence.",
@@ -1508,8 +2012,9 @@ def _plan_sections(storage, payload: dict):
             '                      "source": "structure watchtower\\nmaterial wall stone_block ...",',
             '                      "note": "round 1"},',
             '      {"op": "open",    "assets": ["watchtower"]},',
-            '      {"op": "ask_human", "title": "Look at the tower",',
-            '        "message": "The first build is on stage. Turn it around; then continue.",',
+            '      {"op": "snapshot", "assets": ["watchtower"]},',
+            '      {"op": "ask_human", "title": "Approve the tower",',
+            '        "message": "The first build is on stage with its turnaround snapshot. Keep it?",',
             '        "expect": "confirm"},',
             '      {"op": "slotmap", "assets": ["watchtower"], "bind": {"#8A7A5A": "planks_worn"}}',
             "    ]",
@@ -1523,18 +2028,25 @@ def _plan_sections(storage, payload: dict):
             "",
             "  stage       {'op':'stage','name':'the keep'} - starts a page in the",
             "              runner. Group the steps of one idea on one page.",
-            "  ask_human   {'op':'ask_human','title':'Check the silhouette',",
-            "               'message':'The drone is on stage. Wings too thin?',",
-            "               'expect':'confirm'} - STOPS the plan until the operator",
-            "              answers. expect is one of:",
-            "                confirm   just read it and continue",
-            "                checklist the operator ticks every box you list in",
-            "                          'checklist': ['...', '...'] - use it for a",
-            "                          review they must actually perform",
-            "                choice    they pick one of 'choices': ['a', 'b'] - use",
-            "                          it when you need their judgement to continue",
-            "                text      they type an answer - it is handed back to",
-            "                          you in the next round",
+            "  ask_human   RESERVED for destructive approvals and creative forks:",
+            "               deleting things, overwriting work, a judgement only the",
+            "               operator can make. NEVER a checklist the studio can answer",
+            "               itself - the read ops and the report answer those. When", 
+            "               you do need one: {'op':'ask_human','title':'Delete the old',",
+            "               'message':'the tower_v1 was replaced - delete it?',",
+            "               'expect':'choice','choices':['yes, delete it','no, keep it']}",
+            "               expect is one of confirm / checklist / choice / text.",
+            "  relay       THE EXTERNAL AI TURN. When this plan needs something only",
+            "               an AI OUTSIDE this loop can produce - a fresh design, a",
+            "               texture set, an opinion - carry the prompt for it:",
+            "               {'op':'relay','title':'Ask your AI for the banner designs',",
+            "                'prompt':'<the full prompt the operator copies and sends>',",
+            "                'placeholder':'paste your AI's reply here'}.",
+            "               The runner shows the prompt with a COPY button and a box",
+            "               for the reply; the pasted reply rides the report back to",
+            "               you, and your NEXT plan can compile it. A plan that needs",
+            "               generated material without a relay step is a plan that",
+            "               guessed.",
             "  note        {'op':'note','text':'round 2 widens the arms'} - context",
             "              shown on the page. No action.",
             "  open        {'op':'open','assets':['watchtower']} - puts assets on",
@@ -1544,21 +2056,45 @@ def _plan_sections(storage, payload: dict):
             "  A good plan alternates: machine work, then a stop that looks at it.",
             "  Never ask a human to do something the studio can do in a step, and",
             "  never let many machine steps pile up with nothing shown in between.",
+            "  But never STOP the loop for information either - the read ops below",
+            "  return it straight into the report.",
         ]
 
     def lookup_op():
         return [
-            "THE LOOK-UP OP - read the studio, change nothing",
+            "THE READ OPS - read the studio, change nothing, get everything",
+            "",
+            "  These run in previews too, and their FULL data rides the report you",
+            "  get back - never a count with the names dropped. Use them instead",
+            "  of guessing, and instead of ask_human stops that only wanted to know",
+            "  these answers in the first place.",
             "",
             "  find      {'op':'find','assets':['mob_a','boss']} - tests whether each",
-            "            named asset EXISTS. The report says where each one lives",
-            "            and what track it is, and names the ones that are missing.",
+            "            named asset EXISTS; the report says where each lives, its",
+            "            track, and names the missing ones.",
             "  find      {'op':'find','folder':'mobs','name':'guard'} - what lives in",
-            "            a folder (optionally filtered by name). Add 'detail':true",
-            "            to also list each asset's colour slots.",
-            "  Use find FIRST when a plan depends on things you are not sure exist:",
-            "  it runs in previews too, so the operator sees the answer before",
-            "  anything runs. It never writes anything.",
+            "            a folder. 'detail':true adds each asset's colour slots.",
+            "  query     {'op':'query','what':'assets','folder':'mobs','limit':100,",
+            "            'offset':0,'search':'guard','track':'model','order':'newest'}",
+            "            - the paged library read. The report carries the FULL rows",
+            "            plus total/offset/next; a loop that needs all 1000 names",
+            "            pages through with offset until next is null. what is",
+            "            assets / tree (folder arrangement with assets inside) /",
+            "            catalog (counts by track and folder) / unfiled / textures.",
+            "  inspect   {'op':'inspect','assets':['guard_drone'],'source':true} -",
+            "            reads asset DEFINITIONS: the head revision's full source",
+            "            code, track, folder, colour slots, animation clips, bounds,",
+            "            compile errors. Find a bug, check a rig, quote a slot - without",
+            "            the operator opening anything. 'source':false skips the code.",
+            "  validate  {'op':'validate','folder':'village'} (or 'assets':[...], or",
+            "            nothing = the whole studio) - automated diagnostics: compile",
+            "            status, failing assets, unbound colour slots, heads with no",
+            "            geometry or no clips. The report carries issues[] - write the",
+            "            repair plan from it instead of asking for a QA checklist.",
+            "  snapshot  {'op':'snapshot','assets':['watchtower']} - asks the operator's",
+            "            viewport for a 4-angle turnaround image (one contact sheet);",
+            "            the report also carries each asset's bounds and clips. The",
+            "            operator pastes the image back with the JSON.",
         ]
 
     def library_ops():
@@ -1609,6 +2145,9 @@ def _plan_sections(storage, payload: dict):
             "             to get the rig's real bone list first.",
             '  rename   {"op":"rename","map":{"old_name":"new_name"}}',
             '  move     {"op":"move","assets":["a","b"],"folder":"mobs/guards"}',
+            '  copy     {"op":"copy","assets":["watchtower"],"folder":"village/north",',
+            '            "suffix":"_v2"} - duplicate assets with their whole history;',
+            '            the copy is <name>_copy (or <name><suffix>) in that folder.',
             '  track    {"op":"track","asset":"a","track":"prop"}',
             '  blockshape {"op":"blockshape","assets":["a"],"on":true} - only for',
             "             models/props that fit one block.",
@@ -1626,6 +2165,17 @@ def _plan_sections(storage, payload: dict):
             '                  "note": "one line on what this plan was for"}',
             "  Always include it when you can.",
             "",
+            "THE RELAY LOOP - what happens to your plan",
+            "  The operator pastes your plan into the studio and clicks RUN; that",
+            "  is ALL they ever do. Machine pages run on their own; after every",
+            "  page the studio emits a copyable REPORT (format strata.report.v2):",
+            "  each step's state (done / failed / read / not-run), its detail, and",
+            "  the FULL data of every read op (findings, query pages, inspected",
+            "  sources, validation issues) - never a truncated asset list. The",
+            "  operator pastes that report back to you and you write the next",
+            "  plan knowing exactly what happened. Plan for this: end read-heavy",
+            "  plans with the reads that tell you your next move.",
+            "",
             "RULES",
             "  - Reference assets by their exact name, case included.",
             "  - Create before compiling; folder before filing into it. Steps run",
@@ -1633,26 +2183,33 @@ def _plan_sections(storage, payload: dict):
             "  - Sources must be complete documents. Check them against the grammar",
             "    you were taught in the asset prompts; a failing compile is still",
             "    filed, but a passing one is the point.",
-            "  - Never invent a texture name or a colour: use the lists below.",
+            "  - Never invent a texture name or a colour: use the lists below, or",
+            "    query for the page you need.",
+            "  - Never ask the operator for information a read op returns: find,",
+            "    query, inspect and validate put it in the report by themselves.",
             "  - A step that cannot run is reported and skipped; the rest still",
             "    executes. Prefer many small steps over one clever one.",
             "  - If the plan needs assets that do not exist yet and you have no",
-            "    sources for them, say so in a note instead of inventing sources.",
-            "  - End with an ask_human (expect:text) when the next move depends on",
-            "    what the operator thinks of the result; their answer comes back",
+            "    sources for them, say so in a note - or carry a relay step with",
+            "    the prompt that would produce them - instead of inventing sources.",
+            "  - End with an ask_human (expect:text) only when the next move",
+            "    depends on what the OPERATOR thinks; their answer comes back",
             "    to you with the status of every step.",
             "",
             "A MINIMAL BUT COMPLETE EXAMPLE",
             '  {"format": "strata.plan.v2", "steps": [',
             '    {"op": "stage", "name": "the plaza floor"},',
+            '    {"op": "query", "what": "assets", "folder": "village", "limit": 40},',
+            '    {"op": "validate", "folder": "village"},',
             '    {"op": "folder", "path": "village/plaza"},',
             '    {"op": "create", "name": "plaza_bench", "track": "prop", "folder": "village/plaza"},',
             '    {"op": "compile", "asset": "plaza_bench", "source": "prop plaza_bench\\n..."},',
             '    {"op": "scope", "level": "folder", "path": "village/plaza",',
             '     "key": "slot_bindings", "value": {"#8A7A5A": "planks_worn"}},',
             '    {"op": "open", "assets": ["plaza_bench"]},',
+            '    {"op": "snapshot", "assets": ["plaza_bench"]},',
             '    {"op": "ask_human", "title": "Bench on stage",',
-            '     "message": "Oak planks on iron legs. Good scale next to the tower?",',
+            '     "message": "Oak planks on iron legs, snapshot attached. Good scale next to the tower?",',
             '     "expect": "choice", "choices": ["good, keep it", "too small", "too big"]}',
             "  ]}",
         ]

@@ -311,7 +311,9 @@ def slotmap_prompt_batch(assets: list, textures: list, ask: str = "") -> str:
                      + (f'  [currently {now}]' if now else "  [flat colour]"))
     if unseen:
         L.append(f'  ... and {len(unseen)} more not listed. Never invent an asset name:')
-        L.append('  if the plan needs one of them, say which and the operator will ask again.')
+        L.append('  if the plan needs one of them, the plan query op reads them:')
+        L.append('  {"op":"query","what":"assets","folder":"...","limit":100}')
+        L.append('  or the operator will ask again.')
     L += ["", "TEXTURES YOU MAY NAME",
           "  Exactly these names. One that is not here is dropped and the",
           "  colour stays flat."]

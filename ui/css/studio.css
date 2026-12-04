@@ -1032,3 +1032,45 @@
   #plan-steps-preview::-webkit-scrollbar-thumb, #plan-steps-body::-webkit-scrollbar-thumb {
     background: rgba(255, 255, 255, 0.18); border-radius: 3px; }
 
+
+  /* --- the relay round: project versions + the plan-steps preview fix ----
+   * PROJECT VERSIONS: the studio's own git modal. Same centred,
+   * viewport-capped shape as every dialog in the app. */
+  #vcs-modal {
+    position: fixed; inset: 0; z-index: 300;
+    display: flex; align-items: center; justify-content: center;
+    padding: clamp(12px, 5vh, 64px) clamp(12px, 6vw, 80px);
+    background: rgba(4, 5, 8, 0.62);
+    backdrop-filter: blur(6px);
+    -webkit-backdrop-filter: blur(6px);
+  }
+  #vcs-modal.hidden { display: none !important; }
+  #vcs-card {
+    width: min(760px, 100%);
+    max-height: min(88vh, 900px);
+    display: flex; flex-direction: column; min-height: 0;
+    background: rgba(18, 20, 26, 0.96);
+    border: 1px solid rgba(255, 255, 255, 0.16);
+    border-radius: 22px;
+    box-shadow: 0 32px 80px -12px rgba(0, 0, 0, 0.85),
+                inset 0 1px 0 rgba(255, 255, 255, 0.16);
+    overflow: hidden;
+  }
+  /* THE PLAN-STEPS PREVIEW, UNCLIPPED: the prompt pane is a real scroll
+   * area with a taller cap and its own grip of height, inside a body that
+   * scrolls the WHOLE form - "the scroll doesn't suffice" is over. The
+   * pane grows with the prompt up to the cap, then scrolls inside. */
+  #plan-steps-preview {
+    max-height: min(38vh, 420px);
+    min-height: 120px;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+  /* The asset picker at ANY library size: the card grid renders in
+   * chunks (60 at a time) with a SHOW MORE row, instead of building 1000
+   * cards in one paint. */
+  .picker-count-pill {
+    font-size: 9px; padding: 1px 7px; border-radius: 9999px;
+    background: rgba(255,255,255,0.06); border: 1px solid rgba(255,255,255,0.1);
+    color: #a1a1aa;
+  }

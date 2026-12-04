@@ -31,6 +31,127 @@ def _now() -> str:
     return datetime.datetime.now().isoformat(timespec="seconds")
 
 
+# ---- the little expression language for CONTROL OPS (for/while/if/let) ----
+# $variables with + - * / % and parentheses, comparisons == != < <= > >=,
+# and/or/not. Evaluated on numbers; a bare $name that holds a string stays a
+# string so 'at': ['$x', 0, 1] still works when a loop sets text. Deliberately
+# tiny: it exists so a wall is written once, not so a game is scripted here.
+
+import operator as _op
+
+_EXPR_BIN = {
+    "+": _op.add, "-": _op.sub, "*": _op.mul, "/": _op.truediv, "%": _op.mod,
+}
+
+
+def _tok(expr):
+    return re.findall(r"\$\w+|\d+\.?\d*|[()\[\],]|==|!=|<=|>=|<|>|\band\b|\bor\b|\bnot\b|[-+*/%]",
+                      str(expr) if expr is not None else "")
+
+
+def _atom(tokens, vars_):
+    if not tokens:
+        raise ValueError("empty expression")
+    t = tokens.pop(0)
+    if t == "(":
+        v = _or_expr(tokens, vars_)
+        if not tokens or tokens.pop(0) != ")":
+            raise ValueError("missing )")
+        return v
+    if t == "not":
+        return not _truthy(_atom(tokens, vars_))
+    if t == "-":
+        return -_atom(tokens, vars_)
+    if t.startswith("$"):
+        if t not in vars_:
+            raise ValueError(f"{t} was never set - add a let step first")
+        return vars_[t]
+    try:
+        return float(t) if "." in t else int(t)
+    except ValueError:
+        raise ValueError(f"cannot read {t!r} as a value")
+
+
+def _term(tokens, vars_):
+    v = _atom(tokens, vars_)
+    while tokens and tokens[0] in ("*", "/", "%"):
+        o = tokens.pop(0)
+        b = _atom(tokens, vars_)
+        if o == "/" and isinstance(v, (int, float)) and b == 0:
+            raise ValueError("division by zero")
+        v = _EXPR_BIN[o](v, b)
+    return v
+
+
+def _sum_expr(tokens, vars_):
+    v = _term(tokens, vars_)
+    while tokens and tokens[0] in ("+", "-"):
+        o = tokens.pop(0)
+        v = _EXPR_BIN[o](v, _term(tokens, vars_))
+    return v
+
+
+def _cmp_expr(tokens, vars_):
+    v = _sum_expr(tokens, vars_)
+    while tokens and tokens[0] in ("==", "!=", "<", "<=", ">", ">="):
+        o = tokens.pop(0)
+        b = _sum_expr(tokens, vars_)
+        v = {"==": v == b, "!=": v != b, "<": v < b,
+            "<=": v <= b, ">": v > b, ">=": v >= b}[o]
+    return v
+
+
+def _and_expr(tokens, vars_):
+    v = _cmp_expr(tokens, vars_)
+    if tokens and tokens[0] == "and":
+        v = _truthy(v)
+        while tokens and tokens[0] == "and":
+            tokens.pop(0)
+            b = _truthy(_cmp_expr(tokens, vars_))
+            v = v and b
+    return v
+
+
+def _or_expr(tokens, vars_):
+    v = _and_expr(tokens, vars_)
+    if tokens and tokens[0] == "or":
+        v = _truthy(v)
+        while tokens and tokens[0] == "or":
+            tokens.pop(0)
+            b = _truthy(_and_expr(tokens, vars_))
+            v = v or b
+    return v
+
+
+def _truthy(v):
+    """What counts as true: the usual JSON-y rules."""
+    if isinstance(v, str):
+        return v.strip() not in ("", "false", "0", "no")
+    return bool(v)
+
+
+def _eval_expr(expr, vars_, what="value"):
+    """Evaluate one expression against the variables.
+
+    A plain number (JSON int/float) passes straight through - most fields
+    are numbers, not strings, and 0 is a real value not a falsy one.
+    """
+    if isinstance(expr, (int, float)) and not isinstance(expr, bool):
+        return expr
+    tokens = _tok(expr)
+    if not tokens:
+        raise ValueError(f"{what} is empty")
+    v = _or_expr(tokens, vars_)
+    if tokens:
+        raise ValueError(f"{what}: could not read past {' '.join(tokens[:4])!r}")
+    return v
+
+
+def _eval_cond(expr, vars_):
+    """A condition string -> bool."""
+    return _truthy(_eval_expr(expr, vars_, "condition"))
+
+
 # The Core 12, locked with the engine (structurebridge.py FORMS). Kept here
 # as data so the storage layer can validate without importing the compiler
 # (the studio must run with the compilers absent).
@@ -420,10 +541,131 @@ class WorldMixin:
         # camera). They ride the response, never the saved world.
         events = []
 
-        for step in (doc.get("ops") or []):
+        # ---- CONTROL OPS: set / for / while / if / repeat ----------------
+        # A wall of 40 identical rows used to be 40 pasted ops. The control
+        # layer expands loops and conditionals into flat ops BEFORE anything
+        # runs, with arithmetic on $variables in every numeric field, so a
+        # build is written once and stamped many times. Expansion is capped
+        # so a runaway loop cannot eat the studio.
+        MAX_EXPANSION = 20000
+
+        def _num(expr, what="value"):
+            """Evaluate a number or a $variable expression."""
+            v = _eval_expr(expr, vars_, str(what))
+            try:
+                return int(round(float(v)))
+            except (TypeError, ValueError):
+                raise ValueError(f"{what} must be a number, got {expr!r}")
+
+        def _substitute(node):
+            """Replace $vars / $var arithmetic inside strings, lists, dicts."""
+            if isinstance(node, str):
+                if "$" in node:
+                    parts = re.split(r"(\$\w+)", node)
+                    if len(parts) > 1:
+                        try:
+                            # a pure arithmetic expression like "$i*2+1"
+                            return _num(node)
+                        except ValueError:
+                            return "".join(
+                                str(_eval_expr(p, vars_, "field")) if p.startswith("$") else p
+                                for p in parts)
+                return node
+            if isinstance(node, list):
+                return [_substitute(x) for x in node]
+            if isinstance(node, dict):
+                return {k: _substitute(v) for k, v in node.items()}
+            return node
+
+        def _expand(ops, depth=0):
+            if depth > 8:
+                raise ValueError("control ops nested deeper than 8 levels")
+            out = []
+            for step in ops:
+                if not isinstance(step, dict):
+                    out.append(step)
+                    continue
+                cop = str(step.get("op") or "").strip().lower()
+                if cop in ("elseif", "elif", "else", "end", "do", "then"):
+                    raise ValueError(
+                        f"world control op {cop!r} is not a JSON op; the control "
+                        "ops are for/while/if/repeat/let with a 'body' array")
+                if cop == "let":
+                    name = str(step.get("var") or step.get("name") or "").strip()
+                    if not name:
+                        raise ValueError("let needs 'var': '$name'")
+                    if not name.startswith("$"):
+                        name = "$" + name
+                    vars_[name] = _eval_expr(step.get("value"), vars_, name)
+                    out.append({"op": "note", "text": f"set {name}"})
+                elif cop == "for":
+                    var = str(step.get("var") or "$i").strip()
+                    if not var.startswith("$"):
+                        var = "$" + var
+                    a = _num(step.get("from") or step.get("start") or 0, "from")
+                    b = step.get("to") if step.get("to") is not None else step.get("end")
+                    b = _num(b if b is not None else a, "to")
+                    stepv = _num(step.get("step") or step.get("by") or 1, "step")
+                    if stepv == 0:
+                        raise ValueError("for with step 0 never ends")
+                    body = step.get("body") or step.get("ops") or step.get("do") or []
+                    n = 0
+                    i = a
+                    while (stepv > 0 and i <= b) or (stepv < 0 and i >= b):
+                        if len(out) + n > MAX_EXPANSION:
+                            raise ValueError(
+                                f"for expands past the {MAX_EXPANSION}-op ceiling;"
+                                " lower the range or split the loop")
+                        vars_[var] = i
+                        out.extend(_expand(body, depth + 1))
+                        i += stepv
+                        n += 1
+                        if n > MAX_EXPANSION:
+                            raise ValueError("for body never finished - step 0?")
+                elif cop == "repeat":
+                    body = step.get("body") or step.get("ops") or step.get("do") or []
+                    times = _num(step.get("times") or step.get("count") or 1, "times")
+                    for _ in range(max(0, min(times, MAX_EXPANSION))):
+                        out.extend(_expand(body, depth + 1))
+                elif cop == "while":
+                    cond = str(step.get("cond") or step.get("while") or "").strip()
+                    body = step.get("body") or step.get("ops") or step.get("do") or []
+                    guard = 0
+                    while _truthy(_eval_cond(cond, vars_)):
+                        guard += 1
+                        if guard > 10000 or len(out) > MAX_EXPANSION:
+                            raise ValueError(
+                                "while ran past 10000 passes - is the condition "
+                                "ever false? (the loop variable must change)")
+                        out.extend(_expand(body, depth + 1))
+                elif cop == "if":
+                    cond = str(step.get("cond") or step.get("if") or "").strip()
+                    body = step.get("then") or step.get("body") or []
+                    other = step.get("else") or []
+                    if _truthy(_eval_cond(cond, vars_)):
+                        out.extend(_expand(body, depth + 1))
+                    else:
+                        out.extend(_expand(other, depth + 1))
+                else:
+                    out.append(_substitute(step))
+            return out
+
+        raw_ops = doc.get("ops") or []
+        has_control = any(isinstance(s, dict) and str(s.get("op") or "").strip().lower()
+                          in ("let", "for", "repeat", "while", "if") for s in raw_ops)
+        vars_ = {}
+        ops = _expand(raw_ops) if has_control else raw_ops
+        if has_control:
+            report.append(f"control ops expanded: {len(raw_ops)} written -> "
+                          f"{len(ops)} real op(s)"
+                          + (f" · variables: {', '.join(sorted(vars_))}" if vars_ else ""))
+
+        for step in ops:
             if not isinstance(step, dict):
                 continue
             op = str(step.get("op") or "").strip().lower()
+            if op == "note":        # let() emits these; inert
+                continue
             try:
                 if op in ("place", "set"):
                     p = _xyz(step.get("at"))

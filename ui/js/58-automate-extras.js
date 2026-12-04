@@ -139,6 +139,7 @@
     body.innerHTML = r.entries.map(e => {
       const sig = e.signature || {};
       const bad = (e.steps || []).filter(s => s.ok === false).length;
+      const canReopen = !!(e.planText || '').trim();
       return `<div class="rounded-2xl border ${bad ? 'border-red-400/25 bg-red-400/[0.04]' : 'border-white/[0.08] bg-white/[0.03]'} p-3 flex flex-col gap-1.5" data-autohist-entry="${e.id}">
         <div class="flex items-center gap-2 min-w-0 flex-wrap">
           <span class="font-mono text-[9px] px-1.5 py-0.5 rounded-full ${bad ? 'bg-red-400/15 text-red-200' : 'bg-emerald-400/10 text-emerald-300'} border ${bad ? 'border-red-400/25' : 'border-emerald-400/25'} shrink-0">${bad ? bad + ' FAILED' : 'OK'}</span>
@@ -152,6 +153,7 @@
             <span class="block h-full ${e.progress >= 100 ? 'bg-emerald-400/70' : 'bg-amber-300/80'}" style="width:${Math.max(3, e.progress)}%"></span>
           </span>
           <span class="font-mono text-[9px] text-zinc-400 shrink-0">${e.stepDone}/${e.stepCount} steps · ${e.progress}%</span>
+          ${canReopen ? `<button class="font-mono text-[9px] px-2.5 py-1 rounded-full bg-amber-400/15 hover:bg-amber-400/25 border border-amber-400/30 text-amber-200 font-bold tactile-btn shrink-0" data-autohist-reopen="${e.id}" title="Reopen this automation in the plan runner - it runs again from page 1">REOPEN</button>` : ''}
         </div>
         <details class="group">
           <summary class="font-mono text-[9.5px] text-zinc-500 hover:text-zinc-300 cursor-pointer select-none">the steps</summary>
@@ -165,6 +167,15 @@
         </details>
       </div>`;
     }).join('');
+    // REOPEN: a plan that ran once can run again - or finish, if it never
+    // did. The plan's own text rides the history entry since this round.
+    body.querySelectorAll('[data-autohist-reopen]').forEach(b =>
+      b.addEventListener('click', () => {
+        const e = (r.entries || []).find(x => String(x.id) === b.dataset.autohistReopen);
+        if (!e || !e.planText) return;
+        openPlanRunner(e.planText);
+        toast('AUTOMATION REOPENED', 'It loads into the plan runner from page 1 - re-run the pages you want.', 'ok');
+      }));
   }
 
   function openAutomationHistory() { paintAutomationHistory(); }

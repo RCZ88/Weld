@@ -833,13 +833,38 @@
     const p = getActiveProject();
     const base = [
       { label: 'New asset', kbd: 'N', icon: 'add_box', run: openNewDesign },
+      { label: 'Create — one or a batch, describe or paste output', kbd: '', icon: 'playlist_add', run: () => openBulk() },
+      { label: 'Intake — file a pasted AI answer, many assets at once', kbd: '', icon: 'move_to_inbox', run: () => openIntakeCarrying() },
+      { label: 'SELECT BATCH PROCESSES — every batch op, on the ticked assets', kbd: '', icon: 'checklist',
+        run: () => {
+          const ids = (state.selection || []).filter(id => state.projects[id]);
+          if (!ids.length) { toast('NOTHING TICKED', 'Tick assets in the library first — the batch door aims at exactly what is ticked.', 'warn'); return; }
+          openSelBatch(ids.slice());
+        } },
+      { label: 'BATCH FIX — every error in a folder, one round', kbd: '', icon: 'healing', run: () => bwOpen('fix') },
+      { label: 'RESTYLE FOLDER — one style lock, every asset in a folder', kbd: '', icon: 'palette', run: () => bwOpen('restyle') },
+      { label: 'Map textures across many assets', kbd: '', icon: 'texture', run: openBatchMapping },
+      { label: 'The errors panel — per folder, per asset, fixable from here', kbd: '', icon: 'error', run: openErrorsPanel },
       { label: 'What each build type can do — the feature matrix', kbd: '', icon: 'fact_check', run: () => openFeatureMatrix('') },
       { label: 'The LOCKS page — every style, animation lock & scoped default', kbd: '', icon: 'lock', run: () => openLocksPage() },
       { label: 'Run a plan (paste or link)', kbd: '', icon: 'route', run: () => openRunbook() },
+      { label: 'The plan prompt, in steps — scope, fields, task', kbd: '', icon: 'linear_scale', run: openPlanSteps },
+      { label: 'Automation history — what ran, what failed', kbd: '', icon: 'history_toggle_off', run: openAutomationHistory },
+      { label: 'Sources — which AI made what', kbd: '', icon: 'fingerprint', run: openSourcesView },
       { label: 'Scene mode — place several assets together', kbd: '', icon: 'theater_comedy', run: () => setSceneMode(true) },
       { label: 'World builder — place blocks on a big canvas', kbd: '', icon: 'deployed_code', run: () => setWorldMode(true) },
+      ...(window.__worldModeOn ? [
+        { label: 'World: copy the ops prompt (staged asset list)', kbd: '', icon: 'content_copy', run: worldCopyPrompt },
+        { label: 'World: what\u2019s in the prompt — every section + its size', kbd: '', icon: 'segment', run: () => worldPromptManifest() },
+        { label: 'World: FOLDER NAME PAGES — answer the AI\u2019s stage-2 ask', kbd: '', icon: 'folder_special', run: worldFolderPages },
+        { label: 'World: copy this world as JSON', kbd: '', icon: 'data_object', run: worldCopyJson },
+        { label: 'World: AI picks the textures', kbd: '', icon: 'texture', run: () => worldTexAiRound() },
+      ] : []),
+      { label: 'Project versions — the studio\u2019s own git (status · commit · log · restore)', kbd: '', icon: 'commit', run: () => openProjectVersions() },
       { label: 'Statistics — blocks, colours, lines, the day series', kbd: '', icon: 'query_stats', run: () => openStatsScreen() },
       { label: 'Cleanup — the blank assets and empty folders', kbd: '', icon: 'cleaning_services', run: () => openCleanup() },
+      { label: 'AUTOMATE panel — the batch workshop, history, sources', kbd: '', icon: 'smart_toy',
+        run: () => { const b = document.getElementById('slab-mode-automate'); if (b) b.click(); } },
       { label: 'Back to build mode (one asset)', kbd: '', icon: 'view_in_ar', run: () => { setSceneMode(false); if (worldModeOn) setWorldMode(false); } },
       { label: 'Resume the plan in progress', kbd: '', icon: 'resume', run: () => {
           const saved = planLoadSaved();
@@ -848,6 +873,8 @@
         } },
       { label: 'Open branch map', kbd: 'B', icon: 'hub', run: openBranchMap },
       { label: 'Studio settings & LLM relay', kbd: ',', icon: 'tune', run: openSettings },
+      ...(p ? [{ label: 'Identity card — everything about the open asset', kbd: '', icon: 'badge',
+        run: () => openIdentityCard(p.id) }] : []),
       { label: 'Compile the pasted response', kbd: '', icon: 'play_circle', run: () => document.getElementById('compile-btn').click() },
       { label: 'Copy the compiled prompt', kbd: '', icon: 'content_copy', run: () => document.getElementById('copy-dsl-btn').click() },
       { label: 'Export revision bundle (.zip)', kbd: '', icon: 'archive', run: () => triggerExport('zip') },
@@ -858,7 +885,8 @@
       { label: 'View compiler report', kbd: '', icon: 'assignment', run: () => switchRightTab('report') },
       { label: 'Compare revisions', kbd: '', icon: 'difference', run: () => switchRightTab('diff') },
       { label: 'View prompt history', kbd: '', icon: 'history', run: () => switchRightTab('history') },
-      { label: 'Texture library — import your own PNG', kbd: '', icon: 'texture', run: openTexLib },
+      { label: 'Texture library — groups, palettes, import your own PNG', kbd: '', icon: 'texture', run: openTexLib },
+      { label: 'All prompts — copy any, or paste a reply to its door', kbd: 'P', icon: 'forum', run: () => openPromptPalette() },
       { label: 'Toggle 2D blueprints', kbd: '', icon: 'square_foot', run: toggleOrtho },
       { label: 'Reset the 3D view', kbd: 'F', icon: 'recenter', run: () => document.getElementById('cam-reset').click() },
       { label: 'Toggle the floor grid', kbd: 'G', icon: 'grid_on', run: () => document.getElementById('cam-floor').click() },

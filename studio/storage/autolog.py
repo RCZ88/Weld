@@ -37,14 +37,26 @@ class AutoLogMixin:
                     ok INTEGER NOT NULL DEFAULT 1
                 );
                 """)
+            # The plan's own text, so a closed (but unfinished) plan can be
+            # REOPENED from the history. Added by ALTER on older databases:
+            # no existing table is ever rebuilt.
+            cols = {r[1] for r in conn.execute(
+                "PRAGMA table_info(automation_log)").fetchall()}
+            if "plan_text" not in cols:
+                conn.execute("ALTER TABLE automation_log ADD COLUMN plan_text TEXT NOT NULL DEFAULT ''")
 
     # ------------------------------------------------------------------
     # Writing
     # ------------------------------------------------------------------
     def log_automation(self, kind: str, summary: str = "", steps=None,
-                       counts=None, signature=None, ok: bool = True) -> dict:
+                       counts=None, signature=None, ok: bool = True,
+                       plan_text: str = "") -> dict:
         """One executed automation: a plan page, a whole runbook, a batch
-        mapping - anything the machine did on the operator's behalf."""
+        mapping - anything the machine did on the operator's behalf.
+
+        plan_text carries the plan itself when there is one, so the history
+        can REOPEN an automation in the runner long after the runner closed.
+        """
         self._ensure_autolog_table()
         steps = steps if isinstance(steps, list) else []
         counts = counts if isinstance(counts, dict) else {}
@@ -52,10 +64,11 @@ class AutoLogMixin:
         with self._connect() as conn:
             conn.execute(
                 "INSERT INTO automation_log (at, kind, summary, steps_json,"
-                " counts_json, signature_json, ok) VALUES (?,?,?,?,?,?,?)",
+                " counts_json, signature_json, ok, plan_text) VALUES (?,?,?,?,?,?,?,?)",
                 (_now(), str(kind or "plan")[:40], str(summary or "")[:500],
                  json.dumps(steps)[:120000], json.dumps(counts)[:4000],
-                 json.dumps(signature)[:4000], 1 if ok else 0))
+                 json.dumps(signature)[:4000], 1 if ok else 0,
+                 str(plan_text or "")[:200000]))
         return {"ok": True}
 
     def clear_automation(self) -> dict:
@@ -74,7 +87,7 @@ class AutoLogMixin:
         with self._connect() as conn:
             rows = conn.execute(
                 "SELECT id, at, kind, summary, steps_json, counts_json,"
-                " signature_json, ok FROM automation_log"
+                " signature_json, ok, plan_text FROM automation_log"
                 " ORDER BY id DESC LIMIT ?", (limit,)).fetchall()
         out = []
         for r in rows:
@@ -100,6 +113,7 @@ class AutoLogMixin:
                 "progress": (round(100 * done / len(steps), 1)
                              if steps else (100.0 if r["ok"] else 0.0)),
                 "counts": counts,
+                "planText": r["plan_text"] or "",
             })
         # The overall picture: how many automations, how much of them ran.
         total_done = sum(e["stepDone"] for e in out)

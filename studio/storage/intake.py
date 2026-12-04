@@ -24,6 +24,7 @@ from pathlib import Path
 from urllib.parse import unquote, urlparse
 
 from studio.dsl import (TRACK_KINDS, detect_kind_from_source, document_name,
+                        clean_dsl_text,
                         normalize_folder, parse_ai_signature, parse_asset_notes,
                         split_documents)
 from studio.util import now_iso
@@ -460,26 +461,33 @@ class IntakeMixin:
         asset was, without asking. Not any more. `dup` says what to do:
           ask     - (the default) nothing is written; the response carries
                     needsDecision + the collisions, and the UI asks:
-                    new version (replace the head), a new copy, or skip.
+                    REPLACE (overwrite the head in place), new version
+                    (add one on top), a new copy, or skip.
+          replace - every collision's HEAD REVISION is overwritten by its
+                    document, in place (same tag, new source).
           version - every collision becomes a new version of the asset.
           copy    - every collision becomes a NEW asset named <name>_2,
                     <name>_3 ... - the original is never touched.
           skip    - collisions are reported and not filed.
-        `decisions` overrides per document: {"<name>": "version"|"copy"|"skip"}.
+        `decisions` overrides per document:
+        {"<name>": "replace"|"version"|"copy"|"skip"}.
         The same decision can be applied to the whole batch in one re-send.
+        Each collision row carries the existing asset's folder, head tag,
+        head date and head status, so the dialog can say exactly WHAT is
+        being replaced and WHERE it lives.
         """
         text = payload.get("text") or ""
         mode = (payload.get("mode") or "auto").lower()
         if mode not in ("auto", "versions", "assets"):
             mode = "auto"
         dup = str(payload.get("dup") or "ask").strip().lower()
-        if dup not in ("ask", "version", "copy", "skip"):
+        if dup not in ("ask", "replace", "version", "copy", "skip"):
             dup = "ask"
         decisions = payload.get("decisions") or {}
         if not isinstance(decisions, dict):
             decisions = {}
         decisions = {str(k).lower(): str(v).lower() for k, v in decisions.items()
-                     if str(v).lower() in ("version", "copy", "skip")}
+                     if str(v).lower() in ("replace", "version", "copy", "skip")}
         folder = normalize_folder(payload.get("folder"))
         # One import, one dated folder, so a batch stays together instead of
         # scattering into whatever folder happened to be selected.
@@ -498,6 +506,22 @@ class IntakeMixin:
                 "No design documents found in that text. A document starts with "
                 "`model`, `design` or `texture`, ideally inside a fenced block."
             )
+        # KEEP ONLY THE DSL. A pasted .txt round carries the AI's chatter -
+        # "Here are the 4 models", "1. tower - the keep", "Batch count: 4" -
+        # and the compiler reads those as broken statements. The cleaner
+        # keeps each document's real lines and drops everything whose first
+        # word is not one of ours, and SAYS how much went (clean=false keeps
+        # every line, for the rare paste where the prose was wanted).
+        clean_mode = str(payload.get("clean", "true")).strip().lower() \
+            not in ("false", "0", "no", "off")
+        cleaned_lines = 0
+        if clean_mode:
+            cleaned_docs = []
+            for d in docs:
+                c, n = clean_dsl_text(d)
+                cleaned_lines += n
+                cleaned_docs.append(c if c.strip() else d)
+            docs = cleaned_docs
         # The AI's own commentary: the one-line summary under each
         # '## <asset>' header, the deviations, and - when it signs its
         # work - the signature object. These become the revision notes
@@ -506,6 +530,17 @@ class IntakeMixin:
         # for pasted answers, not only for plans).
         ai_notes = parse_asset_notes(text)
         ai_sig = parse_ai_signature(text)
+        # The REQUIRED provenance the operator fills in the intake popup
+        # (WHICH AI / WHICH CHAT) beats whatever the pasted text carried -
+        # the field exists so a source can be traced even when the model
+        # never signed its own reply.
+        if isinstance(payload.get("signature"), dict) and payload["signature"]:
+            ai_sig = ai_sig if isinstance(ai_sig, dict) else {}
+            for k, v in payload["signature"].items():
+                if v:
+                    ai_sig[str(k)] = str(v)[:400]
+            ai_sig["by"] = str(ai_sig.get("by") or payload["signature"].get("by")
+                               or ai_sig.get("model") or "operator")[:80]
         if len(docs) > 24:
             raise ValueError(f"{len(docs)} documents is more than one intake should carry. Keep it under 24.")
 
@@ -533,9 +568,24 @@ class IntakeMixin:
                     c = conn.execute(
                         "SELECT COUNT(*) AS n FROM commits WHERE project_id=?",
                         (pid,)).fetchone()
+                    # What the decision is ABOUT: where the asset lives and
+                    # which revision its head is, so the dialog can say
+                    # 'replaces v4 (PASS, 12-03) of village/tower' instead
+                    # of just a bare name.
+                    prow = conn.execute(
+                        "SELECT folder FROM projects WHERE id=?", (pid,)).fetchone()
+                    hrow = conn.execute(
+                        "SELECT tag, status, errors, created_at FROM commits "
+                        "WHERE project_id=? ORDER BY seq DESC LIMIT 1",
+                        (pid,)).fetchone()
                 collisions.append({
                     "index": i, "name": name, "existingId": pid,
                     "revisions": c["n"] if c else 0,
+                    "folder": (prow["folder"] if prow else "") or "",
+                    "headTag": hrow["tag"] if hrow else "",
+                    "headStatus": hrow["status"] if hrow else "",
+                    "headDate": (hrow["created_at"] or "")[:10] if hrow else "",
+                    "headErrors": hrow["errors"] if hrow else 0,
                 })
             if collisions:
                 boot = self.get_bootstrap_state()
@@ -545,12 +595,14 @@ class IntakeMixin:
                     # normal, successful outcome of this route.
                     "ok": True, "needsDecision": True,
                     "collisions": collisions,
+                    "destination": folder,
                     "message": (
                         f"{len(collisions)} document(s) name an asset that already exists. "
-                        "Nothing has been written. Choose per name - ADD AS NEW VERSION "
-                        "(replaces the head revision), CREATE A COPY (new asset, the "
-                        "original untouched), or SKIP - or apply one choice to all, "
-                        "then file again."),
+                        "Nothing has been written. Choose per name - REPLACE (the head "
+                        "revision's source is overwritten, in place), NEW VERSION (added "
+                        "on top, the head moves), NEW COPY (a new asset, the original "
+                        "untouched), or SKIP - or apply one choice to all, then file "
+                        "again."),
                     "projects": boot.get("projects"), "folders": boot.get("folders"),
                 }
 
@@ -594,7 +646,8 @@ class IntakeMixin:
                     if pid:
                         # The duplicate decision: explicit per-name wins, then
                         # the batch-wide policy. copy re-routes to a new asset
-                        # under a fresh name; skip files nothing at all.
+                        # under a fresh name; skip files nothing at all;
+                        # replace overwrites the head revision in place.
                         how = decisions.get(name.lower(), dup)
                         if how == "copy":
                             pid, route = "", "asset"
@@ -604,6 +657,25 @@ class IntakeMixin:
                                 "index": i, "name": name, "projectId": "", "kind": kind,
                                 "route": "skipped", "tag": "", "status": "SKIP",
                                 "errors": 0, "error": "skipped by duplicate choice",
+                            })
+                            continue
+                        elif how == "replace":
+                            rep = self.replace_head_commit({
+                                "projectId": pid,
+                                "rawAiResponse": doc,
+                                "userPrompt": note or want_brief or f"Intake {i} of {len(docs)}",
+                                "note": ai_note or note or want_brief
+                                        or f"Intake {i} of {len(docs)}",
+                                "style": payload.get("style"),
+                            })
+                            by_name.setdefault(name or pid, pid)
+                            if ai_sig:
+                                signed_pids.append(pid)
+                            results.append({
+                                "index": i, "name": name or pid, "projectId": pid,
+                                "kind": kind, "route": "replace",
+                                "tag": rep["tag"], "status": rep["status"],
+                                "errors": rep["errors"], "error": "",
                             })
                             continue
                         # how == "version" (or the ask gate already returned)
@@ -675,6 +747,7 @@ class IntakeMixin:
         boot = self.get_bootstrap_state(full_ids=made or (target and [target]) or [])
         boot["intake"] = results
         boot["batchFolder"] = folder if batch_id else ""
+        boot["cleanedLines"] = cleaned_lines
         if ai_sig:
             boot["signature"] = ai_sig
         return boot

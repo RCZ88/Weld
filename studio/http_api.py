@@ -49,7 +49,7 @@ SCRIPT_DIR = Path(__file__).resolve().parent.parent
 # shows it in the header (#build-stamp) and /api/health reports it, so
 # "which build is running?" always has a one-glance answer. Keep it in
 # sync with the stamp in ui/index.html when you bump it.
-BUILD_ID = "2026.12.2-5"
+BUILD_ID = "2026.12.3-2"
 
 
 
@@ -568,6 +568,15 @@ def make_handler(storage: StudioStorage, html_path: Path):
                 if path == "/api/sources":
                     return self._send_json(storage.sources_overview())
 
+                if path == "/api/vcs/status":
+                    return self._send_json(storage.vcs_status())
+                if path == "/api/vcs/log":
+                    try:
+                        limit = int((parsed.query or "").split("limit=")[-1].split("&")[0] or 100)
+                    except Exception:
+                        limit = 100
+                    return self._send_json(storage.vcs_log(limit=limit))
+
                 if path == "/api/errors":
                     # The failing head revisions, counted at every scope:
                     # what the header badge shows, what the errors panel
@@ -938,13 +947,32 @@ def make_handler(storage: StudioStorage, html_path: Path):
                     # The prompt rides the CURRENT world document: the
                     # canvas, the materials, what stands where, what moves.
                     # Without it the AI is asked to extend a place it
-                    # cannot see.
-                    from studio.prompts import world_prompt
+                    # cannot see. assetMode selects how the library is
+                    # presented: staged (a compact catalog + one name page,
+                    # the AI asks for the folder pages it needs) or full
+                    # (every name, up to the cap).
+                    # manifest=true answers "what's in the prompt" WITHOUT
+                    # building it: every section with its real size - the
+                    # world panel's WHAT'S IN THE PROMPT card.
+                    from studio.prompts import world_prompt, world_prompt_manifest
                     w = body.get("world")
                     if not isinstance(w, dict):
                         # accept the doc under "doc" too (plan steps)
                         w = body.get("doc") if isinstance(body.get("doc"), dict) else {}
-                    txt = world_prompt(storage, w)
+                    asset_mode = str(body.get("assetMode") or "staged").lower()
+                    if asset_mode not in ("staged", "full"):
+                        asset_mode = "staged"
+                    try:
+                        name_limit = int(body.get("nameLimit") or 60)
+                    except (TypeError, ValueError):
+                        name_limit = 60
+                    name_limit = max(10, min(300, name_limit))
+                    if str(body.get("manifest") or "").lower() in ("1", "true", "yes"):
+                        return self._send_json(world_prompt_manifest(
+                            storage, w, assetMode=asset_mode, nameLimit=name_limit))
+                    sections = body.get("sections") if isinstance(body.get("sections"), dict) else None
+                    txt = world_prompt(storage, w, assetMode=asset_mode,
+                                       nameLimit=name_limit, sections=sections)
                     return self._send_json({
                         "ok": True, "prompt": txt, "length": len(txt)})
                 if path == "/api/world/texprompt":
@@ -958,6 +986,18 @@ def make_handler(storage: StudioStorage, html_path: Path):
                     txt = world_tex_prompt(storage, body.get("world") or "")
                     return self._send_json({
                         "ok": True, "prompt": txt, "length": len(txt)})
+
+                # ---- PROJECT VERSIONS (the studio's own git) ---------------
+                if path == "/api/vcs/status":
+                    return self._send_json(storage.vcs_status())
+                if path == "/api/vcs/log":
+                    return self._send_json(storage.vcs_log())
+                if path == "/api/vcs/commit":
+                    return self._send_json(storage.vcs_commit(body))
+                if path == "/api/vcs/diff":
+                    return self._send_json(storage.vcs_diff(body))
+                if path == "/api/vcs/restore":
+                    return self._send_json(storage.vcs_restore(body))
 
                 # ---- the batch repair + restyle rounds -------------------
                 if path == "/api/prompt/fixbatch":

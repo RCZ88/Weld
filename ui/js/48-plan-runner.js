@@ -33,9 +33,10 @@
     let cur = null;
     rows.forEach((r, idx) => {
       const n = idx + 1;                      // 1-based step number
-      if (r.op === 'ask_human') {
+      if (r.op === 'ask_human' || r.op === 'relay') {
         if (cur) pages.push(cur);
-        pages.push({ kind: 'ask', from: n, to: n + 1, title: r.title || 'YOUR MOVE', row: r });
+        pages.push({ kind: 'ask', from: n, to: n + 1, title: r.title ||
+          (r.op === 'relay' ? 'ASK YOUR AI' : 'YOUR MOVE'), row: r });
         cur = null;
         return;
       }
@@ -52,8 +53,10 @@
     return pages;
   }
 
+  const PLAN_READ_OPS = new Set(['find', 'query', 'inspect', 'validate', 'snapshot']);
+
   function planHasFlowOps(rows) {
-    return rows.some(r => ['ask_human', 'stage', 'note', 'open'].includes(r.op));
+    return rows.some(r => ['ask_human', 'relay', 'stage', 'note', 'open'].includes(r.op));
   }
 
   /* ------------------------------------------------------------------ *
@@ -63,7 +66,15 @@
     if (!planState) return;
     try {
       const { text, pages, cursor, results, answers } = planState;
-      localStorage.setItem(PLAN_STORE_KEY, JSON.stringify({ text, pages, cursor, results, answers }));
+      let payload = JSON.stringify({ text, pages, cursor, results, answers });
+      // Read ops can carry big data (inspected sources, query pages); a
+      // plan too big for localStorage would save NOTHING, so the data is
+      // the first thing to go - re-running a read page brings it back.
+      if (payload.length > 1200000) {
+        payload = JSON.stringify({ text, pages, cursor, answers,
+          results: results.map(r => ({ ...r, data: undefined })) });
+      }
+      localStorage.setItem(PLAN_STORE_KEY, payload);
     } catch {}
   }
 
@@ -165,7 +176,18 @@
     }
     planState = {
       text: raw, pages, cursor: 0,
-      results: (r.steps || []).map(s => ({ op: s.op, title: s.title, ok: null, detail: s.detail })),
+      // THE FULL ROW, data and all. A read op's answer (findings, query
+      // pages, inspected sources, validation issues) rides the report
+      // verbatim - a count with the names dropped was the bug this
+      // rewrite exists to kill.
+      results: (r.steps || []).map(s => ({
+        op: s.op, title: s.title, ok: null, detail: s.detail,
+        data: s.data || s.findings || s.issues || null,
+        assets: s.assets, angles: s.angles, snapshot: s.snapshot,
+        message: s.message, expect: s.expect, relay: s.relay,
+        placeholder: s.placeholder, checklist: s.checklist, choices: s.choices,
+        needsHuman: s.needsHuman,
+      })),
       answers: [],
     };
     document.getElementById('plan-title').textContent =
@@ -188,9 +210,10 @@
       const done = i < cursor;
       const active = i === cursor;
       const ran = results.slice(p.from - 1, p.to - 1).some(r => r.ok !== null);
-      const icon = p.kind === 'ask' ? 'front_hand' : 'bolt';
+      const isRelay = p.kind === 'ask' && (p.row || {}).relay;
+      const icon = p.kind === 'ask' ? (isRelay ? 'forward_to_inbox' : 'front_hand') : 'bolt';
       const tone = p.kind === 'ask'
-        ? 'text-amber-300' : (ran ? 'text-emerald-300' : done ? 'text-emerald-300' : 'text-zinc-400');
+        ? (isRelay ? 'text-amber-300' : 'text-amber-300') : (ran ? 'text-emerald-300' : done ? 'text-emerald-300' : 'text-zinc-400');
       // Every page is clickable, including the ones ahead of the cursor:
       // the runner is a walker, not a prison. A page that has not run yet
       // just says so - being unable to look ahead kept operators stuck on
@@ -200,7 +223,7 @@
         <span class="material-symbols-outlined text-[14px] ${tone}">${ran || done ? 'check_circle' : icon}</span>
         <span class="flex flex-col min-w-0 flex-1">
           <span class="font-mono text-[10px] font-semibold ${active ? 'text-white' : 'text-zinc-300'} truncate">${escapeHtml(p.title || 'Run')}</span>
-          <span class="font-mono text-[8.5px] text-zinc-600 uppercase">${p.kind === 'ask' ? 'you do' : ran ? 'ran' : i < cursor ? 'done' : 'not run yet'}</span>
+          <span class="font-mono text-[8.5px] text-zinc-600 uppercase">${isRelay ? 'ask your AI' : p.kind === 'ask' ? 'you do' : ran ? 'ran' : i < cursor ? 'done' : 'not run yet'}</span>
         </span>
       </button>`;
     }).join('');
@@ -212,16 +235,21 @@
 
     const p = pages[cursor];
     if (!p) return renderPlanDone();
-    document.getElementById('plan-page-icon').textContent = p.kind === 'ask' ? 'front_hand' : 'bolt';
+    const isRelay = p.kind === 'ask' && (p.row || {}).relay;
+    document.getElementById('plan-page-icon').textContent =
+      isRelay ? 'forward_to_inbox' : p.kind === 'ask' ? 'front_hand' : 'bolt';
     document.getElementById('plan-page-title').textContent = p.title;
-    document.getElementById('plan-page-sub').textContent = p.kind === 'ask'
+    document.getElementById('plan-page-sub').textContent = isRelay
+      ? 'a turn for an AI OUTSIDE this loop - copy the prompt, send it, paste the reply'
+      : p.kind === 'ask'
       ? 'the plan is stopped until you answer'
       : `steps ${p.from}–${p.to - 1} · applied for real when you run the page`;
     document.getElementById('plan-progress').textContent = `${cursor}/${pages.length} pages`;
 
     const body = document.getElementById('plan-page-body');
     const footer = document.getElementById('plan-footer');
-    if (p.kind === 'ask') renderAskPage(p, body, footer);
+    if (isRelay) renderRelayPage(p, body, footer);
+    else if (p.kind === 'ask') renderAskPage(p, body, footer);
     else renderAutoPage(p, body, footer);
   }
 
@@ -235,18 +263,26 @@
 
   /* One page's outcome as text, for the clipboard and for the AI that has
    * to fix whatever went wrong. An error you cannot copy is an error your
-   * AI never sees. */
+   * AI never sees.
+   *
+   * strata.report.v2: every step carries its STATE (done / failed / read /
+   * not-run) and, for the read ops, its FULL DATA - the findings, the query
+   * page, the inspected source, the validation issues. No truncated
+   * library dump rides along any more: the AI that needs names asks with
+   * a query op, it does not get a stale 60-name footer. */
   function planPageReport(p) {
     const rows = planState.results.slice(p.from - 1, p.to - 1);
     return JSON.stringify({
-      format: 'strata.plan.page-report.v1',
+      format: 'strata.report.v2',
       page: p.title, steps: p.from + '-' + (p.to - 1),
       results: rows.map(r => ({
-        op: r.op, state: r.ok === null ? 'not run' : r.ok ? 'done' : 'failed',
-        detail: r.detail })),
+        op: r.op,
+        state: r.ok === null ? 'not run'
+          : r.ok ? (PLAN_READ_OPS.has(r.op) ? 'read' : 'done') : 'failed',
+        detail: r.detail,
+        ...(r.data ? { data: r.data } : {}),
+      })),
       nextPage: (planState.pages[planState.cursor + 1] || {}).title || null,
-      library: Object.values((state && state.projects) || {}).slice(0, 60)
-        .map(x => `${x.name} [${x.track || 'auto'}]${x.folder ? ' in ' + x.folder + '/' : ''}`),
     }, null, 2);
   }
 
@@ -281,6 +317,109 @@
     body.querySelector('#plan-retry-err').addEventListener('click', () => runPlanPage(p));
   }
 
+  /* One read op's data, as a table the eye can scan - the names are the
+   * whole point of the read, so they are shown, not just carried. */
+  function planDataRow(i, r) {
+    if (!r.data) return '';
+    let rows = [];
+    if (Array.isArray(r.data)) rows = r.data;
+    else if (r.data.assets) rows = r.data.assets;
+    else if (r.data.textures) rows = r.data.textures;
+    else if (r.data.findings) rows = r.data.findings;
+    else if (r.data.issues) rows = r.data.issues;
+    else if (r.data.tree) {
+      rows = Object.entries(r.data.tree).flatMap(([f, list]) =>
+        (list || []).map(a => ({ folder: f, name: a.name, track: a.track })));
+    } else if (r.data.folders) {
+      rows = r.data.folders.map(f => ({ folder: f.path, count: f.count }));
+    }
+    if (!rows.length && !Array.isArray(r.data)) return `
+      <div class="mt-1 px-3 py-2 rounded-xl bg-black/25 border border-white/[0.05] font-mono text-[9px] text-zinc-400 leading-snug">full data rides the copied report JSON (COPY REPORT below)</div>`;
+    const shown = rows.slice(0, 8);
+    const cells = x => ['name', 'asset', 'folder', 'track', 'head', 'status', 'found', 'count']
+      .filter(k => x[k] !== undefined && x[k] !== '' && x[k] !== null)
+      .map(k => `<span class="${k === 'name' || k === 'asset' ? 'text-zinc-200 font-semibold' : 'text-zinc-500'}">${escapeHtml(String(x[k]))}</span>`).join(' <span class="text-zinc-700">·</span> ');
+    return `
+      <div class="mt-1 px-3 py-2 rounded-xl bg-black/25 border border-white/[0.05] flex flex-col gap-1">
+        ${shown.map(x => `<div class="font-mono text-[9.5px] leading-snug">${cells(x) || escapeHtml(JSON.stringify(x).slice(0, 90))}</div>`).join('')}
+        ${rows.length > shown.length ? `<div class="font-mono text-[9px] text-emerald-300/80">… ${rows.length - shown.length} more — all ${rows.length} ride the copied report</div>` : ''}
+        <button class="plan-copy-data self-start px-2 py-1 rounded-full bg-white/[0.06] hover:bg-white/[0.15] border border-white/10 font-mono text-[9px] font-semibold text-zinc-300 tactile-btn" data-plan-di="${i}">COPY THIS DATA</button>
+      </div>`;
+  }
+
+  /* The snapshot op's contact sheet: each asset's head render, its name,
+   * head tag, bounds and clips - one image the operator can paste back to
+   * the AI beside the JSON report. */
+  async function planSnapshotSheet(r) {
+    const metrics = Array.isArray(r.data) ? r.data : [];
+    const ids = (metrics || []).map(m => m.asset).filter(Boolean);
+    if (!ids.length) return '';
+    const cards = await Promise.all(metrics.slice(0, 4).map(async m => {
+      const p = Object.values((state && state.projects) || {})
+        .find(x => x.name === m.asset);
+      const head = (p && (p.commits || []).find(c => c.id === p.headCommitId)) || null;
+      const thumb = head ? `${API.BASE}/api/thumb/${encodeURIComponent(p.id)}/${encodeURIComponent(head.id)}` : '';
+      return `<div class="rounded-xl border border-white/10 bg-black/40 overflow-hidden flex flex-col">
+        <div class="aspect-square bg-[#0a0c11] flex items-center justify-center">
+          ${thumb ? `<img src="${escapeHtml(thumb)}" alt="${escapeHtml(m.asset)}" class="w-full h-full object-contain" onerror="this.style.display='none'"/>` : ''}
+        </div>
+        <div class="px-2 py-1.5 font-mono text-[9px] leading-snug flex flex-col gap-0.5">
+          <span class="text-zinc-100 font-bold truncate">${escapeHtml(m.asset || '?')}</span>
+          <span class="text-zinc-500">${escapeHtml(m.head || 'no revision')} · ${escapeHtml(m.status || '?')}</span>
+          ${m.bounds ? `<span class="text-zinc-500 truncate">bounds ${escapeHtml(String(m.bounds))}</span>` : ''}
+          ${(m.clips || []).length ? `<span class="text-emerald-300/80 truncate">clips: ${escapeHtml(m.clips.join(', '))}</span>` : '<span class="text-zinc-600">no clips</span>'}
+        </div>
+      </div>`;
+    }));
+    return `
+      <div class="mt-2 px-3 py-2.5 rounded-xl bg-black/30 border border-emerald-400/20 flex flex-col gap-2">
+        <div class="flex items-center gap-1.5">
+          <span class="material-symbols-outlined text-[13px] text-emerald-300">photo_camera</span>
+          <span class="font-mono text-[9.5px] font-bold text-emerald-200 uppercase tracking-wide">Turnaround sheet for your AI</span>
+        </div>
+        <div class="grid gap-2" style="grid-template-columns: repeat(auto-fill, minmax(128px, 1fr));">${cards.join('')}</div>
+        <div class="flex gap-1.5 flex-wrap">
+          <button id="plan-snap-copy" class="px-3 py-1.5 rounded-full bg-emerald-400/15 hover:bg-emerald-400/25 border border-emerald-400/30 font-mono text-[9.5px] font-bold text-emerald-200 tactile-btn">COPY THE SHEET AS AN IMAGE</button>
+          <span class="font-mono text-[9px] text-zinc-500 self-center">paste it to your AI beside the JSON report (the geometry metrics ride the report)</span>
+        </div>
+      </div>`;
+  }
+
+  async function copyPlanSnapshotSheet(body) {
+    try {
+      const host = body.querySelector('.grid');
+      if (!host) throw new Error('no sheet');
+      const imgs = [...host.querySelectorAll('img')];
+      const W = 300, H = 300, GAP = 10;
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.min(imgs.length, 2) * W + GAP * 3;
+      canvas.height = Math.ceil(imgs.length / 2) * (H + 34) + GAP * 2;
+      const ctx = canvas.getContext('2d');
+      ctx.fillStyle = '#0a0c11';
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      await Promise.all(imgs.map((img, i) => new Promise(res => {
+        const x = GAP + (i % 2) * (W + GAP);
+        const y = GAP + Math.floor(i / 2) * (H + 34);
+        const draw = () => {
+          try { ctx.drawImage(img, x, y, W, H); } catch {}
+          const label = (img.alt || '').slice(0, 40);
+          ctx.fillStyle = '#a1a1aa';
+          ctx.font = '13px monospace';
+          ctx.fillText(label, x + 2, y + H + 18);
+          res();
+        };
+        if (img.complete && img.naturalWidth) draw();
+        else { img.onload = draw; img.onerror = draw; }
+      })));
+      const blob = await new Promise(res => canvas.toBlob(res, 'image/png'));
+      if (!blob) throw new Error('the sheet could not be rendered');
+      await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
+      toast('SHEET COPIED', 'The turnaround image is on the clipboard - paste it to your AI beside the JSON report.', 'ok');
+    } catch (err) {
+      toast('COPY FAILED', (err && err.message) || 'clipboard image copy is not available here - right-click a card and copy it instead.', 'warn');
+    }
+  }
+
   function renderAutoPage(p, body, footer) {
     const rows = planState.results.slice(p.from - 1, p.to - 1);
     const ran = rows.some(r => r.ok !== null);
@@ -292,11 +431,36 @@
         if (r.op === 'note') {
           return `<div class="mb-2 px-3 py-2 rounded-xl bg-white/[0.04] border border-white/[0.07] font-mono text-[10.5px] text-zinc-300 leading-relaxed">${escapeHtml(r.detail)}</div>`;
         }
-        return `<div class="flex items-start gap-2 px-3 py-2 mb-1.5 rounded-xl bg-black/25 border border-white/[0.06]">
-          ${stepChip(r)}
-          <span class="font-mono text-[10.5px] ${r.ok === false ? 'text-red-300' : 'text-zinc-300'} min-w-0 break-words leading-snug">${escapeHtml(r.detail || r.title)}</span>
+        const dataRows = (r.ok !== null && r.ok && PLAN_READ_OPS.has(r.op)) ? planDataRow(i, r) : '';
+        return `<div class="px-3 py-2 mb-1.5 rounded-xl bg-black/25 border border-white/[0.06] flex flex-col">
+          <div class="flex items-start gap-2">
+            ${stepChip(r)}
+            <span class="font-mono text-[10.5px] ${r.ok === false ? 'text-red-300' : 'text-zinc-300'} min-w-0 break-words leading-snug">${escapeHtml(r.detail || r.title)}</span>
+          </div>
+          <div id="plan-data-${i}">${dataRows}</div>
         </div>`;
       }).join('');
+    // snapshot steps paint their sheet after the html lands
+    const snapRow = rows.findIndex(r => r.op === 'snapshot' && r.ok);
+    if (snapRow >= 0) {
+      planSnapshotSheet(rows[snapRow]).then(html => {
+        const host = document.getElementById(`plan-data-${snapRow}`);
+        if (host) {
+          host.insertAdjacentHTML('beforeend', html);
+          const btn = host.querySelector('#plan-snap-copy');
+          if (btn) btn.addEventListener('click', () => copyPlanSnapshotSheet(host));
+        }
+      });
+    }
+    body.querySelectorAll('.plan-copy-data').forEach(b =>
+      b.addEventListener('click', async () => {
+        const i = Number(b.dataset.planDi);
+        const r = planState.results[p.from - 1 + i];
+        try {
+          await copyTextRobust(JSON.stringify({ op: r.op, detail: r.detail, data: r.data }, null, 2));
+          toast('DATA COPIED', 'The full answer of that step, for your AI.', 'ok');
+        } catch (err) { toast('COPY FAILED', err.message, 'err'); }
+      }));
     footer.innerHTML = `
       <button id="plan-prev-page" class="px-3 py-2 rounded-full bg-white/[0.07] hover:bg-white/[0.15] border border-white/[0.12] font-mono text-[10.5px] font-semibold text-zinc-200 tactile-btn ${planState.cursor === 0 ? 'opacity-40' : ''}" ${planState.cursor === 0 ? 'disabled' : ''}>
         <span class="material-symbols-outlined text-[13px] align-middle">chevron_left</span> BACK
@@ -331,6 +495,69 @@
     });
     footer.querySelector('#plan-copy-report').addEventListener('click', () => copyPageReport(p));
     footer.querySelector('#plan-skip-page').addEventListener('click', () => {
+      planState.cursor += 1; planSave(); renderPlanRunner();
+    });
+  }
+
+  /* The RELAY page: the plan handed us a prompt for an AI OUTSIDE this
+   * loop. The operator's whole job on this page is copy -> send -> paste -
+   * the runner surfaces every piece of that, and the pasted reply rides
+   * the report back to the planning AI so the NEXT plan can use it. */
+  function renderRelayPage(p, body, footer) {
+    const a = p.row || {};
+    const prompt = a.message || a.detail || '';
+    const prev = (planState.answers || []).find(x => x.page === planState.cursor);
+    body.innerHTML = `
+      <div class="max-w-3xl flex flex-col gap-3">
+        <div class="px-3.5 py-2.5 rounded-xl bg-amber-400/[0.07] border border-amber-400/25 flex flex-col gap-2">
+          <div class="flex items-center gap-1.5">
+            <span class="material-symbols-outlined text-[14px] text-amber-300">content_copy</span>
+            <span class="font-mono text-[10px] font-bold text-amber-200 uppercase tracking-wide">1 · Copy this prompt</span>
+            <span class="font-mono text-[9px] text-zinc-500">${prompt.length.toLocaleString()} chars</span>
+            <div class="flex-1"></div>
+            <button id="plan-relay-copy" class="px-3 py-1.5 rounded-full bg-amber-400/90 hover:bg-amber-300 text-zinc-950 font-mono text-[10px] font-bold tactile-btn">COPY THE PROMPT</button>
+          </div>
+          <pre class="px-3 py-2.5 rounded-xl recessed-well font-mono text-[10px] leading-relaxed text-zinc-200 max-h-64 overflow-y-auto whitespace-pre-wrap break-words">${escapeHtml(prompt)}</pre>
+        </div>
+        <div class="px-3.5 py-2.5 rounded-xl bg-white/[0.04] border border-white/[0.1] flex flex-col gap-2">
+          <div class="flex items-center gap-1.5">
+            <span class="material-symbols-outlined text-[14px] text-zinc-300">forward_to_inbox</span>
+            <span class="font-mono text-[10px] font-bold text-zinc-200 uppercase tracking-wide">2 · Send it, then paste your AI's reply</span>
+          </div>
+          <textarea id="plan-relay-answer" rows="7" spellcheck="false"
+            class="w-full rounded-xl recessed-well px-3 py-2.5 font-mono text-[10.5px] text-white placeholder-zinc-600 resize-y"
+            placeholder="${escapeHtml(a.placeholder || 'paste your AI\u2019s whole reply here - it rides the report back to the planning AI')}">${escapeHtml((prev && prev.answer) || '')}</textarea>
+          <div class="font-mono text-[9px] text-zinc-500 leading-snug">The pasted reply is handed back to the AI that wrote this plan, with the status of every step. Its next plan can compile what your AI made.</div>
+        </div>
+      </div>`;
+    body.querySelector('#plan-relay-copy').addEventListener('click', async () => {
+      try {
+        await copyTextRobust(prompt);
+        toast('PROMPT COPIED', 'Send it to your AI, paste the reply below.', 'ok');
+      } catch (err) { toast('COPY FAILED', err.message, 'err'); }
+    });
+    footer.innerHTML = `
+      <button id="plan-prev-page" class="px-3 py-2 rounded-full bg-white/[0.07] hover:bg-white/[0.15] border border-white/[0.12] font-mono text-[10.5px] font-semibold text-zinc-200 tactile-btn ${planState.cursor === 0 ? 'opacity-40' : ''}" ${planState.cursor === 0 ? 'disabled' : ''}>
+        <span class="material-symbols-outlined text-[13px] align-middle">chevron_left</span> BACK
+      </button>
+      <button id="plan-relay-continue" class="px-5 py-2 rounded-full bg-amber-300 hover:bg-amber-200 text-zinc-950 font-mono text-xs font-bold tactile-btn">REPLY PASTED — CONTINUE</button>
+      <div class="flex-1"></div>
+      <button id="plan-answer-skip" class="px-3 py-1.5 rounded-full font-mono text-[10px] text-zinc-500 hover:text-white underline tactile-btn">SKIP THIS TURN</button>`;
+    const askPrev = footer.querySelector('#plan-prev-page');
+    if (askPrev && planState.cursor > 0) askPrev.addEventListener('click', () => {
+      planState.cursor -= 1; planSave(); renderPlanRunner();
+    });
+    footer.querySelector('#plan-relay-continue').addEventListener('click', () => {
+      const answer = (body.querySelector('#plan-relay-answer').value || '').trim();
+      if (!answer) { toast('PASTE THE REPLY', 'Or SKIP if this turn is not needed.', 'warn'); return; }
+      planState.answers = (planState.answers || []).filter(x => x.page !== planState.cursor);
+      planState.answers.push({ page: planState.cursor, title: a.title || 'relay', answer, relay: true });
+      planState.cursor += 1; planSave(); renderPlanRunner();
+      toast('RELAY DONE', 'The reply rides the report - COPY STATUS when you want it in your AI.', 'ok');
+    });
+    footer.querySelector('#plan-answer-skip').addEventListener('click', () => {
+      planState.answers = (planState.answers || []).filter(x => x.page !== planState.cursor);
+      planState.answers.push({ page: planState.cursor, title: a.title || 'relay', answer: '(skipped)', relay: true });
       planState.cursor += 1; planSave(); renderPlanRunner();
     });
   }
@@ -461,7 +688,9 @@
   }
 
   function absorbPlanResult(r, opts = {}) {
-    // write each row's outcome back into the plan's step results
+    // write each row's FULL outcome back into the plan's step results -
+    // the detail, and the DATA of every read op (findings, query pages,
+    // inspected sources, validation issues), so the report carries it.
     (r.steps || []).forEach(row => {
       const m = /^(\d+)\./.exec(row.title || '');
       if (m) {
@@ -469,6 +698,11 @@
         if (planState.results[idx]) {
           planState.results[idx].ok = row.ok;
           planState.results[idx].detail = row.detail;
+          if (row.data !== undefined) planState.results[idx].data = row.data;
+          else if (row.findings !== undefined) planState.results[idx].data = row.findings;
+          else if (row.issues !== undefined) planState.results[idx].data = row.issues;
+          for (const k of ('assets', 'angles', 'snapshot'))
+            if (row[k] !== undefined) planState.results[idx][k] = row[k];
         }
       }
     });
@@ -500,6 +734,7 @@
     renderPlanRunner();
     const c = r.counts || {};
     if (c.failed) toast('PAGE DONE', `${c.done} ran · ${c.failed} could not — see the page`, 'warn');
+    else if (c.done) toast('REPORT READY', `${c.done} step(s) ran — COPY STATUS FOR THE AI hands it back to your AI.`, 'ok');
   }
 
   /* The page a step range belongs to - used by single-step runs to know
@@ -515,16 +750,17 @@
     const { results, answers } = planState || {};
     const rows = (results || []).map(r => ({
       step: r.title, op: r.op,
-      state: r.ok === null ? 'not reached' : r.ok ? 'done' : 'failed',
+      state: r.ok === null ? 'not run'
+        : r.ok ? (PLAN_READ_OPS.has(r.op) ? 'read' : 'done') : 'failed',
       detail: r.detail,
-    })).filter(r => r.state !== 'not reached');
+      ...(r.data ? { data: r.data } : {}),
+    }));
     return JSON.stringify({
-      format: 'strata.plan.status.v1',
-      note: 'The status of the plan you wrote, as reported by the studio. Failed steps keep their reason. answers[] is what the operator said at your ask_human stops.',
+      format: 'strata.report.v2',
+      note: 'The report of the plan you wrote, as reported by the studio. steps[].state is done / failed / read / not-run; read ops carry their full data in steps[].data. answers[] is what the operator said at your ask_human stops, relay[].answer is the reply their AI gave at your relay turns.',
       steps: rows,
-      answers: (answers || []).map(a => ({ question: a.title, answer: a.answer })),
-      library: Object.values((state && state.projects) || {}).slice(0, 60)
-        .map(p => `${p.name} [${p.track || 'auto'}]${p.folder ? ' in ' + p.folder + '/' : ''}`),
+      answers: (answers || []).map(a => ({ question: a.title, answer: a.answer, relay: !!a.relay })),
+      nextPage: (planState.pages[planState.cursor] || {}).title || null,
     }, null, 2);
   }
 

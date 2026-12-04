@@ -201,6 +201,113 @@ document arrives, so a document that fails here fails there too.
 
 
 
+    def _compile_raw(self, track: str, dsl: str, style=None) -> dict:
+        """Compile one document and return its diagnostics, nothing saved.
+
+        Shared by the normal revision round and by REPLACE-THE-HEAD: both
+        want the same measured geometry and the same report blocks, they
+        just file the result differently.
+        """
+        try:
+            result = self._compile_dsl(track, dsl, None, style)
+            status, report = result.status, result.report
+            errors, bounds, struct, anim = result.errors, result.bounds, result.struct, result.anim
+            style = normalize_style(style)
+            try:
+                issues = check_style(result, style)
+                ghosts = check_unknown_keys(dsl)
+                report = report.rstrip() + "\n" + style_report_block(issues, style)
+                if ghosts:
+                    report += ("\nIGNORED ATTRIBUTES - the parser accepted these and "
+                               "then discarded them:\n")
+                    for sev, msg, fix in ghosts:
+                        report += f"  [{sev}] {msg}\n         WHY: {fix}\n"
+            except Exception as exc:
+                report = report.rstrip() + f"\n\nSTUDIO STYLE CHECK\n  could not run: {exc}\n"
+            return {"status": status, "report": report, "errors": errors,
+                    "bounds": bounds, "struct": struct, "anim": anim}
+        except Exception as exc:
+            return {
+                "status": "FAIL", "errors": 1, "bounds": "-", "struct": "-",
+                "anim": "static",
+                "report": (
+                    "STATUS: FAIL   1 error(s)\n\nERRORS\n"
+                    f"  [ERROR] input: {exc}\n"
+                    "          FIX: check the document against the grammar in the Step 1 prompt\n"
+                ),
+            }
+
+    def replace_head_commit(self, payload: dict) -> dict:
+        """REPLACE the head revision's source with this document, in place.
+
+        The other doors a pasted answer has (new version, new copy) ADD
+        history; this one OVERWRITES the head revision the asset already
+        has - same revision slot, same tag, new source, new report, new
+        date. That is what "replace the existing model" means: the model
+        on file IS the imported document now, and no extra revision row
+        appears. The old source is kept in chat_history, so nothing is
+        truly lost.
+        """
+        project_id = payload["projectId"]
+        raw_response = payload.get("rawAiResponse", "")
+        note = (payload.get("note") or "Replaced by intake").strip()
+        from studio.dsl import parse_ai_signature, parse_asset_notes, document_name as _doc_name
+        _ai_sig = parse_ai_signature(raw_response)
+        _ai_notes = parse_asset_notes(raw_response)
+        dsl = self.extract_dsl(raw_response)
+        if not dsl:
+            raise ValueError("No DSL content found in AI response")
+        try:
+            _nm = (_doc_name(dsl) or "").lower()
+        except Exception:
+            _nm = ""
+        _ai_note = _ai_notes.get(_nm, "") if _nm else ""
+        if not _ai_note and len(_ai_notes) == 1:
+            _ai_note = next(iter(_ai_notes.values()))
+        if _ai_note:
+            note = _ai_note
+        ts = now_iso()
+        with self._connect() as conn:
+            proj = conn.execute("SELECT * FROM projects WHERE id=?", (project_id,)).fetchone()
+            if not proj:
+                raise ValueError("Project not found")
+            head = conn.execute(
+                "SELECT id, tag FROM commits WHERE project_id=? AND id=?",
+                (project_id, proj["head_commit_id"])).fetchone()
+            if not head:
+                raise ValueError("The asset has no head revision to replace")
+            res = self._compile_raw(proj["track"], dsl, payload.get("style"))
+            conn.execute(
+                """UPDATE commits SET time=?, status=?, note=?, bounds=?, struct=?,
+                                       anim=?, errors=?, report=?, dsl=?, created_at=?
+                   WHERE id=? AND project_id=?""",
+                (now_hhmm(), res["status"], note, res["bounds"], res["struct"],
+                 res["anim"], res["errors"], res["report"], dsl, ts,
+                 head["id"], project_id),
+            )
+            conn.execute("UPDATE projects SET updated_at=? WHERE id=?", (ts, project_id))
+            conn.execute(
+                """INSERT INTO chat_history (project_id, branch, commit_id, mode, user_prompt, engineered_prompt, raw_ai_response, extracted_dsl, created_at)
+                   VALUES (?, ?, ?, 'replace', ?, '', ?, ?, ?)""",
+                (project_id, proj["active_branch"], head["id"],
+                 payload.get("userPrompt", ""), raw_response, dsl, ts),
+            )
+            self._write_commit_artifacts(project_id, {
+                "id": head["id"], "tag": head["tag"], "branch": proj["active_branch"],
+                "time": now_hhmm(), "status": res["status"], "note": note,
+                "bounds": res["bounds"], "struct": res["struct"], "anim": res["anim"],
+                "errors": res["errors"], "params": {}, "report": res["report"],
+                "dsl": dsl, "thumbnail": "",
+            })
+        self._write_project_manifest(project_id)
+        if _ai_sig:
+            try:
+                self.record_provenance([project_id], _ai_sig, note or "replaced head")
+            except Exception:
+                pass
+        return {"projectId": project_id, "commitId": head["id"], "tag": head["tag"],
+                "status": res["status"], "errors": res["errors"]}
+
     def compile_and_save(self, payload: dict) -> dict:
         project_id = payload["projectId"]
         raw_response = payload.get("rawAiResponse", "")

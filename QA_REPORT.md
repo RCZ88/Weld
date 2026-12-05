@@ -3,6 +3,40 @@
 Date: 2026-12-4 · Everything below was produced by running the code in this
 bundle; no claim is based on a compile alone.
 
+## 0. QA log — 2026.12.4-10 (the Plan Studio / settings / export-mapping round)
+
+| suite | command | result |
+|---|---|---|
+| this build's verifier | `python3 checks/verify_v30.py` | **27 passed, 0 failed** |
+| full regression floor | `python3 checks/verify_all.py 8770` (live server) | **40 passed, 0 failed** |
+| prompt ops | `python3 checks/verify_prompt_ops.py` | **ALL OPS TESTS PASSED** |
+| model primitives | `python3 checks/test_model_prims.py` | **ALL PASS** |
+| geometry regressions | `python3 checks/test_geometry.py` | **35 passed, 0 failed** |
+| py compile sweep | `py_compile` on every touched module | OK |
+| js syntax sweep | `node --check` on every touched file | OK |
+
+Browser-driven against the running studio (agent-browser, zero page
+errors): the top-bar AUTOMATE and SETTINGS buttons visible at 1720px; the
+Plan Studio opens as ONE screen (no tab switch) with the prompt + COPY
+PROMPT and the paste box + RUN IT on the same screen; with the prompt
+deliberately emptied, GENERATE PLAN PROMPT — COPY built it on demand and
+toasted "PLAN PROMPT COPIED — 17,502 chars" (the old "Pick the fields
+first" refusal is gone); a pasted plan previewed live against the real
+library ("1/2 found — missing: nope_missing"); the SETTINGS page opened
+from the top bar with the engine & relay panel (RESET ALL WINDOWS intact),
+the GLOBAL scope editor saved `model→json` + `texture→jpg` and the
+resolved line confirmed it; the village folder right-click → "Style
+palette for this folder…" → "Open this folder's settings" landed on the
+settings page with the folder scope already selected; Escape closes both
+pages. VLM-checked screenshots: no overlapping text; both columns scroll
+inside their own bounds; the export mapping section fully visible when
+scrolled. Two real bugs were found by this drive and fixed in the build:
+the settings rail not painting when opened via the SETTINGS button
+(listener captured the original `openSettings` at boot — replaced with a
+MutationObserver on the modal's class list), and the plan-studio grid
+growing past the card (missing `grid-template-rows: minmax(0,1fr)` cap,
+which slid the last field rows under the footer).
+
 ## 1. Test results (all runnable)
 
 | suite | command | result |

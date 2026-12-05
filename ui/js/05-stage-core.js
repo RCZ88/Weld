@@ -193,8 +193,143 @@
     poseBones();
     modelRadius = built.radius;
     modelCentreY = built.centreY;
+    modelDims = built.dims || null;
     return built.grp;
   }
+
+  /* =====================================================================
+   * THE MEASURE MODE (2026.12.5-2) - "show the dimensions of the model by
+   * showing the xyz height width length of the model with lines on the
+   * edges of the model."
+   *
+   * When on, the asset wears its bounding box (the edge lines) plus three
+   * dimension lines with tick ends - WIDTH along X, HEIGHT along Y, DEPTH
+   * along Z - each labelled in voxels AND metres (16 vox = 1 m), placed
+   * just outside the box so they never cover the model. Everything here is
+   * a helper (userData.helper), so exports and thumbnails are untouched.
+   * ===================================================================== */
+  let modelDims = null;        // {sx, sy, sz} in voxels, viewer axes
+  let showDims = false;        // the toggle (persisted with the view settings)
+  let dimsGroup = null;
+
+  function dimsLabelSprite(text, color) {
+    // 512x64: a W/H/L label in voxels AND metres is ~19 monospace chars at
+    // 26px - a 256-wide canvas clipped it mid-string ("6 vox" with no W and
+    // no metres). The pill is sized to the text, not to the canvas.
+    const cv = document.createElement('canvas');
+    cv.width = 512; cv.height = 64;
+    const ctx = cv.getContext('2d');
+    ctx.font = '600 26px "JetBrains Mono", monospace';
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    const tw = ctx.measureText(text).width;
+    const w = Math.min(500, tw + 28);
+    ctx.clearRect(0, 0, 512, 64);
+    ctx.fillStyle = 'rgba(9,10,13,0.82)';
+    ctx.beginPath();
+    if (ctx.roundRect) ctx.roundRect(256 - w / 2, 8, w, 48, 12);
+    else ctx.rect(256 - w / 2, 8, w, 48);
+    ctx.fill();
+    ctx.strokeStyle = color; ctx.lineWidth = 2;
+    ctx.stroke();
+    ctx.fillStyle = '#e4e4e7';
+    ctx.fillText(text, 256, 33);
+    const tex = new THREE.CanvasTexture(cv);
+    tex.minFilter = THREE.LinearFilter;
+    const spr = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, transparent: true, depthTest: false }));
+    spr.userData.helper = true;
+    return spr;
+  }
+
+  function dimsLine(a, b, color) {
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(
+      [a[0], a[1], a[2], b[0], b[1], b[2]], 3));
+    const ln = new THREE.Line(g, new THREE.LineBasicMaterial({
+      color, transparent: true, opacity: 0.9, depthTest: false }));
+    ln.userData.helper = true;
+    return ln;
+  }
+
+  function buildDimensions() {
+    if (dimsGroup) {
+      scene.remove(dimsGroup);
+      dimsGroup.traverse(o => {
+        if (o.geometry && o.geometry.dispose) o.geometry.dispose();
+        if (o.material && o.material.dispose) o.material.dispose();
+        if (o.material && o.material.map && o.material.map.dispose) o.material.map.dispose();
+      });
+      dimsGroup = null;
+    }
+    if (!HAS3D || !showDims || !modelDims || !scene) return;
+    const { sx, sy, sz } = modelDims;
+    if (!(sx > 0 && sy > 0 && sz > 0)) return;
+    dimsGroup = new THREE.Group();
+    dimsGroup.name = 'dims-overlay';
+    dimsGroup.userData.helper = true;
+    const C = 0x38bdf8, m = (modelRadius || 20);
+    const out = Math.max(1.4, m * 0.09);          // how far outside the box
+    const drop = Math.max(1.2, sy * 0.12);        // below-floor offset
+    // The bounding box itself - "lines on the edges of the model".
+    const box = new THREE.Box3(
+      new THREE.Vector3(-sx / 2, 0, -sz / 2),
+      new THREE.Vector3(sx / 2, sy, sz / 2));
+    const helper = new THREE.Box3Helper(box, C);
+    helper.material.transparent = true;
+    helper.material.opacity = 0.55;
+    helper.userData.helper = true;
+    dimsGroup.add(helper);
+
+    const vox = n => `${Math.round(n)} vox`;
+    const met = n => `${(n / 16).toFixed(2)} m`;
+    const tick = (p, along) => dimsLine(
+      [p[0] - along[0] * out * 0.5, p[1] - along[1] * out * 0.5, p[2] - along[2] * out * 0.5],
+      [p[0] + along[0] * out * 0.5, p[1] + along[1] * out * 0.5, p[2] + along[2] * out * 0.5], C);
+
+    // WIDTH (X): a floor line in front of the model.
+    const yW = -drop, zW = sz / 2 + out;
+    dimsGroup.add(dimsLine([-sx / 2, yW, zW], [sx / 2, yW, zW], C));
+    dimsGroup.add(tick([-sx / 2, yW, zW], [0, 0, 1]));
+    dimsGroup.add(tick([sx / 2, yW, zW], [0, 0, 1]));
+    const lw = dimsLabelSprite(`W  ${vox(sx)}  \u00b7  ${met(sx)}`, '#38bdf8');
+    lw.position.set(0, yW + out * 0.9, zW + out * 0.6);
+    dimsGroup.add(lw);
+
+    // DEPTH (Z): a floor line to the model's left.
+    const xD = -sx / 2 - out;
+    dimsGroup.add(dimsLine([xD, -drop, -sz / 2], [xD, -drop, sz / 2], C));
+    dimsGroup.add(tick([xD, -drop, -sz / 2], [1, 0, 0]));
+    dimsGroup.add(tick([xD, -drop, sz / 2], [1, 0, 0]));
+    const ld = dimsLabelSprite(`L  ${vox(sz)}  \u00b7  ${met(sz)}`, '#38bdf8');
+    ld.position.set(xD - out * 0.9, -drop, 0);
+    dimsGroup.add(ld);
+
+    // HEIGHT (Y): a vertical line at the model's far-left corner.
+    const xH = -sx / 2 - out, zH = -sz / 2 - out;
+    dimsGroup.add(dimsLine([xH, 0, zH], [xH, sy, zH], C));
+    dimsGroup.add(tick([xH, 0, zH], [0, 1, 0]));
+    dimsGroup.add(tick([xH, sy, zH], [0, 1, 0]));
+    const lh = dimsLabelSprite(`H  ${vox(sy)}  \u00b7  ${met(sy)}`, '#38bdf8');
+    lh.position.set(xH - out * 0.6, sy + out * 0.9, zH - out * 0.6);
+    dimsGroup.add(lh);
+
+    // Labels stay readable at any zoom.
+    const s = Math.max(0.6, Math.min(3.2, m / 26));
+    dimsGroup.children.forEach(c => { if (c.isSprite) c.scale.set(9 * s, 2.25 * s, 1); });
+    scene.add(dimsGroup);
+  }
+
+  function toggleDims(force) {
+    showDims = (force === undefined) ? !showDims : !!force;
+    buildDimensions();
+    renderStageBar();
+    syncSettings({ showDims });
+    if (showDims && modelDims) {
+      const { sx, sy, sz } = modelDims;
+      toast('MEASURE ON', `W ${Math.round(sx)} \u00d7 H ${Math.round(sy)} \u00d7 L ${Math.round(sz)} voxels`
+        + `  \u00b7  ${(sx / 16).toFixed(2)} \u00d7 ${(sy / 16).toFixed(2)} \u00d7 ${(sz / 16).toFixed(2)} m`, 'ok');
+    }
+  }
+  window.toggleDims = toggleDims;
 
   /** The mesh builder as a pure function: same triangles, same part naming,
    *  same bone parenting - but no globals touched. The stage uses it for the
@@ -217,7 +352,7 @@
       mnz = Math.min(mnz, pos[i + 2]); mxz = Math.max(mxz, pos[i + 2]);
     }
     let radius = 20, centreY = 5;
-    if (!isFinite(mnx)) { return { grp, partMeshes, boneSubs, radius, centreY }; }
+    if (!isFinite(mnx)) { return { grp, partMeshes, boneSubs, radius, centreY, dims: null }; }
 
     // Centre on X/Z and seat the asset on the floor so the grid reads as
     // ground rather than a plane cutting through the middle of it.
@@ -305,7 +440,10 @@
     const sx = mxx - mnx, sy = mxy - mny, sz = mxz - mnz;
     radius = Math.max(sx, sy, sz) || 20;
     centreY = sy / 2;
-    return { grp, partMeshes, boneSubs, radius, centreY };
+    // The MEASURE mode reads these: the asset's real extents in viewer
+    // axes, voxels (16 vox = 1 m).
+    return { grp, partMeshes, boneSubs, radius, centreY,
+             dims: { sx, sy, sz } };
   }
 
   /** Textures are flat art, so show the real generated PNG on a tile grid. */
@@ -413,7 +551,8 @@
     const p = getActiveProject(); const c = getActiveCommit();
     clearStage();
     state.mesh = null;
-    if (!p || !c) { stageBusy(false); renderOrthoBlueprints(); return; }
+    modelDims = null;          // the old asset's extents must not measure the new one
+    if (!p || !c) { stageBusy(false); renderOrthoBlueprints(); buildDimensions(); return; }
     stageBusy(true, resolvedTrack(p) === 'structure'
       ? `BUILDING ${p.name.toUpperCase()}…` : `LOADING ${p.name.toUpperCase()}…`);
 
@@ -471,6 +610,9 @@
         // huge build kept the gizmo from the small one before it.
         if (typeof applySun === 'function') applySun();
         resetView(true);
+        // The MEASURE overlay follows the asset: rebuilt for the new
+        // extents, dropped when nothing (or a failure marker) is on stage.
+        buildDimensions();
       } catch (err) {
         console.warn('3D stage failed for this revision:', err.message);
       }
@@ -1109,6 +1251,7 @@
           line: !!(sunMarker.userData.line && sunMarker.userData.line.visible),
         } : null,
         showEdges,
+        showDims,
         edgeLines: (() => {
           let n = 0, vis = 0;
           if (assetRoot) assetRoot.traverse(o => {

@@ -205,3 +205,269 @@ strata.plan.v2 (the op names, for the plan linter)
   copy track blockshape find query inspect validate snapshot errors size lint
   resize world cleanup delete settings style_lock
 ```
+
+## 9. The world ops compile report (ADOPTED 2026.12.4-9)
+
+`POST /api/world/apply` — preview (`apply: false`) and apply — both answer
+with `compileReport`, the numbers the preview card renders:
+
+```json
+"compileReport": {
+  "rawOps": 4,               // ops written in the pasted JSON
+  "expandedOps": 13,         // after for/while/if/repeat expansion
+  "blocksAdded": 451,        // cells written (place + fill)
+  "blocksRemoved": 0,        // cells erased
+  "netBlockDelta": 451,
+  "uniqueBlockTypes": 2,     // distinct (form, mat) pairs
+  "blockBreakdown": [        // sorted by count; top 40 + a rollup row
+    {"block": "grass", "form": "cube", "count": 441},
+    {"block": "planks", "form": "cube", "count": 10}
+  ],
+  "assetsPlaced": 0,         // asset op placements this paste
+  "assetCap": 250,           // the budget in force (doc may raise it)
+  "assetBreakdown": [{"asset": "watchtower", "count": 3}],
+  "worldBlocksAfter": 451,
+  "bounds": {"min": [5,0,5], "max": [25,1,25], "size": [21,2,21]},
+  "warnings": []              // >10000-block caution, near-budget, near-ceiling
+}
+```
+
+The same numbers drive the UI's confirmation gate: over 10,000 blocks or
+the asset budget, APPLY stays locked until the explicit checkbox.
+
+## 10. Strict asset resolution + the budget (ADOPTED 2026.12.4-9)
+
+An `asset`/`unasset` op resolves an exact project id, an exact name
+(case-insensitive), or an explicit user alias (project meta `"aliases"`).
+Anything else raises a FATAL `WorldAssetError` — the whole paste is
+rejected, nothing written, with did-you-mean names in the message; an
+ambiguous name lists every candidate with its folder. One document places
+at most 250 assets unless it declares `"assetCap": N` at the top; loop
+expansion counts asset ops as it emits them and dies at the budget.
+
+## 11. Task groups (ADOPTED 2026.12.4-9)
+
+`strata.plan.v2` may carry `taskGroupId` + `taskTitle`; the runner also
+accepts them in the `/api/runbook/apply` body (a relay continuation
+inherits the running task's group when the plan carries none). Both land
+on `automation_log.task_group_id` / `task_title`, and the history groups
+every round of one goal into a single collapsible folder.
+
+## 12. Full lighting scenarios + markerSize (ADOPTED 2026.12.4-9)
+
+A light zone carries `markerSize` (0.5..10, default 1.75) — the 3D
+marker's visual size, separate from `intensity` (brightness) and `radius`
+(reach). `light.zone` and `light.set` accept it, and a saved scenario is a
+FULL snapshot:
+
+```json
+"battle_night": {
+  "sun": {"az": 300, "el": 20, "sky": 0.6, "exposure": 1.2},
+  "zones": [{"name": "forge_lamp", "at": [20,4,20], "radius": 10,
+             "color": "#FFB56B", "intensity": 1.6, "anim": "flicker",
+             "speed": 1.4, "markerSize": 1.75}],
+  "assetAnims": {"<projectId>@[10.0, 0.0, 10.0]": {"anim": "idle", "animSpeed": 1}},
+  "groupAnims": {"canopy": {"kind": "wind", "amp": 0.2, "speed": 1.2, "phase": 0.0}}
+}
+```
+
+`world.scenario` is an alias of `light.scenario`.
+
+## 13. world.validate (ADOPTED 2026.12.4-9)
+
+Read-only, as an endpoint (`POST /api/world/validate` with `{"world":
+"name"}`) and as a plan op (`{"op": "world.validate", "world": "name"}`):
+
+```json
+{"ok": true, "world": "camp",
+ "boxes": [{"who": "asset watchtower at [10,0,10]", "kind": "asset",
+            "min": [10,0,10], "max": [26,24,26]}],
+ "issues": [{"kind": "overlap", "severity": "warn", "who": "asset A x asset B",
+             "detail": "asset A intersects asset B - one of them needs moving"}],
+ "counts": {"overlap": 1, "floating": 2, "outOfBounds": 0},
+ "summary": "12 box(es) audited - 1 overlap, 2 floating"}
+```
+
+Issue kinds: `overlap`, `floating` (asset at y>0 with nothing under its
+footprint), `outOfBounds` (AABB outside the canvas).
+
+## 14. Multi-folder batch fix (ADOPTED 2026.12.4-9)
+
+`POST /api/prompt/fixbatch` accepts `"folders": ["village", "mobs"]`
+(the bare `"folder"` still works for one-folder rounds). The reply's
+`broken[]` rows each carry their own `"folder"`, and the prompt names
+every scoped folder.
+
+## 15. The export format mapping (ADOPTED 2026.12.4-10)
+
+"Which file does each TYPE of asset become when exported?" is a scoped
+setting: one JSON object, `{track: format}`, layered like every other
+scoped setting (folder beats project beats global, per track).
+
+### The setting
+
+`scope_settings` key `export_formats`:
+
+```json
+{"model": "json", "texture": "jpg", "structure": "json"}
+```
+
+- The six real tracks: `model`, `prop`, `texture`, `structure`, `flora`,
+  `sfx`. Any other key is dropped by the cleaner, never saved.
+- `"jpeg"` folds to `"jpg"` on the way in.
+- Each track only accepts formats it can honestly export
+  (`EXPORT_TRACK_FORMATS` in `studio/storage/scopes.py`):
+  - `model`/`prop`: json, glb, obj, stl, dsl, zip, png, jpg, report
+    (jpg added for prop since -10: any renderable kind may map to jpg)
+  - `texture`: png, jpg, dsl, zip, report
+  - `structure`/`flora`: json, glb, obj, stl, dsl, zip, png, report
+  - `sfx`: wav, zip, dsl, report
+- An impossible pair (`texture: "glb"`) is dropped; if NOTHING valid
+  remains, the row is CLEARED (the scope inherits again) rather than
+  saved empty.
+- BUILT-IN DEFAULTS (what a scope that sets nothing exports):
+  `model/structure/flora → json`, `prop → glb` (mesh interchange),
+  `texture → png`, `sfx → wav`.
+
+### Layering
+
+Per track, innermost scope wins: a folder that says "textures leave here
+as .jpg" does not restate what models become — tracks a scope does not
+set fall through to the broader scopes, then to the defaults.
+`resolved_export_formats(project_id)` is the merged map an asset
+exports with; `/api/scopes` (with a `projectId`) returns it as
+`exportFormats`.
+
+### The doors
+
+- `POST /api/scopes/set {scope, key: "export_formats", value}` — the
+  SETTINGS page and the `scope` plan op (level global/project/folder).
+- `GET /api/export/<pid>/<cid>/mapped` — one revision in the format its
+  track resolves to. `jpg` converts the real render through Pillow
+  (an honest error names the missing package and the PNG fallback).
+- `GET /api/export/bulk.zip?...&fmt=mapped` — each asset in the set
+  exports in ITS OWN track's format (model .json + texture .jpg in one
+  zip).
+- The UI export menus list "Per export settings (mapping)" FIRST
+  (asset right-click, selection batch, folder right-click, versions).
+
+### Example
+
+```json
+{"op": "scope", "level": "folder", "path": "village",
+ "key": "export_formats", "value": {"model": "obj", "texture": "jpg"}}
+```
+
+A `model` in `village/` now exports as `.obj`, a `texture` there as a
+real `.jpg`, and the prop default (`.glb`) is untouched.
+
+## 16. Light zone `size` + the export job routes (ADOPTED 2026.12.5-1)
+
+A light zone carries `size` (0.25..8, default 1) — the lamp's PHYSICAL
+size, deliberately different from `markerSize` (the 3D handle's visual
+size), `radius` (reach) and `intensity` (power). `size` scales the bulb's
+visible orb AND the light's actual distance and falloff: distance =
+`radius * 2.2 * (0.55 + 0.45 * size)`, decay eases with it, so a size-3
+lamp reaches ~1.9x farther and falls off softer at the same power. Old
+zones without `size` are size-1 lamps, unchanged. `light.zone` accepts it
+in world ops, the LIGHTING card edits it with a slider, and a scenario
+snapshot carries it like every other zone field:
+
+```json
+{"op": "light.zone", "name": "forge_lamp", "at": [20,4,20], "radius": 10,
+ "color": "#FFB56B", "intensity": 1.6, "size": 3, "markerSize": 1.75,
+ "anim": "flicker", "speed": 1.4}
+```
+
+The export job routes (8+ assets; smaller selections use the direct
+`/api/export/bulk.zip` and single-revision routes unchanged):
+
+- `POST /api/export/job` `{ids: [...], fmt, versions, commits?, name?}`
+  → `{ok, job, assets}` (at most 2 concurrent jobs; a third is refused)
+- `GET /api/export/job/status?job=<id>` →
+  `{ok, done, failed, error, done_n, total, current, cancelAsked, job}`
+  and, when finished, `bytes` + `name`; `&cancel=1` on the same route
+  asks the worker to stop after the current asset
+- `GET /api/export/job/fetch?job=<id>` → the zip bytes (job results live
+  10 minutes, then are pruned)
+
+## 17. The import ledger + the export mirror + the stacking grid (ADOPTED 2026.12.5-2)
+
+### The import ledger
+
+Every pasted intake round (`POST /api/intake`) appends one JSON line to
+`workspace/import_history.jsonl` AND a `kind='intake'` row to
+`automation_log`. The line's shape:
+
+```json
+{"at": "2026-12-05T09:58:11", "kind": "intake",
+ "summary": "2 doc(s) -> ledger_demo",
+ "folder": "ledger_demo", "mode": "auto", "dup": "version",
+ "batchId": "bat_ab12cd34", "label": "",
+ "signature": {"by": "ChatGPT", "chat": "https://..."},
+ "counts": {"documents": 2, "filed": 2, "newAssets": 2, "newVersions": 0,
+            "replaced": 0, "skipped": 0, "failed": 0, "cleanedLines": 7},
+ "results": [{"name": "ledger_tower", "projectId": "ledger_tower",
+              "route": "asset", "tag": "v1", "status": "PASS",
+              "error": ""}]}
+```
+
+- `GET /api/intake/history?limit=80` →
+  `{ok, intakes: [{id, at, summary, ok, counts, signature, results}],
+    fileRows, logFile}` — the UI view is AUTOMATE → IMPORTS.
+- `results[].route` is the destination answer: `asset` (new asset),
+  `version` (a new revision on an existing asset; carries `commitId`),
+  `replace` (the head was overwritten; the previous row rides the undo
+  journal, not the ledger), `skipped`.
+
+### The undo journal ops (workspace/undo.json)
+
+The journal grew: entries may carry a LIST as undo/redo (composite —
+one Ctrl+Z for a whole multi-write action), and these ops were added to
+the executor:
+
+- `drop_commits` `{list: [{projectId, commitId}]}` — undo of takes /
+  version-intakes: the revision rows are removed, the head walks back
+  to each commit's parent, artifacts park in `trash/<pid>_commit_<cid>/`.
+- `restore_heads` `{list: [{projectId, row}]}` — undo of a replace: the
+  overwritten head's row (dsl, report, bounds, status, ...) is restored
+  byte for byte.
+- `restore_commit` `{projectId, row}` — redo of a take: the EXACT row
+  comes back (same id), the head walks onto it; the exact inverse of a
+  drop, so undo/redo never drift.
+- `recreate_project` `{payload}` — redo of a create.
+- `reintake` `{payload}` — redo of a pasted round: re-runs the intake
+  (marks `redoReplay` so it files no second journal entry) and rewrites
+  the entry's undo to the replay's fresh ids.
+- `reapply_resize` `{body}` — same self-heal for a batch resize.
+
+### The export mirror
+
+`POST /api/paths/export-mirror` `{dir, enabled}` probes the folder
+(mkdir + a write test) before saving `exportMirrorDir` / `exportMirror`
+in settings. Every export door mirrors its finished bytes:
+`/api/export/bulk.zip`, `/api/export/<pid>/<cid>/<fmt>`,
+`/api/export/<pid>/repo.zip`, and the export job worker at completion.
+`GET /api/paths` returns the full storage map plus
+`exportMirror: {dir, raw, enabled, writable}`.
+
+### The stacking grid (block shapes without gaps)
+
+Every core world form's height in 1/8-block steps:
+`FORM_HEIGHTS_EIGHTHS = {cube: 8, slab_half: 4, plate_quarter: 2, ...,
+trim_edge: 2}`. `stacking_grid_eighths(forms)` is the GCD of the named
+forms' heights (2 — a quarter block — for all twelve). Block cells
+carry optional `yoff` (a multiple of the grid, 0 <= yoff < 1) that
+lifts the shape inside its cell:
+
+```json
+{"op": "place", "at": [3, 1, 4],
+ "block": {"form": "cube", "mat": "wood", "yoff": 0.5}}
+```
+
+A cube with `yoff=0.5` sits flush on a slab below it; a slab beside a
+raised cube takes the same `yoff` so the row stays flush; a block
+placed on top of a placed library asset lands on the model's real top
+(the world builder snaps the exact ray-hit height to the grid). The
+world prompt teaches the whole contract via
+`studio.blockshape.stacking_contract_text()`.

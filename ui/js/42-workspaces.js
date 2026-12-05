@@ -35,7 +35,16 @@
     const w = activeWorkspace();
     const all = (state.workspaces || []).length;
     label.textContent = w ? w.name : 'All projects';
-    count.textContent = w ? `${w.assets}` : (all ? `${all} projects` : 'no projects yet');
+    // (2026.12.5-1) "no projects yet" over a library holding 25 unfiled
+    // assets was a lie about the user's own work: projects are top-level
+    // FOLDERS, and an unfiled library is not an empty one. The chip now
+    // counts what is actually there - folders, else assets, else honest
+    // emptiness.
+    const assets = Object.keys(state.projects || {}).length;
+    count.textContent = w ? `${w.assets}`
+      : all ? `${all} projects`
+      : assets ? `${assets} assets`
+      : 'empty';
   }
 
   async function setActiveWorkspace(id) {

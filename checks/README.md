@@ -29,3 +29,16 @@ blocks, a {"sources":[...]} file, or a plan's compile steps) through the
 REAL compiler: PASS/FAIL per document, the diagnostics, bounds and part
 counts, the colour slots the next slotmap step can bind, and an ASCII
 top-down footprint of the shape. Exit 0 only when everything compiles.
+
+2026.12.4-10 — the Plan Studio single screen, the scoped SETTINGS page
+and the export format mapping:
+
+  python3 checks/verify_v30.py    # boots its own scratch server + workspace
+
+It verifies the scoped export mapping end to end (global/folder save,
+per-track layering, the cleaner refusing impossible pairs, mapped single
++ bulk exports with real JSON and JPEG bytes, the plan op, /api/scopes
+merged map) plus the UI contract as static source checks (no tab switch,
+copy-on-demand, the always-visible AUTOMATE and SETTINGS buttons, the
+scope rail, the locks-page redirect, the export menu entry, the -10
+stamps).

@@ -73,8 +73,8 @@
   function planSave() {
     if (!planState) return;
     try {
-      const { text, pages, cursor, results, answers } = planState;
-      let payload = JSON.stringify({ text, pages, cursor, results, answers });
+      const { text, pages, cursor, results, answers, taskGroupId, taskTitle } = planState;
+      let payload = JSON.stringify({ text, pages, cursor, results, answers, taskGroupId, taskTitle });
       // Read ops can carry big data (inspected sources, query pages); a
       // plan too big for localStorage would save NOTHING, so the data is
       // the first thing to go - re-running a read page brings it back.
@@ -235,8 +235,36 @@
         '<div class="font-mono text-[11px] text-zinc-500">That plan has no steps.</div>';
       return;
     }
+    // ---- THE TASK GROUP (2026.12.4-9) --------------------------------
+    // A relay loop is many plans: Plan 1 runs, the report goes back to
+    // the AI, Plan 2 runs what it learned. Every round of ONE goal lands
+    // under one collapsible group in the automation history. Priority:
+    // the plan's own taskGroupId > the operator's pick in the Plan
+    // Studio > the previous plan's group (the relay continuation).
+    const inGroup = { id: '', title: '' };
+    try {
+      const gm = raw.match(/\{[\s\S]*\}/);
+      const j = gm ? JSON.parse(gm[0]) : null;
+      if (j && typeof j === 'object') {
+        inGroup.id = String(j.taskGroupId || '').trim();
+        inGroup.title = String(j.taskTitle || '').trim();
+      }
+    } catch { /* prose around the json - the defaults below still work */ }
+    if (!inGroup.id && opts.taskGroupId) {
+      inGroup.id = String(opts.taskGroupId).trim();
+      inGroup.title = String(opts.taskTitle || '').trim();
+    }
+    if (!inGroup.id && planState && planState.taskGroupId && planState.text !== raw) {
+      // A NEW plan pasted while a task is running: the relay loop's next
+      // round. It inherits the parent group, so the history reads as one
+      // thread instead of confetti.
+      inGroup.id = planState.taskGroupId;
+      inGroup.title = planState.taskTitle;
+    }
+    if (inGroup.id && !inGroup.title) inGroup.title = 'automation task';
     planState = {
       text: raw, pages, cursor: 0,
+      taskGroupId: inGroup.id, taskTitle: inGroup.title,
       // THE FULL ROW, data and all. A read op's answer (findings, query
       // pages, inspected sources, validation issues) rides the report
       // verbatim - a count with the names dropped was the bug this
@@ -734,7 +762,8 @@
    * ------------------------------------------------------------------ */
   async function runPlanRange(from, to, page) {
     const r = await withBusy(`RUNNING STEP ${from}…`, () => apiCall('/api/runbook/apply', {
-      method: 'POST', body: JSON.stringify({ text: planState.text, from, to }),
+      method: 'POST', body: JSON.stringify({ text: planState.text, from, to,
+        taskGroupId: planState.taskGroupId || '', taskTitle: planState.taskTitle || '' }),
     }));
     if (!r.ok) { showPlanError(page, r.error || 'the plan could not be run'); return; }
     absorbPlanResult(r, { range: [from, to] });
@@ -742,7 +771,8 @@
 
   async function runPlanPage(p) {
     const r = await withBusy('RUNNING THE PAGE…', () => apiCall('/api/runbook/apply', {
-      method: 'POST', body: JSON.stringify({ text: planState.text, from: p.from, to: p.to }),
+      method: 'POST', body: JSON.stringify({ text: planState.text, from: p.from, to: p.to,
+        taskGroupId: planState.taskGroupId || '', taskTitle: planState.taskTitle || '' }),
     }));
     if (!r.ok) { showPlanError(p, r.error || 'the plan could not be run'); return; }
     absorbPlanResult(r);
@@ -753,7 +783,8 @@
     let i = pages.indexOf(first);
     while (i < pages.length && pages[i].kind !== 'ask') {
       const r = await withBusy(`RUNNING PAGE ${i + 1}…`, () => apiCall('/api/runbook/apply', {
-        method: 'POST', body: JSON.stringify({ text: planState.text, from: pages[i].from, to: pages[i].to }),
+        method: 'POST', body: JSON.stringify({ text: planState.text, from: pages[i].from, to: pages[i].to,
+          taskGroupId: planState.taskGroupId || '', taskTitle: planState.taskTitle || '' }),
       }));
       if (!r.ok) { showPlanError(pages[i], r.error || 'the plan could not be run'); return; }
       absorbPlanResult(r, { advanceTo: i + 1 });

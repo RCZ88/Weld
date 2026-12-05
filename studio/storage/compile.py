@@ -251,6 +251,9 @@ document arrives, so a document that fails here fails there too.
         project_id = payload["projectId"]
         raw_response = payload.get("rawAiResponse", "")
         note = (payload.get("note") or "Replaced by intake").strip()
+        # What is being overwritten, captured BEFORE the update - Ctrl+Z puts
+        # this exact revision back (2026.12.5-2).
+        prev_head_row = self._capture_head_row(project_id)
         from studio.dsl import parse_ai_signature, parse_asset_notes, document_name as _doc_name
         _ai_sig = parse_ai_signature(raw_response)
         _ai_notes = parse_asset_notes(raw_response)
@@ -300,6 +303,17 @@ document arrives, so a document that fails here fails there too.
                 "dsl": dsl, "thumbnail": "",
             })
         self._write_project_manifest(project_id)
+        # ONE replace, ONE undo step (2026.12.5-2): the overwritten head's
+        # row goes back whole; redo replaces it again from the stored answer.
+        if not getattr(self, "_journal_suppress", False):
+            try:
+                self.journal(
+                    "replace", f"replaced head of {proj['name']} ({head['tag']})",
+                    {"op": "restore_heads",
+                     "list": [{"projectId": project_id, "row": prev_head_row}]},
+                    {"op": "replace_head_again", "payload": dict(payload)})
+            except Exception:
+                pass
         if _ai_sig:
             try:
                 self.record_provenance([project_id], _ai_sig, note or "replaced head")
@@ -481,6 +495,25 @@ document arrives, so a document that fails here fails there too.
                                  (nice, ts, project_id))
 
         self._write_project_manifest(project_id)
+        # ONE take, ONE undo step (2026.12.5-2): the revision just stacked
+        # on top lifts off again with Ctrl+Z and re-applies with Ctrl+Y.
+        # The redo restores the EXACT commit row (same id, same bytes) -
+        # recompiling would mint a new id and leave the next undo aiming at
+        # a revision that no longer exists. Suppressed callers (an intake
+        # round, a redo replay) file their own composite entry instead.
+        if not getattr(self, "_journal_suppress", False):
+            try:
+                with self._connect() as conn:
+                    _row = conn.execute("SELECT * FROM commits WHERE id=? AND project_id=?",
+                                        (new_id, project_id)).fetchone()
+                _row = {k: _row[k] for k in _row.keys()} if _row else {}
+                self.journal(
+                    "take", f"new take on {proj['name']} ({tag})",
+                    {"op": "drop_commits",
+                     "list": [{"projectId": project_id, "commitId": new_id}]},
+                    {"op": "restore_commit", "projectId": project_id, "row": _row})
+            except Exception:
+                pass
         # A signed single answer stamps the asset it revised, exactly like
         # a signed plan or a signed batch would.
         if _ai_sig:

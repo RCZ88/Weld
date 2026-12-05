@@ -35,6 +35,114 @@ class ExportMixin:
 
 
 
+    # ------------------------------------------------------------------
+    # THE STORAGE MAP + THE EXPORT MIRROR (2026.12.5-2)
+    # "configure where the models are saved and where the data is saved
+    # and where's the default path for the system to export to."
+    # The workspace keeps doing what it always did; what is new is the
+    # honest map of it (paths_overview) and ONE re-pointable folder:
+    # every finished export can ALSO be written to a folder the
+    # operator chooses, so game-engine imports do not start in the
+    # browser's downloads pile.
+    # ------------------------------------------------------------------
+    def mirror_export_bytes(self, name: str, data: bytes) -> dict:
+        """Write one finished export to the configured mirror folder.
+
+        No mirror configured (or the toggle off) is a quiet no-op - the
+        download works exactly as before. A mirror that cannot be written
+        is reported, never raised: an export must not fail because a USB
+        stick was unplugged."""
+        try:
+            st = self.get_settings()
+            mirror = str(st.get("exportMirrorDir") or "").strip()
+            enabled = str(st.get("exportMirror") or "1").lower() \
+                not in ("0", "false", "no", "off")
+            if not mirror or not enabled or not data:
+                return {"ok": False, "skipped": True}
+            p = Path(mirror).expanduser()
+            if not p.is_absolute():
+                p = (self.root / p).resolve()
+            p.mkdir(parents=True, exist_ok=True)
+            safe = "".join(ch if (ch.isalnum() or ch in "-_.() ")
+                           else "_" for ch in (name or "export.zip"))
+            out = p / safe
+            out.write_bytes(data)
+            return {"ok": True, "path": str(out), "bytes": len(data)}
+        except Exception as exc:
+            return {"ok": False, "error": str(exc)}
+
+    def set_export_mirror(self, payload: dict) -> dict:
+        """Point the mirror at a folder - and prove it writable NOW, so the
+        settings page can say 'this works' instead of hoping."""
+        raw = str(payload.get("dir") or "").strip()
+        enabled = payload.get("enabled")
+        patch = {}
+        if enabled is not None:
+            patch["exportMirror"] = bool(enabled)
+        if raw:
+            p = Path(raw).expanduser()
+            if not p.is_absolute():
+                p = (self.root / p).resolve()
+            try:
+                p.mkdir(parents=True, exist_ok=True)
+                probe = p / ".designbridge-write-test"
+                probe.write_text("ok", encoding="utf-8")
+                probe.unlink(missing_ok=True)
+            except Exception as exc:
+                return {"ok": False, "error": f"that folder is not writable: {exc}"}
+            patch["exportMirrorDir"] = str(p)
+        if not patch:
+            return {"ok": False, "error": "nothing to set"}
+        self.update_settings(patch)
+        return {"ok": True, "paths": self.paths_overview()}
+
+    def paths_overview(self) -> dict:
+        """Where everything lives - the settings page's STORAGE & PATHS
+        section and any AI that needs to say 'your export went to ...'."""
+        st = self.get_settings()
+        mirror_raw = str(st.get("exportMirrorDir") or "").strip()
+        mirror_resolved = ""
+        mirror_writable = False
+        if mirror_raw:
+            p = Path(mirror_raw).expanduser()
+            if not p.is_absolute():
+                p = (self.root / p).resolve()
+            mirror_resolved = str(p)
+            try:
+                p.mkdir(parents=True, exist_ok=True)
+                probe = p / ".designbridge-write-test"
+                probe.write_text("ok", encoding="utf-8")
+                probe.unlink(missing_ok=True)
+                mirror_writable = True
+            except Exception:
+                pass
+        backups = self.root / "backups"
+        n_backups = 0
+        try:
+            n_backups = sum(1 for f in backups.glob("*.zip"))
+        except Exception:
+            pass
+        return {
+            "ok": True,
+            "workspace": str(self.root),
+            "db": str(self.db_path),
+            "projects": str(self.projects_dir),
+            "backups": str(backups),
+            "backupCount": n_backups,
+            "trash": str(self.root / "trash"),
+            "undoJournal": str(self.root / "undo.json"),
+            "importHistory": str(self.root / "import_history.jsonl"),
+            "exportMirror": {
+                "dir": mirror_resolved or mirror_raw,
+                "raw": mirror_raw,
+                "enabled": str(st.get("exportMirror") or "1").lower()
+                not in ("0", "false", "no", "off"),
+                "writable": mirror_writable,
+            },
+        }
+
+
+
     def zip_name(self, project_ids: list, fmt: str, scope: str = "head",
                  override: str = "") -> str:
         """A download whose name says what is inside it.
@@ -70,7 +178,8 @@ class ExportMixin:
 
 
     def build_bulk_zip(self, project_ids: list, fmt: str, scope: str = "head",
-                       commit_ids: list = None, name: str = "") -> tuple:
+                       commit_ids: list = None, name: str = "",
+                       progress=None) -> tuple:
         """One zip holding whichever revisions of the selection were asked for.
 
         Exporting eleven assets one click at a time is not a workflow, so the
@@ -85,39 +194,53 @@ class ExportMixin:
 
         An asset whose revision does not compile is skipped and named in
         MANIFEST.txt rather than silently dropped.
+
+        (2026.12.5-1) BUILT FOR HUNDREDS, not eleven: the selection is read
+        in ONE pass (one connection, one query shape) into a flat job
+        list, the per-revision bytes are prebuilt by a small thread pool
+        (rendering a PNG and compressing a zip both release the GIL, so
+        real parallelism, not just overlap), and the archive is written
+        in order afterwards. `progress(done, total, label)` is called
+        after every revision, so the export can SHOW what it is doing -
+        "EXPORTED 47 / 312 - watch_tower" - instead of a spinner that
+        says only that something, somewhere, is loading. `progress` may
+        raise ExportCancelled to stop the build (the CANCEL button).
         """
         import io
         import zipfile
+        from concurrent.futures import ThreadPoolExecutor
 
         fmt = (fmt or "obj").lower()
         scope = (scope or "head").lower()
         if scope not in ("head", "all", "picked"):
             scope = "head"
         picked = {str(x) for x in (commit_ids or [])}
-        buf = io.BytesIO()
-        written, skipped = [], []
-        with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
+
+        # ---- ONE READ PASS: everything the archive will hold, decided up
+        # front, so the progress denominator is honest from 0% (total =
+        # revisions that WILL be attempted, skips included).
+        jobs = []          # (pid, commit_row, want_fmt)
+        skipped = []
+        with self._connect() as conn:
             for pid in project_ids:
                 try:
-                    with self._connect() as conn:
-                        p = conn.execute("SELECT * FROM projects WHERE id=?", (pid,)).fetchone()
-                        if not p:
-                            skipped.append(f"{pid} - no such asset")
-                            continue
-                        if scope == "all":
-                            rows = conn.execute(
-                                "SELECT * FROM commits WHERE project_id=? ORDER BY seq", (pid,)).fetchall()
-                        elif scope == "picked":
-                            rows = [r for r in conn.execute(
-                                "SELECT * FROM commits WHERE project_id=? ORDER BY seq", (pid,)).fetchall()
-                                if r["id"] in picked]
-                        else:
-                            rows = [r for r in [conn.execute(
-                                "SELECT * FROM commits WHERE id=?", (p["head_commit_id"],)).fetchone()] if r]
+                    p = conn.execute("SELECT * FROM projects WHERE id=?", (pid,)).fetchone()
+                    if not p:
+                        skipped.append(f"{pid} - no such asset")
+                        continue
+                    if scope == "all":
+                        rows = conn.execute(
+                            "SELECT * FROM commits WHERE project_id=? ORDER BY seq", (pid,)).fetchall()
+                    elif scope == "picked":
+                        rows = [r for r in conn.execute(
+                            "SELECT * FROM commits WHERE project_id=? ORDER BY seq", (pid,)).fetchall()
+                            if r["id"] in picked]
+                    else:
+                        rows = [r for r in [conn.execute(
+                            "SELECT * FROM commits WHERE id=?", (p["head_commit_id"],)).fetchone()] if r]
                     if not rows:
                         skipped.append(f"{pid} - no revisions matched the version scope")
                         continue
-                    many = len(rows) > 1
                     for c in rows:
                         if c["status"] != "PASS":
                             skipped.append(f"{pid} {c['tag']} - does not compile")
@@ -126,20 +249,74 @@ class ExportMixin:
                         # has no .obj and a model has no .png. NATIVE gives every
                         # asset the format its own kind actually exports, so one
                         # click works on a folder holding all three tracks.
+                        # MAPPED (2026.12.4-10) asks the SETTINGS instead: the
+                        # per-track export format mapping, resolved through the
+                        # same scope ladder as everything else, so "models leave
+                        # as .json and textures as .jpg" is set once - globally,
+                        # per project or per folder - and every export obeys.
                         want = fmt
                         if fmt in ("native", "auto"):
                             k = detect_kind_from_source(c["dsl"] or "")
                             want = "png" if k == "texture" else "obj"
-                        data, _ctype, fname = self.build_export_bytes(pid, c["id"], want)
-                        inner = f"{pid}/{c['tag']}/{fname}" if many else f"{pid}/{fname}"
-                        zf.writestr(inner, data)
-                        written.append(f"{pid} - {fname} ({c['tag']})")
-                        # The texture bindings travel with the geometry.
-                        side = self.materials_sidecar(pid)
-                        if side:
-                            zf.writestr(f"{pid}/materials.json", side)
+                        elif fmt in ("mapped", "settings"):
+                            k = detect_kind_from_source(c["dsl"] or "") or "model"
+                            want = self.resolved_export_formats(pid).get(k) or "json"
+                        jobs.append((pid, c, want))
                 except Exception as exc:
                     skipped.append(f"{pid} - {exc}")
+
+        # ---- THE PREBUILD: per-revision bytes in parallel. 4 workers is
+        # the sweet spot on a laptop: the GIL is released inside zlib and
+        # the image codecs, and SQLite reads are WAL. Small selections
+        # (the everyday handful) skip the pool - a thread per asset is
+        # overhead, not speed.
+        def _build(job):
+            pid, c, want = job
+            data, _ctype, fname = self.build_export_bytes(pid, c["id"], want)
+            return data, fname
+
+        built = {}
+        if len(jobs) > 8:
+            with ThreadPoolExecutor(max_workers=min(4, len(jobs))) as pool:
+                futures = {pool.submit(_build, j): j for j in jobs}
+                done_n = 0
+                for fut in futures:
+                    j = futures[fut]
+                    try:
+                        built[(j[0], j[1]["id"])] = fut.result()
+                    except Exception as exc:
+                        skipped.append(f"{j[0]} {j[1]['tag']} - {exc}")
+                    done_n += 1
+                    if progress:
+                        progress(done_n, len(jobs), f"{j[0]} {j[1]['tag']}")
+        else:
+            for i, j in enumerate(jobs):
+                try:
+                    built[(j[0], j[1]["id"])] = _build(j)
+                except Exception as exc:
+                    skipped.append(f"{j[0]} {j[1]['tag']} - {exc}")
+                if progress:
+                    progress(i + 1, len(jobs), f"{j[0]} {j[1]['tag']}")
+
+        # ---- THE ARCHIVE, written in the order the selection asked for.
+        buf = io.BytesIO()
+        written = []
+        with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
+            seen_pids = []
+            for pid, c, _want in jobs:
+                if (pid, c["id"]) not in built:
+                    continue                    # already named in skipped
+                data, fname = built[(pid, c["id"])]
+                rows_for_pid = sum(1 for q in jobs if q[0] == pid)
+                inner = f"{pid}/{c['tag']}/{fname}" if rows_for_pid > 1 else f"{pid}/{fname}"
+                zf.writestr(inner, data)
+                written.append(f"{pid} - {fname} ({c['tag']})")
+                if pid not in seen_pids:
+                    # The texture bindings travel with the geometry.
+                    side = self.materials_sidecar(pid)
+                    if side:
+                        zf.writestr(f"{pid}/materials.json", side)
+                    seen_pids.append(pid)
             manifest = ["DESIGNBRIDGE STUDIO - BULK EXPORT",
                         f"format: {fmt}   versions: {scope}",
                         f"written: {len(written)}   skipped: {len(skipped)}",
@@ -202,6 +379,8 @@ class ExportMixin:
         "obj": "text/plain; charset=utf-8",
         "stl": "model/stl",
         "png": "image/png",
+        "jpg": "image/jpeg",
+        "jpeg": "image/jpeg",
         "json": "application/json",
         "cues": "application/json",
         "svg": "image/svg+xml",
@@ -299,6 +478,15 @@ class ExportMixin:
         fmt = (fmt or "").lower()
         base = self._slug_for(project_id, commit)
 
+        # THE SETTINGS-DRIVEN EXPORT (2026.12.4-10): "which type of asset
+        # becomes which file" is a scoped setting now - resolved for THIS
+        # asset through the same ladder as everything else (folder beats
+        # project beats studio), then exported in that format. An alias for
+        # the bulk zip's fmt=mapped, so both doors behave identically.
+        if fmt in ("mapped", "settings"):
+            kind = detect_kind_from_source(commit["dsl"] or "") or "model"
+            fmt = self.resolved_export_formats(project_id).get(kind) or "json"
+
         if fmt == "dsl":
             return commit["dsl"].encode("utf-8"), "text/plain; charset=utf-8", f"{base}.db"
         if fmt == "report":
@@ -310,6 +498,30 @@ class ExportMixin:
         if fmt in ("sfx", "wav"):
             data, fname = self.build_sfx_zip(project_id, commit_id)
             return data, "application/zip", fname
+
+        # JPG: the export mapping can point a texture (or any rendered
+        # kind) at .jpg. The PNG render already exists - this converts it,
+        # so "the texture exports as JPG" is a real file and not a renamed
+        # PNG. Pillow is optional: without it the error says exactly what
+        # to install, and PNG keeps working everywhere.
+        if fmt in ("jpg", "jpeg"):
+            png = self.preview_png(project_id, commit_id)
+            if not png:
+                raise ValueError(
+                    "This revision has no rendered image to convert yet - "
+                    "open it once so a preview exists, then export again."
+                )
+            try:
+                from PIL import Image
+            except ImportError:
+                raise ValueError(
+                    "JPG export needs Pillow (pip install Pillow). "
+                    "PNG works without it."
+                )
+            img = Image.open(io.BytesIO(png)).convert("RGB")
+            out = io.BytesIO()
+            img.save(out, "JPEG", quality=92)
+            return out.getvalue(), "image/jpeg", f"{base}.jpg"
 
         files = self.real_exports(project_id, commit)
 

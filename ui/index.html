@@ -3,6 +3,13 @@
 <head>
 <meta charset="utf-8"/>
 <meta content="width=device-width, initial-scale=1.0" name="viewport"/>
+<!-- THE STUDIO MARK (2026.12.5-2): a real logo in the browser tab - the
+     voxel bridge, served by the studio server itself (no internet needed).
+     SVG for modern Chrome/Firefox, PNG-in-ICO as the fallback. -->
+<link href="/favicon.svg" rel="icon" type="image/svg+xml"/>
+<link href="/favicon.ico" rel="alternate icon"/>
+<link href="/favicon.svg" rel="apple-touch-icon"/>
+<meta content="#0d0e12" name="theme-color"/>
 <title>DesignBridge Studio — Spatial CAD IDE</title>
 <link href="https://fonts.googleapis.com" rel="preconnect"/>
 <link crossorigin="" href="https://fonts.gstatic.com" rel="preconnect"/>
@@ -44,8 +51,8 @@
     }
   };
 </script>
-<link rel="stylesheet" href="ui/css/studio.css?v=2026.12.4-7">
-<script>window.DB_BUILD = '2026.12.4-7';</script>
+<link rel="stylesheet" href="ui/css/studio.css?v=2026.12.5-2">
+<script>window.DB_BUILD = '2026.12.5-2';</script>
 </head>
 <body class="h-screen w-screen relative overflow-hidden bg-[#08090c] cad-technical-workbench font-sans antialiased">
 
@@ -54,6 +61,38 @@
      and zipping a selection both run for seconds; with no indicator the
      app looked frozen and people clicked again.
      =================================================================== -->
+<!-- =================================================================== -->
+<!-- THE BOOT VEIL (2026.12.5-2). The first seconds now say what is       -->
+<!-- happening - connecting, reading the library, building the viewport - -->
+<!-- with the studio mark, instead of a black page that reads as a dead   -->
+<!-- server. Hidden by 45-boot.js the moment the first real paint lands.  -->
+<!-- =================================================================== -->
+<div id="boot-veil" class="fixed inset-0 z-[400] bg-[#090a0d] flex flex-col items-center justify-center gap-5 select-none">
+  <svg viewBox="0 0 32 32" class="w-14 h-14" aria-hidden="true">
+    <defs>
+      <linearGradient id="bv-g" x1="0" y1="1" x2="1" y2="0">
+        <stop offset="0" stop-color="#34d399"/><stop offset="1" stop-color="#38bdf8"/>
+      </linearGradient>
+      <linearGradient id="bv-g2" x1="0" y1="1" x2="1" y2="0">
+        <stop offset="0" stop-color="#34d399" stop-opacity=".4"/><stop offset="1" stop-color="#38bdf8" stop-opacity=".4"/>
+      </linearGradient>
+    </defs>
+    <rect width="32" height="32" rx="7" fill="#111216"/>
+    <rect x="5" y="19" width="4" height="8" rx="1" fill="url(#bv-g2)"/>
+    <rect x="23" y="15" width="4" height="12" rx="1" fill="url(#bv-g2)"/>
+    <rect x="4" y="14" width="7" height="7" rx="1.4" fill="url(#bv-g)"/>
+    <rect x="12.5" y="10" width="7" height="7" rx="1.4" fill="url(#bv-g)" opacity=".8"/>
+    <rect x="21" y="6" width="7" height="7" rx="1.4" fill="url(#bv-g)" opacity=".62"/>
+  </svg>
+  <div class="flex flex-col items-center gap-1.5">
+    <span class="font-mono text-[11px] font-bold tracking-[0.22em] text-zinc-200">DESIGNBRIDGE STUDIO</span>
+    <span class="font-mono text-[10px] text-zinc-500" id="boot-veil-step">connecting to the studio server…</span>
+  </div>
+  <div class="w-52 h-[3px] rounded-full bg-white/[0.07] overflow-hidden">
+    <div class="h-full w-0 rounded-full bg-gradient-to-r from-emerald-400 to-sky-400 transition-all duration-300" id="boot-veil-bar" style="width:12%"></div>
+  </div>
+</div>
+
 <div id="busy-bar" class="hidden fixed inset-x-0 top-0 z-[300] pointer-events-none">
   <div class="h-[3px] w-full bg-white/[0.08] overflow-hidden">
     <div class="h-full w-1/3 rounded-full bg-emerald-400/85" id="busy-sweep"></div>
@@ -62,6 +101,12 @@
     <span class="material-symbols-outlined text-[13px] text-emerald-300" id="busy-spin">progress_activity</span>
     <span class="font-mono text-[11px] font-semibold text-zinc-100 tracking-wide" id="busy-label">WORKING…</span>
     <span class="font-mono text-[10.5px] text-zinc-400" id="busy-sub"></span>
+    <!-- (2026.12.5-2) THE COUNT: "12 / 40" and a thin track under the pill,
+         so a long multi-item action shows its progress like the export HUD. -->
+    <span class="font-mono text-[10.5px] font-semibold text-emerald-300 hidden" id="busy-count"></span>
+    <span class="w-24 h-1 rounded-full bg-white/[0.08] overflow-hidden hidden" id="busy-track-wrap">
+      <span class="block h-full w-0 rounded-full bg-gradient-to-r from-emerald-400 to-sky-400" id="busy-track"></span>
+    </span>
   </div>
 </div>
 
@@ -83,17 +128,12 @@
   <span class="font-mono text-[9.5px] text-zinc-600 translate-x-4 select-none" id="axis-yneg">-Y 720.0</span>
 </div>
 
-<!-- Micro studio corner calibration marks -->
-<div class="absolute top-4 left-4 font-mono text-[10.5px] text-zinc-500 pointer-events-none z-10 flex items-center gap-2">
-  <span class="w-2 h-2 border-l border-t border-zinc-500 inline-block"></span>
-  <span class="tracking-widest">SPATIAL_GRID // 0.0.1_M</span>
-  <span class="text-zinc-600">| AXIS_SNAP [10mm/50mm]</span>
-</div>
-<div class="absolute top-4 right-4 font-mono text-[10.5px] text-zinc-500 pointer-events-none z-10 flex items-center gap-2">
-  <span class="text-zinc-600">RENDER_PIPE: WEBGL_HARDWARE_ACCEL</span>
-  <span class="tracking-widest">COORD // NORMAL_Z_UP</span>
-  <span class="w-2 h-2 border-r border-t border-zinc-500 inline-block"></span>
-</div>
+<!-- (2026.12.5-1) THE MICRO CORNER CALIBRATION MARKS ARE GONE. They
+       were absolute-positioned flavor text ("SPATIAL_GRID // 0.0.1_M",
+       "RENDER_PIPE: WEBGL_HARDWARE_ACCEL") sitting at top-4 behind the
+       top bar's pills - pure chrome that collided with real controls
+       and read as broken layout. The honest hardware truth lives in
+       the HARDWARE BUFFER card, where it is labeled. -->
 
 <!-- ======================================================================= -->
 <!-- 2. TOP ANCHORED HUD: COMMAND BAR & STUDIO STRIP                          -->
@@ -113,7 +153,7 @@
         <span class="material-symbols-outlined text-[12px]">commit</span><span>VERSIONS</span>
       </button>
       <span id="vcs-header-pill" title="Uncommitted working changes vs the last project version" class="hidden min-[1400px]:inline"></span>
-      <span class="font-mono text-[10px] font-semibold px-2 py-0.5 rounded-full bg-white/[0.06] text-zinc-400 border border-white/10 cursor-pointer hover:text-white transition-colors" id="build-stamp" title="UI build: 2026.12.4-7. If this is older than the bundle you just unzipped, the page is stale — hard-refresh with Ctrl+Shift+R (Cmd+Shift+R on Mac). Click for the changelog.">BUILD 12.4-7</span>
+      <span class="font-mono text-[10px] font-semibold px-2 py-0.5 rounded-full bg-white/[0.06] text-zinc-400 border border-white/10 cursor-pointer hover:text-white transition-colors" id="build-stamp" title="UI build: 2026.12.5-2. If this is older than the bundle you just unzipped, the page is stale — hard-refresh with Ctrl+Shift+R (Cmd+Shift+R on Mac). Click for the changelog.">BUILD 12.5-2</span>
     </div>
     <button class="flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-white/[0.07] hover:bg-white/[0.14] border border-white/10 font-mono text-[11px] font-medium text-zinc-200 hover:text-white tactile-btn min-w-0 max-w-[300px] shrink-0" id="top-project-btn" title="Which project you are in — switch, create, or see its history">
       <span class="material-symbols-outlined text-[13px] text-zinc-400">folder_special</span>
@@ -128,11 +168,13 @@
   </div>
 
   <!-- Universal action & rig strip — the flexible cluster. On a window too
-       narrow for everything it centres in the space the pinned clusters
-       leave and clips at its own edge, so NEW_ASSET can never be pushed off
-       screen. Labels drop out in tiers first (see the min-[...] variants). -->
-  <div class="pointer-events-auto flex items-center gap-3 glass-pod-panel px-4 py-1.5 rounded-full min-w-0 flex-1 justify-center overflow-hidden">
-    <div class="flex items-center gap-2 pl-1 pr-3 border-r border-white/10">
+       narrow for everything it LEFT-ANCHORS and clips at its own right
+       edge (never centred: a centred overflow spills over BOTH edges,
+       which is how the errors badge ended up painted over the search
+       bar), so NEW_ASSET can never be pushed off screen. Labels drop out
+       in tiers first (see the min-[...] variants). -->
+  <div class="pointer-events-auto flex items-center gap-3 glass-pod-panel px-4 py-1.5 rounded-full min-w-0 flex-1 justify-start overflow-hidden">
+    <div class="flex items-center gap-2 pl-1 pr-3 border-r border-white/10 shrink-0 min-w-0">
       <span class="relative flex h-2 w-2">
         <span class="absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-0 transition-opacity duration-300" id="header-led-ping" title="flashes once per compile result, otherwise still"></span>
         <span class="relative inline-flex rounded-full h-2 w-2 bg-emerald-400 shadow-[0_0_8px_rgba(16,185,129,0.7)]" id="header-led-dot"></span>
@@ -144,23 +186,34 @@
       </span>
     </div>
 
+    <!-- THE ERRORS BADGE LIVES HERE (2026.12.5-1). It used to be injected
+         at the END of the left cluster - the widest, never-shrinking pill
+         on the bar - so on any window where the pinned clusters filled
+         the bar the badge was the element that ran into the search
+         button's space. It is a STATUS, so it stands with the status
+         cluster: 71-errors-badge.js inserts it right here, before the
+         search door. -->
+
     <button class="flex items-center gap-2 px-3 py-1 rounded-full bg-white/[0.05] hover:bg-white/[0.1] border border-white/10 font-mono text-[11px] text-zinc-400 hover:text-zinc-200 tactile-btn shrink-0" id="cmd-k-btn">
       <span class="material-symbols-outlined text-[13px]">search</span>
       <span class="hidden min-[1600px]:inline">Search actions...</span>
       <kbd class="px-1.5 py-0.5 rounded bg-white/10 text-[10.5px] text-zinc-300 border border-white/10 font-mono hidden min-[1600px]:inline">⌘K</kbd>
     </button>
 
-    <div class="hidden min-[2000px]:flex items-center gap-2 pl-2 pr-1 border-l border-white/10" title="Compiled prompt context size">
-      <span class="font-mono text-[10.5px] font-medium text-zinc-400 uppercase tracking-wider">CTX</span>
-      <div class="flex items-center gap-0.5" id="token-bars">
-        <div class="w-1.5 h-2.5 rounded-sm bg-zinc-200"></div>
-        <div class="w-1.5 h-2.5 rounded-sm bg-zinc-200"></div>
-        <div class="w-1.5 h-2.5 rounded-sm bg-zinc-200"></div>
-        <div class="w-1.5 h-2.5 rounded-sm bg-zinc-400"></div>
-        <div class="w-1.5 h-2.5 rounded-sm bg-white/15"></div>
-      </div>
-      <span class="font-mono text-[11px] font-medium text-zinc-200" id="header-token-count">—</span>
-    </div>
+    <!-- THE AUTOMATE DOOR (2026.12.4-10): the Plan Studio used to live
+         only inside the AUTOMATE surface - open the surface, then hunt
+         the button. This one opens it from anywhere, always visible. -->
+    <button class="flex items-center gap-1.5 px-3 py-1 rounded-full bg-amber-400/[0.14] hover:bg-amber-400/25 border border-amber-400/30 text-amber-200 hover:text-amber-100 font-mono text-[11px] font-semibold tactile-btn shrink-0" id="top-automate-btn" title="PLAN STUDIO / AUTOMATION — the AI's scope & prompt, the paste box and RUN, all on one screen">
+      <span class="material-symbols-outlined text-[14px]">auto_awesome</span>
+      <span class="hidden min-[1400px]:inline">AUTOMATE</span>
+    </button>
+
+    <!-- THE CTX BAR IS GONE (2026.12.5-1). "The ctx bar thing which
+         still is nonsense on what it is for" - it counted the compiled
+         prompt's rough token size with five squares, at 2000px+ only,
+         explaining nothing. The honest size of the round already rides
+         the prompt well's own badge (BUILDING… / ~N TOK / OFFLINE),
+         where the copy that matters lives. Nothing references it. -->
   </div>
 
   <!-- Viewport mode & blueprint toggle -->
@@ -171,16 +224,22 @@
       <span class="w-1.5 h-1.5 rounded-full bg-emerald-400 shadow-[0_0_6px_#10b981]" id="ortho-status-dot"></span>
     </button>
 
-    <div class="hidden min-[2000px]:flex items-center glass-pod-panel p-1 rounded-full shrink-0">
+    <div class="hidden min-[1800px]:flex items-center glass-pod-panel p-1 rounded-full shrink-0">
       <button class="flex items-center gap-1.5 px-3 py-1 rounded-full font-mono text-[11px] font-medium text-zinc-400 hover:text-zinc-200 tactile-btn" id="open-branch-graph-btn" title="Visual commit & branch map (B)">
         <span class="material-symbols-outlined text-[13px]">hub</span>
         <span class="hidden xl:inline">BRANCHES</span>
       </button>
-      <button class="flex items-center gap-1.5 px-3 py-1 rounded-full font-mono text-[11px] font-medium text-zinc-400 hover:text-zinc-200 tactile-btn" id="open-settings-btn" title="Studio storage & LLM relay settings (,)">
-        <span class="material-symbols-outlined text-[13px]">tune</span>
-        <span class="hidden 2xl:inline">SETTINGS</span>
-      </button>
     </div>
+
+    <!-- SETTINGS, ALWAYS REACHABLE (2026.12.4-10): this button used to
+         hide below a 2000px-wide window, which is why "the settings
+         page" was unreachable on a normal screen. It opens the full
+         page: palette, animation defaults, scoped defaults, export
+         mapping and the engine & LLM relay. -->
+    <button class="flex items-center gap-1.5 px-3 py-1.5 rounded-full glass-pod-panel text-zinc-300 hover:text-white border border-white/15 tactile-btn shrink-0" id="open-settings-btn" title="Studio settings — palette, animation defaults, scoped defaults, export mapping, engine & LLM relay (,)">
+      <span class="material-symbols-outlined text-[15px] text-zinc-300">tune</span>
+      <span class="font-mono text-[11px] font-semibold tracking-wide hidden min-[1500px]:inline">SETTINGS</span>
+    </button>
 
     <button class="flex items-center gap-2 px-4 py-2 rounded-full bg-white hover:bg-zinc-100 active:bg-zinc-200 text-zinc-950 font-mono text-xs font-semibold shadow-glow-white tactile-btn" id="new-design-btn" title="Start a new asset (N)">
       <span class="material-symbols-outlined text-[15px] font-bold">add</span>
@@ -306,6 +365,9 @@
             <button class="px-2 py-1 rounded-full font-mono text-[10px] font-semibold border tactile-btn" id="sb-sun" title="A directional sun you can move">SUN</button>
             <button class="px-2 py-1 rounded-full font-mono text-[10px] font-semibold border tactile-btn" id="sb-gizmo" title="Show a marker where the light is coming from">SOURCE</button>
             <button class="px-2 py-1 rounded-full font-mono text-[10px] font-semibold border tactile-btn" id="sb-edges" title="Outline every block or box. Off reads as solid form; on reads as construction.">BORDERS</button>
+            <!-- (2026.12.5-2) THE MEASURE MODE: the model's bounding box plus
+                 W/H/L dimension lines, labelled in voxels and metres. -->
+            <button class="px-2 py-1 rounded-full font-mono text-[10px] font-semibold border tactile-btn" id="sb-dims" title="Show the model's dimensions: a bounding box with W / H / L measurement lines, in voxels and metres (M)">MEASURE</button>
             <button class="px-2 py-1 rounded-full font-mono text-[10px] font-semibold border tactile-btn" id="sb-bright" title="Brightness of the display itself: exposure, sun power, and how much the realistic LIGHT mode lifts the dark.">BRIGHT</button>
           </div>
           <!-- BRIGHTNESS — the display's own illumination. The realistic LIGHT
@@ -1878,6 +1940,24 @@
         </span>
       </div>
     </button>
+    <!-- (2026.12.5-1) THE SFX CARD. The sound bank was a first-class track
+         everywhere except the one door a new asset comes through: the
+         START NEW ASSET dialog offered model / prop / texture / structure /
+         auto and nothing else, so "let the AI make its own sfx" started
+         with a hunt for where sound banks even come from. Same shape as
+         the STRUCTURE card: an icon, what it is, what you get. -->
+    <button class="new-track-card p-3 rounded-2xl glass-card-item text-left flex items-center gap-3" data-track="sfx" title="A sound bank: named cues by synthesis, previewed in the studio, exported as real .wav files">
+      <div class="w-8 h-8 rounded-lg bg-sky-400/10 border border-sky-400/25 flex items-center justify-center text-sky-300 shrink-0">
+        <span class="material-symbols-outlined text-[17px]">graphic_eq</span>
+      </div>
+      <div class="flex flex-col gap-0.5 min-w-0">
+        <span class="font-mono text-[11px] font-bold text-white">SOUND BANK &mdash; SFX BY SYNTHESIS</span>
+        <span class="font-mono text-[10.5px] text-zinc-400 leading-snug">
+          Named cues (thump, whoosh, chime, laser...) tuned by numbers, previewed with one click,
+          exported as real WAV files the engine plays. No audio files to source.
+        </span>
+      </div>
+    </button>
     <button class="new-track-card p-3 rounded-2xl glass-card-item text-left flex items-center gap-3" data-track="auto">
       <div class="w-8 h-8 rounded-lg bg-white/[0.07] border border-white/[0.1] flex items-center justify-center text-zinc-200 shrink-0">
         <span class="material-symbols-outlined text-[17px]">auto_awesome</span>
@@ -2640,79 +2720,116 @@
 </div>
 
 <!-- ======================================================================= -->
-<!-- 11. MODAL: STUDIO ENGINE & LLM RELAY SETTINGS                            -->
+<!-- 11. PAGE: STUDIO SETTINGS — scopes, palette, animation, export & relay   -->
+<!--     One page, every setting, one scope picker (2026.12.4-10): the       -->
+<!--     colour palette, animation defaults, scoped defaults and the export   -->
+<!--     format mapping used to live scattered behind a folder right-click;   -->
+<!--     now they are HERE, editable for the studio, a project or any folder, -->
+<!--     plus the engine & LLM relay that always lived in this modal.        -->
 <!-- ======================================================================= -->
-<div class="fixed inset-0 z-50 hidden items-center justify-center bg-black/70 backdrop-blur-md p-6" id="settings-modal">
-  <div class="glass-pod-panel w-full max-w-xl rounded-[28px] p-6 flex flex-col gap-4 animate-modal-in relative">
+<div class="fixed inset-0 z-[330] hidden items-center justify-center bg-black/70 backdrop-blur-md p-4 md:p-6" id="settings-modal">
+  <div class="w-full max-w-6xl h-[90vh] flex flex-col rounded-[26px] bg-[#0d0f14] border border-white/[0.12] shadow-2xl overflow-hidden animate-modal-in relative">
     <div class="absolute inset-x-0 top-0 h-[1px] bg-gradient-to-r from-transparent via-white/40 to-transparent"></div>
-    <div class="flex items-center justify-between">
-      <div class="flex items-center gap-2.5">
-        <div class="w-8 h-8 rounded-xl bg-white/10 border border-white/20 flex items-center justify-center text-zinc-100">
+
+    <div class="flex items-center justify-between gap-3 px-5 pt-4 pb-3 pr-[84px] border-b border-white/[0.08] shrink-0">
+      <div class="flex items-center gap-2.5 min-w-0">
+        <div class="w-8 h-8 rounded-xl bg-white/10 border border-white/20 flex items-center justify-center text-zinc-100 shrink-0">
           <span class="material-symbols-outlined text-[18px]">tune</span>
         </div>
-        <div>
-          <h2 class="font-mono text-sm font-bold text-white">STUDIO ENGINE &amp; LLM RELAY</h2>
-          <p class="font-mono text-[11px] text-zinc-400">Persisted to the local SQLite store by studio_server.py</p>
+        <div class="min-w-0">
+          <h2 class="font-mono text-sm font-bold text-white">STUDIO SETTINGS</h2>
+          <p class="font-mono text-[10px] text-zinc-400">palette · animation defaults · scoped defaults · export mapping · engine &amp; LLM relay — pick the scope on the left, a more specific scope layers on top</p>
         </div>
       </div>
-      <button class="w-7 h-7 rounded-full bg-white/[0.07] hover:bg-white/[0.15] text-zinc-400 hover:text-white flex items-center justify-center tactile-btn" id="close-settings-btn">
+      <button class="w-7 h-7 rounded-full bg-white/[0.07] hover:bg-white/[0.15] text-zinc-400 hover:text-white flex items-center justify-center tactile-btn shrink-0" id="close-settings-btn" title="Close settings (Esc)">
         <span class="material-symbols-outlined text-[15px]">close</span>
       </button>
     </div>
 
-    <div class="p-3 rounded-2xl recessed-well font-mono text-[11px] space-y-1">
-      <div class="flex items-center justify-between">
-        <span class="text-zinc-400">ENGINE STATUS</span>
-        <span class="font-bold text-emerald-300" id="settings-engine-label">CONNECTING…</span>
+    <div class="flex-1 min-h-0 flex">
+      <!-- THE SCOPE RAIL: the engine & relay, then global, every project
+           and every folder — the settings ranges you can point at. -->
+      <div class="w-60 shrink-0 border-r border-white/[0.08] overflow-y-auto p-3 flex flex-col gap-1.5" id="settings-rail">
+        <div class="font-mono text-[10px] text-zinc-500 py-2 text-center">reading the scopes…</div>
       </div>
-      <div class="flex items-center justify-between gap-3">
-        <span class="text-zinc-400 shrink-0">SQLITE DB</span><span class="text-zinc-300 truncate" id="settings-db-path">—</span>
-      </div>
-      <div class="flex items-center justify-between gap-3">
-        <span class="text-zinc-400 shrink-0">WORKSPACE</span><span class="text-zinc-300 truncate" id="settings-workspace-dir">—</span>
+
+      <!-- THE EDITOR: the engine panel, or one scope's palette / animation
+           defaults / scoped defaults / export format mapping. -->
+      <div class="flex-1 min-w-0 overflow-y-auto p-4 md:p-5" id="settings-body">
+
+        <!-- ======== THE ENGINE & LLM RELAY (studio-wide) ======== -->
+        <div id="settings-engine-panel" class="flex flex-col gap-4">
+          <div class="flex items-center gap-2">
+            <span class="material-symbols-outlined text-[16px] text-emerald-300">bolt</span>
+            <div class="font-mono text-[12px] font-bold text-white uppercase">ENGINE &amp; LLM RELAY</div>
+            <span class="font-mono text-[9px] text-zinc-600">studio-wide — persisted to the local SQLite store by studio_server.py</span>
+          </div>
+
+          <div class="p-3 rounded-2xl recessed-well font-mono text-[11px] space-y-1">
+            <div class="flex items-center justify-between">
+              <span class="text-zinc-400">ENGINE STATUS</span>
+              <span class="font-bold text-emerald-300" id="settings-engine-label">CONNECTING…</span>
+            </div>
+            <div class="flex items-center justify-between gap-3">
+              <span class="text-zinc-400 shrink-0">SQLITE DB</span><span class="text-zinc-300 truncate" id="settings-db-path">—</span>
+            </div>
+            <div class="flex items-center justify-between gap-3">
+              <span class="text-zinc-400 shrink-0">WORKSPACE</span><span class="text-zinc-300 truncate" id="settings-workspace-dir">—</span>
+            </div>
+          </div>
+
+          <div class="space-y-3">
+            <div class="flex items-center justify-between">
+              <label class="flex items-center gap-2 cursor-pointer font-mono text-xs text-zinc-200 font-semibold">
+                <input class="rounded bg-black/60 border-white/20 text-zinc-300 focus:ring-0 w-3.5 h-3.5" id="set-llm-enabled" type="checkbox"/>
+                <span>Enable direct LLM relay</span>
+              </label>
+              <label class="flex items-center gap-1.5 cursor-pointer font-mono text-[11px] text-zinc-300">
+                <input class="rounded bg-black/60 border-white/20 text-zinc-300 focus:ring-0 w-3.5 h-3.5" id="set-llm-autocompile" type="checkbox"/>
+                <span>AUTO-COMPILE</span>
+              </label>
+            </div>
+            <div class="grid grid-cols-2 gap-2.5">
+              <div>
+                <label class="font-mono text-[11px] text-zinc-400 uppercase block mb-1">Provider format</label>
+                <select class="w-full px-3 py-2 rounded-xl recessed-well font-mono text-xs text-white border border-white/10 focus:outline-none focus:border-white/30" id="set-llm-provider">
+                  <option value="ollama">Ollama (local)</option>
+                  <option value="openai">OpenAI-compatible</option>
+                  <option value="gemini">Google Gemini</option>
+                </select>
+              </div>
+              <div>
+                <label class="font-mono text-[11px] text-zinc-400 uppercase block mb-1">Model name</label>
+                <input class="w-full px-3 py-2 rounded-xl recessed-well font-mono text-xs text-white placeholder-zinc-500 focus:outline-none focus:border-white/30" id="set-llm-model" placeholder="qwen2.5-coder:7b" type="text"/>
+              </div>
+            </div>
+            <div>
+              <label class="font-mono text-[11px] text-zinc-400 uppercase block mb-1">Endpoint URL</label>
+              <input class="w-full px-3 py-2 rounded-xl recessed-well font-mono text-xs text-white placeholder-zinc-500 focus:outline-none focus:border-white/30" id="set-llm-endpoint" placeholder="http://127.0.0.1:11434/v1/chat/completions" type="text"/>
+            </div>
+            <div>
+              <label class="font-mono text-[11px] text-zinc-400 uppercase block mb-1">API key (optional for local Ollama)</label>
+              <input class="w-full px-3 py-2 rounded-xl recessed-well font-mono text-xs text-white placeholder-zinc-500 focus:outline-none focus:border-white/30" id="set-llm-apikey" placeholder="sk-… or AIza…" type="password"/>
+            </div>
+          </div>
+
+          <p class="font-mono text-[9.5px] text-zinc-500 leading-snug">
+            The relay form is saved by the SAVE RELAY button at the bottom. The scope panels on the
+            left each save themselves the moment you press their own SAVE — nothing is staged.
+          </p>
+        </div>
+
+        <!-- ======== ONE SCOPE'S EDITORS (built by 79-settings-page.js) ======== -->
+        <div id="settings-scope-panel" class="hidden flex-col gap-4"></div>
       </div>
     </div>
 
-    <div class="space-y-3">
-      <div class="flex items-center justify-between">
-        <label class="flex items-center gap-2 cursor-pointer font-mono text-xs text-zinc-200 font-semibold">
-          <input class="rounded bg-black/60 border-white/20 text-zinc-300 focus:ring-0 w-3.5 h-3.5" id="set-llm-enabled" type="checkbox"/>
-          <span>Enable direct LLM relay</span>
-        </label>
-        <label class="flex items-center gap-1.5 cursor-pointer font-mono text-[11px] text-zinc-300">
-          <input class="rounded bg-black/60 border-white/20 text-zinc-300 focus:ring-0 w-3.5 h-3.5" id="set-llm-autocompile" type="checkbox"/>
-          <span>AUTO-COMPILE</span>
-        </label>
-      </div>
-      <div class="grid grid-cols-2 gap-2.5">
-        <div>
-          <label class="font-mono text-[11px] text-zinc-400 uppercase block mb-1">Provider format</label>
-          <select class="w-full px-3 py-2 rounded-xl recessed-well font-mono text-xs text-white border border-white/10 focus:outline-none focus:border-white/30" id="set-llm-provider">
-            <option value="ollama">Ollama (local)</option>
-            <option value="openai">OpenAI-compatible</option>
-            <option value="gemini">Google Gemini</option>
-          </select>
-        </div>
-        <div>
-          <label class="font-mono text-[11px] text-zinc-400 uppercase block mb-1">Model name</label>
-          <input class="w-full px-3 py-2 rounded-xl recessed-well font-mono text-xs text-white placeholder-zinc-500 focus:outline-none focus:border-white/30" id="set-llm-model" placeholder="qwen2.5-coder:7b" type="text"/>
-        </div>
-      </div>
-      <div>
-        <label class="font-mono text-[11px] text-zinc-400 uppercase block mb-1">Endpoint URL</label>
-        <input class="w-full px-3 py-2 rounded-xl recessed-well font-mono text-xs text-white placeholder-zinc-500 focus:outline-none focus:border-white/30" id="set-llm-endpoint" placeholder="http://127.0.0.1:11434/v1/chat/completions" type="text"/>
-      </div>
-      <div>
-        <label class="font-mono text-[11px] text-zinc-400 uppercase block mb-1">API key (optional for local Ollama)</label>
-        <input class="w-full px-3 py-2 rounded-xl recessed-well font-mono text-xs text-white placeholder-zinc-500 focus:outline-none focus:border-white/30" id="set-llm-apikey" placeholder="sk-… or AIza…" type="password"/>
-      </div>
-    </div>
-
-    <div class="flex items-center justify-between pt-2 border-t border-white/[0.08]">
+    <div class="flex items-center justify-between gap-3 px-5 py-3 border-t border-white/[0.08] shrink-0">
       <button class="px-3.5 py-1.5 rounded-full bg-white/[0.06] hover:bg-white/[0.14] border border-white/10 font-mono text-[11px] text-zinc-300 tactile-btn" id="settings-refresh-btn">SYNC FROM SERVER</button>
       <div class="flex items-center gap-2">
-        <button class="px-4 py-2 rounded-full bg-white/[0.07] hover:bg-white/[0.15] font-mono text-xs text-zinc-300 tactile-btn" id="cancel-settings-btn">CANCEL</button>
-        <button class="px-5 py-2 rounded-full bg-white hover:bg-zinc-100 text-zinc-950 font-mono text-xs font-bold shadow-glow-white tactile-btn" id="save-settings-btn">SAVE SETTINGS</button>
+        <span class="font-mono text-[9.5px] text-zinc-600 leading-snug text-right hidden min-[1500px]:inline">engine &amp; relay only — the scope panels save themselves</span>
+        <button class="px-4 py-2 rounded-full bg-white/[0.07] hover:bg-white/[0.15] font-mono text-xs text-zinc-300 tactile-btn" id="cancel-settings-btn">CLOSE</button>
+        <button class="px-5 py-2 rounded-full bg-white hover:bg-zinc-100 text-zinc-950 font-mono text-xs font-bold shadow-glow-white tactile-btn" id="save-settings-btn">SAVE RELAY</button>
       </div>
     </div>
   </div>
@@ -2723,82 +2840,86 @@
 
 <!-- The Studio app: ordered classic scripts sharing one scope.
      01-api.js loads first, 45-boot.js last. See ui/js/ headers. -->
-<script src="ui/js/01-api.js?v=2026.12.4-7"></script>
-<script src="ui/js/02-state.js?v=2026.12.4-7"></script>
-<script src="ui/js/03-ui-kit.js?v=2026.12.4-7"></script>
-<script src="ui/js/04-pods.js?v=2026.12.4-7"></script>
-<script src="ui/js/05-stage-core.js?v=2026.12.4-7"></script>
-<script src="ui/js/06-lit-mode.js?v=2026.12.4-7"></script>
-<script src="ui/js/07-slot-textures.js?v=2026.12.4-7"></script>
-<script src="ui/js/08-build-inspector.js?v=2026.12.4-7"></script>
-<script src="ui/js/09-stage-bar.js?v=2026.12.4-7"></script>
-<script src="ui/js/10-blueprints.js?v=2026.12.4-7"></script>
-<script src="ui/js/11-components.js?v=2026.12.4-7"></script>
-<script src="ui/js/12-prompt-engine.js?v=2026.12.4-7"></script>
-<script src="ui/js/13-dsl-well.js?v=2026.12.4-7"></script>
-<script src="ui/js/14-style-controls.js?v=2026.12.4-7"></script>
-<script src="ui/js/15-render.js?v=2026.12.4-7"></script>
-<script src="ui/js/16-crud.js?v=2026.12.4-7"></script>
-<script src="ui/js/17-wiring.js?v=2026.12.4-7"></script>
-<script src="ui/js/18-tracks.js?v=2026.12.4-7"></script>
-<script src="ui/js/19-forms.js?v=2026.12.4-7"></script>
-<script src="ui/js/20-reuse.js?v=2026.12.4-7"></script>
-<script src="ui/js/21-selection.js?v=2026.12.4-7"></script>
-<script src="ui/js/21b-filing.js?v=2026.12.4-7"></script>
-<script src="ui/js/22-bulk-create.js?v=2026.12.4-7"></script>
-<script src="ui/js/23-batch-prompts.js?v=2026.12.4-7"></script>
-<script src="ui/js/24-hover-preview.js?v=2026.12.4-7"></script>
-<script src="ui/js/25-intake.js?v=2026.12.4-7"></script>
-<script src="ui/js/26-rename.js?v=2026.12.4-7"></script>
-<script src="ui/js/27-ctx-menu.js?v=2026.12.4-7"></script>
-<script src="ui/js/28-versions.js?v=2026.12.4-7"></script>
-<script src="ui/js/29-split.js?v=2026.12.4-7"></script>
-<script src="ui/js/30-selbar.js?v=2026.12.4-7"></script>
-<script src="ui/js/31-find.js?v=2026.12.4-7"></script>
-<script src="ui/js/32-ask-dialogs.js?v=2026.12.4-7"></script>
-<script src="ui/js/33-dragdrop.js?v=2026.12.4-7"></script>
-<script src="ui/js/34-jsonpick.js?v=2026.12.4-7"></script>
-<script src="ui/js/35-animate.js?v=2026.12.4-7"></script>
-<script src="ui/js/36-setup-groups.js?v=2026.12.4-7"></script>
-<script src="ui/js/37-palettes.js?v=2026.12.4-7"></script>
-<script src="ui/js/38-prompt-shelf.js?v=2026.12.4-7"></script>
-<script src="ui/js/39-textures-slots.js?v=2026.12.4-7"></script>
-<script src="ui/js/40-texture-library.js?v=2026.12.4-7"></script>
-<script src="ui/js/41-blockplan.js?v=2026.12.4-7"></script>
-<script src="ui/js/42-workspaces.js?v=2026.12.4-7"></script>
-<script src="ui/js/43-blockshape-mode.js?v=2026.12.4-7"></script>
-<script src="ui/js/44-slotmap-doors.js?v=2026.12.4-7"></script>
-<script src="ui/js/46-runbook.js?v=2026.12.4-7"></script>
-<script src="ui/js/47-scoped-defaults.js?v=2026.12.4-7"></script>
-<script src="ui/js/48-plan-runner.js?v=2026.12.4-7"></script>
-<script src="ui/js/50-scene-mode.js?v=2026.12.4-7"></script>
-<script src="ui/js/51-automate-panel.js?v=2026.12.4-7"></script>
-<script src="ui/js/52-vfx.js?v=2026.12.4-7"></script>
-<script src="ui/js/53-prompt-palette.js?v=2026.12.4-7"></script>
-<script src="ui/js/54-batch-mapping.js?v=2026.12.4-7"></script>
-<script src="ui/js/56-clipboard-keys.js?v=2026.12.4-7"></script>
-<script src="ui/js/57-light-controls.js?v=2026.12.4-7"></script>
-<script src="ui/js/58-automate-extras.js?v=2026.12.4-7"></script>
-<script src="ui/js/59-style-locks-page.js?v=2026.12.4-7"></script>
-<script src="ui/js/60-bulk-bar.js?v=2026.12.4-7"></script>
-<script src="ui/js/61-feature-matrix.js?v=2026.12.4-7"></script>
-<script src="ui/js/62-hw-stats.js?v=2026.12.4-7"></script>
-<script src="ui/js/63-world-builder.js?v=2026.12.4-7"></script>
-<script src="ui/js/64-dates-stats.js?v=2026.12.4-7"></script>
-<script src="ui/js/65-texture-shapes.js?v=2026.12.4-7"></script>
-<script src="ui/js/66-identity-card.js?v=2026.12.4-7"></script>
-<script src="ui/js/67-plan-steps.js?v=2026.12.4-7"></script>
-<script src="ui/js/68-setup-applied.js?v=2026.12.4-7"></script>
-<script src="ui/js/69-batch-fix.js?v=2026.12.4-7"></script>
-<script src="ui/js/70-selbatch.js?v=2026.12.4-7"></script>
-<script src="ui/js/71-errors-badge.js?v=2026.12.4-7"></script>
-<script src="ui/js/72-texgroups.js?v=2026.12.4-7"></script>
-<script src="ui/js/73-windows.js?v=2026.12.4-7"></script>
-<script src="ui/js/74-project-vcs.js?v=2026.12.4-7"></script>
-<script src="ui/js/75-world-light.js?v=2026.12.4-7"></script>
-<script src="ui/js/76-parts-batch.js?v=2026.12.4-7"></script>
-<script src="ui/js/77-sfx-track.js?v=2026.12.4-7"></script>
-<script src="ui/js/78-scene-timeline.js?v=2026.12.4-7"></script>
-<script src="ui/js/45-boot.js?v=2026.12.4-7"></script>
+<script src="ui/js/01-api.js?v=2026.12.5-2"></script>
+<script src="ui/js/02-state.js?v=2026.12.5-2"></script>
+<script src="ui/js/03-ui-kit.js?v=2026.12.5-2"></script>
+<script src="ui/js/03b-combo.js?v=2026.12.5-2"></script>
+<script src="ui/js/04-pods.js?v=2026.12.5-2"></script>
+<script src="ui/js/05-stage-core.js?v=2026.12.5-2"></script>
+<script src="ui/js/06-lit-mode.js?v=2026.12.5-2"></script>
+<script src="ui/js/07-slot-textures.js?v=2026.12.5-2"></script>
+<script src="ui/js/08-build-inspector.js?v=2026.12.5-2"></script>
+<script src="ui/js/09-stage-bar.js?v=2026.12.5-2"></script>
+<script src="ui/js/10-blueprints.js?v=2026.12.5-2"></script>
+<script src="ui/js/11-components.js?v=2026.12.5-2"></script>
+<script src="ui/js/12-prompt-engine.js?v=2026.12.5-2"></script>
+<script src="ui/js/13-dsl-well.js?v=2026.12.5-2"></script>
+<script src="ui/js/14-style-controls.js?v=2026.12.5-2"></script>
+<script src="ui/js/15-render.js?v=2026.12.5-2"></script>
+<script src="ui/js/16-crud.js?v=2026.12.5-2"></script>
+<script src="ui/js/17-wiring.js?v=2026.12.5-2"></script>
+<script src="ui/js/18-tracks.js?v=2026.12.5-2"></script>
+<script src="ui/js/19-forms.js?v=2026.12.5-2"></script>
+<script src="ui/js/20-reuse.js?v=2026.12.5-2"></script>
+<script src="ui/js/21-selection.js?v=2026.12.5-2"></script>
+<script src="ui/js/21b-filing.js?v=2026.12.5-2"></script>
+<script src="ui/js/22-bulk-create.js?v=2026.12.5-2"></script>
+<script src="ui/js/23-batch-prompts.js?v=2026.12.5-2"></script>
+<script src="ui/js/24-hover-preview.js?v=2026.12.5-2"></script>
+<script src="ui/js/25-intake.js?v=2026.12.5-2"></script>
+<script src="ui/js/26-rename.js?v=2026.12.5-2"></script>
+<script src="ui/js/27-ctx-menu.js?v=2026.12.5-2"></script>
+<script src="ui/js/28-versions.js?v=2026.12.5-2"></script>
+<script src="ui/js/29-split.js?v=2026.12.5-2"></script>
+<script src="ui/js/30-selbar.js?v=2026.12.5-2"></script>
+<script src="ui/js/31-find.js?v=2026.12.5-2"></script>
+<script src="ui/js/32-ask-dialogs.js?v=2026.12.5-2"></script>
+<script src="ui/js/33-dragdrop.js?v=2026.12.5-2"></script>
+<script src="ui/js/34-jsonpick.js?v=2026.12.5-2"></script>
+<script src="ui/js/35-animate.js?v=2026.12.5-2"></script>
+<script src="ui/js/36-setup-groups.js?v=2026.12.5-2"></script>
+<script src="ui/js/37-palettes.js?v=2026.12.5-2"></script>
+<script src="ui/js/38-prompt-shelf.js?v=2026.12.5-2"></script>
+<script src="ui/js/39-textures-slots.js?v=2026.12.5-2"></script>
+<script src="ui/js/40-texture-library.js?v=2026.12.5-2"></script>
+<script src="ui/js/41-blockplan.js?v=2026.12.5-2"></script>
+<script src="ui/js/42-workspaces.js?v=2026.12.5-2"></script>
+<script src="ui/js/43-blockshape-mode.js?v=2026.12.5-2"></script>
+<script src="ui/js/44-slotmap-doors.js?v=2026.12.5-2"></script>
+<script src="ui/js/46-runbook.js?v=2026.12.5-2"></script>
+<script src="ui/js/47-scoped-defaults.js?v=2026.12.5-2"></script>
+<script src="ui/js/48-plan-runner.js?v=2026.12.5-2"></script>
+<script src="ui/js/50-scene-mode.js?v=2026.12.5-2"></script>
+<script src="ui/js/51-automate-panel.js?v=2026.12.5-2"></script>
+<script src="ui/js/52-vfx.js?v=2026.12.5-2"></script>
+<script src="ui/js/53-prompt-palette.js?v=2026.12.5-2"></script>
+<script src="ui/js/54-batch-mapping.js?v=2026.12.5-2"></script>
+<script src="ui/js/56-clipboard-keys.js?v=2026.12.5-2"></script>
+<script src="ui/js/57-light-controls.js?v=2026.12.5-2"></script>
+<script src="ui/js/58-automate-extras.js?v=2026.12.5-2"></script>
+<script src="ui/js/59-style-locks-page.js?v=2026.12.5-2"></script>
+<script src="ui/js/60-bulk-bar.js?v=2026.12.5-2"></script>
+<script src="ui/js/61-feature-matrix.js?v=2026.12.5-2"></script>
+<script src="ui/js/62-hw-stats.js?v=2026.12.5-2"></script>
+<script src="ui/js/63-world-builder.js?v=2026.12.5-2"></script>
+<script src="ui/js/64-dates-stats.js?v=2026.12.5-2"></script>
+<script src="ui/js/65-texture-shapes.js?v=2026.12.5-2"></script>
+<script src="ui/js/66-identity-card.js?v=2026.12.5-2"></script>
+<script src="ui/js/67-plan-steps.js?v=2026.12.5-2"></script>
+<script src="ui/js/68-setup-applied.js?v=2026.12.5-2"></script>
+<script src="ui/js/69-batch-fix.js?v=2026.12.5-2"></script>
+<script src="ui/js/70-selbatch.js?v=2026.12.5-2"></script>
+<script src="ui/js/71-errors-badge.js?v=2026.12.5-2"></script>
+<script src="ui/js/72-texgroups.js?v=2026.12.5-2"></script>
+<script src="ui/js/73-windows.js?v=2026.12.5-2"></script>
+<script src="ui/js/74-project-vcs.js?v=2026.12.5-2"></script>
+<script src="ui/js/75-world-light.js?v=2026.12.5-2"></script>
+<script src="ui/js/76-parts-batch.js?v=2026.12.5-2"></script>
+<script src="ui/js/77-sfx-track.js?v=2026.12.5-2"></script>
+<script src="ui/js/78-scene-timeline.js?v=2026.12.5-2"></script>
+<script src="ui/js/79-settings-page.js?v=2026.12.5-2"></script>
+<script src="ui/js/80-export-jobs.js?v=2026.12.5-2"></script>
+<script src="ui/js/81-history-ui.js?v=2026.12.5-2"></script>
+<script src="ui/js/45-boot.js?v=2026.12.5-2"></script>
 </body>
 </html>

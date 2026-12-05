@@ -9,8 +9,33 @@
 
 'use strict';
 
+  /* THE BOOT VEIL (2026.12.5-2): the first seconds say what is happening
+   * instead of a black page that reads as a dead server. bootVeil() names
+   * each stage; bootVeilHide() fades the veil once the real UI paints. */
+  function bootVeil(step, pct) {
+    const s = document.getElementById('boot-veil-step');
+    const bar = document.getElementById('boot-veil-bar');
+    if (s && step) s.textContent = step;
+    if (bar && typeof pct === 'number') {
+      bar.style.width = Math.max(8, Math.min(100, pct)) + '%';
+    }
+  }
+  function bootVeilHide() {
+    const v = document.getElementById('boot-veil');
+    if (!v) return;
+    try {
+      v.style.transition = 'opacity .35s ease';
+      v.style.opacity = '0';
+      setTimeout(() => v.remove(), 420);
+    } catch { v.remove(); }
+  }
+  // The veil must never trap the page: whatever happens below, it is gone
+  // within half a minute.
+  setTimeout(bootVeilHide, 30000);
+
   async function boot() {
     try {
+      bootVeil('reading the library…', 42);
       const b = await apiCall('/api/bootstrap', { method: 'GET' }, true);
       if (b && b.ok && b.projects) {
         applyBootstrapState(b, true);
@@ -20,6 +45,7 @@
         renderAll();
         await loadPalettes();
         await loadAssetMeta();
+        bootVeil('building the viewport…', 78);
         await rebuildStage();
         await refreshPromptPreview();
         if (API.engine !== 'DESIGNBRIDGE_CORE') {
@@ -35,6 +61,7 @@
           markToggle('vfx-fx-btn', fxOn);
           markToggle('vfx-sfx-btn', sfxOn);
         }
+        bootVeilHide();
         return true;
       }
     } catch (err) {
@@ -42,6 +69,7 @@
     }
     // Only report the backend as missing if nothing was actually loaded.
     // A later failure (a 3D fault, say) must not masquerade as "no server".
+    bootVeilHide();
     if (hasProjects()) {
       renderAll();
       toast('PARTIAL LOAD', 'Assets loaded but something went wrong after — see the console.', 'warn');

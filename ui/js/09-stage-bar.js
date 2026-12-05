@@ -104,6 +104,7 @@
     mark('sb-sun', sunOn, 'bg-sky-300 text-zinc-950 border-sky-300');
     mark('sb-gizmo', sunGizmo, 'bg-amber-200 text-zinc-950 border-amber-200');
     mark('sb-edges', showEdges);
+    mark('sb-dims', showDims, 'bg-sky-300 text-zinc-950 border-sky-300');
     const gz = document.getElementById('sb-gizmo');
     if (gz) {
       gz.disabled = !sunOn;

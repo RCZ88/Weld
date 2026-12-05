@@ -136,7 +136,11 @@
       body.innerHTML = '<div class="font-mono text-[10.5px] text-zinc-500 py-6 text-center">Nothing has been automated yet.<br/>RUN A PLAN, and every executed page lands here.</div>';
       return;
     }
-    body.innerHTML = r.entries.map(e => {
+    /* TASK GROUPS (2026.12.4-9): a relay loop is many rounds - Plan 1,
+     * Report, Plan 2 - and they arrive as disconnected entries. Entries
+     * carrying a taskGroupId are drawn as ONE collapsible folder: the
+     * overarching goal on the outside, each individual round inside. */
+    const entryCard = e => {
       const sig = e.signature || {};
       const bad = (e.steps || []).filter(s => s.ok === false).length;
       const canReopen = !!(e.planText || '').trim();
@@ -166,7 +170,42 @@
           </div>
         </details>
       </div>`;
-    }).join('');
+    };
+    // Draw grouped rounds first (each task one folder, newest task
+    // first), then the standalone entries between them in one flow.
+    const groups = new Map();
+    const singles = [];
+    (r.entries || []).forEach(e => {
+      if (e.taskGroupId) {
+        if (!groups.has(e.taskGroupId)) groups.set(e.taskGroupId, []);
+        groups.get(e.taskGroupId).push(e);
+      } else singles.push(e);
+    });
+    const groupFolder = (gid, entries) => {
+      const title = entries[0].taskTitle || gid;
+      const rounds = entries.length;
+      const totalSteps = entries.reduce((n, e) => n + e.stepCount, 0);
+      const doneSteps = entries.reduce((n, e) => n + e.stepDone, 0);
+      const badRounds = entries.filter(e => (e.steps || []).some(s => s.ok === false)).length;
+      const first = entries[entries.length - 1].at;
+      return `<details class="rounded-2xl border ${badRounds ? 'border-amber-400/25' : 'border-white/[0.1]'} bg-white/[0.02] overflow-hidden" data-autohist-group="${escapeHtml(gid)}" open>
+        <summary class="flex items-center gap-2 px-3 py-2.5 cursor-pointer select-none hover:bg-white/[0.04]">
+          <span class="material-symbols-outlined text-[15px] text-amber-200/80 shrink-0">folder_open</span>
+          <span class="font-mono text-[10.5px] font-bold text-zinc-100 truncate flex-1">${escapeHtml(title)}</span>
+          <span class="font-mono text-[9px] px-1.5 py-0.5 rounded-full bg-amber-400/10 text-amber-200 border border-amber-400/25 shrink-0">${rounds} round${rounds === 1 ? '' : 's'}</span>
+          <span class="font-mono text-[9px] text-zinc-500 shrink-0">${doneSteps}/${totalSteps} steps</span>
+          <span class="font-mono text-[8.5px] text-zinc-600 shrink-0">since ${escapeHtml(first)}</span>
+        </summary>
+        <div class="px-3 pb-3 flex flex-col gap-2">
+          <div class="font-mono text-[9px] text-zinc-500">one goal, walked in relay rounds — the follow-up plans the AI wrote from its own reports</div>
+          ${entries.map(entryCard).join('')}
+        </div>
+      </details>`;
+    };
+    const groupBlocks = [...groups.entries()].map(([gid, entries]) => ({ t: entries[0].at, html: groupFolder(gid, entries) }));
+    const singleBlocks = singles.map(e => ({ t: e.at, html: entryCard(e) }));
+    const all = [...groupBlocks, ...singleBlocks].sort((a, b) => (a.t < b.t ? 1 : -1));
+    body.innerHTML = all.map(b => b.html).join('');
     // REOPEN: a plan that ran once can run again - or finish, if it never
     // did. The plan's own text rides the history entry since this round.
     body.querySelectorAll('[data-autohist-reopen]').forEach(b =>
@@ -334,3 +373,146 @@
       if (m && !m.classList.contains('hidden')) { m.classList.add('hidden'); m.classList.remove('flex'); }
     });
   });
+
+/* =====================================================================
+ * THE IMPORT LEDGER (2026.12.5-2) - "I want to see the latest batch
+ * import and where do those models go to."
+ *
+ * Every pasted AI round files one ledger row: when it landed, how many
+ * documents, which AI signed it, and - per model - WHERE it went: a new
+ * asset, a new version of an existing one, a replaced head, or skipped,
+ * each with its folder and compile status. Clicking a row's asset name
+ * opens that asset; clicking the folder opens the library there.
+ *
+ * Backed by /api/intake/history (database) and the plain
+ * workspace/import_history.jsonl file the row names, so the trail
+ * survives outside the database too.
+ * ===================================================================== */
+function importsLedgerDom() {
+  let root = document.getElementById('imports-modal');
+  if (root) return root;
+  root = document.createElement('div');
+  root.id = 'imports-modal';
+  root.className = 'hidden fixed inset-0 z-[270] items-center justify-center bg-black/70 backdrop-blur-md p-6';
+  root.innerHTML = `
+    <div class="glass-pod-panel w-full max-w-3xl max-h-[88vh] rounded-[24px] p-5 flex flex-col gap-3 animate-modal-in relative">
+      <div class="absolute inset-x-0 top-0 h-[1px] bg-gradient-to-r from-transparent via-white/40 to-transparent"></div>
+      <div class="flex items-center justify-between gap-2">
+        <div class="flex items-center gap-2.5 min-w-0">
+          <div class="w-7 h-7 rounded-lg bg-white/10 border border-white/20 flex items-center justify-center text-zinc-100 shrink-0">
+            <span class="material-symbols-outlined text-[15px]">move_to_inbox</span>
+          </div>
+          <div class="min-w-0">
+            <h2 class="font-mono text-xs font-bold text-white">IMPORT LEDGER — EVERY PASTED AI ROUND</h2>
+            <p class="font-mono text-[10.5px] text-zinc-400" id="imports-sub">where every model went</p>
+          </div>
+        </div>
+        <button class="w-7 h-7 rounded-full bg-white/[0.07] hover:bg-white/[0.15] text-zinc-400 hover:text-white flex items-center justify-center tactile-btn shrink-0" id="imports-close">
+          <span class="material-symbols-outlined text-[15px]">close</span>
+        </button>
+      </div>
+      <div class="flex-1 min-h-0 overflow-y-auto pr-1 flex flex-col gap-2" id="imports-list"></div>
+      <div class="font-mono text-[9px] text-zinc-500 leading-snug border-t border-white/[0.08] pt-1.5">
+        One row per paste, newest first. The same trail is kept as a plain file in the workspace - <span id="imports-file" class="text-zinc-400">import_history.jsonl</span> - so backups and greps see it too.</div>
+    </div>`;
+  document.body.appendChild(root);
+  root.querySelector('#imports-close').addEventListener('click', importsLedgerClose);
+  root.addEventListener('click', e => { if (e.target === root) importsLedgerClose(); });
+  // Row interactions: open the asset, or jump the library to the folder.
+  root.querySelector('#imports-list').addEventListener('click', e => {
+    const open = e.target.closest('[data-imports-open]');
+    const jump = e.target.closest('[data-imports-folder]');
+    if (open) {
+      importsLedgerClose();
+      openAsset(open.dataset.importsOpen);
+    } else if (jump) {
+      importsLedgerClose();
+      if (typeof state !== 'undefined') {
+        state.folderView = jump.dataset.importsFolder || '';
+        if (typeof renderAll === 'function') renderAll();
+      }
+    }
+  });
+  window.addEventListener('keydown', e => {
+    if (e.key === 'Escape' && !root.classList.contains('hidden')) importsLedgerClose();
+  });
+  return root;
+}
+
+function importsLedgerClose() {
+  const root = document.getElementById('imports-modal');
+  if (root) { root.classList.add('hidden'); root.classList.remove('flex'); }
+}
+
+const IMPORT_ROUTE_META = {
+  asset:    { label: 'NEW ASSET',   cls: 'text-emerald-300 bg-emerald-400/10 border-emerald-400/25' },
+  version:  { label: 'NEW VERSION', cls: 'text-sky-300 bg-sky-400/10 border-sky-400/25' },
+  replace:  { label: 'REPLACED',    cls: 'text-amber-300 bg-amber-400/10 border-amber-400/25' },
+  skipped:  { label: 'SKIPPED',     cls: 'text-zinc-500 bg-white/[0.04] border-white/10' },
+};
+
+async function openImportsLedger() {
+  if (!requireServer()) return;
+  const root = importsLedgerDom();
+  root.classList.remove('hidden');
+  root.classList.add('flex');
+  const list = root.querySelector('#imports-list');
+  list.innerHTML = '<div class="font-mono text-[10px] text-zinc-500 py-3">reading the ledger…</div>';
+  let r;
+  try {
+    r = await apiCall('/api/intake/history?limit=60', { method: 'GET' }, true);
+  } catch (err) {
+    list.innerHTML = `<div class="font-mono text-[10px] text-red-300 py-3">could not read the ledger: ${escapeHtml(err.message)}</div>`;
+    return;
+  }
+  root.querySelector('#imports-file').textContent = r.logFile || 'import_history.jsonl';
+  const intakes = r.intakes || [];
+  if (!intakes.length) {
+    list.innerHTML = `
+      <div class="py-8 text-center">
+        <span class="material-symbols-outlined text-[24px] text-zinc-600">move_to_inbox</span>
+        <div class="font-mono text-[10.5px] text-zinc-400 mt-2">No pasted rounds yet.</div>
+        <div class="font-mono text-[9.5px] text-zinc-600 mt-1">INTAKE (or a batch-fix round) files the ledger automatically — every document, its destination, its compile result.</div>
+      </div>`;
+    return;
+  }
+  root.querySelector('#imports-sub').textContent =
+    `${intakes.length} round(s) on file · ${r.fileRows || intakes.length} line(s) in the journal file`;
+  list.innerHTML = intakes.map(t => {
+    const sig = t.signature || {};
+    const by = sig.by || sig.model || 'unsigned';
+    const c = t.counts || {};
+    const when = String(t.at || '').slice(0, 16).replace('T', ' ');
+    const rows = (t.results || []).map(rr => {
+      const meta = IMPORT_ROUTE_META[rr.route] || IMPORT_ROUTE_META.skipped;
+      const ok = rr.status === 'PASS';
+      const folder = rr.projectId ? ((state.projects[rr.projectId] || {}).folder || '') : '';
+      return `
+        <div class="flex items-center gap-2 pl-6 pr-2 py-1">
+          <span class="font-mono text-[9px] text-zinc-600 w-4 shrink-0">${rr.index || ''}</span>
+          ${rr.projectId
+            ? `<button class="font-mono text-[10px] text-zinc-200 hover:text-white underline decoration-dotted truncate max-w-[200px]" data-imports-open="${escapeHtml(rr.projectId)}">${escapeHtml(rr.name || rr.projectId)}</button>`
+            : `<span class="font-mono text-[10px] text-zinc-500 truncate max-w-[200px]">${escapeHtml(rr.name || '?')}</span>`}
+          <span class="font-mono text-[8px] px-1.5 py-0.5 rounded-full border ${meta.cls} shrink-0">${meta.label}</span>
+          <span class="font-mono text-[9px] text-zinc-500 shrink-0">${escapeHtml(rr.tag || '')}</span>
+          <span class="font-mono text-[9px] ${ok ? 'text-emerald-300' : 'text-red-300'} shrink-0">${escapeHtml(rr.status || '')}</span>
+          ${folder ? `<span class="font-mono text-[8.5px] text-zinc-600 truncate" data-imports-folder="${escapeHtml(folder)}" title="jump to this folder">→ ${escapeHtml(folder)}</span>` : ''}
+          ${rr.error ? `<span class="font-mono text-[8.5px] text-red-300/80 truncate">${escapeHtml(rr.error)}</span>` : ''}
+        </div>`;
+    }).join('');
+    return `
+      <div class="rounded-2xl border ${t.ok ? 'border-white/[0.09]' : 'border-amber-400/25'} bg-white/[0.03] p-2.5 flex flex-col gap-1">
+        <div class="flex items-center gap-2 flex-wrap">
+          <span class="font-mono text-[9px] text-zinc-500 shrink-0">${escapeHtml(when)}</span>
+          <span class="font-mono text-[10px] font-bold text-zinc-100">${escapeHtml(t.summary || '')}</span>
+          <span class="flex-1"></span>
+          <span class="font-mono text-[8.5px] px-1.5 py-0.5 rounded-full bg-white/[0.06] border border-white/10 text-zinc-400 shrink-0" title="which AI pasted this">${escapeHtml(by)}</span>
+          <span class="font-mono text-[8.5px] text-zinc-500 shrink-0">
+            ${c.newAssets ? `${c.newAssets} new · ` : ''}${c.newVersions ? `${c.newVersions} ver · ` : ''}${c.replaced ? `${c.replaced} repl · ` : ''}${c.skipped ? `${c.skipped} skip` : ''}
+          </span>
+        </div>
+        ${rows}
+      </div>`;
+  }).join('');
+}
+window.openImportsLedger = openImportsLedger;

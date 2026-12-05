@@ -49,7 +49,7 @@ SCRIPT_DIR = Path(__file__).resolve().parent.parent
 # shows it in the header (#build-stamp) and /api/health reports it, so
 # "which build is running?" always has a one-glance answer. Keep it in
 # sync with the stamp in ui/index.html when you bump it.
-BUILD_ID = "2026.12.4-7"
+BUILD_ID = "2026.12.5-2"
 
 
 
@@ -356,6 +356,85 @@ def query_state(storage: StudioStorage, params: dict) -> dict:
 
 
 def make_handler(storage: StudioStorage, html_path: Path):
+
+    # ===================================================================
+    # EXPORT JOBS (2026.12.5-1) — a download that shows its work.
+    # A 300-asset zip takes real seconds to build, and until now the
+    # only honest thing the UI could show was "ZIPPING…" over a busy
+    # bar. The job registry below builds the SAME zip on a worker thread
+    # while the operator watches a count that moves — done/total, the
+    # current asset, bytes as they land — and can cancel. Small exports
+    # (< 8 assets) keep the direct one-request route: the job machinery
+    # would be slower than the work it measures.
+    # ===================================================================
+    import threading
+    import time as _time
+
+    class ExportCancelled(Exception):
+        """Raised inside the build by the progress callback on cancel."""
+
+    _export_jobs = {}
+    _export_lock = threading.Lock()
+    _EXPORT_TTL = 600          # a finished job's bytes live 10 minutes
+
+    def _prune_export_jobs():
+        now = _time.time()
+        with _export_lock:
+            for jid in [k for k, j in _export_jobs.items()
+                        if j["done"] and now - j["finished_at"] > _EXPORT_TTL]:
+                del _export_jobs[jid]
+
+    def _start_export_job(ids, fmt, scope, cids, name):
+        _prune_export_jobs()
+        with _export_lock:
+            running = sum(1 for j in _export_jobs.values()
+                          if not j["done"] and not j["failed"])
+            if running >= 2:
+                raise ValueError("an export is already running - let it finish "
+                                 "or cancel it before starting another")
+            jid = "xj" + uuid.uuid4().hex[:8]
+            job = {"done": False, "failed": False, "error": "",
+                   "total": 0, "done_n": 0, "current": "",
+                   "bytes": None, "fname": "", "cancel": False,
+                   "finished_at": 0.0, "started_at": _time.time()}
+            _export_jobs[jid] = job
+
+        def _progress(done_n, total, label):
+            job["done_n"], job["total"], job["current"] = done_n, total, label
+            if job["cancel"]:
+                raise ExportCancelled("cancelled by the operator")
+
+        def _run():
+            try:
+                data, ctype, fname = storage.build_bulk_zip(
+                    ids, fmt, scope, cids, name, progress=_progress)
+                # THE MIRROR (2026.12.5-2): when an export folder is set,
+                # every finished zip also lands on disk there - the download
+                # and the archive are the same bytes.
+                try:
+                    job["mirror"] = storage.mirror_export_bytes(fname, data)
+                except Exception:
+                    pass
+                with _export_lock:
+                    job["bytes"], job["fname"] = data, fname
+                    job["done"] = True
+                    job["finished_at"] = _time.time()
+            except ExportCancelled as exc:
+                with _export_lock:
+                    job["failed"] = True
+                    job["error"] = str(exc)
+                    job["done"] = True
+                    job["finished_at"] = _time.time()
+            except Exception as exc:
+                with _export_lock:
+                    job["failed"] = True
+                    job["error"] = str(exc)
+                    job["done"] = True
+                    job["finished_at"] = _time.time()
+
+        threading.Thread(target=_run, name=f"export-{jid}", daemon=True).start()
+        return jid
+
     class StudioHandler(BaseHTTPRequestHandler):
         # Content types that are worth gzipping. Mesh payloads, bootstrap
         # JSON and the UI files are all text; on a localhost link the win is
@@ -364,46 +443,65 @@ def make_handler(storage: StudioStorage, html_path: Path):
         _COMPRESSIBLE = ("application/json", "text/", "application/javascript",
                          "image/svg+xml")
 
+        # (2026.12.5-1) A client that hangs up mid-reply (a closed tab, an
+        # aborted fetch, a page refresh) is not a server error, but every
+        # write to a dead socket raises - and the POST error handler then
+        # tried to ANSWER the failure by writing again, doubling the
+        # BrokenPipeError traceback spam on the console. The whole write,
+        # headers and body, is one quiet guard: mark the connection closed
+        # and return; there is nobody left to tell. ConnectionError covers
+        # BrokenPipeError, ConnectionResetError and ConnectionAbortedError.
         def _send_bytes(self, body: bytes, ctype: str, code: int = 200, extra_headers: dict = None):
             head_only = getattr(self, "_head_only", False)
-            # ETag: same bytes, same tag. Static files and mesh payloads are
-            # stable, so a reload revalidates with If-None-Match and gets a
-            # 304 instead of the whole body again.
-            etag = '"' + hashlib.sha1(body).hexdigest()[:20] + '"'
-            if (code == 200 and extra_headers and extra_headers.get("ETag-able", True)
-                    and self.headers.get("If-None-Match") == etag):
-                self.send_response(304)
-                self.send_header("ETag", etag)
+            try:
+                # ETag: same bytes, same tag. Static files and mesh payloads are
+                # stable, so a reload revalidates with If-None-Match and gets a
+                # 304 instead of the whole body again.
+                etag = '"' + hashlib.sha1(body).hexdigest()[:20] + '"'
+                if (code == 200 and extra_headers and extra_headers.get("ETag-able", True)
+                        and self.headers.get("If-None-Match") == etag):
+                    self.send_response(304)
+                    self.send_header("ETag", etag)
+                    self.send_header("Access-Control-Allow-Origin", "*")
+                    self.end_headers()
+                    return
+                self.send_response(code)
+                self.send_header("Content-Type", ctype)
                 self.send_header("Access-Control-Allow-Origin", "*")
+                self.send_header("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS")
+                self.send_header("Access-Control-Allow-Headers", "Content-Type")
+                self.send_header("ETag", etag)
+                if extra_headers:
+                    for k, v in extra_headers.items():
+                        if k != "ETag-able":
+                            self.send_header(k, v)
+                # Gzip anything textual over 1 KB when the client accepts it.
+                payload = body
+                if (len(body) > 1024 and code not in (204, 304)
+                        and any(ctype.startswith(t) or ctype == t for t in self._COMPRESSIBLE)
+                        and "gzip" in (self.headers.get("Accept-Encoding") or "")):
+                    try:
+                        zipped = gzip.compress(body, compresslevel=6)
+                        if len(zipped) < len(body):
+                            payload = zipped
+                            self.send_header("Content-Encoding", "gzip")
+                            self.send_header("Vary", "Accept-Encoding")
+                    except Exception:
+                        payload = body
+                self.send_header("Content-Length", str(len(payload)))
                 self.end_headers()
-                return
-            self.send_response(code)
-            self.send_header("Content-Type", ctype)
-            self.send_header("Access-Control-Allow-Origin", "*")
-            self.send_header("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS")
-            self.send_header("Access-Control-Allow-Headers", "Content-Type")
-            self.send_header("ETag", etag)
-            if extra_headers:
-                for k, v in extra_headers.items():
-                    if k != "ETag-able":
-                        self.send_header(k, v)
-            # Gzip anything textual over 1 KB when the client accepts it.
-            payload = body
-            if (len(body) > 1024 and code not in (204, 304)
-                    and any(ctype.startswith(t) or ctype == t for t in self._COMPRESSIBLE)
-                    and "gzip" in (self.headers.get("Accept-Encoding") or "")):
-                try:
-                    zipped = gzip.compress(body, compresslevel=6)
-                    if len(zipped) < len(body):
-                        payload = zipped
-                        self.send_header("Content-Encoding", "gzip")
-                        self.send_header("Vary", "Accept-Encoding")
-                except Exception:
-                    payload = body
-            self.send_header("Content-Length", str(len(payload)))
-            self.end_headers()
-            if not head_only and payload:
-                self.wfile.write(payload)
+                if not head_only and payload:
+                    self.wfile.write(payload)
+            except ConnectionError:
+                self.close_connection = True
+            except OSError as exc:
+                # errno 32 (EPIPE), 104 (ECONNRESET), 103 (ECONNABORTED) and
+                # friends arrive as plain OSError on some stacks; a write to
+                # a dead socket is never worth a traceback either.
+                if getattr(exc, "errno", None) in (32, 103, 104, 110):
+                    self.close_connection = True
+                else:
+                    raise
 
         def _send_json(self, obj: dict, code: int = 200, extra_headers: dict = None):
             self._send_bytes(json.dumps(obj).encode("utf-8"), "application/json; charset=utf-8",
@@ -565,6 +663,39 @@ def make_handler(storage: StudioStorage, html_path: Path):
                         limit = 60
                     return self._send_json(storage.list_automation(limit=limit))
 
+                if path == "/api/intake/history":
+                    # THE IMPORT LEDGER (2026.12.5-2): every pasted AI round,
+                    # newest first, with WHERE each model went - new asset,
+                    # new version, replaced head or skipped - and which AI
+                    # signed it. Backed by automation_log AND the plain
+                    # workspace/import_history.jsonl file.
+                    from urllib.parse import parse_qs as _pq
+                    q = _pq(parsed.query)
+                    try:
+                        limit = int((q.get("limit") or ["80"])[0])
+                    except Exception:
+                        limit = 80
+                    return self._send_json(storage.list_intakes(limit=limit))
+
+                if path == "/api/paths":
+                    # THE STORAGE MAP (2026.12.5-2): where everything lives
+                    # and which folders are the operator's to re-point.
+                    return self._send_json(storage.paths_overview())
+
+                if path in ("/favicon.svg", "/logo.svg", "/favicon.ico"):
+                    # THE STUDIO MARK (2026.12.5-2): a real logo, in the
+                    # browser tab, not just the page header.
+                    fname = "favicon.svg" if path == "/favicon.svg" else (
+                        "logo.svg" if path == "/logo.svg" else "favicon.ico")
+                    for root in (html_path.parent.parent, Path.cwd(), SCRIPT_DIR):
+                        f = root / "ui" / "assets" / fname
+                        if f.is_file():
+                            ctype = ("image/svg+xml" if fname.endswith(".svg")
+                                     else "image/x-icon")
+                            return self._send_bytes(f.read_bytes(), ctype, 200,
+                                                    {"Cache-Control": "max-age=86400"})
+                    return self._send_bytes(b"", "image/svg+xml", 404)
+
                 if path == "/api/sources":
                     return self._send_json(storage.sources_overview())
 
@@ -612,6 +743,16 @@ def make_handler(storage: StudioStorage, html_path: Path):
 
                 if path == "/api/settings":
                     return self._send_json({"ok": True, "settings": storage.get_settings()})
+
+                if path == "/api/undo/state":
+                    # What the header's undo/redo buttons read: whether each
+                    # is live and WHICH action it would act on.
+                    return self._send_json({"ok": True, "undo": storage.undo_state()})
+
+                if path == "/api/undo/history":
+                    # The journal itself, newest first: what the header's
+                    # HISTORY popover lists (everything undoable).
+                    return self._send_json(storage.journal_entries(40))
 
                 if path == "/api/style-prompt":
                     brief = (urlparse(self.path).query or "")
@@ -734,7 +875,41 @@ def make_handler(storage: StudioStorage, html_path: Path):
                         return self._send_json({"ok": False, "error": "No assets selected"}, 400)
                     data, ctype, fname = storage.build_bulk_zip(
                         ids, fmt, scope, cids, (q.get("name", [""])[0] or "").strip())
+                    storage.mirror_export_bytes(fname, data)
                     return self._send_bytes(data, ctype, 200,
+                                            {"Content-Disposition": f'attachment; filename="{fname}"'})
+
+                # ---- EXPORT JOBS, the watch half (GET): status + fetch.
+                # The START half lives in do_POST (it reads a JSON body).
+                if path == "/api/export/job/status":
+                    from urllib.parse import parse_qs as _pq
+                    q = _pq(parsed.query)
+                    jid = (q.get("job", [""])[0] or "")
+                    job = _export_jobs.get(jid)
+                    if not job:
+                        return self._send_json({"ok": False,
+                                                "error": "no such export job (it may have expired after 10 minutes)"}, 404)
+                    if (q.get("cancel", [""])[0] or "").lower() in ("1", "true", "yes") \
+                            and not job["done"]:
+                        job["cancel"] = True
+                    out = {"ok": True, "done": job["done"], "failed": job["failed"],
+                           "error": job["error"], "done_n": job["done_n"],
+                           "total": job["total"], "current": job["current"],
+                           "cancelAsked": job["cancel"], "job": jid}
+                    if job["done"] and job["bytes"] is not None:
+                        out["bytes"] = len(job["bytes"])
+                        out["name"] = job["fname"]
+                    return self._send_json(out)
+
+                if path == "/api/export/job/fetch":
+                    from urllib.parse import parse_qs as _pq
+                    q = _pq(parsed.query)
+                    job = _export_jobs.get(q.get("job", [""])[0] or "")
+                    if not job or not job["done"] or job["bytes"] is None:
+                        return self._send_json({"ok": False,
+                                                "error": "that export is not ready"}, 404)
+                    data, fname = job["bytes"], job["fname"]
+                    return self._send_bytes(data, "application/zip", 200,
                                             {"Content-Disposition": f'attachment; filename="{fname}"'})
 
                 if path.startswith("/api/export/"):
@@ -742,11 +917,13 @@ def make_handler(storage: StudioStorage, html_path: Path):
                     # /api/export/<project_id>/repo.zip
                     if len(parts) == 4 and parts[3] == "repo.zip":
                         data, ctype, fname = storage.build_repo_zip(parts[2])
+                        storage.mirror_export_bytes(fname, data)
                         return self._send_bytes(data, ctype, 200, {"Content-Disposition": f'attachment; filename="{fname}"'})
                     # /api/export/<project_id>/<commit_id>/<fmt>
                     if len(parts) == 5:
                         _, _, pid, cid, fmt = parts
                         data, ctype, fname = storage.build_export_bytes(pid, cid, fmt)
+                        storage.mirror_export_bytes(fname, data)
                         return self._send_bytes(data, ctype, 200, {"Content-Disposition": f'attachment; filename="{fname}"'})
                     return self._send_json({"ok": False, "error": "Invalid export route"}, 400)
 
@@ -793,6 +970,24 @@ def make_handler(storage: StudioStorage, html_path: Path):
             parts = [unquote(x) for x in path.split("/") if x]
             try:
                 body = self._read_json()
+
+                # ---- EXPORT JOBS: the START half (2026.12.5-1).
+                # A big selection builds on a worker thread and reports
+                # its own progress; see the registry above make_handler.
+                # The UI only uses this for 8+ assets - smaller exports
+                # stay on the one-request bulk.zip route.
+                if path == "/api/export/job":
+                    ids = [x for x in (body.get("ids") or []) if x]
+                    if not ids:
+                        return self._send_json({"ok": False,
+                                                "error": "No assets selected"}, 400)
+                    jid = _start_export_job(
+                        ids, (body.get("fmt") or "obj").lower(),
+                        (body.get("versions") or "head").lower(),
+                        [x for x in (body.get("commits") or []) if x],
+                        str(body.get("name") or "").strip())
+                    return self._send_json({"ok": True, "job": jid,
+                                            "assets": len(ids)})
 
                 # ---- AUTOMATION HISTORY ---------------------------------
                 # What has been done and how much of it: every executed
@@ -1009,10 +1204,19 @@ def make_handler(storage: StudioStorage, html_path: Path):
                 if path == "/api/world/apply":
                     # PREVIEW (apply=false) and APPLY (apply=true) run the
                     # same validation, so the dialog and the plan runner can
-                    # never disagree about what a fill does.
+                    # never disagree about what a fill does. Both answer
+                    # with a compileReport: rawOps, expandedOps, blocks
+                    # added/removed, per-variety breakdown, assets placed,
+                    # bounds, warnings - the compiled preview card's numbers.
                     return self._send_json(storage.apply_world_ops(
                         body, apply=str(body.get("apply", "true")).lower() not in
                         ("false", "0", "no")))
+                if path == "/api/world/validate":
+                    # world.validate (2026.12.4-8): the READ-ONLY layout
+                    # audit - AABBs for every placed asset and block group,
+                    # overlaps, floating assets, out-of-bounds boxes. The
+                    # AI self-verifies a World Mode layout; nothing changes.
+                    return self._send_json(storage.validate_world(body))
                 if path == "/api/world/prompt":
                     # The prompt rides the CURRENT world document: the
                     # canvas, the materials, what stands where, what moves.
@@ -1072,9 +1276,15 @@ def make_handler(storage: StudioStorage, html_path: Path):
                 # ---- the batch repair + restyle rounds -------------------
                 if path == "/api/prompt/fixbatch":
                     from studio.prompts import fixbatch_prompt
+                    # Multi-folder rounds (2026.12.4-9): "folders": [...]
+                    # scans every named folder in one repair round. A bare
+                    # "folder" still works - one folder, exactly as before.
+                    folders = body.get("folders") if isinstance(body.get("folders"), list) \
+                        else None
                     r = fixbatch_prompt(
                         storage,
                         folder=(body.get("folder") or "").strip(),
+                        folders=[str(f) for f in folders if str(f).strip()] if folders else None,
                         # An explicit empty list is an empty scope, not the
                         # whole library - `or None` erased the difference.
                         project_ids=body.get("projectIds"),
@@ -1158,13 +1368,17 @@ def make_handler(storage: StudioStorage, html_path: Path):
                 if path == "/api/scopes":
                     # Scoped configuration: every project/folder level default
                     # in one list, plus - when an asset is named - exactly what
-                    # resolves onto it and from where.
+                    # resolves onto it and from where. exportFormats is the
+                    # per-track export mapping as THIS asset exports it (the
+                    # same ladder merged per track), for the settings page and
+                    # the 'per export settings' download.
                     aid = (body.get("projectId") or
                            (urlparse(self.path).query or "").replace("asset=", "")).strip()
                     out = {"ok": True, "settings": storage.list_scope_settings()}
                     if aid:
                         out["resolved"] = storage.resolved_settings(aid)
                         out["bindings"] = storage.resolved_slot_bindings(aid)
+                        out["exportFormats"] = storage.resolved_export_formats(aid)
                     return self._send_json(out)
                 if path == "/api/scopes/set":
                     return self._send_json(storage.set_scope_setting(
@@ -1659,6 +1873,10 @@ def make_handler(storage: StudioStorage, html_path: Path):
                 if path == "/api/undo/state":
                     return self._send_json({"ok": True,
                                             **storage.undo_state()})
+                if path == "/api/paths/export-mirror":
+                    # (2026.12.5-2) Point the export mirror at a folder; the
+                    # reply proves the folder writable before it is trusted.
+                    return self._send_json(storage.set_export_mirror(body))
                 if path == "/api/assets/copy":
                     return self._send_json(storage.copy_assets(body))
                 if path == "/api/assets/move":
@@ -1714,8 +1932,17 @@ def make_handler(storage: StudioStorage, html_path: Path):
                              "error": f"Could not read a JSON style spec: {err}"}, 400)
                     return self._send_json(style_spec_to_lock(spec))
                 return self._send_json({"ok": False, "error": f"Unknown POST route {path}"}, 404)
+            except ConnectionError:
+                # The client is already gone; _send_bytes ate the write
+                # failure, and there is no point building an error reply
+                # for an audience that left. Do not let this reach
+                # socketserver's handle_error - that is the traceback spam.
+                self.close_connection = True
             except Exception as exc:
-                return self._send_json({"ok": False, "error": str(exc)}, 400)
+                try:
+                    return self._send_json({"ok": False, "error": str(exc)}, 400)
+                except (ConnectionError, OSError):
+                    self.close_connection = True
 
         def log_message(self, fmt, *args):
             pass

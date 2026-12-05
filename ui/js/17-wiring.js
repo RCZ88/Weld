@@ -498,6 +498,18 @@
       renderStageBar();
       syncSettings({ showEdges });
     });
+    // THE MEASURE MODE (2026.12.5-2): bounding box + W/H/L dimension lines.
+    // 'M' does the same thing when the viewport has the focus and nothing
+    // is being typed.
+    document.getElementById('sb-dims').addEventListener('click', () => toggleDims());
+    window.addEventListener('keydown', e => {
+      if ((e.key || '').toLowerCase() !== 'm' || e.ctrlKey || e.metaKey || e.altKey) return;
+      if (typing(e.target)) return;
+      const pod = document.getElementById('sb-stage-buttons');
+      if (!pod || pod.classList.contains('hidden')) return;   // no 3D asset on stage
+      e.preventDefault();
+      toggleDims();
+    });
     document.getElementById('sb-gizmo').addEventListener('click', () => {
       if (!sunOn) return;
       sunGizmo = !sunGizmo;
@@ -853,7 +865,7 @@
       { label: 'The errors panel — per folder, per asset, fixable from here', kbd: '', icon: 'error', run: openErrorsPanel },
       { label: 'What each build type can do — the feature matrix', kbd: '', icon: 'fact_check', run: () => openFeatureMatrix('') },
       { label: 'The LOCKS page — every style, animation lock & scoped default', kbd: '', icon: 'lock', run: () => openLocksPage() },
-      { label: 'Run a plan (paste or link)', kbd: '', icon: 'route', run: () => openRunbook() },
+      { label: 'Plan Studio — configure, paste & execute', kbd: '', icon: 'auto_awesome', run: () => openPlanStudio('execute') },
       { label: 'The plan prompt, in steps — scope, fields, task', kbd: '', icon: 'linear_scale', run: openPlanSteps },
       { label: 'Automation history — what ran, what failed', kbd: '', icon: 'history_toggle_off', run: openAutomationHistory },
       { label: 'Sources — which AI made what', kbd: '', icon: 'fingerprint', run: openSourcesView },
@@ -878,7 +890,7 @@
           openPlanRunner(saved.text, { resumeFrom: saved.cursor || 0 });
         } },
       { label: 'Open branch map', kbd: 'B', icon: 'hub', run: openBranchMap },
-      { label: 'Studio settings & LLM relay', kbd: ',', icon: 'tune', run: openSettings },
+      { label: 'Studio settings — palette, defaults, export mapping & relay', kbd: ',', icon: 'tune', run: openSettings },
       ...(p ? [{ label: 'Identity card — everything about the open asset', kbd: '', icon: 'badge',
         run: () => openIdentityCard(p.id) }] : []),
       { label: 'Compile the pasted response', kbd: '', icon: 'play_circle', run: () => document.getElementById('compile-btn').click() },

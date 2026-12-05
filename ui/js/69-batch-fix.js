@@ -28,8 +28,9 @@
   const BW = {
     mode: 'fix',          // 'fix' | 'restyle'
     folder: '',
+    folders: [],          // 2026.12.4-9: the MULTI-folder scope (fix rounds)
     selIds: [],           // non-empty: the round is aimed at these ids
-    broken: [],           // scan rows: {id,name,kind,tag,errors}
+    broken: [],           // scan rows: {id,name,kind,folder,tag,errors}
     waiting: [],          // names beyond the 24-doc round cap
     prompt: '',
     includeSource: true,
@@ -62,10 +63,25 @@
           </button>
         </div>
         <div class="flex-1 min-h-0 overflow-y-auto pr-1 flex flex-col gap-3" id="bw-scroll">
-          <!-- the folder, and what the scan found -->
+          <!-- THE SCOPE CHIPS (2026.12.4-9): a fix round can span several
+               folders at once. Each folder is a removable chip; the
+               native single-folder picker is still there for one-folder
+               rounds, and + ADD FOLDER grows the scope. The header shows
+               which assets belong where, so a multi-folder repair round
+               is unambiguous. -->
+          <div class="flex flex-col gap-1.5" id="bw-chips-wrap">
+            <label class="font-mono text-[11px] text-zinc-400 uppercase">Fixing across <span id="bw-chips-count">1</span> folder(s)</label>
+            <div class="flex flex-wrap items-center gap-1.5" id="bw-chips"></div>
+            <div class="flex items-center gap-2">
+              <select class="ds-select flex-1 px-2.5 py-1.5 rounded-xl font-mono text-[11px] focus:outline-none" id="bw-addfolder" data-combo-placeholder="+ add another folder to this round…"></select>
+              <button class="px-3 py-1.5 rounded-xl bg-white/[0.08] hover:bg-white/[0.18] border border-white/[0.12] font-mono text-[10.5px] font-semibold text-zinc-100 tactile-btn shrink-0" id="bw-addfolder-btn">+ ADD FOLDER</button>
+            </div>
+          </div>
+          <!-- the one-folder picker (kept: a single-folder round is the
+               common case; setting it resets the scope to just that one) -->
           <div class="grid grid-cols-[1fr_auto] gap-2 items-end">
             <div>
-              <label class="font-mono text-[11px] text-zinc-400 uppercase block mb-1">Folder</label>
+              <label class="font-mono text-[11px] text-zinc-400 uppercase block mb-1">Set the scope to one folder</label>
               <select class="ds-select w-full px-3.5 py-2 rounded-xl font-mono text-xs focus:outline-none" id="bw-folder"></select>
             </div>
             <button class="px-4 py-2 rounded-xl bg-white/[0.08] hover:bg-white/[0.18] border border-white/[0.12] font-mono text-[10.5px] font-semibold text-zinc-100 tactile-btn" id="bw-rescan">RESCAN</button>
@@ -128,7 +144,30 @@
     root.querySelector('#bw-close').addEventListener('click', bwClose);
     root.querySelector('#bw-cancel').addEventListener('click', bwClose);
     root.querySelector('#bw-rescan').addEventListener('click', () => bwRescan());
-    root.querySelector('#bw-folder').addEventListener('change', () => bwRescan());
+    root.querySelector('#bw-folder').addEventListener('change', () => {
+      // One-folder picker: setting it RESETS the scope to that folder.
+      BW.folders = [];
+      bwRescan();
+    });
+    // The chips: remove a folder from the scope; + ADD FOLDER grows it.
+    root.querySelector('#bw-addfolder-btn').addEventListener('click', () => {
+      const sel = document.getElementById('bw-addfolder');
+      const f = (sel.value || '').trim();
+      if (!f) { toast('PICK A FOLDER', 'Choose the folder to add, then this.', 'warn'); return; }
+      if (!BW.folders.includes(f) && BW.mode === 'fix') {
+        BW.folders.push(f);
+        bwPaintChips();
+        bwRescan();
+      }
+      sel.value = '';
+    });
+    root.querySelector('#bw-chips').addEventListener('click', e => {
+      const x = e.target.closest('[data-bw-unscope]');
+      if (!x) return;
+      BW.folders = BW.folders.filter(f => f !== x.dataset.bwUnscope);
+      bwPaintChips();
+      bwRescan();
+    });
     root.querySelector('#bw-src').addEventListener('change', e => { BW.includeSource = e.target.checked; bwBuild(); });
     root.querySelector('#bw-doctrine').addEventListener('change', e => { BW.doctrine = e.target.checked; bwBuild(); });
     root.querySelector('#bw-copy').addEventListener('click', async () => {
@@ -188,29 +227,65 @@
     bwPaintFileButton();
   }
 
-  function bwOpen(mode, folder) {
+  /** The scope chips: every folder in this round as a removable pill,
+   *  plus the folder each broken asset came from - so a round across
+   *  village/, mobs/ and props/ stays legible in both directions. */
+  function bwPaintChips() {
+    const host = document.getElementById('bw-chips');
+    const count = document.getElementById('bw-chips-count');
+    if (!host || !count) return;
+    const list = (BW.mode === 'fix' && (BW.folders || []).length)
+      ? BW.folders : (BW.folder ? [BW.folder] : []);
+    count.textContent = list.length;
+    host.innerHTML = list.length ? list.map(f => `
+      <span class="flex items-center gap-1 px-2.5 py-1 rounded-full bg-amber-400/[0.12] border border-amber-400/30">
+        <span class="material-symbols-outlined text-[12px] text-amber-200">folder</span>
+        <span class="font-mono text-[10px] font-bold text-amber-100">${escapeHtml(f)}/</span>
+        <button class="w-4 h-4 rounded-full hover:bg-red-400/25 text-zinc-500 hover:text-red-300 flex items-center justify-center tactile-btn shrink-0" data-bw-unscope="${escapeHtml(f)}" title="Take this folder out of the round">
+          <span class="material-symbols-outlined text-[11px]">close</span></button>
+      </span>`).join('')
+      : '<span class="font-mono text-[9.5px] text-zinc-600">the scope below — or tick folders in the tree and open BATCH FIX on the selection</span>';
+    // the + ADD FOLDER picker shows every folder not already in scope
+    const sel = document.getElementById('bw-addfolder');
+    if (sel) {
+      const taken = new Set(list);
+      sel.innerHTML = folderOptionsHtml().replace(/<option value="([^"]*)"/g,
+        (m, v) => taken.has(v) ? '<option disabled value="' + v + '"' : m);
+    }
+  }
+
+  function bwOpen(mode, folder, folders) {
     const root = bwDom();
     BW.mode = mode;
     BW.selIds = [];          // folder rounds; a selection round sets its own
+    BW.folders = (folders && folders.length) ? folders.slice() : [];
     root.classList.remove('hidden');
     root.classList.add('flex');
     const title = document.getElementById('bw-title');
     const sub = document.getElementById('bw-sub');
+    const multi = BW.folders.length > 1;
     if (mode === 'fix') {
-      title.textContent = 'BATCH FIX — A WHOLE FOLDER';
-      sub.textContent = 'every error in the folder, one prompt, one reply, all fixed at once';
+      title.textContent = multi
+        ? `BATCH FIX — ${BW.folders.length} FOLDERS AT ONCE`
+        : 'BATCH FIX — A WHOLE FOLDER';
+      sub.textContent = multi
+        ? 'every error in every scoped folder, one prompt, one reply, all fixed at once'
+        : 'every error in the folder, one prompt, one reply, all fixed at once';
     } else {
       title.textContent = 'BATCH RESTYLE — A WHOLE FOLDER';
       sub.textContent = 'one style lock applied to every asset, filed as their next revisions';
     }
+    document.getElementById('bw-chips-wrap').classList.toggle('hidden', mode !== 'fix');
     document.getElementById('bw-lock-wrap').classList.toggle('hidden', mode !== 'restyle');
     document.getElementById('bw-lock-wrap').classList.toggle('flex', mode === 'restyle');
     const sel = document.getElementById('bw-folder');
     sel.innerHTML = folderOptionsHtml();
     if (folder && [...sel.options].some(o => o.value === folder)) sel.value = folder;
     BW.folder = sel.value;
+    if (mode === 'fix' && !BW.folders.length && BW.folder) BW.folders = [BW.folder];
     document.getElementById('bw-answer').value = '';
     bwRenderFiling();
+    bwPaintChips();
     bwRescan();
   }
 
@@ -219,7 +294,16 @@
     // ticked ids, not a folder.
     if ((BW.selIds || []).length) { await selBatchScan(); return; }
     const sel = document.getElementById('bw-folder');
-    BW.folder = sel.value;
+    // The SCOPE: the chips' folders when there are several, else the
+    // one-folder picker. The server answers with each broken asset's own
+    // folder so the rows can be badged (2026.12.4-9).
+    if (BW.mode === 'fix' && (BW.folders || []).length) {
+      BW.folder = BW.folders[0] || '';
+    } else {
+      BW.folder = sel.value;
+      if (BW.mode === 'fix' && BW.folder) BW.folders = [BW.folder];
+    }
+    bwPaintChips();
     BW.broken = []; BW.prompt = ''; BW.waiting = [];
     const scanHost = document.getElementById('bw-scan');
     const seq = ++BW.seq;
@@ -228,11 +312,15 @@
     document.getElementById('bw-prompt-meta').textContent = '';
 
     // The scan and the prompt are one server round trip: the endpoint
-    // walks the folder, collects every head revision that fails, and
-    // compiles the ONE repair/restyle prompt for exactly those assets.
+    // walks the folder - or EVERY scoped folder at once - collects every
+    // head revision that fails, and compiles the ONE repair/restyle
+    // prompt for exactly those assets.
     const ep = BW.mode === 'fix' ? '/api/prompt/fixbatch' : '/api/prompt/restyle';
+    const multi = BW.mode === 'fix' && (BW.folders || []).length;
     const body = BW.mode === 'fix'
-      ? { folder: BW.folder, includeSource: BW.includeSource, doctrine: BW.doctrine }
+      ? (multi
+          ? { folders: BW.folders, includeSource: BW.includeSource, doctrine: BW.doctrine }
+          : { folder: BW.folder, includeSource: BW.includeSource, doctrine: BW.doctrine })
       : { folder: BW.folder, includeSource: BW.includeSource, doctrine: BW.doctrine,
           styleLock: (document.getElementById('bw-lock').value || '').trim() };
     let r = null;
@@ -263,25 +351,33 @@
     } else {
       BW.broken = r.broken || [];
       BW.waiting = r.waiting || [];
+      // The scope label says the whole truth: one folder, or every
+      // scoped folder at once.
+      const scopeNames = (multi ? BW.folders : (BW.folder ? [BW.folder] : []))
+        .map(f => `${escapeHtml(f)}/`);
+      const scopeLabel = scopeNames.length > 3
+        ? scopeNames.slice(0, 3).join(', ') + ` + ${scopeNames.length - 3} more`
+        : (scopeNames.join(', ') || 'the library');
       if (!BW.broken.length) {
         scanHost.innerHTML = `
           <div class="flex items-center gap-2">
             <span class="material-symbols-outlined text-[14px] text-emerald-300">verified</span>
-            <span class="font-mono text-[10.5px] text-emerald-200">Nothing is broken in ${escapeHtml(BW.folder || 'the library')} — every head revision compiles.</span>
+            <span class="font-mono text-[10.5px] text-emerald-200">Nothing is broken in ${scopeLabel} — every head revision compiles.</span>
           </div>`;
         return;
       }
       scanHost.innerHTML = `
         <div class="flex items-center gap-2 flex-wrap">
           <span class="material-symbols-outlined text-[14px] text-amber-300">error</span>
-          <span class="font-mono text-[10.5px] text-zinc-200">${BW.broken.length} broken asset(s) in <span class="text-zinc-100">${escapeHtml(BW.folder || 'the library')}</span></span>
+          <span class="font-mono text-[10.5px] text-zinc-200">${BW.broken.length} broken asset(s) in <span class="text-zinc-100">${scopeLabel}</span></span>
           ${BW.waiting.length ? `<span class="font-mono text-[9.5px] text-zinc-500">+ ${BW.waiting.length} more in the next round</span>` : ''}
           <span class="flex-1"></span>
           <span class="font-mono text-[9px] text-zinc-500">${BW.broken.reduce((n, b) => n + (b.errors || 1), 0)} error(s) total</span>
         </div>
         <div class="flex flex-col gap-1 max-h-40 overflow-y-auto pr-0.5">${BW.broken.map(b => `
-          <div class="flex items-center gap-2 px-2 py-1 rounded-lg bg-white/[0.03] border border-white/[0.07] min-w-0">
+          <div class="flex items-center gap-2 px-2 py-1 rounded-lg bg-white/[0.03] border border-white/[0.07] min-w-0" title="${escapeHtml(b.folder || 'unfiled')}/">
             <span class="font-mono text-[10px] text-zinc-200 truncate flex-1">${escapeHtml(b.name)}</span>
+            ${(b.folder || multi) ? `<span class="font-mono text-[8.5px] px-1.5 py-0.5 rounded-full bg-sky-400/10 text-sky-300 border border-sky-400/25 shrink-0 truncate max-w-[9rem]">${escapeHtml(b.folder || 'unfiled')}/</span>` : ''}
             <span class="font-mono text-[9px] text-zinc-500 shrink-0">${b.kind} · ${b.tag}</span>
             <span class="font-mono text-[9px] ${b.errors > 2 ? 'text-red-300' : 'text-amber-300'} shrink-0">${b.errors} err</span>
           </div>`).join('')}</div>`;
@@ -290,12 +386,15 @@
   }
 
   async function bwBuild(prefetched) {
-    if (!BW.folder) return;
+    if (!BW.folder && !(BW.folders || []).length) return;
     let r = prefetched;
     if (!r) {
       const ep = BW.mode === 'fix' ? '/api/prompt/fixbatch' : '/api/prompt/restyle';
+      const multiB = BW.mode === 'fix' && (BW.folders || []).length;
       const body = BW.mode === 'fix'
-        ? { folder: BW.folder, includeSource: BW.includeSource, doctrine: BW.doctrine }
+        ? (multiB
+            ? { folders: BW.folders, includeSource: BW.includeSource, doctrine: BW.doctrine }
+            : { folder: BW.folder, includeSource: BW.includeSource, doctrine: BW.doctrine })
         : { folder: BW.folder, includeSource: BW.includeSource, doctrine: BW.doctrine,
             styleLock: (document.getElementById('bw-lock').value || '').trim() };
       try {

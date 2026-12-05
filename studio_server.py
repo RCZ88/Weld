@@ -25,12 +25,34 @@ sandbox, so they are never split.
 
 import argparse
 import datetime
+import sys
 from http.server import ThreadingHTTPServer
 from pathlib import Path
 
 from studio.compile_bridge import HAS_DESIGNBRIDGE
 from studio.http_api import make_handler, resolve_ui_path
 from studio.storage import StudioStorage
+
+
+class StudioServer(ThreadingHTTPServer):
+    """ThreadingHTTPServer that does not print tracebacks for hangups.
+
+    A browser tab closing mid-download, a fetch the UI aborted, a page
+    refreshed while a long plan was building: all of them kill the socket
+    under a worker thread, and socketserver's default handle_error prints
+    the whole BrokenPipeError traceback to the operator's console - noise
+    that read like a crash (2026.12.5-1). The request-level guards in
+    studio/http_api.py already swallow the write; this catches anything
+    that still escapes, quietly, with one honest line.
+    """
+    daemon_threads = True
+
+    def handle_error(self, request, client_address):
+        exc = sys.exc_info()[1]
+        if isinstance(exc, (ConnectionError, TimeoutError)):
+            return
+        super().handle_error(request, client_address)
+
 
 
 def main():
@@ -170,7 +192,7 @@ def main():
     import threading
     threading.Thread(target=_warm_slots, name="slot-cache-warmup", daemon=True).start()
 
-    server = ThreadingHTTPServer((args.host, args.port), handler)
+    server = StudioServer((args.host, args.port), handler)
     print("============================================================")
     print(f"DesignBridge Studio v2 -> http://{args.host}:{args.port}")
     print(f"Studio UI              -> {html_path}")

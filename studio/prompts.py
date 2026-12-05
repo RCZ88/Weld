@@ -1200,13 +1200,32 @@ def _folder_projects(storage, folder: str) -> list:
     return out
 
 
-def fixbatch_scan(storage, folder: str = "", project_ids: list = None) -> list:
-    """Every asset in a folder (or an explicit list) whose head FAILS.
+def _multi_folder_projects(storage, folder: str, folders: list = None) -> list:
+    """Projects under ONE folder, or under SEVERAL at once (2026.12.4-9:
+    the multi-folder batch fix). `folders` wins when given; a duplicate
+    asset under two overlapping scopes appears once."""
+    if not folders:
+        return _folder_projects(storage, folder)
+    seen, rows = set(), []
+    for f in folders:
+        for r in _folder_projects(storage, str(f)):
+            if r["id"] not in seen:
+                seen.add(r["id"])
+                rows.append(r)
+    rows.sort(key=lambda r: r["name"].lower())
+    return rows
+
+
+def fixbatch_scan(storage, folder: str = "", project_ids: list = None,
+                 folders: list = None) -> list:
+    """Every asset in a folder - or in SEVERAL folders at once - whose
+    head FAILS.
 
     Returns rows the UI shows before any prompt is built - the operator
-    sees WHAT is broken and HOW MANY before committing to a round.
+    sees WHAT is broken and HOW MANY before committing to a round. Each
+    row carries its own folder, so a multi-folder round stays legible.
     """
-    rows = _folder_projects(storage, folder)
+    rows = _multi_folder_projects(storage, folder, folders)
     if project_ids is not None:
         want = {str(x) for x in project_ids}
         rows = [r for r in rows if r["id"] in want or r["name"] in want]
@@ -1219,6 +1238,7 @@ def fixbatch_scan(storage, folder: str = "", project_ids: list = None) -> list:
             continue
         broken.append({
             "id": r["id"], "name": r["name"], "kind": r["track"],
+            "folder": r.get("folder") or "",
             "tag": head.get("tag") or "", "errors": head.get("errors") or 1,
             "lines": _error_lines(head.get("report") or ""),
             "source": head.get("dsl") or "",
@@ -1227,8 +1247,12 @@ def fixbatch_scan(storage, folder: str = "", project_ids: list = None) -> list:
 
 
 def fixbatch_prompt(storage, folder: str = "", project_ids: list = None,
-                    include_source: bool = True, doctrine: bool = True) -> dict:
-    """ONE repair prompt for every broken asset in a folder.
+                    include_source: bool = True, doctrine: bool = True,
+                    folders: list = None) -> dict:
+    """ONE repair prompt for every broken asset in a folder - or in
+    SEVERAL folders at once (2026.12.4-9: the multi-folder batch fix
+    round; each asset carries its own folder so the reply stays
+    legible and the provenance is unambiguous).
 
     The grammar is stated once per distinct track (the same economy as the
     batch-create prompt); each broken asset appears with its error lines
@@ -1236,9 +1260,10 @@ def fixbatch_prompt(storage, folder: str = "", project_ids: list = None,
     its full current document. The answer is one fenced block per asset,
     which the studio files as new revisions of the SAME assets.
     """
-    broken = fixbatch_scan(storage, folder, project_ids)
+    broken = fixbatch_scan(storage, folder, project_ids, folders=folders)
     if not broken:
-        return {"ok": True, "prompt": "", "broken": [], "count": 0}
+        return {"ok": True, "prompt": "", "broken": [], "count": 0,
+                "folders": folders or ([folder] if folder else [])}
     # The intake caps one paste at 24 documents; a bigger repair set is
     # split into rounds, worst (most errors) first.
     broken.sort(key=lambda r: -int(r["errors"] or 0))
@@ -1254,8 +1279,12 @@ def fixbatch_prompt(storage, folder: str = "", project_ids: list = None,
         if k not in kinds:
             kinds.append(k)
 
-    folder_label = (folder or "").strip().strip("/")
-    P = [f"A BATCH REPAIR ROUND - {len(broken)} BROKEN ASSET(S) in {folder_label or 'the library'}"]
+    scope_labels = [str(f).strip().strip("/") for f in (folders or []) if str(f).strip()]
+    if not scope_labels and (folder or "").strip():
+        scope_labels = [(folder or "").strip().strip("/")]
+    folder_label = ", ".join(f"{s}/" for s in scope_labels)
+    P = [f"A BATCH REPAIR ROUND - {len(broken)} BROKEN ASSET(S) in "
+         + (folder_label or "the library")]
     P.append(
         "Every asset below failed to compile. Repair them ALL in ONE reply: the\n"
         "grammar for each kind appears once, then each broken asset with the\n"
@@ -1303,8 +1332,12 @@ def fixbatch_prompt(storage, folder: str = "", project_ids: list = None,
                 P.append(d)
 
     # The folder's own style lock, so a repair cannot silently restyle.
+    # A multi-folder round resolves the lock of the FIRST scope folder
+    # (the round keeps one contract; a stricter per-folder lock can be
+    # run as its own round).
+    lock_root = (scope_labels[0] if scope_labels else (folder or ""))
     try:
-        chain = storage.lock_chain_for_folder(folder or "")
+        chain = storage.lock_chain_for_folder(lock_root)
         lock_text = chain.get("text") or ""
         lock_from = [c["label"] for c in chain.get("chain", []) if c.get("set")]
     except Exception:
@@ -1316,7 +1349,10 @@ def fixbatch_prompt(storage, folder: str = "", project_ids: list = None,
     P.append("")
     P.append("THE BROKEN ASSETS - one per number, in answer order")
     for n, b in enumerate(broken, 1):
-        P.append(f"{n}. {b['name']}  [{b['kind']}]  ({b['tag']}, {b['errors']} error(s))")
+        P.append(f"{n}. {b['name']}  [{b['kind']}]"
+                 + (f"  in {b.get('folder') or 'unfiled'}/" if len(scope_labels) > 1
+                    or (b.get("folder") and scope_labels != [b["folder"]]) else "")
+                 + f"  ({b['tag']}, {b['errors']} error(s))")
         for ln in b["lines"]:
             P.append("   " + ln.strip())
         if include_source and b["source"]:
@@ -1344,7 +1380,10 @@ def fixbatch_prompt(storage, folder: str = "", project_ids: list = None,
     )
     text = "\n".join(P)
     return {"ok": True, "prompt": text, "length": len(text),
-            "broken": [{k: b[k] for k in ("id", "name", "kind", "tag", "errors")}
+            # Every row carries its own folder (2026.12.4-9) so a
+            # multi-folder repair round is unambiguous in the UI.
+            "broken": [{**{k: b.get(k) for k in ("id", "name", "kind", "tag", "errors")},
+                        "folder": b.get("folder") or ""}
                        for b in broken],
             "waiting": [b["name"] for b in over],
             "count": len(broken), "kinds": kinds,
@@ -1741,7 +1780,7 @@ def world_prompt(storage, world: dict = None, assetMode: str = "staged",
         '    {"op": "sun", "az": 300, "el": 20, "sky": 0.6, "exposure": 1.3},   // sunset, mid-build',
         '    {"op": "light.set", "az": 300, "el": 20, "sky": 0.6},   // the sun, under its lighting name',
         '    {"op": "light.zone", "name": "forge_lamp", "at": [20,4,20], "radius": 10, "color": "#FFB56B", "intensity": 1.6, "anim": "flicker", "speed": 1.4},',
-        '    {"op": "light.zone", "name": "arena", "at": [32,6,32], "radius": 18, "color": "#9AD0FF", "intensity": 1.1, "anim": "pulse", "speed": 0.8},',
+        '    {"op": "light.zone", "name": "arena", "at": [32,6,32], "radius": 18, "color": "#9AD0FF", "intensity": 1.1, "anim": "pulse", "speed": 0.8, "size": 2.5},   // a BIG lamp: more visible, reaches farther, falls off softer',
         '    {"op": "light.zone", "name": "forge_lamp", "off": true},   // remove a zone',
         '    {"op": "light.scenario", "name": "dusk_raid", "save": true},   // snapshot the current sun+zones under a name',
         '    {"op": "light.scenario", "name": "dusk_raid"},   // switch to it - sun AND zones, like a game mode',
@@ -1760,9 +1799,13 @@ def world_prompt(storage, world: dict = None, assetMode: str = "staged",
         "OPS",
         "  place    one block at [x,y,z]. block = form + mat + optional ori",
         "           + optional tex (the texture it is PLACED with) + optional",
-        "           yoff - the HALF-CELL LIFT (0 / 0.25 / 0.5 / 0.75): a cube",
-        "           with yoff=0.5 sits flush on a slab below it, stacked with",
-        "           no gap. That is how thin forms stack tight.",
+        "           yoff - the FLUSH-STACK LIFT, snapped to the stacking",
+        "           grid: the GCD of the forms' heights (0.25 of a block",
+        "           here), so quarters 0 / 0.25 / 0.5 / 0.75. A cube with",
+        "           yoff=0.5 sits flush on a slab below it; a slab on a",
+        "           plate at yoff=0.25. When placing BESIDE a raised block",
+        "           (same cell row), give the neighbour's yoff too, so the",
+        "           row stays flush instead of dropping to the floor.",
         "  fill     every cell in the from..to box (inclusive); block as above.",
         "  erase    one cell (at) or a box (from..to).",
         "  paint    repaint blocks that already exist - at, a box, or",
@@ -1775,7 +1818,15 @@ def world_prompt(storage, world: dict = None, assetMode: str = "staged",
         "  asset    place a library asset at [x,y,z], rotY degrees, scale,",
         "           anim = a clip that asset has (it plays in the world),",
         "           animSpeed to pace it. Re-placing at the same spot moves it.",
-        "  unasset  remove a placed asset by name.",
+        "           THE NAME IS CHECKED EXACTLY: an id, the exact asset",
+        "           name, or a user alias - never a fuzzy match, never a",
+        "           wildcard, NEVER a random library asset. A name that",
+        "           misses fails the WHOLE paste with did-you-mean",
+        "           suggestions, so ask for a folder's name page instead of",
+        "           guessing. One paste places at most 250 assets (raise",
+        "           deliberately with \"assetCap\": N in the document header)",
+        "           - a loop that stamps asset ops dies at the budget line.",
+        "  unasset  remove a placed asset by name (exact, same rule).",
         "  sun      the light rig, mid-build: az (0..359 around), el (height",
         "           0..90), sky (day strength 0.1..4), exposure (display gain",
         "           0.2..3). Any subset; the rest keep their values.",
@@ -1783,14 +1834,23 @@ def world_prompt(storage, world: dict = None, assetMode: str = "staged",
         "  light.zone     a LOCAL light, placed and named like an asset:",
         "           at [x,y,z], radius (reach, 1..64), color, intensity",
         "           (0..4), anim = none | pulse | flicker | breathe | spin,",
-        "           speed (0.1..8). off=true removes it by name. Re-placing a",
-        "           name moves it. These are the lights the operator can also",
-        "           place by hand in the LIGHTING card - same list, both sides.",
-        "  light.scenario  a named MODE combining sun + every zone:",
-        "           save=true snapshots the current lighting under the name;",
-        "           a bare name switches to it (sun AND zones change together);",
-        "           off=true deletes it; clear=true deactivates. Scenarios are",
-        "           how a world carries dawn / storm / molten_night as one switch.",
+        "           speed (0.1..8), markerSize (0.5..10, default 1.75 - how",
+        "           BIG the zone's 3D marker reads in the viewport, separate",
+        "           from brightness and reach), size (0.25..8, default 1 - the",
+        "           lamp's PHYSICAL size: a size-2 lamp is twice the bulb and",
+        "           its light reaches farther and falls off softer, at the",
+        "           same power - this is how a light is made BIG and VISIBLE).",
+        "           off=true removes it by name.",
+        "           Re-placing a name moves it. These are the lights the",
+        "           operator can also place by hand in the LIGHTING card -",
+        "           same list, both sides.",
+        "  light.scenario  a named MODE combining sun + every zone + what",
+        "           everything was PLAYING (placed asset clips, group anims):",
+        "           save=true snapshots the CURRENT full rig under the name;",
+        "           a bare name switches to it (sun AND zones AND anims change",
+        "           together); off=true deletes it; clear=true deactivates.",
+        "           Scenarios are how a world carries dawn / storm /",
+        "           molten_night as one switch. (world.scenario is an alias.)",
         "  group    name a box region of the canvas (from..to). Groups are what",
         "           animate - a tree's canopy, a lantern, one wall segment.",
         "  anim     give a group motion, or stop it (kind=none):",
@@ -1868,6 +1928,10 @@ def world_prompt(storage, world: dict = None, assetMode: str = "staged",
         "    already past the point where a loop is the answer.",
         "  - A while loop MUST change a variable its condition reads (a let",
         "    inside the body). If it cannot, use for with a fixed range.",
+        "  - NEVER loop over all assets or invent unrequested asset",
+        "    placements. Place ONLY the assets the operator named or you",
+        "    proposed in your plan - a for loop that stamps asset ops over",
+        "    the catalog is exactly what the 250-asset budget exists to kill.",
         "  - Output the json ONCE. No reprises, no second copy, no 'here it",
         "    is again'. After the closing brace, stop.",
         "",
@@ -1875,8 +1939,12 @@ def world_prompt(storage, world: dict = None, assetMode: str = "staged",
         "  python checks/self_check_world.py <your-json-file>",
         "  It dry-runs your document against the real studio (nothing is",
         "  written): every op is validated, loops are expanded and counted,",
-        "  unknown assets and out-of-bounds cells are listed, and a top-down",
-        "  footprint of what the world would look like is printed. The human",
+        "  unknown assets and out-of-bounds cells are listed, the exact",
+        "  block varieties and asset counts are reported, and a top-down",
+        "  footprint of what the world would look like is printed. The",
+        "  studio's own paste door shows the same numbers (a compiled",
+        "  preview card) before anything is applied, and a batch over",
+        "  10000 blocks needs an explicit confirmation. The human runs the",
         "  runs it on your file and pastes the report back; fix what it",
         "  flags, then hand the ops over. Use it whenever the build is large,",
         "  uses loops, or the operator asks for the self-check.",
@@ -1896,8 +1964,10 @@ def world_prompt(storage, world: dict = None, assetMode: str = "staged",
             "                    and STOP. The operator's world panel has a",
             "                    FOLDER NAME PAGES door that answers exactly that.",
             "  STAGE 3 (build):  place only names you have actually seen. A name",
-            "                    you have not seen places nothing - the op is",
-            "                    skipped and the report says so.",
+            "                    you have not seen REJECTS the whole paste with a",
+            "                    did-you-mean list - the studio resolves asset",
+            "                    names EXACTLY (no fuzzy fallback, no random pick)",
+            "                    and one paste carries at most 250 placements.",
             "  (If you can run queries yourself: GET /api/query?what=assets",
             "   &folder=<f>&limit=150 gives the same page without asking.)",
             "",
@@ -1910,8 +1980,9 @@ def world_prompt(storage, world: dict = None, assetMode: str = "staged",
     else:
         sec_library = [
             "ASSETS YOU CAN PLACE - every placeable asset in the library,",
-            "grouped by folder. Real names only; a name not in this list places",
-            "nothing (the op is skipped and the report says so).",
+            "grouped by folder. Real names only; a name not in this list",
+            "REJECTS the paste (the studio resolves asset names EXACTLY and",
+            "answers with a did-you-mean list).",
             "",
             names_block,
         ]

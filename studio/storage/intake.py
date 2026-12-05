@@ -618,6 +618,13 @@ class IntakeMixin:
 
         results = []
         signed_pids = []
+        # ONE action, ONE undo step: the per-document writes below each have
+        # their own journal hooks (create / take / replace) - suppressed here,
+        # because the composite entry at the end of this method undoes the
+        # WHOLE round as one Ctrl+Z instead of document by document. The
+        # per-document try inside the loop keeps every failure local, so the
+        # flag is always cleared by the reset after the loop.
+        self._journal_suppress = True
         for i, doc in enumerate(docs, 1):
             name = document_name(doc)
             kind = detect_kind_from_source(doc) or "model"
@@ -660,6 +667,9 @@ class IntakeMixin:
                             })
                             continue
                         elif how == "replace":
+                            # What is being overwritten, so Ctrl+Z can put
+                            # the exact head revision back.
+                            _prev = self._capture_head_row(pid)
                             rep = self.replace_head_commit({
                                 "projectId": pid,
                                 "rawAiResponse": doc,
@@ -676,6 +686,7 @@ class IntakeMixin:
                                 "kind": kind, "route": "replace",
                                 "tag": rep["tag"], "status": rep["status"],
                                 "errors": rep["errors"], "error": "",
+                                "prevHead": _prev,
                             })
                             continue
                         # how == "version" (or the ask gate already returned)
@@ -699,7 +710,7 @@ class IntakeMixin:
                         signed_pids.append(pid)
                     with self._connect() as conn:
                         c = conn.execute(
-                            "SELECT tag, status, errors FROM commits WHERE project_id=? ORDER BY seq DESC LIMIT 1",
+                            "SELECT id, tag, status, errors FROM commits WHERE project_id=? ORDER BY seq DESC LIMIT 1",
                             (pid,)).fetchone()
                 else:
                     self.compile_and_save({
@@ -713,13 +724,14 @@ class IntakeMixin:
                     })
                     with self._connect() as conn:
                         c = conn.execute(
-                            "SELECT tag, status, errors FROM commits WHERE project_id=? ORDER BY seq DESC LIMIT 1",
+                            "SELECT id, tag, status, errors FROM commits WHERE project_id=? ORDER BY seq DESC LIMIT 1",
                             (pid,)).fetchone()
                 results.append({
                     "index": i, "name": name or pid, "projectId": pid, "kind": kind,
                     "route": route, "tag": c["tag"] if c else "",
                     "status": c["status"] if c else "FAIL",
                     "errors": c["errors"] if c else 1, "error": "",
+                    "commitId": c["id"] if c else "",
                 })
             except Exception as exc:
                 results.append({
@@ -727,6 +739,10 @@ class IntakeMixin:
                     "route": "skipped", "tag": "", "status": "FAIL", "errors": 1, "error": str(exc),
                 })
 
+        # ONE action, ONE undo step - the composite entry. The flag reset
+        # comes FIRST: journal() must record this entry, and every later
+        # mutation must journal again even if an unexpected path returns.
+        self._journal_suppress = False
         if mode == "versions" and target:
             self.update_settings({"activeProjectId": target})
         if batch_id:
@@ -744,6 +760,32 @@ class IntakeMixin:
                                        note or "pasted intake round")
             except Exception:
                 pass
+        # THE LEDGER + THE ONE-CLICK UNDO (2026.12.5-2). A pasted round is
+        # ONE action in the operator's hand, so it is ONE Ctrl+Z: the
+        # composite journal entry removes the assets the round created,
+        # drops the commits it added on top of existing assets, and puts
+        # back the head revisions it replaced - redo re-files the same
+        # paste (and rewrites its undo to the replay's fresh ids). The
+        # import ledger (database row + import_history.jsonl file) records
+        # where every model went.
+        try:
+            undo_ops = self.intake_undo_ops(results)
+            redo_op = {"op": "reintake", "payload": dict(payload)}
+            if undo_ops and not payload.get("redoReplay"):
+                # A redo replay of this very entry must not file a SECOND
+                # journal entry for the same paste.
+                label = (f"intake {len(docs)} doc(s) -> {folder or '(root)'}")
+                self.journal("intake", label, undo_ops, redo_op)
+        except Exception:
+            pass
+        try:
+            self.log_intake(results, folder=folder, mode=mode, dup=dup,
+                            signature=ai_sig,
+                            label=payload.get("batchLabel") or "",
+                            cleaned_lines=cleaned_lines, batch_id=batch_id,
+                            doc_count=len(docs))
+        except Exception:
+            pass
         boot = self.get_bootstrap_state(full_ids=made or (target and [target]) or [])
         boot["intake"] = results
         boot["batchFolder"] = folder if batch_id else ""

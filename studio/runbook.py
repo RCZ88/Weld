@@ -86,7 +86,7 @@ RUNBOOK_OPS = {
     },
     "scope": {
         "fields": "level (global/project/folder), path?, key, value",
-        "does": "set a project- or folder-level default: slot_bindings, blockshape, target_size",
+        "does": "set a scoped default: slot_bindings, blockshape, target_size, style, anim_lock, export_formats (the per-track export mapping)",
     },
     "folder": {
         "fields": "path",
@@ -94,7 +94,7 @@ RUNBOOK_OPS = {
     },
     "create": {
         "fields": "name, track, folder?, brief?",
-        "does": "make a new, empty asset of that track (model / prop / texture / structure / auto)",
+        "does": "make a new, empty asset of that track (model / prop / texture / structure / flora / sfx - a sound bank - or auto)",
     },
     "compile": {
         "fields": "asset, source, note?",
@@ -194,7 +194,12 @@ RUNBOOK_OPS = {
     },
     "world": {
         "fields": "world, ops (world ops), size?, sun?, materials?",
-        "does": "build or edit a block world - the Minecraft-style scene canvas. The ops are place, fill, erase, paint, clear, asset, unasset (the world prompt teaches them).",
+        "does": "build or edit a block world - the Minecraft-style scene canvas. The ops are place, fill, erase, paint, clear, asset, unasset (the world prompt teaches them). MEASURE FIRST: a world step that places library assets should ride a size step before it - size reads what each named asset measures, so the placements are flush and scaled right instead of guessed.",
+    },
+    "world.validate": {
+        "fields": "world",
+        "does": "READ-ONLY: audit a world's layout - world-space AABBs for every placed asset and block group, with overlaps, floating assets and out-of-bounds boxes listed. The AI self-verifies its World Mode layouts with it; nothing changes.",
+        "read": True,
     },
     "cleanup": {
         "fields": "what (blank, emptyFolders, failed)",
@@ -416,7 +421,7 @@ def plan_runbook(storage, payload: dict, text: str, apply: bool = False,
         # Their FULL data rides the report rows - a count with the names
         # dropped is the bug this whole round exists to kill.
         if op in ("find", "query", "inspect", "validate", "snapshot", "errors",
-                  "size", "lint"):
+                  "size", "lint", "world.validate"):
             try:
                 if op == "find":
                     chk = _check_find(storage, sim, step, title)
@@ -432,6 +437,8 @@ def plan_runbook(storage, payload: dict, text: str, apply: bool = False,
                     chk = _check_errors(storage, sim, step, title)
                 elif op == "lint":
                     chk = _check_lint(step, title)
+                elif op == "world.validate":
+                    chk = _check_world_validate(storage, step, title)
                 else:
                     chk = _check_snapshot(storage, sim, step, title)
                 rows.append(chk)
@@ -491,7 +498,15 @@ def plan_runbook(storage, payload: dict, text: str, apply: bool = False,
         # , "note": "..."}}. The signature rides the history entry (so
         # "which AI did this" has an answer) and is stamped onto every
         # asset the plan touched (so "where did THIS come from" does too).
+        # TASK GROUPS (2026.12.4-9): the plan object may also carry
+        # taskGroupId / taskTitle (or the caller passes them for a relay
+        # continuation) - every round of ONE goal lands under one folder
+        # in the history, instead of confetti.
         sig = got.get("signature") if isinstance(got.get("signature"), dict) else {}
+        task_group_id = str(got.get("taskGroupId") or payload.get("taskGroupId")
+                             or "").strip()[:64]
+        task_title = str(got.get("taskTitle") or payload.get("taskTitle")
+                         or "").strip()[:200]
         try:
             storage.log_automation(
                 kind="plan" if any(s.get("op") in ("stage", "ask_human", "relay",
@@ -504,9 +519,13 @@ def plan_runbook(storage, payload: dict, text: str, apply: bool = False,
                 counts=out["counts"],
                 signature=sig,
                 ok=failed == 0,
-                plan_text=text[:30000])
+                plan_text=text[:30000],
+                task_group_id=task_group_id,
+                task_title=task_title)
         except Exception:
             pass                       # history must never break an apply
+        out["taskGroupId"] = task_group_id
+        out["taskTitle"] = task_title
         if sig and touched:
             try:
                 storage.record_provenance(sorted(touched), sig,
@@ -1005,6 +1024,27 @@ def _check_resize(storage, sim, step, title):
               + (f" - no revision: {', '.join(norev[:6])}" if norev else ""))
     return _mkrow("resize", title, ok, detail,
                   assets=[e["name"] for e in heads])
+
+
+def _check_world_validate(storage, step, title):
+    """world.validate - the READ-ONLY World Mode layout audit.
+
+    World-space AABBs for every placed asset and block group, then the
+    machine-readable issue list: overlaps, floating assets, out-of-bounds
+    boxes. An AI self-verifies its own World Mode layout with it - build
+    with world steps, audit with world.validate, fix what it names.
+    """
+    name = str(step.get("world") or step.get("name") or "").strip()
+    if not name:
+        return _mkrow("world.validate", title, False,
+                      "needs world=<the world name>")
+    r = storage.validate_world({"world": name})
+    issues = r.get("issues") or []
+    counts = r.get("counts") or {}
+    detail = r.get("summary") or ""
+    return _mkrow("world.validate", title, True, detail,
+                  world=name, counts=counts, issues=issues,
+                  boxes=r.get("boxes") or [])
 
 
 def _check_validate(storage, sim, step, title):
@@ -2551,6 +2591,12 @@ def _plan_sections(storage, payload: dict):
             "            missing or cycling parents, out-of-order key times, missing",
             "            units declaration, overlapping scale sources - each with a",
             "            did-you-mean. Read-only.",
+            "  world.validate {'op':'world.validate','world':'riverside camp'} -",
+            "            the World Mode layout audit: world-space AABBs for every",
+            "            placed asset and block group, then overlaps, floating",
+            "            assets and out-of-bounds boxes, machine-readable in",
+            "            issues[]. Build a world with world steps, audit it with",
+            "            world.validate, fix what it names. Read-only.",
             "",
             "  THE TWO-PHASE PATTERN - measure, then act. A round that changes",
             "  sizes or fits things together is TWO phases, never one guess:",
@@ -2645,6 +2691,15 @@ def _plan_sections(storage, payload: dict):
             '                  "chat": "link to this conversation, if it has one",',
             '                  "note": "one line on what this plan was for"}',
             "  Always include it when you can.",
+            "",
+            "NAME THE TASK (2026.12.4-9)",
+            "  A relay loop is MANY plans - Plan 1, the report comes back,",
+            "  Plan 2 runs what the report taught you. Tie them together so the",
+            "  history reads as ONE thread instead of confetti:",
+            '    "taskGroupId": "audit-fix-2026-12",   (same id on every round)',
+            '    "taskTitle": "Audit and fix the whole library"',
+            "  Reuse the SAME taskGroupId on every follow-up plan of the task;",
+            "  the operator sees them grouped as one folder in AUTOMATION.",
             "",
             "THE RELAY LOOP - what happens to your plan",
             "  The operator pastes your plan into the studio and clicks RUN; that",

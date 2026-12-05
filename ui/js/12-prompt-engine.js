@@ -164,14 +164,10 @@
                 : `~${tok.toLocaleString()} TOK`;
     badge.className = badge.className.replace(/ text-(amber|zinc)-[0-9]{3}/g, '')
       + (offline ? ' text-amber-300' : ' text-zinc-300');
-    document.getElementById('header-token-count').textContent = tok
-      ? (tok >= 1000 ? (tok / 1000).toFixed(2) + 'k' : String(tok)) : '—';
+    // (2026.12.5-1) The header's CTX squares + token count are GONE - they
+    // explained nothing at 2000px+ only. The honest size of the round is
+    // the badge right here, next to the prompt it measures.
     renderVerifier(state.promptInfo);
     renderLockWarning(state.promptInfo);
-    const bars = document.getElementById('token-bars').children;
-    const lit = Math.max(1, Math.min(5, Math.ceil(tok / 500)));
-    for (let i = 0; i < bars.length; i++) {
-      bars[i].className = i < lit ? 'w-1.5 h-2.5 rounded-sm bg-zinc-200' : 'w-1.5 h-2.5 rounded-sm bg-white/15';
-    }
   }
 

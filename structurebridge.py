@@ -70,12 +70,17 @@ FORMS = [
     ("channel_trough",  12, [_box(0, 0, 0, 1, .25, 1), _box(0, .25, 0, .25, 1, 1),
                              _box(.75, .25, 0, 1, 1, 1)],                       "STD",     "FLOW_Z", NY | PX | NX,      NY | PX | NX,     0.63),
     ("trim_edge",       12, [_box(0, 0, .75, 1, .25, 1)],                      "NON_LOAD", "PASS",   0,                 0,                0.06),
-    # Added 2026-12-4 after the flora audit: GROUND_EXTEND and DIAG_BRACE_45
-    # were named in designs and playbooks but were NOT grammar - every
-    # authoring that used the words failed to compile or silently degraded
-    # to cubes. They append AFTER the Core 12, so engine FormLUT indices
-    # 0-11 are untouched; the engine's table needs rows 12-13 with these
-    # same piece definitions (see CHANGELOG 2026.12.4-2).
+    # Form ID 12 is RESERVED for STRATA v8.0's NATURAL_COLUMN (2026.12.4-8):
+    # the engine's bf.ShapeMesher owns FormLUT row 12, and DesignBridge
+    # must never collide with it. GROUND_EXTEND and DIAG_BRACE_45 - which
+    # used to sit at 12 and 13 - moved to 13 and 14, so engine indices
+    # 0-11 are the Core 12, 12 is the engine's natural column, and 13/14
+    # are the DesignBridge additions. The engine's FormLUT needs rows 13
+    # and 14 with these same piece definitions (see CHANGELOG).
+    ("natural_column",    1, [_box(.155, 0, .155, .845, .30, .845),
+                             _box(.22, .30, .22, .78, .62, .78),
+                             _box(.29, .62, .29, .71, .88, .71),
+                             _box(.38, .88, .38, .62, 1, .62)],       "COLUMN",   "SOLID",  NY,                NY,               0.52),
     ("ground_extend",    1, [_box(0, 0, 0, 1, .3, 1),
                              _box(.08, .3, .08, .92, .65, .92),
                              _box(.16, .65, .16, .84, 1, .84)],             "STD",      "SOLID",  NY,                NY,               0.78),
@@ -83,6 +88,12 @@ FORMS = [
                                      (0, 1, 1, 1.5))],                      "BRACKET",  "SOLID",  NY | PZ,           NY | PZ,          0.35),
 ]
 FORM_ID = {f[0]: i for i, f in enumerate(FORMS)}
+
+# The engine-parity table (2026.12.4-8): which FormLUT index each form
+# lands on. NATURAL_COLUMN is ID 12 because STRATA v8.0 owns that row
+# with its own geometry; the two DesignBridge additions follow at 13/14.
+CORE_FORM_COUNT = 12          # IDs 0-11: the locked Core 12
+ENGINE_NATURAL_COLUMN_ID = 12 # ID 12: STRATA v8.0's NATURAL_COLUMN
 
 
 # ---------------------------------------------------------------- rotations

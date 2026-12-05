@@ -421,6 +421,13 @@
   #plan-runner.hidden,
   #prjhist-modal.hidden,
   #palsheet-modal.hidden { display: none !important; }
+  /* (2026.12.5-1) The collapsed pills the pods toggle, and the errors badge:
+   * plain classes cannot be trusted to beat a utility order we do not
+   * control, so these say so with force too. */
+  #right-slab-collapsed.hidden,
+  #left-pod-collapsed.hidden,
+  #errors-badge.hidden,
+  #export-hud.hidden { display: none !important; }
 
   /* Hardware buffer, folded to its title bar. */
   #hw-buffer-card { transition: padding .18s ease; }
@@ -657,7 +664,11 @@
   .z-\[265\] { z-index: 265; }
   .z-\[270\] { z-index: 270; }
   .z-\[290\] { z-index: 290; }
+  .z-\[330\] { z-index: 330; }
   .z-\[340\] { z-index: 340; }
+  /* Header rows of the windowized cards leave the top-right corner to the
+   * window system's own minimize/close pair (2026.12.4-10). */
+  .pr-\[84px\] { padding-right: 84px; }
   /* Confirmations must survive every overlay: a toast that fires behind
    * the very modal whose SAVE button produced it does not exist. */
   #toast-stack { z-index: 500; }
@@ -1018,8 +1029,8 @@
   }
   #plan-steps-modal.hidden { display: none !important; }
   #plan-steps-card {
-    width: min(880px, 100%);
-    max-height: min(88vh, 900px);
+    width: min(1280px, 100%);
+    max-height: min(92vh, 960px);
     display: flex; flex-direction: column; min-height: 0;
     background: rgba(18, 20, 26, 0.96);
     border: 1px solid rgba(255, 255, 255, 0.16);
@@ -1028,7 +1039,29 @@
                 inset 0 1px 0 rgba(255, 255, 255, 0.16);
     overflow: hidden;
   }
-  #plan-steps-body { overflow-y: auto; min-height: 0; }
+  /* THE PLAN STUDIO, ONE SCREEN (2026.12.4-10): the round on the left,
+   * the prompt and the paste box on the right - no tabs, no switching.
+   * The body is a flex column whose single child (the grid) is forced
+   * to the body's height, and the grid's one row is capped at the
+   * grid's height (grid-template-rows: minmax(0,1fr)) - only THEN do
+   * the columns get a definite height to scroll inside. Without that
+   * cap the row grew past the card and the last field rows slid under
+   * the footer, clipped mid-text. */
+  #plan-steps-body { min-height: 0; display: flex; flex-direction: column; }
+  .ps-grid {
+    display: grid;
+    grid-template-columns: minmax(0, 11fr) minmax(0, 10fr);
+    grid-template-rows: minmax(0, 1fr);
+    gap: 18px;
+    flex: 1 1 auto;
+    min-height: 0;
+  }
+  .ps-col { min-height: 0; overflow-y: auto; }
+  @media (max-width: 1080px) {
+    .ps-grid { grid-template-columns: minmax(0, 1fr); grid-template-rows: none; flex: none; }
+    .ps-col { overflow: visible; }
+    #plan-steps-body { overflow-y: auto; }
+  }
   #plan-steps-preview {
     max-height: 220px; overflow-y: auto; min-height: 0;
     white-space: pre-wrap; word-break: break-word;
@@ -1067,10 +1100,14 @@
    * pane grows with the prompt up to the cap, then scrolls inside. */
   #plan-steps-preview {
     max-height: min(38vh, 420px);
-    min-height: 120px;
+    min-height: 140px;
     overflow-y: auto;
     overscroll-behavior: contain;
+    flex: 0 1 auto;
   }
+  .ps-prompt-col, .ps-paste-col { flex: 0 1 auto; }
+  .ps-col::-webkit-scrollbar { width: 6px; }
+  .ps-col::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.18); border-radius: 3px; }
   /* The asset picker at ANY library size: the card grid renders in
    * chunks (60 at a time) with a SHOW MORE row, instead of building 1000
    * cards in one paint. */
@@ -1232,18 +1269,162 @@
   }
   #vcs-header-pill.dirty { color: #fbbf24; border-color: rgba(251,191,36,0.35); background: rgba(251,191,36,0.08); }
 
-  /* THE PLAN-STEPS CARD, WIDE: the EXPAND toggle stretches the card to
-   * nearly the whole screen, so the assembled prompt can be read end to
-   * end instead of squinting through a 220px window. */
+  /* THE PLAN-STEPS CARD, WIDE: kept for the restored-tab case - the
+   * single-screen layout is already wide by default (2026.12.4-10);
+   * this only stretches it further for whoever still toggles it on. */
   #plan-steps-card.plan-steps-wide {
-    width: min(96vw, 1600px);
+    width: min(96vw, 1680px);
     max-height: 94vh;
   }
-  #plan-steps-card.plan-steps-wide #plan-steps-body {
-    flex: 1 1 auto;
-  }
   #plan-steps-card.plan-steps-wide #plan-steps-preview {
-    flex: 1 1 auto;
     max-height: none;
     min-height: 320px;
   }
+
+/* =====================================================================
+ * THE UNIVERSAL SEARCHABLE DROPDOWN (dbComboSelect, ui/js/03b-combo.js)
+ * One frosted-dark-glass combobox for every dropdown in the studio:
+ * type-to-filter, keyboard navigation, smart drop-up / drop-down.
+ * ===================================================================== */
+ .dbcombo {
+  position: relative;
+  display: block;
+  width: 100%;
+  min-width: 0;
+}
+.dbcombo-btn {
+  display: flex; align-items: center; gap: 6px;
+  width: 100%; min-height: 26px;
+  padding: 3px 8px 3px 10px;
+  border-radius: 12px;
+  border: 1px solid rgba(255,255,255,0.10);
+  background: rgba(0,0,0,0.45);
+  color: #e4e4e7;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11px;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 0.12s ease, background 0.12s ease;
+}
+.dbcombo-btn:hover { border-color: rgba(255,255,255,0.22); background: rgba(0,0,0,0.6); }
+.dbcombo-btn:focus-visible { outline: none; border-color: rgba(56,189,248,0.55); }
+.dbcombo-value {
+  flex: 1 1 auto; min-width: 0;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.dbcombo-value.dbcombo-placeholder { color: #71717a; }
+.dbcombo-caret { font-size: 15px; color: #a1a1aa; flex: 0 0 auto; }
+.dbcombo-native { display: none !important; }
+/* CLOSED BY DEFAULT, OPENED BY ITS OWN CLASS - never by removing a
+ * utility class another stylesheet may reorder. The 2026.12.4-10 bug:
+ * the menu relied on Tailwind's .hidden to close it, but this file
+ * loads after the CDN-injected utilities and .dbcombo-menu{display:flex}
+ * won the cascade tie - so every enhanced dropdown rendered its search
+ * bar and list PERMANENTLY open under the control, covering the page
+ * and eating clicks (the "dead" BUILD-tab collapse button among them).
+ * The open state now lives here, where nothing can out-cascade it. */
+.dbcombo-menu {
+  position: absolute;
+  z-index: 620;
+  margin-top: 4px;
+  border-radius: 14px;
+  border: 1px solid rgba(255,255,255,0.13);
+  background: rgba(13,15,20,0.92);
+  -webkit-backdrop-filter: blur(18px) saturate(1.25);
+  backdrop-filter: blur(18px) saturate(1.25);
+  box-shadow: 0 18px 48px rgba(0,0,0,0.55), inset 0 1px 0 rgba(255,255,255,0.06);
+  padding: 6px;
+  display: none;
+  max-height: 300px;
+}
+.dbcombo-menu.open {
+  display: flex; flex-direction: column; gap: 5px;
+}
+.dbcombo-menu.drop-up { box-shadow: 0 -18px 48px rgba(0,0,0,0.55), inset 0 1px 0 rgba(255,255,255,0.06); }
+.dbcombo-search-wrap { position: relative; flex: 0 0 auto; }
+.dbcombo-search-icon {
+  position: absolute; left: 8px; top: 50%; transform: translateY(-50%);
+  font-size: 13px; color: #71717a; pointer-events: none;
+}
+.dbcombo-search {
+  width: 100%;
+  padding: 5px 8px 5px 26px;
+  border-radius: 9px;
+  border: 1px solid rgba(255,255,255,0.10);
+  background: rgba(0,0,0,0.55);
+  color: #f4f4f5;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 10.5px;
+}
+.dbcombo-search:focus { outline: none; border-color: rgba(56,189,248,0.5); }
+.dbcombo-list {
+  overflow-y: auto; overflow-x: hidden;
+  display: flex; flex-direction: column; gap: 1px;
+  min-width: 0; flex: 0 1 auto;
+  max-height: 236px;
+}
+.dbcombo-option {
+  display: flex; align-items: center;
+  padding: 4px 9px;
+  border: 0; border-radius: 8px;
+  background: transparent;
+  color: #d4d4d8;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 10.5px;
+  text-align: left; cursor: pointer;
+  min-width: 0;
+}
+.dbcombo-option .dbcombo-opt-text {
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.dbcombo-option:hover { background: rgba(255,255,255,0.08); color: #fff; }
+.dbcombo-option.active { background: rgba(255,255,255,0.14); color: #fff; }
+.dbcombo-mark { color: #38bdf8; font-weight: 700; }
+.dbcombo-empty {
+  padding: 10px 12px;
+  color: #71717a;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 10px;
+}
+
+/* =====================================================================
+ * THE WORLD PASTE COMPILED PREVIEW CARD (63-world-builder.js)
+ * The exact block/asset impact of a pasted world document, before apply.
+ * ===================================================================== */
+.wcompile-card {
+  border: 1px solid rgba(255,255,255,0.10);
+  border-radius: 14px;
+  background: rgba(0,0,0,0.35);
+  padding: 8px 10px;
+  display: flex; flex-direction: column; gap: 6px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+.wcompile-rows { display: flex; flex-wrap: wrap; gap: 4px 12px; }
+.wcompile-stat { display: inline-flex; align-items: baseline; gap: 4px; font-size: 10px; color: #a1a1aa; }
+.wcompile-stat b { color: #fff; font-size: 11.5px; font-weight: 700; }
+.wcompile-stat .up { color: #fbbf24; }
+.wcompile-stat .down { color: #f87171; }
+.wcompile-breakdown { display: flex; flex-direction: column; gap: 1px; }
+.wcompile-brow {
+  display: flex; align-items: center; gap: 8px;
+  font-size: 9.5px; color: #d4d4d8;
+  padding: 1.5px 4px;
+  border-radius: 6px;
+}
+.wcompile-brow .n { min-width: 52px; text-align: right; color: #fff; font-weight: 700; }
+.wcompile-brow .f { color: #71717a; min-width: 88px; }
+.wcompile-brow .bar { height: 5px; border-radius: 3px; background: linear-gradient(90deg, rgba(52,211,153,0.75), rgba(56,189,248,0.65)); flex: 0 0 auto; }
+.wcompile-warn {
+  border: 1px solid rgba(251,191,36,0.4);
+  background: rgba(251,191,36,0.08);
+  color: #fde68a;
+  border-radius: 9px;
+  padding: 6px 9px;
+  font-size: 9.5px; line-height: 1.5;
+}
+.wcompile-confirm {
+  display: flex; align-items: center; gap: 6px;
+  font-size: 9.5px; color: #fde68a;
+  cursor: pointer; user-select: none;
+}
+.wcompile-confirm input { accent-color: #fbbf24; }

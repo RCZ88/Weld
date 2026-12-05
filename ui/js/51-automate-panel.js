@@ -46,8 +46,8 @@
         </div>
       </div>
       <div class="flex items-center gap-1.5 px-4 py-2.5 border-b border-white/[0.08] shrink-0">
-        <button id="automate-run-plan" class="flex-1 flex items-center justify-center gap-1.5 py-2 rounded-full bg-white hover:bg-zinc-100 text-zinc-950 font-mono text-[10.5px] font-bold tactile-btn" title="Paste a plan or a run link">
-          <span class="material-symbols-outlined text-[14px]">route</span>RUN A PLAN
+        <button id="automate-run-plan" class="flex-1 flex items-center justify-center gap-1.5 py-2 rounded-full bg-white hover:bg-zinc-100 text-zinc-950 font-mono text-[10.5px] font-bold tactile-btn" title="The Plan Studio: configure the AI's scope and prompt, or paste its plan and execute it">
+          <span class="material-symbols-outlined text-[14px]">auto_awesome</span>PLAN STUDIO / AUTOMATION
         </button>
         <button id="automate-resume" class="px-3 py-2 rounded-full bg-white/[0.07] hover:bg-white/[0.15] border border-white/[0.12] font-mono text-[10.5px] font-semibold text-zinc-100 tactile-btn shrink-0" title="Resume the plan in progress">
           <span class="material-symbols-outlined text-[14px] align-middle">resume</span>
@@ -126,12 +126,15 @@
           </div>
           <div id="auto-hist-summary" class="font-mono text-[9.5px] text-zinc-500 leading-snug">reading…</div>
           <div id="auto-hist-rows" class="flex flex-col gap-1 max-h-40 overflow-y-auto pr-0.5"></div>
-          <div class="grid grid-cols-2 gap-1.5">
+          <div class="grid grid-cols-3 gap-1.5">
             <button class="w-full flex items-center justify-center gap-1.5 py-2 rounded-full bg-white/[0.08] hover:bg-white/[0.16] border border-white/[0.12] font-mono text-[10px] font-bold text-zinc-100 tactile-btn" id="automate-history">
               <span class="material-symbols-outlined text-[13px]">history</span><span>HISTORY</span>
             </button>
             <button class="w-full flex items-center justify-center gap-1.5 py-2 rounded-full bg-white/[0.08] hover:bg-white/[0.16] border border-white/[0.12] font-mono text-[10px] font-bold text-zinc-100 tactile-btn" id="automate-sources" title="Which asset came from which AI - the signatures plans left behind">
               <span class="material-symbols-outlined text-[13px]">fingerprint</span><span>SOURCES</span>
+            </button>
+            <button class="w-full flex items-center justify-center gap-1.5 py-2 rounded-full bg-white/[0.08] hover:bg-white/[0.16] border border-white/[0.12] font-mono text-[10px] font-bold text-zinc-100 tactile-btn" id="automate-imports" title="THE IMPORT LEDGER - every pasted AI round: when, how many documents, which AI, and WHERE each model went">
+              <span class="material-symbols-outlined text-[13px]">move_to_inbox</span><span>IMPORTS</span>
             </button>
           </div>
         </div>
@@ -190,6 +193,7 @@
     root.querySelector('#automate-batch-map').addEventListener('click', () => openBatchMapping());
     root.querySelector('#automate-history').addEventListener('click', () => openAutomationHistory());
     root.querySelector('#automate-sources').addEventListener('click', () => openSourcesView());
+    root.querySelector('#automate-imports').addEventListener('click', () => openImportsLedger());
     root.querySelectorAll('[data-get-example]').forEach(b =>
       b.addEventListener('click', async () => {
         const url = b.dataset.getExample;

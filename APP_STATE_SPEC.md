@@ -221,11 +221,195 @@ indices derived from the rendered geometry.
 
 ## 8. Version stamps
 
-Build stamp: `2026.12.4-7` (UI footer shows `BUILD 12.4-7`; `/api/health`
-and `/api/changelog` agree). Every script URL carries `?v=2026.12.4-7`, and
+Build stamp: `2026.12.5-2` (UI header shows `BUILD 12.5-2`; `/api/health`
+and `/api/changelog` agree). Every script URL carries `?v=2026.12.5-2`, and
 a browser whose stored stamp differs from the running build drops all
 remembered window state once at boot. If a bundle and its stamp disagree,
 the page is stale — hard-refresh.
+
+## 8z. The -2 feature map (what landed in 2026.12.5-2)
+
+- **The import ledger** (`studio/storage/autolog.py`, `intake.py`,
+  `http_api.py`, `ui/js/58-automate-extras.js`, `51-automate-panel.js`):
+  every pasted intake round writes a `kind='intake'` row AND one JSON
+  line to `workspace/import_history.jsonl` — when, how many docs, which
+  AI signed it, and per model WHERE it went (asset / version / replace
+  / skipped, tag, status). `GET /api/intake/history` reads it; the UI
+  door is AUTOMATE → WHAT HAS RUN → IMPORTS. The ledger never breaks an
+  intake (all its failures are swallowed).
+- **The undo journal grew ops** (`studio/storage/clipboard.py` +
+  hooks in `compile.py`, `projects.py`, `resize.py`, `intake.py`):
+  composite LIST ops, `drop_commits`, `restore_heads`,
+  `restore_commit` (byte-exact redo of a take), `recreate_project`,
+  `reintake` / `reapply_resize` (replay redos that rewrite their
+  entry's undo to the replay's fresh ids — undo()/redo() re-read the
+  journal before moving the cursor), plus `_journal_suppress` so a
+  composite writer files ONE entry. Creates, AI takes, replaces, batch
+  resizes and whole pasted rounds are one-Ctrl+Z undoable now.
+- **The header's UNDO / REDO / HISTORY** (`ui/js/81-history-ui.js`,
+  loaded after 80-export-jobs): buttons in the LEFT cluster (pinned,
+  never clipped) labelled via `GET /api/undo/state`; the popover lists
+  `GET /api/undo/history` with applied/undone rows marked apart.
+- **The measure mode** (`ui/js/05-stage-core.js`, stage-bar MEASURE
+  button + the M key): bounding box + W/H/L dimension lines labelled in
+  voxels and metres; `meshGroupFromPayload` returns `dims`; persisted
+  as `showDims`.
+- **The studio mark** (`ui/assets/favicon.svg` / `favicon.ico` /
+  `logo.svg`, routes `/favicon.svg` `/favicon.ico` `/logo.svg`):
+  a real browser-tab logo, served offline by the studio server.
+- **The boot veil + busyProgress** (`ui/index.html`, `45-boot.js`,
+  `03-ui-kit.js`): named boot stages with a progress track, removed
+  when the real UI paints (30 s cap); `busyProgress(done, total)` shows
+  counts in the busy bar.
+- **The stacking grid** (`studio/blockshape.py`, `ui/js/63-world-builder.js`,
+  `studio/prompts.py`): GCD of core form heights in 1/8-block steps = the
+  flush-stacking snap grid (a quarter block); top-face, side-face
+  (neighbour yoff inheritance) and asset-top flush lands; world `place`
+  ops honour `yoff`; the world prompt teaches the contract.
+- **Storage & paths + the export mirror** (`studio/storage/exports.py`,
+  `http_api.py`, `ui/js/79-settings-page.js`): `GET /api/paths` map +
+  `POST /api/paths/export-mirror` (writability probed before saving);
+  every export door mirrors finished bytes to the folder; the settings
+  page's global scope renders the card.
+
+## 8a. The -1 feature map (what landed in 2026.12.5-1)
+
+- **The combo dropdowns actually close** (`ui/css/studio.css`,
+  `ui/js/03b-combo.js`): `.dbcombo-menu` is `display: none` by the studio
+  stylesheet's own default, shown by its own `.open` class — NEVER by
+  removing Tailwind's `.hidden` (a cascade tie the studio stylesheet
+  wins, which is why every enhanced dropdown rendered its search menu
+  permanently open, covering the page and eating the clicks that made
+  the BUILD tab's collapse button feel dead). Defensive
+  `#id.hidden{display:none!important}` guards cover the pods' collapsed
+  pills and the errors badge too.
+- **The errors badge lives in the status strip** (`ui/js/71-errors-badge.js`,
+  `ui/index.html`): inserted before the search door in the MIDDLE cluster,
+  not at the end of the pinned left cluster (the widest never-shrinking
+  pill row — the badge painted over the search bar on full windows). The
+  middle strip left-anchors and clips at its own right edge; verified in
+  the browser at 1920 and 2560px with the badge forced visible (12px gap,
+  NEW_ASSET never off screen). The unexplained CTX token bar is REMOVED.
+- **Light zones have a physical `size`** (`ui/js/75-world-light.js`,
+  `studio/storage/worlds.py`, `studio/prompts.py`): 0.25..8, default 1.
+  The core orb and billboard scale with it AND the PointLight's distance
+  and decay scale with it (a size-3 lamp reaches ~1.9x farther, softer)
+  at the same power; the animation tick applies the same scaling so it
+  survives every frame; the `light.zone` op carries it and the world
+  prompt teaches it. Old zones default to 1 — unchanged.
+- **The light beacon** (`ui/js/75-world-light.js`): clicking a zone's
+  name, GO TO, or its viewport gizmo fires a 2.4s vertical beam + two
+  sonar rings at the lamp (visible with gizmos off) — "where is this
+  light?" answers itself after the camera flight.
+- **Export jobs** (`studio/http_api.py`, `studio/storage/exports.py`,
+  `ui/js/80-export-jobs.js`): 8+ assets export as a JOB — `POST
+  /api/export/job` (worker thread, ≤2 concurrent), `GET
+  /api/export/job/status?job=` (done_n/total/current + `&cancel=1`),
+  `GET /api/export/job/fetch?job=` (the bytes, 10-min TTL). The UI wraps
+  the one shared `exportAssets(...)` (80 loads last, so every export door
+  inherits it): the HUD shows the count, the current asset, an ETA and a
+  working CANCEL. Perf: one read pass (one connection), 4-worker
+  ThreadPoolExecutor prebuild (zlib + image codecs release the GIL).
+  Under 8 assets: the direct one-request bulk.zip route, unchanged.
+- **AI-authored SFX, end to end** (`studio/seeds.py`, `ui/index.html`,
+  `ui/js/77-sfx-track.js`, `studio/runbook.py`, `ui/js/67-plan-steps.js`):
+  a new sfx-track asset starts on a REAL compiling soundbank starter;
+  the START NEW ASSET dialog has a SOUND BANK card; the bank card has a
+  one-click WAV button; `create` op vocabulary names sfx; AUTHOR A SOUND
+  BANK is a Plan Studio preset.
+- **World building as a plan** (`ui/js/67-plan-steps.js`,
+  `studio/runbook.py`, `ui/js/79-settings-page.js`): the SCENE & WORLD
+  preset teaches the phases — MEASURE FIRST (`size` op), terrain, exact
+  placement, light zones, the lighting mode, `world.validate` until
+  clean; the world op's vocabulary says it; the world builder's
+  STAGED/FULL asset-list phase is a setting on the SETTINGS page's
+  global scope.
+- **The Plan Studio's SETUP door** (`ui/js/67-plan-steps.js`): a SETUP…
+  chip on the permissions/scope row closes the studio, lands on the
+  SETUP tab, and says how to come back.
+- **No BrokenPipeError tracebacks** (`studio/http_api.py`,
+  `studio_server.py`): `_send_bytes` guards the whole write against
+  `ConnectionError`; the POST error handler never answers a dead socket;
+  `StudioServer.handle_error` swallows hangups. Verified by slamming
+  sockets mid-request: zero tracebacks.
+- **The ALL PROJECTS pill counts honestly** (`ui/js/42-workspaces.js`):
+  folders, else assets, else "empty" — never "no projects yet" over a
+  library full of unfiled assets.
+
+## 8b. The -10 feature map (what landed in 2026.12.4-10)
+
+- **The Plan Studio is ONE SCREEN** (`ui/js/67-plan-steps.js`,
+  `ui/css/studio.css`): no tabs. LEFT the round (TASK/GOAL + autonomous
+  presets, AI PERMISSIONS & SCOPE, the FIELDS, AI capabilities); RIGHT
+  the round trip's two ends stacked — THE PROMPT with its own COPY
+  PROMPT button, and PASTE & EXECUTE with the live per-step preview and
+  RUN IT. Copy builds the prompt ON DEMAND (the shared manifest
+  promise) — a COPY button that demands prerequisites is now a spec
+  violation. `openPlanStudio('execute')` focuses the paste box. The
+  top bar carries an always-visible AUTOMATE button
+  (`#top-automate-btn`).
+- **ONE SETTINGS page with a SCOPE RAIL** (`ui/js/79-settings-page.js`,
+  `ui/index.html`): the SETTINGS button (always visible — it used to
+  hide below 2000px) opens one page — ENGINE & LLM RELAY, GLOBAL, every
+  PROJECT, every FOLDER, the WHAT APPLIES WHERE resolver. Per scope:
+  the colour palette / style lock, the animation defaults (required
+  clips), the scoped defaults (slot bindings, block shape, target size,
+  style budget) and the EXPORT FORMAT MAPPING. The folder right-click
+  opens it with the scope preselected; the LOCKS page
+  (`59-style-locks-page.js`) is a redirect; the scope settings apply to
+  the range you pick, a more specific scope layering on top.
+- **The export format mapping** (`studio/storage/scopes.py`,
+  `exports.py`): the scoped setting `export_formats`
+  (`{track: format}`, six tracks, per-track allowlist, "jpeg"→"jpg",
+  impossible pairs dropped, empty mapping clears). Defaults:
+  model/structure/flora→json, prop→glb, texture→png, sfx→wav.
+  `fmt=mapped` on `/api/export/<pid>/<cid>/<fmt>` and the bulk zip
+  resolves per asset through the ladder; "Per export settings (mapping)"
+  leads every export menu; `.jpg` converts the real render through
+  Pillow. The `scope` plan op and `/api/scopes` (returning
+  `exportFormats`) both speak it. Contract: JSON_FORMATS.md §15.
+- **The verifier**: `checks/verify_v30.py` — 27 checks over the live
+  API + the UI contract as static source checks.
+
+## 8c. The -9 feature map (what landed in 2026.12.4-9)
+
+- **World paste discipline** (`studio/storage/worlds.py`, `studio/prompts.py`):
+  asset ops resolve EXACTLY (id / exact name / explicit alias) or the whole
+  paste fails with did-you-mean names; one document places at most 250
+  assets (`assetCap` raises it deliberately); loop expansion counts asset
+  ops at emission. `/api/world/apply` answers with a `compileReport`
+  (rawOps, expandedOps, blocks added/removed/net, varieties + breakdown,
+  assets placed, bounds, warnings) and the paste dialog renders it live;
+  batches over 10,000 blocks or the budget need an explicit checkbox.
+- **Self-checks at parity** (`checks/self_check_source.py`,
+  `checks/self_check_world.py`): every track (model/prop/texture/structure/
+  flora/sfx) through the real compiler, boxmodel lint R1–R10 on model
+  rigs, bounds in units AND metres, clips by name, ASCII footprints;
+  world checking with an offline simulator and non-zero exits on runaway
+  loops / bad yoffs / unknown assets / block & asset spikes.
+- **One Plan Studio** (`ui/js/67-plan-steps.js`, `46-runbook.js`,
+  `48-plan-runner.js`): two tabs — CONFIGURE & PROMPT AI (permissions &
+  scope, fields, goal + autonomous presets, AI capabilities) and PASTE &
+  EXECUTE PLAN. Plans may carry `taskGroupId`/`taskTitle`; relay
+  continuations inherit the running group; the history draws task
+  folders.
+- **Folders that select** (`ui/js/15-render.js`, `21-selection.js`,
+  `30-selbar.js`, `27-ctx-menu.js`): folder checkboxes, shift-range across
+  folders AND assets, ctrl+click = folder + contents (empty folders
+  included), "N folders, M assets selected", batch delete with a VCS
+  restore point, batch export across folders.
+- **Multi-folder batch fix** (`ui/js/69-batch-fix.js`,
+  `studio/prompts.py`): `folders[]` scopes a repair round; removable
+  scope chips + + ADD FOLDER; per-row folder badges.
+- **The searchable dropdown** (`ui/js/03b-combo.js`): `dbComboSelect`
+  progressively enhances `.ds-select` (and `[data-combo]`) selects with
+  type-to-filter, keyboard nav, smart drop-up/down, one frosted style.
+- **From the -8 handoff, landed here**: full light gizmos with
+  `markerSize` + click-to-focus + viewport picking; full lighting scenario
+  snapshots (asset clips + group anims); `world.validate` (endpoint +
+  plan op; overlaps, floating, out-of-bounds AABBs); Form ID 12 parity
+  (`natural_column` at 12, `ground_extend` 13, `diag_brace_45` 14).
+- **The verifier**: `checks/verify_v29.py` — 31 checks over the live API.
 
 ## 9. Where the flora workflow lives
 

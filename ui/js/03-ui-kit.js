@@ -29,12 +29,36 @@
     if (!bar) return;
     document.getElementById('busy-label').textContent = label || 'WORKING…';
     document.getElementById('busy-sub').textContent = sub;
+    busyProgress(0, 0);                  // a new action starts uncounted
     bar.classList.remove('hidden');
   }
   function busyOff() {
     busyDepth = Math.max(0, busyDepth - 1);
     const bar = document.getElementById('busy-bar');
     if (bar && !busyDepth) bar.classList.add('hidden');
+  }
+  /* THE COUNT (2026.12.5-2): multi-item actions (an intake filing six
+   * documents, a batch resize, a selection delete) call
+   * busyProgress(done, total) as each item lands, so the busy bar shows
+   * "4 / 12" and a filling track - the same honesty the export HUD has,
+   * everywhere. total<=0 hides the count again (single-item work). */
+  function busyProgress(done, total, sub = null) {
+    const cnt = document.getElementById('busy-count');
+    const wrap = document.getElementById('busy-track-wrap');
+    const track = document.getElementById('busy-track');
+    if (!cnt || !wrap || !track) return;
+    if (!total || total <= 0 || done < 0) {
+      cnt.classList.add('hidden'); wrap.classList.add('hidden');
+      return;
+    }
+    const pct = Math.max(0, Math.min(100, Math.round(100 * done / total)));
+    cnt.textContent = `${done} / ${total}`;
+    track.style.width = pct + '%';
+    cnt.classList.remove('hidden'); wrap.classList.remove('hidden');
+    if (sub !== null && sub !== undefined) {
+      const el = document.getElementById('busy-sub');
+      if (el) el.textContent = sub;
+    }
   }
   async function withBusy(label, fn, sub = '') {
     busyOn(label, sub);

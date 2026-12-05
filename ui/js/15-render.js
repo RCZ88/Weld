@@ -245,14 +245,23 @@
     const folderRow = (node, depth) => {
       const open = treeOpen(node.path);
       const n = countUnder(node);
+      // Folder checkboxes (2026.12.4-9): a folder is selectable exactly
+      // like an asset - including an EMPTY one, which used to answer
+      // "EMPTY FOLDER" when ctrl-clicked. Selecting a folder does not
+      // select its contents (they are selectable on their own); the
+      // batch operations act on folders + everything under them.
+      const fsel = (state.folderSelection || []).includes(node.path);
       return `
-        <div class="tree-folder group flex items-center gap-1.5 px-1 py-1 rounded-lg hover:bg-white/[0.05] cursor-pointer" data-path="${escapeHtml(node.path)}" data-depth="${depth}" title="Click to fold/unfold · Ctrl+click to select the whole folder (structure kept) · right-click for the folder menu">
+        <div class="tree-folder group flex items-center gap-1.5 px-1 py-1 rounded-lg cursor-pointer ${fsel ? 'bg-sky-400/[0.10] ring-1 ring-sky-400/40' : 'hover:bg-white/[0.05]'}" data-path="${escapeHtml(node.path)}" data-depth="${depth}" title="Click to fold/unfold · Ctrl+click to select the folder AND its contents · shift+click the checkbox to range-select · right-click for the folder menu">
           <button class="tree-caret w-3.5 h-3.5 rounded flex items-center justify-center text-zinc-500 hover:text-white shrink-0" data-node="${escapeHtml(node.path)}">
             <span class="material-symbols-outlined text-[13px]">${open ? 'expand_more' : 'chevron_right'}</span>
           </button>
-          <span class="material-symbols-outlined text-[12px] ${depth === 0 ? 'text-zinc-300' : 'text-zinc-500'} shrink-0">${open ? 'folder_open' : 'folder'}</span>
-          <span class="font-mono text-[10.5px] font-semibold ${depth === 0 ? 'text-zinc-200' : 'text-zinc-400'} uppercase tracking-wider truncate">${escapeHtml(node.name)}</span>
-          <span class="font-mono text-[9.5px] text-zinc-600 shrink-0">${n}</span>
+          ${state.selectMode
+            ? `<input type="checkbox" class="sel-fbox rounded focus:ring-0 w-3.5 h-3.5 shrink-0 accent-sky-400" data-fpath="${escapeHtml(node.path)}" ${fsel ? 'checked' : ''} title="Select this folder (shift+click selects a range across folders and assets)"/>`
+            : ''}
+          <span class="material-symbols-outlined text-[12px] ${fsel ? 'text-sky-300' : depth === 0 ? 'text-zinc-300' : 'text-zinc-500'} shrink-0">${open ? 'folder_open' : 'folder'}</span>
+          <span class="font-mono text-[10.5px] font-semibold ${fsel ? 'text-white' : depth === 0 ? 'text-zinc-200' : 'text-zinc-400'} uppercase tracking-wider truncate">${escapeHtml(node.name)}</span>
+          <span class="font-mono text-[9.5px] ${fsel ? 'text-sky-300' : 'text-zinc-600'} shrink-0">${n}</span>
           <div class="flex-1 h-[1px] bg-white/[0.07]"></div>
         </div>`;
     };
@@ -346,8 +355,9 @@
       // folder comes out the same size.
       const gutters = Array.from({ length: Math.min(depth, 4) }, () => '<span class="depth-gutter"></span>').join('');
       return `
-        <div class="grid-folder-head tree-folder group" data-path="${escapeHtml(node.path)}" data-depth="${depth}" title="${open ? 'Hide' : 'Show'} what is in ${escapeHtml(node.path)} — right-click for the folder menu, drop an asset here to file it">
+        <div class="grid-folder-head tree-folder group ${((state.folderSelection || []).includes(node.path)) ? 'ring-1 ring-sky-400/40' : ''}" data-path="${escapeHtml(node.path)}" data-depth="${depth}" title="${open ? 'Hide' : 'Show'} what is in ${escapeHtml(node.path)} — right-click for the folder menu, drop an asset here to file it">
           ${gutters}
+          ${state.selectMode ? `<input type="checkbox" class="sel-fbox rounded focus:ring-0 w-3.5 h-3.5 shrink-0 accent-sky-400" data-fpath="${escapeHtml(node.path)}" ${((state.folderSelection || []).includes(node.path)) ? 'checked' : ''} title="Select this folder (shift+click selects a range across folders and assets)"/>` : ''}
           <span class="material-symbols-outlined text-[13px] text-zinc-500 group-hover:text-white shrink-0">${open ? 'expand_more' : 'chevron_right'}</span>
           <span class="material-symbols-outlined text-[12px] ${depth === 0 ? 'text-zinc-300' : 'text-zinc-500'} shrink-0">${open ? 'folder_open' : 'folder'}</span>
           <span class="font-mono text-[10.5px] font-semibold ${depth === 0 ? 'text-zinc-200' : 'text-zinc-400'} uppercase tracking-wider truncate">${escapeHtml(node.name)}</span>
@@ -475,18 +485,25 @@
         // exactly like they would on a multi-select of its contents.
         if (e.metaKey || e.ctrlKey) {
           e.preventDefault();
-          const ids = assetsUnder(row.dataset.path || '');
-          if (!ids.length) { toast('EMPTY FOLDER', `${row.dataset.path} has no assets yet.`, 'warn'); return; }
+          const path = row.dataset.path || '';
+          const ids = assetsUnder(path);
           state.selectMode = true;
-          const alreadyAll = ids.every(id => state.selection.includes(id));
-          if (alreadyAll) {
+          // Since 2026.12.4-9 the FOLDER ITSELF is selected too, and an
+          // EMPTY folder is a legitimate selection - the shell can be
+          // batch-deleted or exported without pretending it has contents.
+          const fsel = (state.folderSelection || []).includes(path);
+          if (fsel) {
+            state.folderSelection = (state.folderSelection || []).filter(f => f !== path);
             state.selection = state.selection.filter(id => !ids.includes(id));
           } else {
+            if (!(state.folderSelection || []).includes(path)) {
+              state.folderSelection = [...(state.folderSelection || []), path];
+            }
             ids.forEach(id => { if (!state.selection.includes(id)) state.selection.push(id); });
             document.getElementById('left-select-btn').classList.add('bg-white/20');
           }
-          toast(alreadyAll ? 'FOLDER DESELECTED' : 'FOLDER SELECTED',
-            `${ids.length} asset(s) ${alreadyAll ? 'removed from' : 'added to'} the selection - ${row.dataset.path}`, 'ok');
+          toast(fsel ? 'FOLDER DESELECTED' : 'FOLDER SELECTED',
+            `${path} + ${ids.length} asset(s) ${fsel ? 'removed from' : 'added to'} the selection`, 'ok');
           renderAll();
           return;
         }
@@ -526,6 +543,12 @@
     slot.querySelectorAll('.sel-box').forEach(box => box.addEventListener('click', e => {
       e.stopPropagation();
       toggleSel(box.dataset.pid);
+    }));
+    // Folder checkboxes (2026.12.4-9): click toggles the folder itself;
+    // shift+click range-selects across every visible folder AND asset.
+    slot.querySelectorAll('.sel-fbox').forEach(box => box.addEventListener('click', e => {
+      e.stopPropagation();
+      toggleFolderSel(box.dataset.fpath, e.shiftKey ? 'range' : 'toggle');
     }));
     slot.querySelectorAll('.proj-card').forEach(el => {
       // Hovering an asset shows what it is, not what it is called.

@@ -4,6 +4,494 @@ Versions are `YYYY.MM.DD-N` (N = subversion within the day). The same
 stamp shows in the UI header, `/api/health`, and `/api/changelog`, so
 "which build is running?" always has one answer.
 
+## 2026.12.5-2 — the import ledger, undo for (almost) everything, a measure mode, the studio's own mark, and the GCD stacking grid
+
+### The problem this version is about
+Seven operator asks, each answered with a real mechanism, not a label:
+
+1. **"Select multiple assets and do the batch fixes for the selected
+   ones."** The selection batch (BATCH PROCESSES on the selection bar)
+   already aimed FIX / RESTYLE / RESIZE / MAP / ANIMATE / RENAME /
+   EXPORT / DELETE / COPY-CONTENTS at the ticked set — this version makes
+   every one of those rounds one-undo-step safe (below), and the
+   fixbatch prompt for an explicit selection was re-verified end to end.
+2. **"A history file like the IMPORTS — any AI output the user pasted —
+   so I can see the latest batch import and where do those models go
+   to."** The import ledger. Every pasted round now writes TWO records:
+   a row in the automation log the new IMPORTS view reads, and one JSON
+   line in `workspace/import_history.jsonl` — a plain file a text
+   editor, a grep, or a backup script can read without the database.
+   Each row says when, how many documents, which AI signed it, and — per
+   model — WHERE it went: new asset, new version, replaced head or
+   skipped, with folder, tag and compile status. Clicking a model opens
+   it; clicking a folder jumps the library there.
+3. **"The history system should be like for most of the actions, and
+   maybe add an undo button somewhere on the UI where there's still
+   some space."** The undo journal used to know delete / rename / move /
+   copy. Now it also knows: asset CREATES, AI TAKES (every compiled
+   revision), HEAD REPLACES, batch RESIZES, and whole PASTED ROUNDS (one
+   Ctrl+Z rolls an entire intake back: created assets are removed,
+   added revisions are dropped, replaced heads are restored byte for
+   byte; Ctrl+Y re-files the same paste and re-points its undo at the
+   fresh ids the replay minted). The header's left cluster carries
+   UNDO / REDO / HISTORY buttons — labelled with the action each would
+   act on, so pressing one is never a guess — and the HISTORY popover
+   lists the journal itself, applied and undone rows marked apart.
+4. **"A mode showing the dimensions of the model — the xyz height width
+   length with lines on the edges."** The MEASURE mode: a bounding box
+   on the asset's edges plus three dimension lines with tick ends —
+   WIDTH, HEIGHT, DEPTH — each labelled in voxels AND metres
+   (16 vox = 1 m). Stage-bar button + the M key; it follows the asset
+   and vanishes when nothing compiles.
+5. **"A proper logo, like one that shows on the Chrome tab."** The
+   studio mark: three voxel cubes bridging two piers, drawn as SVG for
+   the tab (plus a real PNG-in-ICO fallback and a 512px lockup for the
+   README) — served by the studio server itself, so it works offline.
+6. **"Showing the progress of the loading."** Two answers: the boot
+   veil (the first seconds now say what is happening — connecting,
+   reading the library, building the viewport — with the mark and a
+   progress bar, instead of a black page that reads as a dead server),
+   and busyProgress (multi-item actions show "4 / 12" and a filling
+   track in the busy bar).
+7. **"The handling of different block shapes in a structure — the
+   coordinates so blocks stack directly on top or left/right without
+   gaps — find the greatest common divisor of the sizes so every
+   combination fits."** The stacking grid, exactly as proposed: every
+   core form's height measured in 1/8-block steps, the GCD of those
+   numbers is the snap grid (a quarter block for the twelve core
+   forms), and every placement lands on it. Three flush lands: TOP face
+   (on the neighbour's real surface), SIDE face (inherits the
+   neighbour's lift, so rows raised on slabs stay raised), and ASSET top
+   (blocks land flush on a placed model's real top from the exact ray
+   height). The server's `place` op honours `yoff` too, and the world
+   prompt teaches the contract.
+
+Plus one more from the same list: **"configure where the models are
+saved and where the data is saved and the default path to export to."**
+The SETTINGS page (global scope) grew a STORAGE & PATHS card: the honest
+map of where everything lives (workspace, database, model files,
+backups, trash, undo journal, import history), and the ONE folder worth
+re-pointing — the EXPORT MIRROR: set a folder once and every finished
+export (single asset, selection, whole folder, repo zip) is ALSO written
+there with the same name, proven writable before it is trusted. An
+export must not fail because a USB stick was unplugged, so a mirror
+that cannot be written is reported, never raised.
+
+### THE MECHANISMS
+
+- **THE IMPORT LEDGER** (studio/storage/autolog.py `log_intake` /
+  `list_intakes`, studio/storage/intake.py, studio/http_api.py
+  `/api/intake/history`, ui/js/58-automate-extras.js
+  `openImportsLedger`, ui/js/51-automate-panel.js). The ledger never
+  breaks an intake: every failure in it is swallowed, the paste files
+  first, the ledger catches up. The AUTOMATE panel's WHAT HAS RUN card
+  grew the third button (HISTORY / SOURCES / IMPORTS).
+- **THE JOURNAL GREW OPS** (studio/storage/clipboard.py). `_apply_op`
+  accepts composite ops (a LIST run in order = one Ctrl+Z for a whole
+  multi-write action). New ops: `drop_commits` (remove added revisions,
+  walk the head back, park artifacts in the trash so a
+  rebuild-from-disk never resurrects a rolled-back revision),
+  `restore_heads` (put an overwritten head back byte for byte),
+  `restore_commit` (the exact inverse of a drop — same id, same bytes —
+  so take-undo/redo can never drift), `recreate_project`,
+  `reintake` + `reapply_resize` (redo replays that self-heal their
+  entry's undo to the replay's fresh ids), and legacy `reapply_take` /
+  `replace_head_again` for journals written by older builds. Journal
+  writes are suppressed while a composite writer (an intake round, a
+  redo) is mid-flight — one action, one entry, never one per document.
+  Hooks: compile.py (take + replace), projects.py (create),
+  resize.py (batch resize as one entry), intake.py (the composite
+  round). undo()/redo() re-read the journal before moving the cursor —
+  a replay may have rewritten its own entry mid-flight, and writing the
+  stale copy read before the apply would silently drop that repair.
+- **THE MEASURE MODE** (ui/js/05-stage-core.js). `meshGroupFromPayload`
+  returns the asset's real extents; the overlay is a Box3Helper plus
+  three dimension lines with tick ends and canvas-sprite labels
+  (512-wide canvas — a 256-wide one clipped "W 6 vox · 0.38 m" to
+  "6 vox"). Everything is `userData.helper`, so exports and thumbnails
+  are untouched. Persisted with the view settings like BORDERS.
+- **THE STACKING GRID** (studio/blockshape.py `FORM_HEIGHTS_EIGHTHS` /
+  `gcd_eighths` / `stacking_grid_eighths` / `stacking_contract_text`;
+  ui/js/63-world-builder.js `STACK_EIGHTHS` / `worldFlushPlace`;
+  studio/prompts.py; studio/storage/worlds.py yoff passthrough already
+  honoured `place` ops). The old top-face snap hardcoded quarters; the
+  new one derives the grid from the GCD of the forms actually present,
+  so a future form with a 1/8 profile snaps to 1/8 without edits.
+- **THE MARK** (ui/assets/favicon.svg + favicon.ico + logo.svg, built by
+  scripts/make_logo_assets.py — pure stdlib zlib/struct PNG-in-ICO).
+  index.html links it with a theme-color; /favicon.svg, /favicon.ico
+  and /logo.svg are served routes.
+- **THE EXPORT MIRROR** (studio/storage/exports.py `mirror_export_bytes`
+  / `set_export_mirror` / `paths_overview`, studio/http_api.py
+  `/api/paths`, `/api/paths/export-mirror`, ui/js/79-settings-page.js).
+  Wired into every export door: the direct zip routes, the single-asset
+  and repo routes, and the export job worker (mirrored at completion).
+- **THE BOOT VEIL + busyProgress** (ui/index.html, ui/js/45-boot.js,
+  ui/js/03-ui-kit.js). The veil names each boot stage and is removed the
+  moment the real UI paints — and after 30 s regardless, so it can never
+  trap the page.
+
+### VERIFIED (driven live, not assumed)
+
+41-check end-to-end suite against a live server: health bump, all three
+mark routes, the paths map, mirror set/probe/write (an export mirrored to
+disk), seed asset, take + journal entry + undo/redo with exact commit
+counts, intake round (ledger row + jsonl line + destinations), composite
+intake undo/redo (assets removed, re-filed), replace + byte-exact
+restore, batch resize + undo, the `while` loop guard ("while ran past
+10000 passes"), world ops honouring `yoff`, the GCD helpers, the
+selection fixbatch prompt, and the journal history view. Redo-replay
+torture: intake and resize redo → undo walk back the REPLAY's own rows.
+UI verified in a real browser: header buttons + popover, the ledger
+(empty and populated), the settings paths card + mirror save ("writable
+✓"), the measure overlay with full W/H/L labels, the boot veil.
+
+## 2026.12.5-1 — the dropdowns close, the badge moves in, the lamps grow, and a download that shows its work
+
+### The problem this version is about
+Six operator reports, each traced to its root cause:
+
+1. **"The search bar of the dropdown shows when the dropdown is not
+   opened, and it covers things."** A CSS cascade tie: the studio
+   stylesheet loads after the Tailwind CDN's injected utilities, and
+   `.dbcombo-menu { display: flex }` beat `.hidden { display: none }` -
+   so every enhanced dropdown rendered its filter menu PERMANENTLY open
+   under the closed control, covering the page and eating clicks.
+2. **"The button that is supposed to minimize and open the BUILD tab
+   back up is dead."** It was not dead; it was buried. The invisible
+   always-open combo menus stacked over the right slab's header and
+   swallowed the click. Same root cause as (1).
+3. **"The error badge overlaps the search bar" (the screenshot).** The
+   badge was injected at the END of the left cluster - the widest,
+   never-shrinking pill row on the bar. On a full window the pinned
+   clusters filled the bar and the badge ran into the search button's
+   space. A centred, overflowing middle strip spilled both ways instead
+   of clipping one.
+4. **"The CTX bar is nonsense - remove it."** It counted the compiled
+   prompt's rough tokens with five squares, at 2000px+ only, and
+   explained nothing. Removed; the honest size already rides the
+   prompt well's own badge.
+5. **"The light should be able to be MADE BIGGER, which should also
+   affect how it illuminates. The physical size of it. Also direct me
+   to where it is."** markerSize only grew the handle, never the lamp.
+   And GO TO flew the camera NEAR the zone but never pointed at it.
+6. **"Exporting hundreds of assets should be faster, and the loading
+   should show more detail on its progress than just 'loading'."** One
+   request, one spinner, no counts, no cancel - and one SQLite
+   connection per asset in the build loop.
+7. **"The AI should be able to CREATE its own SFX, like any other model
+   or structure."** The sound bank track existed everywhere except the
+   door a new asset comes through, its starter document, and its card's
+   own download button.
+8. **BrokenPipeError tracebacks** spamming the server console whenever
+   a browser hung up mid-reply (a closed tab, an aborted fetch) - and
+   the error handler then tried to ANSWER the dead socket, doubling it.
+
+### THE FIXES
+
+- **THE COMBO MENUS CLOSE (ui/css/studio.css, ui/js/03b-combo.js).**
+  `.dbcombo-menu` is `display: none` by its own stylesheet now, opened
+  by its own `.open` class - never by removing a utility class another
+  stylesheet may out-cascade. Same defensive `#id.hidden { display:
+  none !important }` guards added for the pods' collapsed pills and
+  the errors badge. THE BUILD TAB'S COLLAPSE BUTTON WORKS AGAIN, and so
+  does every dropdown's blur-close.
+- **THE ERRORS BADGE LIVES WITH THE STATUS (71-errors-badge.js,
+  index.html).** Injected into the middle status strip, right before the
+  search door. The strip LEFT-ANCHORS and clips at its own right edge
+  (a centred overflow spills both ways); the status cluster truncates
+  instead of crushing the middle. Verified in the browser at 1920 and
+  2560 px with the badge forced visible: a clean 12px gap, NEW_ASSET
+  never pushed off screen.
+- **CTX BAR REMOVED** (index.html, 12-prompt-engine.js) - and with it
+  the decorative corner calibration marks, which sat behind the top
+  bar's pills and read as broken layout.
+- **A LAMP HAS A PHYSICAL SIZE (75-world-light.js, worlds.py,
+  prompts.py).** `size` (0.25..8, default 1) on every light zone: the
+  core orb and billboard scale with it, the PointLight's distance and
+  decay scale with it (a size-3 lamp reaches ~1.9x farther and falls
+  off softer at the same power), the animation tick applies the same
+  scaling so it survives every frame, the AI's `light.zone` op carries
+  it, and the world prompt teaches it. Old zones default to size 1 -
+  unchanged. THE BEACON: clicking a zone's name, its GO TO button, or
+  its gizmo in the viewport fires a 2.4-second vertical beam with two
+  expanding sonar rings at the lamp - visible even with the gizmos
+  toggled off - so "where is this light?" answers itself.
+- **EXPORT JOBS (http_api.py, exports.py, 80-export-jobs.js).** From 8
+  assets up, the export becomes a job: `POST /api/export/job` starts a
+  worker thread, `GET /api/export/job/status` reports done/total +
+  the current asset + cancel, `GET /api/export/job/fetch` delivers the
+  bytes. The UI wraps the one shared `exportAssets(...)` in its own
+  layer (loaded last), so every export door in the studio inherits the
+  job route with zero caller changes. The HUD shows the count, the
+  current asset, an ETA, and a CANCEL that actually stops the build.
+  Perf: the selection is read in ONE pass (one connection), and the
+  per-revision bytes are prebuilt by a 4-worker thread pool (zlib and
+  the image codecs release the GIL). Under 8 assets: the direct
+  one-request route, unchanged.
+- **AI-AUTHORED SFX, END TO END (seeds.py, index.html, 77-sfx-track.js,
+  runbook.py, 67-plan-steps.js).** A new SFX-track asset starts on a
+  REAL compiling soundbank (three cues, one per voice family) instead
+  of a model document; the START NEW ASSET dialog has its own SOUND
+  BANK card; the bank's card has a one-click WAV button; the `create`
+  op's vocabulary names the sfx track; AUTHOR A SOUND BANK is a
+  one-click Plan Studio preset. The prompt side already taught the
+  grammar (`prompt_sfx`) - the doors now match it.
+- **WORLD BUILDING AS A PLAN (67-plan-steps.js, runbook.py).** The
+  SCENE & WORLD preset teaches the phases: MEASURE FIRST (the `size`
+  read), terrain with fills and loops, placement by exact name, light
+  zones (size for lamps that must READ BIG), the lighting mode, then
+  `world.validate` until the report is clean. The `world` op's
+  vocabulary says it out loud, and the world builder's own selection
+  phase (STAGED / FULL asset list) is a setting on the SETTINGS page
+  now, with the scope ladder explained beside it.
+- **THE PLAN STUDIO'S SETUP DOOR (67-plan-steps.js).** A SETUP... chip
+  on the AI PERMISSIONS & SCOPE row closes the studio, lands on the
+  SETUP tab, and says how to come back. The scoped defaults shape what
+  the prompt promises; they were two surfaces away from the round that
+  needs them.
+- **NO MORE BROKEN-PIPE TRACEBACKS (http_api.py, studio_server.py).**
+  `_send_bytes` guards the whole write (headers + body) against
+  `ConnectionError`; the POST error handler no longer tries to answer a
+  dead socket; `StudioServer.handle_error` swallows hangups quietly at
+  the socketserver level too. Verified by slamming sockets mid-request:
+  zero tracebacks in the server log.
+- **SMALLER HONESTY FIXES.** The ALL PROJECTS pill no longer says
+  "no projects yet" over a library full of unfiled assets (it counts
+  folders, else assets, else says "empty"); new `size` values ride the
+  world's saved lighting scenarios; the GPU string truncates with a
+  tooltip instead of clipping mid-token.
+
+## 2026.12.4-10 — one Plan Studio screen, one SETTINGS page with scopes, and exports that follow a mapping
+
+### The problem this version is about
+Four operator complaints, one root cause each:
+
+1. **COPY refused to copy.** The Plan Studio's GENERATE PLAN PROMPT —
+   COPY button answered "Pick the fields first" when the fields were
+   already picked — it was the prompt BUILDER that had not answered
+   yet, and the message blamed the operator for the app's own timing.
+2. **A tab switch between the prompt and the paste.** CONFIGURE & PROMPT
+   AI and PASTE & EXECUTE PLAN were two tabs of one modal, so every
+   round trip was a switch: the prompt, its copy button and the paste
+   box lived on different screens. Worse, the studio itself hid behind
+   the AUTOMATE surface — open the surface, then hunt the button.
+3. **The settings were scattered and half-trapped.** The colour palette
+   lived in a folder right-click dialog, the animation defaults on the
+   LOCKS page and in ANIMATE, the scoped defaults in a SETUP popover —
+   and the SETTINGS button opened a small relay dialog only, while
+   HIDING below a 2000px-wide window, which on a normal screen means
+   the button was not there at all.
+4. **No way to say which file a type of asset becomes when exported.**
+   "The model should be exported as JSON and the texture as JPG" was
+   not a setting; every export picked its format by hand, every time.
+
+### THE PLAN STUDIO, ONE SCREEN (ui/js/67-plan-steps.js, studio.css)
+- NO TABS. The modal is one screen, two columns: LEFT the round itself
+  (TASK/GOAL + autonomous presets, AI PERMISSIONS & SCOPE, the FIELDS,
+  AI capabilities); RIGHT both ends of the round trip stacked — THE
+  PROMPT with its own COPY PROMPT button, and PASTE & EXECUTE with the
+  live per-step preview and its own RUN IT. The footer keeps both
+  actions for muscle memory. `openPlanStudio('execute')` (the old
+  "Run a plan" doors) lands with the paste box focused, not switched.
+- COPY IS NEVER A TWO-STEP DANCE. If the prompt is not built yet, the
+  copy button BUILDS IT ON DEMAND (the manifest promise is shared with
+  the opener, so a click that lands mid-load waits on the same fetch
+  rather than failing) and copies the moment it lands. Only a server
+  error can stop a copy — never a missing click. "Pick the fields
+  first" is gone.
+- THE AUTOMATE DOOR IS ON THE TOP BAR (`#top-automate-btn`), always
+  visible, opening the studio from anywhere — no need to enter the
+  AUTOMATE surface first. The command palette carries the same round.
+
+### ONE SETTINGS PAGE, WITH SCOPES (ui/js/79-settings-page.js, ui/index.html)
+- The SETTINGS button — now ALWAYS VISIBLE, no 2000px tier — opens a
+  full page with a SCOPE RAIL: ENGINE & LLM RELAY (studio-wide), then
+  GLOBAL, every PROJECT, every FOLDER, plus the WHAT APPLIES WHERE
+  resolver (pick an asset, see every lock, clip requirement and export
+  format that lands on it, and from where).
+- The selected scope's editors, all in one room: the COLOUR PALETTE /
+  style lock (textarea, save/clear), ANIMATION DEFAULTS (required
+  clips, each name + description, notes), SCOPED DEFAULTS (texture
+  bindings with MAP…, block shape, target size, style budget cx /
+  detail / symmetry / proportions), and the EXPORT FORMAT MAPPING.
+  Each section saves itself; the relay keeps its own SAVE at the
+  bottom.
+- The folder right-click "Style palette for this folder…" opens THIS
+  page with the folder already picked — the same room from every door.
+  The LOCKS page is now a redirect (openLocksPage → openSettingsPage),
+  so the SETUP and ANIMATE "ALL LOCKS" buttons, old minimized tabs and
+  the command palette land in the settings page too; there is no
+  second half-settings page.
+- Scope settings apply to the range you pick: GLOBAL covers the whole
+  studio, PROJECT covers one project's corner, FOLDER covers a folder
+  and everything under it — a more specific scope layers ON TOP, and
+  anything a scope does not set is inherited. The rail's lock icons
+  show which scopes carry anything.
+
+### THE EXPORT FORMAT MAPPING (studio/storage/scopes.py, exports.py)
+- A new scoped setting, `export_formats`:
+  `{"model": "json", "prop": "glb", "texture": "jpg", "structure":
+  "json", "flora": "json", "sfx": "wav"}` — which file each TYPE of
+  asset becomes when exported. Built-in defaults: model/structure/
+  flora → json, prop → glb (mesh interchange), texture → png, sfx →
+  wav.
+- Layered per track: a folder that says "textures leave here as .jpg"
+  does not need to restate what models become; tracks a scope does not
+  set fall through to the broader scopes, then the defaults. Invalid
+  pairs (a texture mapped to glb) are dropped by the cleaner, never
+  saved; an empty mapping clears the row.
+- `fmt=mapped` on `/api/export/<pid>/<cid>/<fmt>` and on the bulk zip
+  resolves the asset's track through the ladder and exports in that
+  format. "Per export settings (mapping)" is FIRST in every export
+  menu (asset, selection, folder, versions). A `.jpg` export converts
+  the real render through Pillow (honest error if it is absent; PNG
+  keeps working everywhere) — a real JPEG, not a renamed PNG.
+- The strata.plan.v2 `scope` op accepts `export_formats` like every
+  other scoped default, so a plan can set the mapping too.
+  `/api/scopes` (with an asset named) returns `exportFormats` — the
+  merged map that asset exports with.
+
+### Verified
+`checks/verify_v30.py` (27/27: scoped mapping save/merge/override,
+mapped single + bulk exports with real JSON and JPEG bytes, the
+cleaner refusing impossible pairs, the API's merged map, the plan op,
+and the UI contract as static source checks), `checks/verify_all.py`
+40/40, prompt-ops and geometry suites all pass. In the browser: the
+AUTOMATE and SETTINGS buttons visible on a 1720px window, the Plan
+Studio single screen with the prompt + paste together, COPY clicked
+with the prompt deliberately unbuilt → "PLAN PROMPT COPIED, 17,502
+chars", the settings page rail + scope editors + export mapping saved
+(model→json, texture→jpg) and resolved live, and the folder
+right-click opening the settings page on the folder's scope.
+
+## 2026.12.4-9 — the runaway paste stopped, one Plan Studio, folders that select, and dropdowns you can type into
+
+### The problem this version is about
+A pasted World JSON placed its requested items and then spiralled - a
+loop over the catalog, invented names, hundreds of unrequested assets -
+because nothing counted placements and the resolver would rather place
+SOMETHING than stop. The same round: "Build it in steps" vs "Run a plan"
+vs "What the AI can do" were three confusing doors to one round trip;
+folders had no checkboxes (empty ones answered "EMPTY FOLDER" when
+ctrl-clicked); Batch Fix over a multi-folder selection silently pointed
+at one folder; every native dropdown was a list you could not type into;
+the plan runner's relay rounds landed in the history as confetti; and the
+world paste preview counted ops when it should have counted BLOCKS.
+
+### THE RUNAWAY WORLD PASTE, STOPPED (worlds.py, prompts.py)
+- STRICT ASSET RESOLUTION: an `asset` op resolves an exact id, an exact
+  name (case-insensitive) or an explicit user alias - never a fuzzy pick,
+  never a wildcard, never a random library asset. A miss FAILS THE WHOLE
+  PASTE (a fatal WorldAssetError) with the closest real names in the
+  message, so the AI fixes the names instead of the operator discovering
+  a scene full of strangers. An ambiguous name lists the candidates.
+- THE ASSET BUDGET: one ops document places at most 250 assets
+  (MAX_ASSET_PLACEMENTS; the doc may raise it deliberately with
+  "assetCap": N). Loop expansion counts every asset op it EMITS and dies
+  at the budget line before anything runs; a while whose body spawns
+  assets runs on the budget, not the 10000-pass guard.
+- THE COMPILED PREVIEW: /api/world/apply (both preview and apply) answers
+  with a compileReport - rawOps, expandedOps, blocksAdded/Removed/net,
+  uniqueBlockTypes, a per-variety blockBreakdown, assetsPlaced (+ a
+  per-asset breakdown), the affected bounding box and warnings. The paste
+  dialog renders it as a COMPILED PREVIEW CARD (live while typing for
+  payloads under 50 KB, debounced), and a batch over 10,000 blocks or the
+  asset budget needs an explicit checkbox before APPLY unlocks.
+- THE WORLD PROMPT now forbids the failure by name: "NEVER loop over all
+  assets or invent unrequested asset placements", the exact-resolution
+  rule, the 250 budget, and the same caution lines the studio enforces.
+
+### THE SELF-CHECKS, AT PARITY (checks/self_check_source.py, checks/self_check_world.py)
+- self_check_source.py: every track cleanly - model, prop, texture,
+  structure, FLORA (the broken side-silhouette branches fixed) and
+  SFX/soundbank banks (cue list with voice/params/duration). Model rigs
+  are serialized into the boxmodel shape and linted by the REAL
+  boxmodel_lint rules R1-R10; bounds are reported in document units AND
+  metres (16 vox = 1 m; 1 cell = 1 m for structures); clips are listed by
+  name; colour slots and the ASCII footprint (top-down for models and
+  structures, side silhouette for flora, measured bbox for props) stay.
+- self_check_world.py: the real dry-run plus an OFFLINE simulator
+  (--offline, or when no studio workspace opens) using the same
+  control-op expander - raw ops, expanded ops, blocks added/removed,
+  varieties, asset count, bounds are exact either way. A runaway loop,
+  an invalid yoff, an unknown asset name, a >10,000-block or >250-asset
+  SPIKE all exit non-zero (--allow-spike accepts a deliberate batch);
+  the compile report and a block breakdown are printed.
+
+### ONE PLAN STUDIO (67-plan-steps.js, 46-runbook.js, 48-plan-runner.js, 51-automate-panel.js)
+"Build it in steps" and "Run a plan" are one modal now - PLAN STUDIO /
+AUTOMATION, two tabs: CONFIGURE & PROMPT AI (the AI Permissions & Scope
+stepper + the fields + the prompt) and PASTE & EXECUTE PLAN (paste box,
+live per-step preview, RUN - walked page by page with stops). The TASK /
+GOAL field sits at the top, with one-click AUTONOMOUS PRESET MODES (Full
+Library Audit & Fix, Production Export Readiness Check, Auto-Texture
+Unbound Slots, Scene & World Assembly) that pre-populate the goal and
+the fields; "What can the AI do" lives inside as the AI CAPABILITIES
+list. TASK GROUPS: strata.plan.v2 and automation_log gained taskGroupId
++ taskTitle; a plan that carries them (or a follow-up plan pasted while
+a task runs) lands under ONE collapsible folder in the automation
+history - the relay loop reads as one thread, not confetti.
+
+### FOLDERS THAT SELECT (15-render.js, 21-selection.js, 30-selbar.js, 27-ctx-menu.js)
+Every folder row (list and grid) carries a checkbox in select mode:
+click toggles the folder, shift+click range-selects across every visible
+folder AND asset, ctrl+click grabs the folder AND its contents (empty
+folders included - "EMPTY FOLDER" is gone). The bar reads "N folders, M
+assets selected". BATCH DELETE takes one confirmation for folders +
+everything under them, and a VCS restore point is committed first - the
+undo journal. BATCH EXPORT expands the ticked folders into one export
+set. Batch Fix over the ticked folders opens the multi-folder round.
+
+### THE MULTI-FOLDER BATCH FIX (69-batch-fix.js, prompts.py)
+Select 2 or 3 folders, open Batch Fix: the full folders[] rides the
+round (no collapsing to folders[0]), the header shows removable scope
+chips ("Fixing across 2 folder(s): v9a/ ×, v9b/ ×") plus a + ADD FOLDER
+picker, the title says "BATCH FIX — 2 FOLDERS AT ONCE", and every broken
+asset row is badged with its own folder path (v9a/, v9b/). The prompt
+itself names every scoped folder and tags each asset with its own.
+
+### THE SEARCHABLE DROPDOWN (ui/js/03b-combo.js, studio.css)
+dbComboSelect: one lightweight combobox that progressively enhances the
+studio's dropdowns (.ds-select + any select that asks) - type-to-filter
+(substring then fuzzy, matched characters highlighted),
+ArrowUp/ArrowDown/Enter/Esc/Tab, a smart viewport flip so the menu opens
+downward or upward as space allows, and one frosted dark-glass style on
+every modal and panel. The native select stays as the source of truth;
+picking fires a real change event, so existing listeners never know.
+
+### Plus, from the same handoff (the -8 items landed here):
+- FULL LIGHT GIZMOS + markerSize (75-world-light.js, worlds.py): each
+  zone is a glowing core orb + a billboard glow + a translucent range
+  sphere + a ground ring; markerSize (0.5..10, default 1.75) resizes the
+  MARKER only - never brightness or reach; clicking a row (or its GO TO
+  button) flies the camera to the zone and selects it; clicking a gizmo
+  in the viewport selects it in the list; a GIZMOS toggle hides them.
+- FULL SCENARIO SNAPSHOTS: light.scenario save=true remembers what
+  everything was PLAYING (placed asset clips, group anims) beside the sun
+  and zones; switching restores the whole rig.
+- world.validate: a READ-ONLY audit (endpoint + strata.plan.v2 op) with
+  world-space AABBs for placed assets and groups, and an issues list of
+  overlaps, floating assets and out-of-bounds boxes.
+- FORM ID 12 PARITY (structurebridge.py): NATURAL_COLUMN is Form ID 12
+  (STRATA v8.0 owns that row in bf.ShapeMesher); ground_extend moved to
+  13 and diag_brace_45 to 14.
+
+### Verified by hand this round
+checks/verify_v29.py: 31/31 (compile report numbers, fatal asset errors,
+the budget, spike warnings, markerSize, full snapshots both directions,
+world.validate as endpoint + plan op, form-id parity, task groups in the
+history, the multi-folder repair prompt, the taught prompts). All five
+earlier verify suites re-run: v24 0 fails on a fresh workspace, v28 ALL
+PASS, v25/v26 fail only their hardcoded old-version assertions, v27's 2
+fails reproduce identically on the -7 bundle (pre-existing). The
+geometry suite passes 35/35. In the browser: the page boots clean at
+2026.12.4-9, five dropdowns enhanced, presets preload the goal, the
+paste preview card shows live numbers, folder checkboxes + shift-range
+and the counter work, the multi-folder fix modal shows chips + badges,
+the markerSize slider resizes the orb while the reach sphere keeps its
+radius, and the GO TO flight lands with the halo on - zero page errors.
+
 ## 2026.12.4-7 — the dead button brought to life, a lighting rig both hands can drive, and sound as an asset
 
 ### The problem this version is about

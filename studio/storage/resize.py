@@ -157,6 +157,11 @@ class ResizeMixin:
                              '"targetHeight" (voxels, e.g. 32)')
         results = []
         touched = []
+        # ONE resize batch, ONE undo step (2026.12.5-2): the takes below are
+        # suppressed (they would each journal); the composite entry at the
+        # end rolls the WHOLE batch back with one Ctrl+Z.
+        new_commits = []
+        self._journal_suppress = True
         for pid in ids:
             proj = (self._project_index() or {}).get(pid)
             if not proj:
@@ -213,14 +218,28 @@ class ResizeMixin:
                 okc = head.get("status") == "PASS"
                 results.append({"id": pid, "name": proj.get("name"),
                                 "ok": okc, "tag": head.get("tag"),
+                                "commitId": head.get("id") or "",
                                 "factor": round(f, 3),
                                 "error": None if okc else
                                 f"{head.get('errors')} error(s) after scaling - "
                                 "filed as a failing revision"})
                 touched.append(pid)
-            except ValueError as exc:
+                if head and head.get("id"):
+                    new_commits.append({"projectId": pid, "commitId": head["id"]})
+            except Exception as exc:
                 results.append({"id": pid, "name": (proj or {}).get("name"),
                                 "ok": False, "error": str(exc)})
+        self._journal_suppress = False
+        if new_commits:
+            try:
+                names = ", ".join((r.get("name") or r["id"]) for r in results[:4])
+                self.journal("resize",
+                             f"resize {len(touched)} asset(s): {names}"
+                             + (f", +{len(touched) - 4} more" if len(touched) > 4 else ""),
+                             {"op": "drop_commits", "list": new_commits},
+                             {"op": "reapply_resize", "body": dict(body)})
+            except Exception:
+                pass
         boot = self.get_bootstrap_state(full_ids=touched) \
             if hasattr(self, "get_bootstrap_state") else {}
         boot["resize"] = results

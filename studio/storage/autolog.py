@@ -44,18 +44,30 @@ class AutoLogMixin:
                 "PRAGMA table_info(automation_log)").fetchall()}
             if "plan_text" not in cols:
                 conn.execute("ALTER TABLE automation_log ADD COLUMN plan_text TEXT NOT NULL DEFAULT ''")
+            # TASK GROUPS (2026.12.4-9): a relay loop is many rounds -
+            # Plan 1 -> Report -> Plan 2 -> Export - and they used to land
+            # as disconnected entries. A group id + title tie every round
+            # of one goal together; the history draws them as one folder.
+            if "task_group_id" not in cols:
+                conn.execute("ALTER TABLE automation_log ADD COLUMN task_group_id TEXT NOT NULL DEFAULT ''")
+            if "task_title" not in cols:
+                conn.execute("ALTER TABLE automation_log ADD COLUMN task_title TEXT NOT NULL DEFAULT ''")
 
     # ------------------------------------------------------------------
     # Writing
     # ------------------------------------------------------------------
     def log_automation(self, kind: str, summary: str = "", steps=None,
                        counts=None, signature=None, ok: bool = True,
-                       plan_text: str = "") -> dict:
+                       plan_text: str = "",
+                       task_group_id: str = "", task_title: str = "") -> dict:
         """One executed automation: a plan page, a whole runbook, a batch
         mapping - anything the machine did on the operator's behalf.
 
         plan_text carries the plan itself when there is one, so the history
         can REOPEN an automation in the runner long after the runner closed.
+        task_group_id / task_title tie the rounds of ONE relay loop together
+        (Plan -> Report -> Plan 2 -> ...), so the history reads as threads,
+        not confetti.
         """
         self._ensure_autolog_table()
         steps = steps if isinstance(steps, list) else []
@@ -64,11 +76,13 @@ class AutoLogMixin:
         with self._connect() as conn:
             conn.execute(
                 "INSERT INTO automation_log (at, kind, summary, steps_json,"
-                " counts_json, signature_json, ok, plan_text) VALUES (?,?,?,?,?,?,?,?)",
+                " counts_json, signature_json, ok, plan_text,"
+                " task_group_id, task_title) VALUES (?,?,?,?,?,?,?,?,?,?)",
                 (_now(), str(kind or "plan")[:40], str(summary or "")[:500],
                  json.dumps(steps)[:120000], json.dumps(counts)[:4000],
                  json.dumps(signature)[:4000], 1 if ok else 0,
-                 str(plan_text or "")[:200000]))
+                 str(plan_text or "")[:200000],
+                 str(task_group_id or "")[:64], str(task_title or "")[:200]))
         return {"ok": True}
 
     def clear_automation(self) -> dict:
@@ -76,6 +90,115 @@ class AutoLogMixin:
         with self._connect() as conn:
             conn.execute("DELETE FROM automation_log")
         return {"ok": True, "cleared": True}
+
+    # ------------------------------------------------------------------
+    # THE IMPORT LEDGER (2026.12.5-2) - "I want a history file like the
+    # IMPORTS, any AI output the user pasted, so I can see the latest
+    # batch import and WHERE the models went."
+    #
+    # Every pasted round writes TWO records of the same event:
+    #   1. a row in automation_log (kind='intake') - what the HISTORY
+    #      view reads, with the per-asset filing results so each model's
+    #      destination is one click away;
+    #   2. one JSON line in workspace/import_history.jsonl - a PLAIN FILE
+    #      a text editor, a grep or a backup script can read without the
+    #      database, surviving even a workspace move.
+    # History must never break an intake, so every failure here is
+    # swallowed: the paste files first, the ledger catches up.
+    # ------------------------------------------------------------------
+    @property
+    def _import_log_path(self) -> "Path":
+        return self.root / "import_history.jsonl"
+
+    def log_intake(self, results, folder: str = "", mode: str = "auto",
+                   dup: str = "ask", signature=None, label: str = "",
+                   cleaned_lines: int = 0, batch_id: str = "",
+                   doc_count: int = 0) -> dict:
+        """One pasted intake round: when, how many documents, which AI
+        signed it, and - the part the operator asked for - WHERE every
+        model went: new asset, new version, replaced head, or skipped,
+        each with its folder and compile status."""
+        try:
+            rows = [r for r in (results or []) if isinstance(r, dict)]
+            made = [r for r in rows if r.get("projectId")]
+            counts = {
+                "documents": doc_count or len(rows),
+                "filed": len(made),
+                "newAssets": sum(1 for r in rows if r.get("route") == "asset"),
+                "newVersions": sum(1 for r in rows if r.get("route") == "version"),
+                "replaced": sum(1 for r in rows if r.get("route") == "replace"),
+                "skipped": sum(1 for r in rows if r.get("route") == "skipped"),
+                "failed": sum(1 for r in rows if r.get("status") == "FAIL"
+                              and r.get("route") != "skipped"),
+                "cleanedLines": cleaned_lines,
+            }
+            sig = signature if isinstance(signature, dict) else {}
+            summary = (f"{counts['documents']} doc(s) -> {folder or '(root)'}"
+                       + (f" [{label}]" if label else ""))
+            # 1. the database row (the history view reads this)
+            self.log_automation("intake", summary, steps=rows, counts=counts,
+                                signature=sig,
+                                ok=counts["failed"] == 0)
+            # 2. the plain file (workspace/import_history.jsonl)
+            entry = {"at": _now(), "kind": "intake", "summary": summary,
+                     "folder": folder, "mode": mode, "dup": dup,
+                     "batchId": batch_id, "label": label,
+                     "signature": {k: sig.get(k) for k in ("by", "chat", "model")
+                                   if sig.get(k)},
+                     "counts": counts,
+                     "results": [{"name": r.get("name"), "projectId": r.get("projectId"),
+                                  "route": r.get("route"), "tag": r.get("tag"),
+                                  "status": r.get("status"),
+                                  "error": r.get("error") or ""} for r in rows]}
+            try:
+                with open(self._import_log_path, "a", encoding="utf-8") as fh:
+                    fh.write(json.dumps(entry, ensure_ascii=False) + "\n")
+            except Exception:
+                pass
+            return {"ok": True}
+        except Exception:
+            return {"ok": False}
+
+    def list_intakes(self, limit: int = 80) -> dict:
+        """Every pasted intake round, newest first, destinations included."""
+        self._ensure_autolog_table()
+        limit = max(1, min(int(limit or 80), 400))
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT id, at, summary, steps_json, counts_json, signature_json, ok"
+                " FROM automation_log WHERE kind='intake'"
+                " ORDER BY id DESC LIMIT ?", (limit,)).fetchall()
+        out = []
+        for r in rows:
+            try:
+                steps = json.loads(r["steps_json"] or "[]")
+            except Exception:
+                steps = []
+            try:
+                counts = json.loads(r["counts_json"] or "{}")
+            except Exception:
+                counts = {}
+            try:
+                sig = json.loads(r["signature_json"] or "{}")
+            except Exception:
+                sig = {}
+            # The destination folder: intake rows carry it in the summary;
+            # per-asset rows carry the asset id, so the UI can open each
+            # model straight from the ledger.
+            out.append({
+                "id": r["id"], "at": r["at"], "summary": r["summary"],
+                "ok": bool(r["ok"]), "counts": counts, "signature": sig,
+                "results": steps,
+                "logFile": self._import_log_path.name,
+            })
+        file_rows = 0
+        try:
+            with open(self._import_log_path, "r", encoding="utf-8") as fh:
+                file_rows = sum(1 for line in fh if line.strip())
+        except Exception:
+            pass
+        return {"ok": True, "intakes": out, "fileRows": file_rows,
+                "logFile": self._import_log_path.name}
 
     # ------------------------------------------------------------------
     # Reading
@@ -87,7 +210,8 @@ class AutoLogMixin:
         with self._connect() as conn:
             rows = conn.execute(
                 "SELECT id, at, kind, summary, steps_json, counts_json,"
-                " signature_json, ok, plan_text FROM automation_log"
+                " signature_json, ok, plan_text, task_group_id, task_title"
+                " FROM automation_log"
                 " ORDER BY id DESC LIMIT ?", (limit,)).fetchall()
         out = []
         for r in rows:
@@ -114,6 +238,8 @@ class AutoLogMixin:
                              if steps else (100.0 if r["ok"] else 0.0)),
                 "counts": counts,
                 "planText": r["plan_text"] or "",
+                "taskGroupId": r["task_group_id"] or "",
+                "taskTitle": r["task_title"] or "",
             })
         # The overall picture: how many automations, how much of them ran.
         total_done = sum(e["stepDone"] for e in out)

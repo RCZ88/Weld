@@ -52,6 +52,13 @@
         </div>
         <button id="sfx-play-all" class="px-2.5 py-1 rounded-full bg-white hover:bg-zinc-100 text-zinc-950 font-mono text-[9.5px] font-bold tactile-btn shrink-0" title="Play every cue in order - the whole bank as one listen">
           <span class="material-symbols-outlined text-[12px] align-middle">play_circle</span> PLAY ALL</button>
+        <!-- (2026.12.5-1) THE WAV EXPORT, ON THE CARD. The one-click
+             download for the thing a sound bank IS lived only in the
+             right-click menu's format list - hear it here, then hunt a
+             context menu for the files. Same route as fmt=sfx anywhere
+             else; the file name and contents are byte-identical. -->
+        <button id="sfx-wav-export" class="px-2.5 py-1 rounded-full bg-sky-400/90 hover:bg-sky-300 text-zinc-950 font-mono text-[9.5px] font-bold tactile-btn shrink-0" title="Download this bank as real .wav files - one file per cue, plus the sfx.json manifest">
+          <span class="material-symbols-outlined text-[12px] align-middle">file_download</span> WAV</button>
       </div>
       ${(m.notes && m.notes.length) ? `<div class="font-mono text-[9.5px] text-zinc-400 leading-snug px-1">${escapeHtml(m.notes[0])}</div>` : ''}
       <div class="flex flex-col gap-1">
@@ -86,5 +93,17 @@
         t += Math.max((c.seconds || 0.2) + 0.05, 0.25);
       });
       toast('BANK PLAYING', `${cues.length} cue(s), ${t.toFixed(1)}s`, 'ok');
+    });
+    // THE WAV EXPORT: the bank's whole point, one click from the card.
+    const wavBtn = card.querySelector('#sfx-wav-export');
+    if (wavBtn) wavBtn.addEventListener('click', () => {
+      if (!requireServer()) return;
+      const pid = state.activeProjectId;
+      const commit = getActiveCommit();
+      if (!pid || !commit) return;
+      downloadFrom(`${API.BASE}/api/export/${pid}/${commit.id}/sfx`,
+        'RENDERING THE WAVS…', `${(p && p.name) || 'sound bank'} · ${cues.length} cue(s)`)
+        .then(res => toast('WAV BANK DOWNLOADED', `${res.name} · ${prettyBytes(res.bytes)}`, 'ok'))
+        .catch(err => toast('WAV EXPORT FAILED', err.message, 'err'));
     });
   };

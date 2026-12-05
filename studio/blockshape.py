@@ -38,6 +38,75 @@ BLOCK_GRID = 2               # 1/8 m, in voxels
 
 
 
+# ---------------------------------------------------------------------------
+# THE STACKING GRID (2026.12.5-2) - the operator's greatest-common-divisor
+# idea, made law: "find the pixel or whatever the measurement of the thing
+# is, find the greatest common divisor of the sizes, so that every
+# combination of blocks and permutations can fit properly without any gaps."
+#
+# Every core world form is one cell wide and some fraction of a cell tall.
+# Measured in 1/8-block steps the heights are whole numbers, and the GCD of
+# those numbers is the finest grid on which ANY stack of ANY forms lands
+# flush - no gap, no overlap, whatever the permutation. For the twelve core
+# forms that GCD is 2 eighths (a quarter block): a cube (8) on a slab (4) on
+# a plate (2) tops out at 14 eighths, and the next plate fits flush at 16.
+# ---------------------------------------------------------------------------
+FORM_HEIGHTS_EIGHTHS = {
+    "cube": 8, "slab_half": 4, "plate_quarter": 2, "stair": 8, "slope_45": 8,
+    "slope_corner": 8, "chamfer_edge": 8, "column": 8, "girder": 8,
+    "corbel_arch": 8, "channel_trough": 8, "trim_edge": 2,
+}
+
+
+def gcd_eighths(values) -> int:
+    """The GCD of sizes measured in 1/8-block steps (whole numbers).
+
+    gcd(8, 4) = 4 -> half-block steps; gcd(8, 4, 2) = 2 -> quarter-block
+    steps; an empty set falls back to 8 (whole blocks)."""
+    from math import gcd as _gcd
+    vals = []
+    for v in values or []:
+        try:
+            n = int(round(float(v)))
+        except Exception:
+            continue
+        if n > 0:
+            vals.append(n)
+    g = 0
+    for n in vals:
+        g = _gcd(g, n)
+    return g or 8
+
+
+def stacking_grid_eighths(forms=None) -> int:
+    """The flush-stacking grid for a set of form names: the GCD of their
+    heights in eighths. `forms=None` measures ALL core forms, which is the
+    grid the world builder snaps to."""
+    if forms:
+        heights = [FORM_HEIGHTS_EIGHTHS.get(str(f).strip().lower(), 8)
+                   for f in forms]
+    else:
+        heights = list(FORM_HEIGHTS_EIGHTHS.values())
+    return gcd_eighths(heights)
+
+
+def stacking_contract_text() -> str:
+    """The paragraph prompts and docs quote: how mixed shapes stack flush."""
+    g = stacking_grid_eighths()
+    return (
+        "FLUSH STACKING - the stacking grid is the greatest common divisor of "
+        f"the shapes' heights: {g}/8 of a block here. Any shape may sit on any "
+        "other shape and on any raised position that is a multiple of "
+        f"{g}/8: a cube on a slab tops out at 8+4=12 eighths, a slab on a "
+        "plate at 6, a plate on a plate on a plate at 6 - all flush. When "
+        "placing beside (not on) a raised shape, use the SAME base height as "
+        "the neighbour so the row stays flush instead of dropping to the "
+        "floor. Block cells carry an optional yoff (a multiple of "
+        f"{g}/8, 0 <= yoff < 1) that lifts the shape inside its cell; the "
+        "world builder and the ops both honour it.")
+
+
+
 def blockshape_block(faces_on: bool = True) -> str:
     """The contract for authoring a non-cube block rather than a character."""
     L = ["YOU ARE AUTHORING A BLOCK SHAPE, NOT A CHARACTER",

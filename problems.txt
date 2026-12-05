@@ -82,3 +82,24 @@
 - why is the sfxi snt somethign tat the ai can create custom? like it should be JUST LIKE ANY OF THE OTHER LIKE THE MODEL AND STRUCTURE AND EVERYTHING
 - and example for the effect and thenew feature which is using like two asset to make like an animatino is like somenoe shooting which means a bullet needs to be there and for example a dummy or a target should be there. that hsould be a feature we can have for the model animation
 
+* a compiler preview on the world JSON paste box that shows the exact number of blocks and the variety of block types (and placed asset count) before actually inputting/applying it
+* stop the world system from going wild and looping endlessly to spam random, unrequested assets after placing the ones from the JSON
+* make the lighting zone visuals in world mode much bigger so we can actually see where they are, with a setting to adjust their visual size separately from brightness, and clicking on a lighting zone should move/focus the camera view directly to it
+* make sure the self-check scripts (`self_check_source.py` and `self_check_world.py`) are updated to match all the new tracks, world loop limits, and preview stats
+* unify "build the plan prompt" and "run a plan" in automation mode so they aren't split weirdly, and fix confusing button names like "built-in steps" into clear names that configure what the AI is allowed to do
+* allow giving a high-level instruction/goal for the plan directly in automation mode, plus preset modes where the AI already knows what to do without needing manual instructions
+* group multi-turn relay automations into a task folder/group in the automation history (showing the overarching goal on the- a feature for the world JSON compiler/preview that shows the exact total number of blocks and the variety/breakdown of block types first before actually applying the input.
+* make the lighting zone markers in world mode much bigger and actually visible, let us adjust the visual size of the light marker itself (not just brightness), and clicking a lighting zone should focus/direct the camera straight to where it is.
+* fix the world mode compiler bug where it starts by placing the requested JSON assets properly, then goes crazy and infinitely loops spamming every random unrequested asset into the world without stopping.
+* update the self-check scripts (`self_check_source.py` and `self_check_world.py`) so they actually match all the new features, tracks, and world validation rules.
+* merge and clean up the automation UI ("build it in steps" vs "run a plan" vs "built-in steps") into one unified place with clearer button names, a place to give the plan goal/instruction, and an autonomous preset mode where the AI already knows what to do without needing manual instructions.
+* group multi-turn automation/relay runs under one task folder/group in the automation sidebar (showing the overarching goal on the outside and all the sub-steps/rounds inside) instead of splitting every AI response into separate disconnected entries.
+* add checkboxes to folders just like assets so we can multi-select folders (including empty folders), use shift-click range selection on folders, and batch delete or batch export selected folders along with everything inside them.
+* fix batch fix so it supports selecting 2, 3, or more folders at once (instead of stopping at one/two) and clearly displays all the different folders the broken files are coming from.
+* upgrade all dropdowns and drop-ups (folder paths, animation types, action types, etc.) to a custom searchable UI component where you can type to filter and narrow down the list.
+
+
+05/12/2026
+- the problemssi wht the automation feature where it like i cant copy  thep romtp because it tells me like i pick the fields first. adn liek th ui for like swtichign betweentwhep ormpt and hte paste is jst so stupid. why is there as withc for that? and why is it that the copy the rompt and lke stuff related to the prompt isnti nteh same fukcign screen? also like cant wwe amke so tjat it shows the setup button the button that opens hte setup on that st??
+- i want also tio have a setting tha rwe  can like set which type of amodel maps to wat when EXPORTED. OS LIKE FOR EXAMPLE THE MODE L SHOULS ne exported as JSON and hte texutre as jpg. CAN WE MAKE SURE THAT TEH SETTINGS FOR PALLET AND LIKEE THE SUTFF RELATEDI WTH TEH ACTUAL STUFF LIEK THE COLOR PALLET THE ANIMIATINO DEFAULT STUFF, and all the settings tht is related ot like proejct or a certain folder, NEEDS TO BE IN THE SETTINGS PAGE THAT IS ACCESIBLE NOT ONYL JUST OFMR THE CIGHTL ICKIGN A FOLDER, btu also FROM THE SETTINGS BUTTON
+- I also want so that the settings should be able to adjustj what it aapplies to whether the project scope or a folder scope or glovbal .adnd the user sould be able to  select the ranges.

@@ -367,6 +367,24 @@ class ProjectMixin:
 
         self.update_settings({"activeProjectId": pid, "activeMode": "new_take"})
         self._write_project_manifest(pid)
+        # ONE create, ONE undo step (2026.12.5-2): Ctrl+Z removes the asset
+        # just created (the rows are captured first, so nothing is lost);
+        # Ctrl+Y creates it again from the stored payload. Suppressed
+        # callers - an intake round, a redo replay - file their own
+        # composite entry instead.
+        if not getattr(self, "_journal_suppress", False):
+            try:
+                self.journal(
+                    "create", f"create {pid}",
+                    {"op": "delete_project", "id": pid},
+                    {"op": "recreate_project", "payload": {
+                        "name": payload.get("name") or "", "track": track,
+                        "folder": folder, "brief": brief,
+                        "source": (payload.get("source") or ""),
+                        "note": payload.get("note") or "",
+                    }})
+            except Exception:
+                pass
         return pid
 
 

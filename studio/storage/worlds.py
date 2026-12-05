@@ -22,6 +22,7 @@ is ever altered, and nothing here reads or writes the user's assets.
 """
 
 import datetime
+import difflib
 import json
 import re
 import uuid
@@ -188,6 +189,21 @@ MAX_ASSETS = 160
 # the ceiling keeps one paste from turning the world into a strobe rig.
 MAX_LIGHT_ZONES = 64
 
+# THE ASSET BUDGET (2026.12.4-9). The runaway-asset round: a pasted world
+# JSON placed its requested items and then spiralled - loops over the
+# catalog, invented names, hundreds of unrequested assets - because
+# nothing counted placements. Now one ops document may place at most this
+# many assets (the doc may RAISE it explicitly with "assetCap": N - a
+# conscious decision, never an accident), and loop expansion counts
+# asset ops as it emits them, so a malformed for/while dies at the budget
+# line instead of flooding the scene.
+MAX_ASSET_PLACEMENTS = 250
+
+# The caution line the compiled preview warns at (and self_check_world
+# exits non-zero over): a batch of blocks this big takes a visible moment
+# to mesh in Three.js, so it only runs after an explicit confirmation.
+WORLD_BLOCK_CAUTION = 10000
+
 # What a block-group animation may be. The recipe is fixed; the AI tunes
 # the numbers. 'wind'  sways about the group's base like a tree in a
 # breeze; 'bob'   floats up and down, lanterns and drones; 'spin' turns
@@ -212,6 +228,18 @@ WORLD_EVENT_KINDS = ("sfx", "vfx", "projectile", "camera")
 # lighting scenarios are named combinations of sun + zones the AI can
 # switch like a game mode ("dusk_raid", "molten_night").
 WORLD_ZONE_ANIMS = ("none", "pulse", "flicker", "breathe", "spin")
+
+
+class WorldAssetError(ValueError):
+    """A fatal world-ops problem: an unresolvable or over-budget asset.
+
+    Every other op error is tolerated (the op is SKIPPED, the report says
+    so) - a paint that misses should not sink a build. An asset problem is
+    different: the 2026.12.4-9 round traced the runaway-asset flood to a
+    resolver that would rather place SOMETHING than stop, so an asset op
+    that cannot name exactly what it means now fails the WHOLE paste,
+    with the fix in the message. Nothing is written when this fires.
+    """
 
 
 def _clean_zone(raw) -> dict | None:
@@ -244,10 +272,32 @@ def _clean_zone(raw) -> dict | None:
         speed = max(0.1, min(8.0, float(raw.get("speed") or 1.0)))
     except (TypeError, ValueError):
         speed = 1.0
+    # markerSize: how WIDE the zone's 3D gizmo reads in the viewport -
+    # the operator's handle on the light, deliberately SEPARATE from
+    # intensity (brightness) and radius (reach). Small zones were
+    # invisible from any distance; the default is a clearly visible 1.75.
+    try:
+        marker = max(0.5, min(10.0, float(raw.get("markerSize")
+                                             if raw.get("markerSize") is not None else 1.75)))
+    except (TypeError, ValueError):
+        marker = 1.75
+    # size (2026.12.5-1): the PHYSICAL size of the lamp - what was
+    # missing. "THE LIGHT SHOULD BE ABLE TO BE MADE BIGGER, WHICH SHOULD
+    # ALSO AFFECT HOW IT ILLUMINATES THE THING": a size-2 lamp is twice
+    # the bulb, visibly, AND its light reaches farther and falls off
+    # softer, at the same power. markerSize stays the operator's handle
+    # on the marker; size is the lamp itself.
+    try:
+        zsize = max(0.25, min(8.0, float(raw.get("size")
+                                           if raw.get("size") is not None else 1.0)))
+    except (TypeError, ValueError):
+        zsize = 1.0
     zone = {"name": nm, "at": at, "radius": round(radius, 2),
             "color": _clean_hex(raw.get("color") or "#FFD9A0"),
             "intensity": round(intensity, 2), "anim": anim,
-            "speed": round(speed, 2)}
+            "speed": round(speed, 2),
+            "markerSize": round(marker, 2),
+            "size": round(zsize, 2)}
     return zone
 
 
@@ -488,6 +538,45 @@ class WorldMixin:
                         if z:
                             szs.append(z)
                 sc["zones"] = szs
+                # FULL SNAPSHOTS (2026.12.4-8): a scenario remembers what
+                # everything was PLAYING too - the clip each placed asset
+                # runs, the motion each block group has - so switching a
+                # mode moves the whole rig (sun + zones + anims), not just
+                # the lights. Older scenarios simply carry none.
+                aa = {}
+                if isinstance(v.get("assetAnims"), dict):
+                    for ak, av in v["assetAnims"].items():
+                        if not isinstance(av, dict):
+                            continue
+                        anim = str(av.get("anim") or "").strip()[:48]
+                        if not anim:
+                            continue
+                        ent = {"anim": anim}
+                        try:
+                            spd = round(float(av.get("animSpeed") or 1), 2)
+                            if 0.1 <= spd <= 4:
+                                ent["animSpeed"] = spd
+                        except (TypeError, ValueError):
+                            pass
+                        aa[str(ak).strip()[:80]] = ent
+                sc["assetAnims"] = aa
+                ga = {}
+                if isinstance(v.get("groupAnims"), dict):
+                    for gk, gv in v["groupAnims"].items():
+                        gnm = str(gk).strip().lower().replace(" ", "_")[:32]
+                        if not gnm or not isinstance(gv, dict):
+                            continue
+                        kind = str(gv.get("kind") or "").strip().lower()
+                        if kind not in WORLD_ANIM_KINDS:
+                            continue
+                        a = {"kind": kind}
+                        for p, dflt in WORLD_ANIM_KINDS[kind].items():
+                            try:
+                                a[p] = round(max(0.0, float(gv.get(p, dflt))), 3)
+                            except (TypeError, ValueError):
+                                a[p] = dflt
+                        ga[gnm] = a
+                sc["groupAnims"] = ga
                 scenarios[nm] = sc
         active = str(lit.get("active") or "").strip().lower()[:32]
         if active not in scenarios:
@@ -686,6 +775,11 @@ class WorldMixin:
                     szs = [z for z in (_clean_zone(r) for r in
                                        (v.get("zones") or [])[:MAX_LIGHT_ZONES]) if z]
                     keep[nm] = {"sun": merged_sun, "zones": szs}
+                    # Full snapshot fields ride a wholesale lighting paste
+                    # too (a whole rig in one document can carry its anims).
+                    for extra in ("assetAnims", "groupAnims"):
+                        if isinstance(v.get(extra), dict):
+                            keep[nm][extra] = v[extra]
                 changes += 1
                 report.append(f"{len(lit_in['scenarios'])} lighting scenario definition(s) merged")
             act = str(lit_in.get("active") or "").strip().lower()[:32]
@@ -694,6 +788,7 @@ class WorldMixin:
                 world["sun"].update(sc.get("sun") or {})
                 world["lighting"]["zones"] = (sc.get("zones") or [])[:MAX_LIGHT_ZONES]
                 world["lighting"]["active"] = act
+                self._apply_scenario_anims(world, sc)
                 changes += 1
                 report.append(f"lighting scenario '{act}' is live")
         if isinstance(doc.get("materials"), dict):
@@ -704,9 +799,76 @@ class WorldMixin:
                     changes += 1
             report.append("materials declared")
 
-        known_ids = set(self._project_index().keys())
-        by_name = {str(p.get("name") or "").lower(): i
-                   for i, p in (self._project_index() or {}).items()}
+        # ------------------------------------------------------------------
+        # STRICT ASSET RESOLUTION (2026.12.4-9). The runaway-asset round:
+        # a pasted world JSON placed its requested items, then spiralled -
+        # a resolver that would rather place SOMETHING than stop. An asset
+        # op now resolves an EXACT id, an EXACT name (case-insensitive), or
+        # an explicit user alias - never a fuzzy pick, never a wildcard,
+        # never a random library asset. A miss fails the whole paste with
+        # the closest real names, so the AI fixes the names instead of the
+        # operator discovering a scene full of strangers.
+        # ------------------------------------------------------------------
+        _idx = self._project_index()
+        known_ids = set(_idx.keys())
+        by_name_lists = {}
+        for i, p in (_idx or {}).items():
+            nm_l = str(p.get("name") or "").strip().lower()
+            if nm_l:
+                by_name_lists.setdefault(nm_l, []).append(i)
+        all_names = sorted(by_name_lists)
+        # Explicit user aliases live on the project meta ("aliases").
+        alias_map = {}
+        try:
+            for i in known_ids:
+                for a in (self.get_meta(i, "aliases") or []):
+                    a = str(a or "").strip().lower()
+                    if a:
+                        alias_map.setdefault(a, i)
+        except Exception:
+            pass
+
+        def _resolve_asset(nm, pid_hint):
+            """Exact id / exact name / explicit alias - or a fatal error
+            with the did-you-mean names in the message."""
+            if pid_hint and str(pid_hint) in known_ids:
+                return str(pid_hint)
+            nm = str(nm or "").strip()
+            if not nm:
+                raise WorldAssetError(
+                    "an asset op needs a name - the EXACT library name "
+                    "(no fuzzy match, no wildcard, no random pick)")
+            hits = by_name_lists.get(nm.lower()) or []
+            if len(hits) == 1:
+                return hits[0]
+            if len(hits) > 1:
+                cands = ", ".join(sorted(
+                    f"{(self._project_index().get(h) or {}).get('name', h)}"
+                    f" ({(self._project_index().get(h) or {}).get('folder') or 'unfiled'})"
+                    for h in hits))
+                raise WorldAssetError(
+                    f"asset name {nm!r} is ambiguous - it matches "
+                    f"{len(hits)} assets: {cands}. Use the id or a name "
+                    "that means exactly one asset")
+            if nm.lower() in alias_map:
+                return alias_map[nm.lower()]
+            close = difflib.get_close_matches(nm.lower(), all_names, n=3, cutoff=0.5)
+            raise WorldAssetError(
+                f"no asset called {nm!r} - asset names resolve EXACTLY. "
+                + (f"Did you mean: {', '.join(close)}?" if close
+                   else "Ask for the folder's name page and use a real name"))
+
+        # The per-paste asset budget. The doc may RAISE it explicitly
+        # ("assetCap": N, a conscious decision); it can never exceed the
+        # world's MAX_ASSETS ceiling.
+        try:
+            asset_cap = int(doc.get("assetCap") or MAX_ASSET_PLACEMENTS)
+        except (TypeError, ValueError):
+            asset_cap = MAX_ASSET_PLACEMENTS
+        asset_cap = max(1, min(asset_cap, 4 * MAX_ASSETS))
+        assets_placed_now = 0
+        asset_counts = {}
+
         placed = {(a["asset"], tuple(a["at"])): a for a in world["assets"]}
         # The transient cues this document fires (sfx/vfx/projectile/
         # camera). They ride the response, never the saved world.
@@ -719,6 +881,27 @@ class WorldMixin:
         # build is written once and stamped many times. Expansion is capped
         # so a runaway loop cannot eat the studio.
         MAX_EXPANSION = 20000
+
+        # ---- THE ASSET BUDGET IN EXPANSION (2026.12.4-9) ---------------
+        # A malformed loop that stamps asset ops floods the scene with
+        # unrequested placements - the exact runaway the operator caught.
+        # Expansion now counts every asset op it EMITS; the budget dies
+        # loudly at the cap, before a single placement runs.
+        asset_budget = {"left": asset_cap}
+
+        def _body_spawns_assets(body):
+            """Does this loop body place assets? A while whose body never
+            changes its condition is a stuck loop; when that body ALSO
+            places assets, the pass cap is the asset budget, not 10000."""
+            def walk(node):
+                if isinstance(node, dict):
+                    if str(node.get("op") or "").strip().lower() in ("asset", "unasset"):
+                        return True
+                    return any(walk(v) for v in node.values())
+                if isinstance(node, list):
+                    return any(walk(x) for x in node)
+                return False
+            return walk(body)
 
         def _num(expr, what="value"):
             """Evaluate a number or a $variable expression."""
@@ -801,9 +984,19 @@ class WorldMixin:
                 elif cop == "while":
                     cond = str(step.get("cond") or step.get("while") or "").strip()
                     body = step.get("body") or step.get("ops") or step.get("do") or []
+                    spawns = _body_spawns_assets(body)
                     guard = 0
                     while _truthy(_eval_cond(cond, vars_)):
                         guard += 1
+                        # A while that places assets runs on the ASSET
+                        # budget, not the generic 10000-pass one - a stuck
+                        # loop that spawns assets dies at the cap, loudly.
+                        if spawns and asset_budget["left"] <= 0:
+                            raise WorldAssetError(
+                                f"a while loop expands past the {asset_cap}-asset "
+                                "budget for one paste. Place assets in batches, "
+                                "or raise \"assetCap\" deliberately in the "
+                                "document header")
                         if guard > 10000 or len(out) > MAX_EXPANSION:
                             raise ValueError(
                                 "while ran past 10000 passes - the loop is stuck. "
@@ -820,7 +1013,20 @@ class WorldMixin:
                     else:
                         out.extend(_expand(other, depth + 1))
                 else:
-                    out.append(_substitute(step))
+                    step = _substitute(step)
+                    # The asset budget, enforced at emission: every asset
+                    # op a loop would stamp is counted BEFORE anything
+                    # runs, so the flood dies here.
+                    if isinstance(step, dict) \
+                            and str(step.get("op") or "").strip().lower() == "asset":
+                        if asset_budget["left"] <= 0:
+                            raise WorldAssetError(
+                                f"loop expansion emits more than {asset_cap} "
+                                "asset ops - the per-paste budget. Place assets "
+                                "in smaller batches, or set \"assetCap\" in the "
+                                "document header deliberately")
+                        asset_budget["left"] -= 1
+                    out.append(step)
             return out
 
         raw_ops = doc.get("ops") or []
@@ -833,6 +1039,35 @@ class WorldMixin:
                           f"{len(ops)} real op(s)"
                           + (f" · variables: {', '.join(sorted(vars_))}" if vars_ else ""))
 
+        # ---- THE COMPILE REPORT (2026.12.4-8) --------------------------
+        # Exact numbers for the preview card: what the ops would write,
+        # erase, place and how far it reaches - counted as they execute,
+        # so the preview and the apply can never disagree.
+        cr_types = {}          # (form, mat) -> cells written
+        cr_min = [None, None, None]
+        cr_max = [None, None, None]
+        blocks_added = 0
+        blocks_removed = 0
+
+        def _cr_touch(p):
+            for i in range(3):
+                if cr_min[i] is None or p[i] < cr_min[i]:
+                    cr_min[i] = p[i]
+                if cr_max[i] is None or p[i] > cr_max[i]:
+                    cr_max[i] = p[i]
+
+        def _cr_write(p, cell):
+            nonlocal blocks_added
+            blocks_added += 1
+            _cr_touch(p)
+            cr_types[(cell["form"], cell["mat"])] = \
+                cr_types.get((cell["form"], cell["mat"]), 0) + 1
+
+        def _cr_erase(p):
+            nonlocal blocks_removed
+            blocks_removed += 1
+            _cr_touch(p)
+
         for step in ops:
             if not isinstance(step, dict):
                 continue
@@ -844,7 +1079,9 @@ class WorldMixin:
                     p = _xyz(step.get("at"))
                     if not _inside(p):
                         raise ValueError(f"{p} is outside the {sx}x{sy}x{sz} canvas")
-                    world["blocks"][_clean_key(*p)] = _cell_from(step)
+                    cell = _cell_from(step)
+                    world["blocks"][_clean_key(*p)] = cell
+                    _cr_write(p, cell)
                     changes += 1
                 elif op in ("erase", "remove", "break"):
                     if step.get("from") or (step.get("at") and step.get("to")):
@@ -855,12 +1092,14 @@ class WorldMixin:
                                 for z in range(lo[2], hi[2] + 1):
                                     if world["blocks"].pop(_clean_key(x, y, z), None):
                                         n += 1
+                                        _cr_erase((x, y, z))
                         changes += n
                         report.append(f"erase {lo}..{hi}: {n} block(s)")
                     else:
                         p = _xyz(step.get("at"))
                         if world["blocks"].pop(_clean_key(*p), None):
                             changes += 1
+                            _cr_erase(p)
                 elif op == "paint":
                     # Paint is the EXPLICIT retroactive change: it rewrites
                     # the material and/or the texture of blocks that are
@@ -920,18 +1159,36 @@ class WorldMixin:
                         for y in range(lo[1], hi[1] + 1):
                             for z in range(lo[2], hi[2] + 1):
                                 world["blocks"][_clean_key(x, y, z)] = dict(cell)
+                                _cr_write((x, y, z), cell)
                     changes += vol
                     report.append(f"fill {lo}..{hi}: {vol} block(s)")
                 elif op == "clear":
+                    for key in list(world["blocks"].keys()):
+                        try:
+                            x, y, z = [int(float(p)) for p in key.split(",")]
+                            _cr_erase((x, y, z))
+                        except (TypeError, ValueError):
+                            pass
                     n = len(world["blocks"])
                     world["blocks"] = {}
                     changes += n
                     report.append(f"cleared {n} block(s)")
                 elif op == "asset":
+                    # STRICT (2026.12.4-9): an exact id, an exact name or an
+                    # explicit alias - or the paste fails with the fix in
+                    # the message. No fuzzy fallback, no wildcard, never a
+                    # random library asset, and the per-paste budget counts
+                    # every placement so a loop cannot flood the scene.
                     nm = str(step.get("name") or step.get("asset") or "").strip()
-                    pid = step.get("id") if step.get("id") in known_ids else by_name.get(nm.lower())
-                    if not pid:
-                        raise ValueError(f"no asset called {nm!r} - use a name from the library")
+                    pid = _resolve_asset(nm, step.get("id"))
+                    assets_placed_now += 1
+                    asset_counts[nm or pid] = asset_counts.get(nm or pid, 0) + 1
+                    if assets_placed_now > asset_cap:
+                        raise WorldAssetError(
+                            f"this paste would place {assets_placed_now} "
+                            f"asset(s) - over the {asset_cap}-asset budget. "
+                            "Place them in batches, or set \"assetCap\" in "
+                            "the document header deliberately")
                     at = _xyz(step.get("at") or [0, 0, 0])
                     entry = {"asset": pid,
                              "at": [float(at[0]), float(at[1]), float(at[2])],
@@ -958,7 +1215,7 @@ class WorldMixin:
                                   + (f" playing {anim}" if anim else ""))
                 elif op == "unasset":
                     nm = str(step.get("name") or step.get("asset") or "").strip()
-                    pid = step.get("id") if step.get("id") in known_ids else by_name.get(nm.lower())
+                    pid = _resolve_asset(nm, step.get("id"))
                     before = len(placed)
                     placed = {k: v for k, v in placed.items()
                               if k[0] != pid and str(v.get("asset")) != nm}
@@ -1016,7 +1273,9 @@ class WorldMixin:
                                          "color": step.get("color"),
                                          "intensity": step.get("intensity", 1.2),
                                          "anim": step.get("anim", "none"),
-                                         "speed": step.get("speed", 1.0)})
+                                         "speed": step.get("speed", 1.0),
+                                         "markerSize": step.get("markerSize"),
+                                         "size": step.get("size")})
                         if not z:
                             raise ValueError("light.zone could not be parsed - "
                                              "name and at=[x,y,z] are required")
@@ -1031,11 +1290,12 @@ class WorldMixin:
                         changes += 1
                         report.append(f"light zone {nm} at {z['at']} r={z['radius']}"
                                       + (f" {z['anim']}" if z["anim"] != "none" else ""))
-                elif op in ("light.scenario", "scenario"):
-                    # Named combinations of sun + zones, switched like a
-                    # game mode. save=true snapshots the CURRENT lighting
-                    # under the name; a bare name switches to it; off=true
-                    # deletes the definition; clear=true deactivates.
+                elif op in ("light.scenario", "world.scenario", "scenario"):
+                    # Named combinations of sun + zones (+ what everything
+                    # was playing, since 2026.12.4-8), switched like a game
+                    # mode. save=true snapshots the CURRENT rig under the
+                    # name; a bare name switches to it; off=true deletes
+                    # the definition; clear=true deactivates.
                     nm = str(step.get("name") or "").strip().lower().replace(" ", "_")[:32]
                     if not nm:
                         raise ValueError("light.scenario needs a name")
@@ -1056,11 +1316,13 @@ class WorldMixin:
                         report.append("lighting scenario cleared - zones stay as they are")
                     elif str(step.get("save") or "").lower() in ("true", "1", "yes") \
                             or step.get("save") is True:
-                        scen[nm] = {"sun": {**world["sun"]},
-                                    "zones": [dict(z) for z in world["lighting"]["zones"]]}
+                        # the LIVE placements, not the stale saved list
+                        scen[nm] = self._snapshot_scenario(world, placed.values())
                         changes += 1
                         report.append(f"lighting scenario {nm} saved"
-                                      + f" ({len(scen[nm]['zones'])} zone(s))")
+                                      + f" ({len(scen[nm]['zones'])} zone(s),"
+                                      + f" {len(scen[nm].get('assetAnims') or {})} asset clip(s),"
+                                      + f" {len(scen[nm].get('groupAnims') or {})} group anim(s))")
                     else:
                         if nm not in scen:
                             raise ValueError(f"no lighting scenario called {nm!r} - "
@@ -1070,6 +1332,7 @@ class WorldMixin:
                         world["sun"].update(sc.get("sun") or {})
                         world["lighting"]["zones"] = [dict(z) for z in (sc.get("zones") or [])]
                         world["lighting"]["active"] = nm
+                        self._apply_scenario_anims(world, sc, placed)
                         changes += 1
                         report.append(f"lighting scenario {nm} is live"
                                       + f" ({len(world['lighting']['zones'])} zone(s))")
@@ -1164,17 +1427,292 @@ class WorldMixin:
                                      " group, ungroup, anim, light.set, light.zone,"
                                      " light.scenario, sfx, vfx, projectile,"
                                      " camera")
+            except WorldAssetError:
+                # FATAL (2026.12.4-9): an asset op that cannot name exactly
+                # what it means fails the WHOLE paste - nothing is written.
+                # Tolerating it is what let a runaway loop scatter a
+                # half-resolved catalog across the world.
+                raise
             except (TypeError, ValueError) as exc:
                 report.append(f"SKIPPED {op or '?'}: {exc}")
         world["assets"] = list(placed.values())[:MAX_ASSETS]
         if len(world["blocks"]) > MAX_WORLD_CELLS:
             report.append(f"world clipped to {MAX_WORLD_CELLS} blocks")
+
+        # ---- THE COMPILED PREVIEW CARD's NUMBERS (2026.12.4-8) ----------
+        breakdown = [{"block": mat, "form": form, "count": c}
+                    for (form, mat), c in
+                    sorted(cr_types.items(), key=lambda kv: -kv[1])]
+        shown = breakdown[:40]
+        cr_warnings = []
+        if blocks_added > WORLD_BLOCK_CAUTION:
+            cr_warnings.append(
+                f"{blocks_added} blocks would be written - over the "
+                f"{WORLD_BLOCK_CAUTION}-block caution line. Meshing a batch "
+                "this big can stall the viewport; confirm deliberately")
+        if assets_placed_now > MAX_ASSET_PLACEMENTS * 0.8 and assets_placed_now <= asset_cap:
+            cr_warnings.append(
+                f"{assets_placed_now} asset placement(s) - near the "
+                f"{asset_cap}-asset per-paste budget")
+        if has_control and len(ops) > 0.75 * MAX_EXPANSION:
+            cr_warnings.append(
+                f"loops expanded {len(raw_ops)} written ops into {len(ops)} - "
+                "nearing the expansion ceiling; split the build into stages")
+        if cr_min[0] is None:
+            cr_bounds = None
+        else:
+            cr_bounds = {"min": [cr_min[0], cr_min[1], cr_min[2]],
+                         "max": [cr_max[0], cr_max[1], cr_max[2]],
+                         "size": [cr_max[0] - cr_min[0] + 1,
+                                  cr_max[1] - cr_min[1] + 1,
+                                  cr_max[2] - cr_min[2] + 1]}
+        compile_report = {
+            "rawOps": len(raw_ops or []),
+            "expandedOps": len(ops or []),
+            "blocksAdded": blocks_added,
+            "blocksRemoved": blocks_removed,
+            "netBlockDelta": blocks_added - blocks_removed,
+            "uniqueBlockTypes": len(cr_types),
+            "blockBreakdown": shown + (
+                [{"block": f"(+{len(breakdown) - 40} more varieties)",
+                  "form": "...", "count": sum(b["count"] for b in breakdown[40:])}]
+                if len(breakdown) > 40 else []),
+            "assetsPlaced": assets_placed_now,
+            "assetCap": asset_cap,
+            "assetBreakdown": [{"asset": a, "count": c} for a, c in
+                                sorted(asset_counts.items(), key=lambda kv: -kv[1])][:40],
+            "worldBlocksAfter": len(world["blocks"]),
+            "bounds": cr_bounds,
+            "warnings": cr_warnings,
+        }
+        if compile_report["blocksAdded"] or compile_report["assetsPlaced"]:
+            report.append(
+                f"compiled: {blocks_added} block(s) written, "
+                f"{blocks_removed} removed, {len(cr_types)} variety(ies), "
+                f"{assets_placed_now} asset(s) placed")
+
         out = {"ok": True, "id": wid, "name": name, "world": world,
                "changes": changes, "report": report,
                "events": events,
+               "compileReport": compile_report,
                "worlds": self.list_worlds()}
         if apply:
             saved = self.save_world({"id": wid, "name": name, "world": world})
             out["id"] = saved["id"]
             out["worlds"] = saved["worlds"]
         return out
+
+    # ------------------------------------------------------------------
+    # FULL SCENARIO SNAPSHOTS (2026.12.4-8)
+    # ------------------------------------------------------------------
+    def _snapshot_scenario(self, world: dict, assets=None) -> dict:
+        """A scenario's full memory: the sun, every zone, AND what everything
+        was playing - the clip each placed asset runs, the motion each block
+        group has. Switching back restores the whole rig, not just lights.
+
+        `assets` is the LIVE placement state while an ops document is
+        mid-apply (world["assets"] is only written at the end); a caller
+        outside an apply passes nothing and the saved state is read.
+        """
+        live = assets if assets is not None else (world.get("assets") or [])
+        asset_anims = {}
+        for a in live:
+            anim = str(a.get("anim") or "").strip()
+            if not anim:
+                continue
+            key = f"{a.get('asset')}@{a.get('at')}"
+            ent = {"anim": anim[:48]}
+            spd = a.get("animSpeed")
+            if spd:
+                ent["animSpeed"] = spd
+            asset_anims[key] = ent
+        return {
+            "sun": {**world["sun"]},
+            "zones": [dict(z) for z in world["lighting"]["zones"]],
+            "assetAnims": asset_anims,
+            "groupAnims": {k: dict(v) for k, v in (world.get("anims") or {}).items()},
+        }
+
+    def _apply_scenario_anims(self, world: dict, sc: dict, placed=None) -> None:
+        """Put a scenario's remembered motion back: each placed asset plays
+        its remembered clip, each group its remembered kind. A snapshot made
+        before the fields existed simply carries none. `placed` is the live
+        placement dict during an apply; without it the saved list is used.
+        """
+        aa = sc.get("assetAnims") or {}
+        if isinstance(aa, dict) and aa:
+            live = (placed.values() if placed is not None
+                    else (world.get("assets") or []))
+            for a in live:
+                key = f"{a.get('asset')}@{a.get('at')}"
+                ent = aa.get(key)
+                if not isinstance(ent, dict):
+                    continue
+                anim = str(ent.get("anim") or "").strip()[:48]
+                if anim:
+                    a["anim"] = anim
+                elif "anim" in a:
+                    del a["anim"]
+                spd = ent.get("animSpeed")
+                if spd and 0.1 <= float(spd or 0) <= 4:
+                    a["animSpeed"] = spd
+                elif "animSpeed" in a:
+                    del a["animSpeed"]
+        ga = sc.get("groupAnims") or {}
+        if isinstance(ga, dict):
+            world["anims"] = {k: dict(v) for k, v in ga.items()
+                              if isinstance(v, dict) and v.get("kind")}
+
+    # ------------------------------------------------------------------
+    # world.validate - the read-only layout audit (2026.12.4-8)
+    # ------------------------------------------------------------------
+    def validate_world(self, payload: dict) -> dict:
+        """World-space AABBs for every placed asset and block group, then
+        the audit an AI can self-verify a World Mode layout with:
+
+          - overlaps      two AABBs intersect (asset x asset, asset x group,
+                          group x group) - a tower grown through a tree;
+          - floating      an asset standing at y>0 with nothing under its
+                          footprint (no block, no other asset) - a hanging
+                          prop nobody will ever see the seam of;
+          - outOfBounds   an AABB outside the canvas.
+
+        Read-only: nothing is loaded, moved or saved.
+        """
+        name = str((payload or {}).get("world") or (payload or {}).get("name")
+                   or "").strip()
+        if not name:
+            raise ValueError("world.validate needs the world name")
+        try:
+            existing = self.load_world({"name": name})
+        except ValueError as exc:
+            raise ValueError(f"no world called {name!r} - validate an "
+                             "existing world") from exc
+        world = self._normalize_world((existing or {}).get("world")
+                                      or self._blank_world(name))
+        sx, sy, sz = world["size"]
+        blocks = world["blocks"]
+
+        # Every asset's head bounds ("WxHxD px" -> vox, 1 vox = 1 block).
+        heads = {}
+        try:
+            boot = self.get_bootstrap_state() or {}
+            for pid, p in (boot.get("projects") or {}).items():
+                head = next((c for c in (p.get("commits") or [])
+                             if c.get("id") == p.get("headCommitId")), None)
+                if head:
+                    heads[pid] = head
+        except Exception:
+            heads = {}
+        idx = self._project_index()
+
+        def _dims(pid):
+            h = heads.get(pid) or {}
+            m = re.match(r"\s*([0-9.]+)\s*x\s*([0-9.]+)\s*x\s*([0-9.]+)",
+                         str(h.get("bounds") or ""))
+            if not m:
+                return None
+            try:
+                return [max(1.0, float(m.group(i + 1))) for i in range(3)]
+            except (TypeError, ValueError):
+                return None
+
+        def _aabb_asset(a):
+            """The axis-aligned box a placed asset occupies in world space:
+            its corner at `at`, its size scaled, its footprint spun by rotY
+            (height is untouched by a yaw)."""
+            dims = _dims(str(a.get("asset")))
+            if not dims:
+                return None
+            s = float(a.get("scale") or 1)
+            w, h, d = dims[0] * s, dims[1] * s, dims[2] * s
+            x, y, z = [float(p) for p in a.get("at") or [0, 0, 0]]
+            import math
+            ry = math.radians(float(a.get("rotY") or 0))
+            cw, cd = abs(w * math.cos(ry)) + abs(d * math.sin(ry)), \
+                abs(w * math.sin(ry)) + abs(d * math.cos(ry))
+            return [x, y, z, x + cw, y + h, z + cd]
+
+        boxes = []          # {who, kind, box}
+        for a in (world.get("assets") or []):
+            b = _aabb_asset(a)
+            if not b:
+                continue
+            boxes.append({"who": f"asset {idx.get(a.get('asset'), {}).get('name', a.get('asset'))}"
+                          f" at {a.get('at')}", "kind": "asset", "box": b,
+                          "name": str(idx.get(a.get("asset"), {})
+                                      .get("name", a.get("asset"))),
+                          "at": list(a.get("at") or [0, 0, 0])})
+        for gnm, g in (world.get("groups") or {}).items():
+            boxes.append({"who": f"group {gnm}", "kind": "group", "box": list(g["box"]),
+                         "name": gnm, "at": list(g["box"][:3])})
+
+        issues = []
+
+        def _hit(b1, b2):
+            return not (b1[3] < b2[0] or b2[3] < b1[0]
+                        or b1[4] < b2[1] or b2[4] < b1[1]
+                        or b1[5] < b2[2] or b2[5] < b1[2])
+
+        for i in range(len(boxes)):
+            for j in range(i + 1, len(boxes)):
+                if _hit(boxes[i]["box"], boxes[j]["box"]):
+                    a, b = boxes[i], boxes[j]
+                    issues.append({
+                        "kind": "overlap", "severity": "warn",
+                        "who": f"{a['who']} x {b['who']}",
+                        "detail": f"{a['who']} intersects {b['who']} - "
+                                  "one of them needs moving"})
+
+        for b in boxes:
+            if b["kind"] != "asset":
+                continue
+            x0, y0, z0, x1, y1, z1 = b["box"]
+            if x0 < 0 or z0 < 0 or x1 > sx or z1 > sz or y1 > sy:
+                issues.append({
+                    "kind": "outOfBounds", "severity": "error",
+                    "who": b["who"],
+                    "detail": f"runs outside the {sx}x{sy}x{sz} canvas "
+                              f"(reaches [{x1:.0f}, {y1:.0f}, {z1:.0f}])"})
+            if y0 > 0.5:
+                # Floating: nothing under the footprint - no block at the
+                # base ring, no other asset box beneath it.
+                supported = False
+                for xi in range(max(0, int(x0)), min(sx, int(x1) + 1), 2):
+                    for zi in range(max(0, int(z0)), min(sz, int(z1) + 1), 2):
+                        if blocks.get(_clean_key(xi, int(y0) - 1, zi)):
+                            supported = True
+                            break
+                    if supported:
+                        break
+                if not supported:
+                    for other in boxes:
+                        if other is b or other["kind"] != "asset":
+                            continue
+                        ob = other["box"]
+                        if ob[4] <= y0 + 0.01 and _hit([b["box"][0], -1e9, b["box"][2],
+                                                        b["box"][3], 1e9, b["box"][5]],
+                                                       ob):
+                            supported = True
+                            break
+                if not supported:
+                    issues.append({
+                        "kind": "floating", "severity": "warn",
+                        "who": b["who"],
+                        "detail": f"stands at y={b['at'][1]} with nothing "
+                                  "under its footprint - a floating prop"})
+
+        counts = {}
+        for i in issues:
+            counts[i["kind"]] = counts.get(i["kind"], 0) + 1
+        return {
+            "ok": True, "world": name,
+            "boxes": [{"who": b["who"], "kind": b["kind"],
+                       "min": b["box"][:3], "max": b["box"][3:6]}
+                      for b in boxes],
+            "issues": issues,
+            "counts": counts,
+            "summary": (f"{len(boxes)} box(es) audited - "
+                       + (", ".join(f"{v} {k}" for k, v in counts.items())
+                          if counts else "no overlaps, nothing floating, all in bounds")),
+        }

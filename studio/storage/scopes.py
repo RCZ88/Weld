@@ -64,7 +64,52 @@ SCOPE_KEYS = {
         "kind": "object",
         "what": "shape budget (complexity, detail, symmetry, proportions) for new assets in scope",
     },
+    # THE EXPORT FORMAT MAPPING (2026.12.4-10): which file each KIND of
+    # asset becomes when exported - "the model leaves as .json and the
+    # texture as .jpg". Scoped like everything else, so one folder can
+    # ship .jpg textures while the rest of the studio ships .png, and a
+    # resolution walks the same ladder the locks use.
+    "export_formats": {
+        "kind": "object",
+        "what": "per-track export format mapping (model/prop/texture/structure/flora/sfx -> format)",
+    },
 }
+
+# The six real tracks and the formats each can honestly produce. The
+# defaults mirror each track's natural interchange: box-built models have
+# an engine .json (boxmodel), profile-built props are meshes (.glb),
+# textures render (.png), sfx banks generate (.wav). A scope that sets
+# nothing behaves exactly as the studio did before the mapping existed.
+EXPORT_TRACK_DEFAULTS = {
+    "model": "json", "prop": "glb", "texture": "png",
+    "structure": "json", "flora": "json", "sfx": "wav",
+}
+EXPORT_TRACK_FORMATS = {
+    "model": ("json", "glb", "obj", "stl", "dsl", "zip", "png", "jpg", "report"),
+    "prop": ("json", "glb", "obj", "stl", "dsl", "zip", "png", "jpg", "report"),
+    "structure": ("json", "glb", "obj", "stl", "dsl", "zip", "png", "report"),
+    "flora": ("json", "glb", "obj", "stl", "dsl", "zip", "png", "report"),
+    "texture": ("png", "jpg", "dsl", "zip", "report"),
+    "sfx": ("wav", "zip", "dsl", "report"),
+}
+
+
+def _clean_export_formats(value):
+    """Normalise a scoped export mapping: only the six real tracks, only
+    formats that track can actually export ("jpeg" folds to "jpg").
+    Anything else a caller might paste - a runbook step, a partial JSON,
+    a typo - is dropped rather than saved, so the export path can never
+    be wedged by a mapping nobody can export."""
+    if not isinstance(value, dict):
+        return {}
+    out = {}
+    for track, allowed in EXPORT_TRACK_FORMATS.items():
+        fmt = str(value.get(track) or "").strip().lower()
+        if fmt == "jpeg":
+            fmt = "jpg"
+        if fmt and fmt in allowed:
+            out[track] = fmt
+    return out
 
 
 def _clean_style_scope(value):
@@ -187,6 +232,15 @@ class ScopeMixin:
             value = {"on": bool((value or {}).get("on", True))}
         elif key == "anim_lock":
             value = _clean_anim_lock(value)
+        elif key == "export_formats":
+            value = _clean_export_formats(value)
+            if not value:
+                # An empty mapping clears the scope's setting: the tracks
+                # fall back to the broader scopes / the built-in defaults.
+                with self._connect() as conn:
+                    conn.execute("DELETE FROM scope_settings WHERE scope=? AND key=?",
+                                 (scope, key))
+                return {"ok": True, "settings": self.list_scope_settings()}
         elif key == "style":
             value = _clean_style_scope(value)
             if value is None:
@@ -300,6 +354,37 @@ class ScopeMixin:
         """
         v = self.style_chain_for_folder(folder).get("value")
         return dict(v) if isinstance(v, dict) and v else {}
+
+    def resolved_export_formats(self, project_id: str) -> dict:
+        """The export mapping one ASSET actually exports with, per track.
+
+        Layered like everything else: the innermost scope that sets a
+        track's format wins FOR THAT TRACK, so a folder can say "textures
+        leave here as .jpg" without restating what models become.
+        Tracks nothing sets keep the studio's own defaults.
+        """
+        rows = self._scope_rows()
+        merged = dict(EXPORT_TRACK_DEFAULTS)
+        for sc in self.scopes_for_asset(project_id):      # general -> specific
+            v = rows.get(sc, {}).get("export_formats")
+            if isinstance(v, dict):
+                for track, fmt in v.items():
+                    if track in EXPORT_TRACK_DEFAULTS and fmt:
+                        merged[track] = fmt
+        return merged
+
+    def export_formats_for_folder(self, folder: str) -> dict:
+        """The same merge for a FOLDER - the mapping a bulk export of a
+        folder's contents resolves, before any single asset is named."""
+        rows = self._scope_rows()
+        merged = dict(EXPORT_TRACK_DEFAULTS)
+        for sc in self.scopes_for_folder(folder or ""):
+            v = rows.get(sc, {}).get("export_formats")
+            if isinstance(v, dict):
+                for track, fmt in v.items():
+                    if track in EXPORT_TRACK_DEFAULTS and fmt:
+                        merged[track] = fmt
+        return merged
 
     def resolved_slot_bindings(self, project_id: str) -> dict:
         """Scoped bindings merged under the asset's own, per colour.

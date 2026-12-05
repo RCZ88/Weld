@@ -43,8 +43,9 @@
     if (!bar) return;
     const p = getActiveProject();
     const ids = isVer ? (state.verSelection || []) : state.selection;
-    const n = ids.length;
-    const live = isVer ? n > 0 : state.selectMode;
+    const nFolders = isVer ? 0 : (state.folderSelection || []).length;
+    const n = ids.length + nFolders;
+    const live = isVer ? n > 0 : (state.selectMode && n > 0);
     bar.classList.toggle('hidden', !live);
     bar.classList.toggle('flex', live);
     if (!live) { bar.innerHTML = ''; return; }
@@ -59,7 +60,12 @@
     bar.innerHTML = `
       <div class="flex items-center gap-1.5">
         <span class="material-symbols-outlined text-[12px] text-zinc-300">${isVer ? 'history' : 'checklist'}</span>
-        <span class="font-mono text-[10.5px] font-semibold text-white">${n} OF ${total} ${isVer ? 'REVISIONS' : 'ASSETS'}</span>
+        <span class="font-mono text-[10.5px] font-semibold text-white">${isVer
+          ? `${n} OF ${total} REVISIONS`
+          : (nFolders && ids.length
+              ? `${nFolders} folder${nFolders === 1 ? '' : 's'}, ${ids.length} asset${ids.length === 1 ? '' : 's'} selected`
+              : nFolders ? `${nFolders} folder${nFolders === 1 ? '' : 's'} selected`
+              : `${n} OF ${total} ASSETS`)}</span>
         <div class="flex-1"></div>
         ${selBtn(`${pre}-all`, 'ALL', ghost, isVer ? 'Select every revision shown' : 'Select every asset')}
         ${selBtn(`${pre}-latest`, isVer ? 'LATEST' : 'NONE', ghost, isVer ? 'Select only the head revision' : 'Clear the selection')}
@@ -100,10 +106,16 @@
       });
 
     } else {
-      on('all', 'click', () => { state.selection = Object.keys(state.projects); renderAll(); });
-      on('latest', 'click', () => { state.selection = []; renderAll(); });
+      on('all', 'click', () => { state.selection = Object.keys(state.projects); state.folderSelection = []; renderAll(); });
+      on('latest', 'click', () => { state.selection = []; state.folderSelection = []; renderAll(); });
       on('clear', 'click', () => setSelectMode(false));
       on('export', 'click', () => {
+        // Batch export across folders (2026.12.4-9): every selected
+        // folder expands to everything under it, then one export set.
+        if ((state.folderSelection || []).length) {
+          batchExportSelection(o.fmt, o.scope);
+          return;
+        }
         if (o.scope === 'picked' && !(state.verSelection || []).length) {
           toast('NO REVISIONS PICKED',
             'PICKED VERSIONS exports the revisions ticked in the rail below — tick a few, or choose LATEST or ALL VERSIONS.', 'warn');
@@ -120,17 +132,28 @@
    * right-click menu offers, so there is one place to change them. */
   function bulkAssetMenu(ids) {
     const n = ids.length;
+    const nFolders = (state.folderSelection || []).length;
+    const scopeIds = nFolders ? selectionWithFolders() : ids;
     return [
       // THE BATCH DOOR, on the selection itself: every batch process the
       // studio has, aimed at exactly what is ticked (70-selbatch.js).
-      { label: `SELECT BATCH PROCESSES…`, icon: 'checklist', disabled: !n,
-        hint: n > 1 ? `${n} ticked` : '',
-        run: () => openSelBatch(ids.slice()) },
+      { label: `SELECT BATCH PROCESSES…`, icon: 'checklist', disabled: !n && !nFolders,
+        hint: (n + nFolders) > 1 ? `${nFolders ? nFolders + ' folder(s) + ' : ''}${n} ticked` : '',
+        run: () => openSelBatch(scopeIds.slice()) },
+      // MULTI-FOLDER BATCH FIX (2026.12.4-9): the ticked folders become
+      // the round's scope chips, all at once.
+      { label: nFolders
+          ? `BATCH FIX across ${nFolders} folder${nFolders === 1 ? '' : 's'}…`
+          : 'BATCH FIX ACROSS FOLDERS…',
+        icon: 'healing',
+        hint: nFolders ? 'every error in every ticked folder, one round' : 'tick folders first, then this',
+        disabled: !nFolders,
+        run: () => bwOpen('fix', null, (state.folderSelection || []).slice()) },
       '-',
-      { label: `Move ${n} to folder…`, icon: 'drive_file_move', disabled: !n,
+      { label: `Move ${scopeIds.length} to folder…`, icon: 'drive_file_move', disabled: !scopeIds.length,
         run: () => openFolderPicker('__selection__') },
       {
-        label: 'Set track', icon: 'category', disabled: !n,
+        label: 'Set track', icon: 'category', disabled: !scopeIds.length,
         children: ['auto', 'model', 'prop', 'texture', 'structure', 'sfx'].map(tk => ({
           label: TRACK_LABELS[tk], icon: TRACK_ICONS[tk],
           run: () => selectionAction('track', { track: tk }, 'TRACK CHANGED'),
@@ -138,8 +161,17 @@
       },
       { label: `Rename ${n} from JSON…`, icon: 'edit', disabled: !n, run: () => openRename('assets') },
       '-',
-      { label: `Delete ${n} asset${n === 1 ? '' : 's'}`, icon: 'delete', danger: true, disabled: !n,
+      // BATCH DELETE (2026.12.4-9): the selected folders + everything
+      // under them + the selected assets, ONE confirmation, with a
+      // restore point committed first - a folder of forty assets is
+      // not a one-way door anymore.
+      { label: nFolders
+          ? `Delete ${nFolders} folder${nFolders === 1 ? '' : 's'} + ${scopeIds.length} asset${scopeIds.length === 1 ? '' : 's'}…`
+          : `Delete ${n} asset${n === 1 ? '' : 's'}`,
+        icon: 'delete', danger: true,
+        disabled: !nFolders && !n,
         run: async () => {
+          if (nFolders) { batchDeleteSelection(); return; }
           const names = ids.slice(0, 4).map(id => (state.projects[id] || {}).name || id);
           if (!await askConfirm({
             title: `Delete ${n} asset${n === 1 ? '' : 's'}`, danger: true,

@@ -1,5 +1,7 @@
 <div align="center">
 
+<img src="docs/logo.svg" alt="The DesignBridge mark: three voxel cubes bridging two piers" width="72">
+
 # DesignBridge
 
 **Give any text-only AI a real asset pipeline.**
@@ -17,7 +19,7 @@ No tool calling. No API key. No third-party packages. No GPU needed to compile.
 
 [The problem](#the-problem) · [Three tracks](#three-tracks-one-language) · [Quick start](#quick-start) · [Free-tier workflow](#use-it-with-a-free-tier-chat-ai) · [The Studio](#the-studio) · [API](#api-reference)
 
-<img src="docs/studio-v2.webp" alt="DesignBridge Studio v2: 3D viewport, git-style commit rail, prompt workbench, and 2D orthographic blueprints" width="100%">
+<img src="docs/studio-v2.png" alt="DesignBridge Studio: 3D viewport, git-style commit rail, prompt workbench, 2D orthographic blueprints, and the errors badge on the status strip" width="100%">
 
 *Studio v2 — live 3D viewport, git-style commit history, prompt workbench, and 2D orthographic blueprints.*
 
@@ -25,6 +27,98 @@ No tool calling. No API key. No third-party packages. No GPU needed to compile.
 
 ---
 
+## What's new in 2026.12.5-2 — the import ledger, undo for everything, a measure mode, the mark, and the GCD stacking grid
+
+- **THE IMPORT LEDGER — every pasted AI round, and where every model
+  went.** AUTOMATE → WHAT HAS RUN → **IMPORTS** lists each pasted round
+  (newest first): when it landed, how many documents, which AI signed
+  it, and per model whether it became a NEW ASSET, a NEW VERSION, a
+  REPLACED head or was skipped — with folder, tag and compile status.
+  Click a model to open it; click a folder to jump the library there.
+  The same trail is appended to `workspace/import_history.jsonl`, a
+  plain file you can grep, back up, or read without the database.
+- **UNDO FOR (ALMOST) EVERYTHING, WITH BUTTONS.** The journal now
+  covers creates, AI takes, head replaces, batch resizes and whole
+  pasted rounds — one Ctrl+Z rolls an entire intake back (created
+  assets removed, added revisions dropped, replaced heads restored byte
+  for byte) and Ctrl+Y re-files the same paste. The header carries
+  UNDO / REDO / HISTORY buttons labelled with the exact action each
+  would act on, plus a popover that lists the journal, applied and
+  undone rows marked apart.
+- **THE MEASURE MODE (M).** A bounding box on the model's edges plus
+  WIDTH / HEIGHT / DEPTH dimension lines with tick ends, each labelled
+  in voxels and metres (16 vox = 1 m). Stage-bar button or the M key;
+  follows the asset, vanishes when nothing compiles.
+- **THE STUDIO HAS A MARK.** A real logo in the browser tab (SVG + ICO,
+  served by the studio server itself, offline-friendly) — the same
+  three-cube bridge you see at the top of this README.
+- **LOADING SHOWS ITS STEPS.** A boot veil names each stage (connecting,
+  reading the library, building the viewport) instead of a black page;
+  multi-item actions show "4 / 12" and a filling track in the busy bar.
+- **THE STACKING GRID — the GCD idea, made law.** Every core form's
+  height measured in 1/8-block steps, the greatest common divisor of
+  those numbers is the snap grid (a quarter block for the twelve core
+  forms), and every placement lands on it: blocks stack on top of
+  slabs, plates and each other FLUSH; side placement inherits the
+  neighbour's lift so raised rows stay raised; blocks placed on a
+  library asset land on the model's real top. The AI's `place` op takes
+  `yoff` too, and the world prompt teaches the whole contract.
+- **STORAGE & PATHS, AND THE EXPORT MIRROR.** The SETTINGS page (global
+  scope) shows the honest map of where everything lives — workspace,
+  database, model files, backups, trash, undo journal, import history —
+  and one folder you can re-point: set an EXPORT MIRROR and every
+  finished export is ALSO written there with the same name, proven
+  writable before it is trusted.
+- **Batch fixes on a selection, re-verified.** Tick any assets →
+  BATCH PROCESSES → FIX THE ERRORS: one repair prompt for the whole
+  ticked set, one reply, filed as their next revisions — now one undo
+  step if you change your mind.
+
+## What's new in 2026.12.5-1 — a quieter bar, bigger lamps, honest downloads, and a sound bank with its own door
+
+- **THE DROPDOWN SEARCH BARS NO LONGER LEAK.** Every searchable dropdown
+  rendered its filter box *permanently open* under the control - a CSS
+  cascade tie between the studio stylesheet and the Tailwind CDN meant
+  `.hidden` lost to `.dbcombo-menu{display:flex}`. The open state now
+  lives in the studio's own stylesheet where nothing can out-cascade it;
+  a closed dropdown shows only its closed button. This is also why the
+  BUILD tab's collapse button felt dead: it was buried under invisible
+  menus that ate the clicks.
+- **THE ERRORS BADGE MOVED IN WITH THE STATUS IT REPORTS.** It used to be
+  injected at the end of the widest, never-shrinking pill cluster on the
+  top bar, which is how it ended up painted over the search box on full
+  windows. It now stands in the status strip, right beside the search
+  door - and the strip left-anchors and clips at its own edge instead of
+  spilling both ways. The unexplained CTX token bar is gone entirely.
+- **A LIGHT HAS A PHYSICAL SIZE NOW.** `size` (0.25..8, default 1) on
+  every light zone: a size-3 lamp is three times the bulb *and* its
+  light reaches farther and falls off softer at the same power - both
+  hands (the LIGHTING card slider) and the AI (`light.zone` op) set it.
+  GO TO on a zone flies the camera there **and fires a beacon** - a
+  2.4-second vertical beam with expanding sonar rings - so a light is
+  never something you have to hunt after arriving.
+- **EXPORTS SHOW THEIR WORK.** Eight-plus assets export as a *job*: a
+  HUD with the count (`47 / 312 exported`), the asset being written,
+  an ETA, and a CANCEL that stops the build. Under the hood the bulk
+  zip is read in one pass and rendered by a small thread pool, so
+  hundreds of assets build measurably faster too.
+- **THE AI CAN AUTHOR SFX LIKE ANY OTHER ASSET.** A sound bank is a
+  first-class track: it has a card in the START NEW ASSET dialog, a real
+  compiling starter document, a `prompt_sfx`-taught grammar round, a
+  one-click **WAV** button on its card, and `AUTHOR A SOUND BANK` as a
+  one-click preset in the Plan Studio.
+- **WORLD BUILDING IS A PLAN.** The SCENE & WORLD preset teaches the
+  measure-first flow - `size` the candidate assets before placing them,
+  build terrain with loops, place by exact name, light it, save the
+  mode, then `world.validate` until clean - and the world's own
+  selection phase (STAGED / FULL asset list) is a setting on the
+  SETTINGS page now.
+- **SETTINGS GREW ITS LAST MISSING PIECE** (a world-builder card on the
+  global scope), the plan studio has its own SETUP door, and a socket
+  that hangs up mid-reply no longer prints a BrokenPipeError traceback
+  on the server console.
+
+---
 ## What's new in 2026.12.2-5 — the world, the whole library, and the batch door on the selection
 
 - **THE WORLD BUILDER'S TEXTURES RESPECT THE PAST** — clicking a texture
@@ -247,9 +341,9 @@ The first real statement in a source file picks the track. Each track has a tole
 | **Blocky 3D model** | `model` | Mobs, bosses, props with bones and keyframes | GLB, OBJ, box-model JSON, preview PNG |
 | **Smooth 3D prop** | `design` / `profile` | Printable parts, pipes, machines, vases | GLB, STL, OBJ, profile SVG, preview PNG |
 
-<img src="docs/examples.webp" alt="A mossy cobblestone texture, a blocky husk king model, and an L-bracket prop, each compiled from text" width="100%">
+<img src="docs/examples.png" alt="A blocky stalker model, a rusted iron texture, and a coffee mug prop, each compiled from text" width="100%">
 
-*Three real outputs, each compiled from a short text source: a 16×16 mossy cobble tile, the husk king mob, and an L bracket.*
+*Three real outputs, each compiled from a short text source: the stalker mob (model track), the rusted iron tile (texture track), and the coffee mug (prop track, revolved from a 2D profile).*
 
 ### `texture` — 2D procedural tiles
 
@@ -542,6 +636,54 @@ Or do the same loop visually in Studio v2:
 3. **Compile.** The report and preview update. Fix errors, adjust the prompt, repeat.
 4. **Export.** Download GLB, OBJ, STL, JSON, a commit ZIP, or the full repository.
 
+### Paste this into any AI — the guided round
+
+The block below is written to be pasted *into* an AI assistant (a website chat, an IDE agent, anything with a text box) so that IT can guide YOU through DesignBridge. It tells the AI what DesignBridge is, what the loop is, and what to ask you for at each step. Copy everything between the fences and hand it over as the first message of a chat.
+
+```text
+You are helping me drive DESIGNBRIDGE — a local, browser-based game-asset
+studio that turns short text sources into real files (GLB, OBJ, STL, PNG,
+WAV). I run the studio app myself; you never need to open a URL or a tool.
+Work with me in this loop:
+
+1. NAME THE GOAL — ask me, in one line, what I want to exist (a mob, a
+   texture set, a building, a sound bank, a whole block world).
+2. PICK THE DOOR — from my goal, tell me which studio screen to use:
+   - one asset  -> the workbench: I copy the STEP 1 prompt and paste it to
+     you; you reply with one fenced source document.
+   - many assets or the whole library -> AUTOMATE / PLAN STUDIO: I copy
+     the plan prompt; you reply with a plan JSON (the prompt teaches the
+     ops: create, compile, restyle, resize, world, world.validate ...).
+   - a block world -> the WORLD surface, or a plan that places my assets.
+   - sounds -> a SOUND BANK: you write `soundbank` documents of named
+     cues (thump, whoosh, chime, laser, roar ...) tuned with numbers.
+3. ANSWER WITH A COMPLETE DOCUMENT — never a diff or a fragment. Wrap the
+   source in one fenced block and send the WHOLE thing every round.
+4. READ MY REPORTS BACK — after each paste I will give you the compiler
+   report or the plan preview. Treat FAIL lines as your own compile log:
+   fix them and resend. Iterate until the report says PASS / clean.
+5. MEASURE BEFORE YOU PLACE — before placing library assets in a world,
+   ask me for the size read of the candidates so placements are flush and
+   scaled right, never guessed.
+6. STOP AND ASK — if a name, a folder, a palette or a scope is ambiguous,
+   ask me instead of inventing. Exact names only: no fuzzy picks.
+
+Never claim to have exported, saved or compiled anything yourself. I am
+your hands; you are my engineer. When we finish a round, tell me which
+export format fits my goal (models -> .glb/.json, textures -> .png/.jpg,
+sound banks -> .wav zip, everything -> repo zip).
+
+When I paste your reply into the studio's INTAKE, the round lands in the
+IMPORT LEDGER (AUTOMATE -> IMPORTS) with each model's destination, and
+the studio's UNDO can roll the whole paste back in one step - so tell me
+in your reply if a document is meant to REPLACE an existing asset (I
+will pick REPLACE for it in the dialog) and sign your batch like:
+
+  "signature": {"by": "ChatGPT", "chat": "the chat link", "note": "what this round is"}
+```
+
+The same loop, shown as screenshots: copy the prompt (Plan Studio or Step 1) → paste it to any AI → paste the reply back into the studio (paste box or intake) → read the report with the AI's help → export.
+
 The optional **Direct LLM Relay** sends the prompt straight from the server to an OpenAI-compatible, Gemini, or Ollama endpoint — useful when your browser cannot call the provider because of CORS.
 
 > **No tool calling required.** If the model can type a `<<<DESIGN>>>` block, it can ship an asset. If it can also run a shell, add `--runnable` and let it compile itself.
@@ -551,6 +693,19 @@ The optional **Direct LLM Relay** sends the prompt straight from the server to a
 ## The Studio
 
 There are two workbenches. Both are local, both save your work, and both export real files.
+
+
+### The studio, feature by feature — every screenshot below is real
+
+| | |
+|---|---|
+| **START NEW ASSET** — every track with its own card, the sound bank included. | <img src="docs/new-asset-dialog.png" alt="The START NEW ASSET dialog with VOXEL MODEL, CAD PROP, PBR TEXTURE, STRUCTURE, SOUND BANK and AUTO cards" width="100%"> |
+| **THE SOUND BANK CARD** — named cues with one-click PLAY, PLAY ALL, and the WAV download right on the card. What plays is, sample for sample, what the engine downloads. | <img src="docs/sfx-bank-card.png" alt="The SOUND BANK card listing cues with play buttons and a WAV export" width="100%"> |
+| **THE PLAN STUDIO** — one screen: the goal, the scope, the fields on the left; the live prompt with its COPY button and the paste-and-RUN box on the right. No tab dance. | <img src="docs/plan-studio.png" alt="The Plan Studio modal: task, presets, scope and fields on the left, the prompt and the paste box on the right" width="100%"> |
+| **THE SETTINGS PAGE** — one rail, every scope (engine, global, projects, folders), and per-scope editors: the palette, animation defaults, scoped defaults, the export format mapping, and the world builder's asset-list phase. | <img src="docs/settings-page.png" alt="The settings page with its scope rail and the export format mapping and world builder editors" width="100%"> |
+| **WORLD LIGHTING, BY HAND OR BY AI** — light zones with colour, reach, power, animation, the marker handle and the physical SIZE slider; GO TO flies you there and pings a beacon. | <img src="docs/world-lighting.png" alt="The world builder lighting card with zone rows and size sliders" width="100%"> |
+| **EXPORTS THAT SHOW THEIR WORK** — from eight assets up, the export is a job with a count, the current asset, an ETA and a working CANCEL. | <img src="docs/export-hud.png" alt="The export progress HUD showing 1 of 20 exported with a progress bar" width="100%"> |
+| **⌘K FROM ANYWHERE** — every action in the studio, searchable. | <img src="docs/command-palette.png" alt="The command palette" width="100%"> |
 
 ### Studio v2 — the spatial CAD IDE
 
@@ -751,9 +906,16 @@ python3 designbridge.py check design.db --json
 │   ├── vase.db              # twisted prop
 │   ├── bracket.db           # prismatic prop
 │   └── box.db               # assembly with lid
-├── docs/
-│   ├── studio-v2.webp       # Studio v2 screenshot
-│   └── examples.webp        # compiled-output sample
+├── docs/                   # the screenshots this README shows (all real)
+│   ├── studio-v2.png        # the full studio: viewport, rail, workbench
+│   ├── new-asset-dialog.png # every track, SFX included
+│   ├── sfx-bank-card.png    # the sound bank card: cues, PLAY, WAV
+│   ├── plan-studio.png      # PLAN STUDIO: prompt + paste on one screen
+│   ├── settings-page.png    # the settings page with its scope rail
+│   ├── world-lighting.png   # world lighting zones, size sliders
+│   ├── export-hud.png       # the export progress HUD
+│   ├── command-palette.png  # ⌘K
+│   └── examples.png         # compiled-output samples
 ├── GEOMETRY_GUIDE.md        # how-to-think for the parametric prop track
 ├── requirements.txt         # not needed by the stdlib core or studio server
 └── README.md

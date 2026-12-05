@@ -25,6 +25,16 @@
     return r.prompt;
   }
 
+  /* THE PLAN STUDIO IS THE ONE DOOR NOW (2026.12.4-9). "Build it in
+   * steps", "Run a plan" and "What can the AI do" used to be three
+   * confusing, overly long button names for one round trip; they are one
+   * modal with two stages - CONFIGURE & PROMPT AI and PASTE & EXECUTE
+   * PLAN (see 67-plan-steps.js). The helpers below stay: the studio's
+   * execute tab renders previews and runs replies through them. */
+  async function openRunbook() {
+    openPlanStudio('execute');
+  }
+
   /* Same dry-run discipline as the slotmap door: every step is checked
    * against the real studio while the operator types, so a plan that
    * renames the wrong asset or binds a colour that does not exist is
@@ -141,86 +151,10 @@
     ['danger', 'cleanup / delete', 'tidy the library; delete assets (needs your approval at a stop)'],
   ];
 
-  async function openRunbook() {
-    const text = await askText({
-      title: 'RUN A PLAN', label: 'the plan / runbook JSON reply',
-      wide: true, multiline: true, confirmLabel: 'RUN IT',
-      icon: 'route',
-      help: 'One JSON object with a "steps" array - the AI\u2019s reply, or any text containing it. '
-          + 'With stage / ask_human / relay steps it walks as a PLAN (pages, stops). Every step is '
-          + 'checked against the real studio before anything runs. Ctrl+Enter to run.',
-      value: '',
-      previewLabel: 'WHAT WILL RUN',
-      previewHint: '<span class="text-zinc-500">Paste the plan. Every step is checked before anything runs.</span>',
-      onInput: (txt) => previewRunbook(txt),
-      // The prompt that writes the plan travels WITH the door: the round
-      // trip used to start in another tab, which made "run a plan" a
-      // two-place ritual for no reason. Copy it, or paste the reply
-      // straight from the clipboard, without leaving this popup.
-      actions: [
-        { label: 'COPY THE PLAN PROMPT', icon: 'content_copy',
-          title: 'Copy the prompt that asks an AI to write this plan (it lists your real assets, folders and locks)',
-          run: async () => {
-            try {
-              const txt = await withBusy('BUILDING THE PROMPT…', () => runbookPromptFor());
-              await copyTextRobust(txt);
-              toast('PLAN PROMPT COPIED',
-                'Paste it to your AI, then paste its reply here and press RUN IT.', 'ok');
-            } catch (err) { toast('COPY FAILED', err.message, 'err'); }
-          } },
-        { label: 'BUILD IT IN STEPS', icon: 'checklist',
-          title: 'Scope, fields, task — pick what this round needs BEFORE the AI plans anything. The prompt that comes out is as small as the round itself, so it always copies',
-          run: async () => { askClose(null); openPlanSteps(); } },
-        { label: 'WHAT CAN THE AI DO?', icon: 'menu_book',
-          title: 'Every operation the AI can put in a plan — the full vocabulary, so you know what to ask for',
-          run: () => {
-            askInfo({
-              icon: 'menu_book', title: 'THE PLAN VOCABULARY', ok: 'GOT IT',
-              body: `<div class="flex flex-col gap-1.5">`
-                + `<div class="font-mono text-[10px] text-zinc-400 leading-relaxed">Every feature of this studio is an op the AI can emit in its plan JSON. Ask for them by name; the plan prompt teaches them with your real library state.</div>`
-                + RUNBOOK_OPS_CHEATSHEET.map(([, name, what]) =>
-                  `<div class="px-2.5 py-1.5 rounded-xl bg-black/30 border border-white/[0.07] flex flex-col">`
-                  + `<span class="font-mono text-[10px] font-bold text-emerald-300">${escapeHtml(name)}</span>`
-                  + `<span class="font-mono text-[9.5px] text-zinc-400 leading-snug">${escapeHtml(what)}</span></div>`).join('')
-                + `</div>`,
-            });
-          } },
-        { label: 'PASTE FROM CLIPBOARD', icon: 'content_paste',
-          title: 'Paste the clipboard into the field',
-          run: async () => {
-            try {
-              const clip = await navigator.clipboard.readText();
-              if (!clip) { toast('CLIPBOARD EMPTY', 'Copy the AI reply first.', 'warn'); return; }
-              const area = document.getElementById('ask-area');
-              area.value = clip;
-              area.dispatchEvent(new Event('input', { bubbles: true }));
-            } catch (err) { toast('PASTE FAILED', err.message, 'err'); }
-          } },
-      ],
-    });
-    if (text === null || !String(text).trim()) return;
-    if (replyIsAPlan(text)) { openPlanRunner(text); return; }
-    try {
-      const r = await withBusy('RUNNING THE PLAN\u2026', () => apiCall('/api/runbook/apply', {
-        method: 'POST', body: JSON.stringify({ text }),
-      }));
-      if (!r.ok) throw new Error(r.error || 'The runbook could not be read.');
-      // The apply response carries the refreshed projects/folders/batches,
-      // so the tree, revision rail and viewport all come back in one pass.
-      await afterMutation(r, 'PLAN RUN',
-        `${(r.counts || {}).done || 0} step(s) done`
-        + ((r.counts || {}).failed ? `, ${(r.counts || {}).failed} skipped` : ''), 'ok');
-      const lines = (r.steps || []).map(s =>
-        `${s.ok ? '\u2713' : '\u2717'} ${s.title} :: ${s.detail}`).join('\n');
-      await askConfirm({
-        title: 'RUNBOOK RESULTS',
-        body: lines || 'Nothing ran.',
-        confirmLabel: 'DONE',
-      });
-    } catch (err) {
-      toast('RUNBOOK FAILED', err.message, 'err');
-    }
-  }
+  /* The old one-dialog door lives on only as the Plan Studio's execute
+   * tab (67-plan-steps.js paintPlanExecute). This stub keeps every
+   * existing caller - the command palette, the AUTOMATE panel, the
+   * prompts shelf - pointed at the ONE unified door. */
 
   /* The prompts-panel callout buttons: copy the prompt without hunting for
    * the shelf row, and open the door directly. */

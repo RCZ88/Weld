@@ -535,7 +535,9 @@
         return { cell, placeAt: place, normal: [n.x, n.y, n.z] };
       }
     }
-    // Assets standing in the world are solid ground too.
+    // Assets standing in the world are solid ground too. The exact hit
+    // height rides along (hitY) so a block placed on top of an asset can
+    // sit FLUSH on its real surface instead of floating a cell above.
     if (worldAssetsGroup && worldAssetsGroup.children.length) {
       const hits = rc.intersectObjects(worldAssetsGroup.children, true);
       if (hits.length) {
@@ -543,7 +545,7 @@
         const p = h.point, n = h.face ? h.face.normal : new THREE.Vector3(0, 1, 0);
         return { cell: [Math.floor(p.x), Math.floor(p.y - 0.01), Math.floor(p.z)],
                  placeAt: [Math.floor(p.x), Math.floor(p.y + 0.99), Math.floor(p.z)],
-                 normal: [n.x, n.y, n.z] };
+                 normal: [n.x, n.y, n.z], onAsset: true, hitY: p.y };
       }
     }
     // The empty ground: y=0.
@@ -562,25 +564,64 @@
     return x >= 0 && y >= 0 && z >= 0 && x < sx && y < sy && z < sz;
   }
 
-  /* THE FLUSH SNAP. "have we made it so we can stack stuff on top of the
-   * other without the gaps?" Now yes: placing against a block's TOP
-   * face lands the new block exactly on that block's real surface - a
-   * cube on a slab sits at the half-cell (yoff=.5), a slab on a quarter
-   * plate at .25 - instead of one whole cell higher with a gap below.
-   * Side faces and full blocks keep the integer grid, exactly as before. */
+  /* THE FLUSH SNAP - THE STACKING GRID. "have we made it so we can stack
+   * stuff on top of the other without the gaps?" - and the operator's own
+   * GCD idea: take every form's height in 1/8-block steps, take the
+   * GREATEST COMMON DIVISOR of those, and snap every landing to that
+   * grid. Every combination and permutation of forms then stacks flush -
+   * cube on slab (yoff .5), slab on plate (.25), plate on plate on plate
+   * (.25+.25=.5) - because every height is a multiple of the grid.
+   *
+   * Three flush lands this answers:
+   *   TOP face    - the new block sits on the neighbour's real surface;
+   *   SIDE face   - the new block INHERITS the neighbour's yoff, so a
+   *                 row raised on slabs stays raised instead of dropping
+   *                 one block to the floor with a gap below;
+   *   ASSET top   - blocks land flush on a placed model's real top, from
+   *                 the exact ray hit height, snapped to the same grid. */
   const WORLD_FORM_HEIGHT = {
     cube: 1, slab_half: .5, plate_quarter: .25, stair: 1, slope_45: 1,
     slope_corner: 1, chamfer_edge: 1, column: 1, girder: 1, corbel_arch: 1,
     channel_trough: 1, trim_edge: .25,
   };
+  /* The stacking grid: GCD of all form heights, in eighths of a block.
+   * For the twelve core forms that is 2 eighths - a quarter block. */
+  const STACK_EIGHTHS = (() => {
+    const gcd = (a, b) => b ? gcd(b, a % b) : a;
+    let g = 0;
+    Object.values(WORLD_FORM_HEIGHT).forEach(h => {
+      const e = Math.round(h * 8);
+      if (e > 0) g = gcd(g, e);
+    });
+    return g || 8;
+  })();
+  const snapEighths = y => Math.round(y * 8 / STACK_EIGHTHS) * STACK_EIGHTHS / 8;
   function worldFlushPlace(target) {
     const n = (target && target.normal) || [0, 0, 0];
-    if (!(n[1] > 0.5)) return { at: (target ? target.placeAt : [0,0,0]).slice(), yoff: 0 };
+    // ON TOP OF A PLACED ASSET: the ray's own hit height IS the surface.
+    // Land flush on it, snapped to the stacking grid, instead of a whole
+    // cell above the model's head.
+    if (target && target.onAsset && n[1] > 0.5 && isFinite(target.hitY)) {
+      const y = Math.floor(target.hitY + 1e-6);
+      const frac = snapEighths(Math.min(.99, Math.max(0, target.hitY - y)));
+      return { at: [target.placeAt[0], y, target.placeAt[2]], yoff: frac };
+    }
+    if (!(n[1] > 0.5)) {
+      // A SIDE face: inherit the neighbour's lift, so raised rows stay
+      // flush. The neighbour is the block INSIDE the clicked face.
+      const cell = target && target.cell;
+      if (cell) {
+        const c = world.blocks.get(worldKey(cell[0], cell[1], cell[2]));
+        const ny = c ? (+c.yoff || 0) : 0;
+        if (ny) return { at: (target.placeAt || [0, 0, 0]).slice(), yoff: ny };
+      }
+      return { at: (target ? target.placeAt : [0, 0, 0]).slice(), yoff: 0 };
+    }
     const cell = target.cell || [0, 0, 0];
     const c = world.blocks.get(worldKey(cell[0], cell[1], cell[2]));
     if (!c) return { at: target.placeAt.slice(), yoff: 0 };
     const top = (WORLD_FORM_HEIGHT[c.form] || 1) + (+c.yoff || 0);
-    const frac = Math.round((top % 1) * 4) / 4;
+    const frac = snapEighths(top % 1);
     if (!frac) return { at: target.placeAt.slice(), yoff: 0 };   // a full top: the integer grid
     return { at: [cell[0], cell[1] + Math.floor(top), cell[2]], yoff: frac };
   }
@@ -1135,6 +1176,9 @@
       world = blankWorld(w.name, w.size);
       world.id = r.id;
       world.sun = w.sun || world.sun;
+      // The lighting rig (zones + named modes) rides the saved document;
+      // without this a loaded world came back with no local lights.
+      world.lighting = w.lighting || { zones: [], scenarios: {}, active: '' };
       world.materials = w.materials || world.materials;
       world.assets = (w.assets || []).slice();
       world.tex = w.tex || {};
@@ -1192,11 +1236,63 @@
     toast('NEW WORLD', `${sz.join(' x ')} — fill a ground first (tool 5, drag a rectangle).`, 'ok');
   }
 
+  /** The COMPILED PREVIEW CARD (2026.12.4-8/-9): what a pasted world
+   *  document would really do - exact blocks added/removed/net, distinct
+   *  varieties with per-type counts, placed assets, the affected bounding
+   *  box - straight from the server's compileReport, the same numbers the
+   *  apply will produce. When the batch exceeds the caution lines (10,000
+   *  blocks / 250 assets), the card carries the warning banner and the
+   *  explicit confirmation checkbox, and APPLY stays locked until it is
+   *  ticked - a runaway AI loop cannot silently stall the viewport. */
+  function worldCompileCardHTML(cr, confirmNeeded, confirmed) {
+    if (!cr) return '';
+    const warn = (cr.warnings || []);
+    const overBlocks = (cr.blocksAdded || 0) > 10000;
+    const overAssets = (cr.assetsPlaced || 0) > (cr.assetCap || 250);
+    const rows = (cr.blockBreakdown || []).slice(0, 14);
+    const maxN = Math.max(1, ...rows.map(r => r.count || 0));
+    const bnd = cr.bounds;
+    return `<div class="wcompile-card">
+      <div class="flex items-center gap-1.5">
+        <span class="material-symbols-outlined text-[12px] text-sky-300">analytics</span>
+        <span class="font-mono text-[10px] font-bold text-zinc-200 uppercase tracking-wide">Compiled preview</span>
+        <span class="font-mono text-[9px] text-zinc-500">${cr.rawOps || 0} written ${cr.expandedOps > cr.rawOps ? '→ ' + cr.expandedOps + ' expanded' : ''}</span>
+      </div>
+      <div class="wcompile-rows">
+        <span class="wcompile-stat"><b>${(cr.blocksAdded || 0).toLocaleString()}</b> blocks added</span>
+        <span class="wcompile-stat down"><b>${(cr.blocksRemoved || 0).toLocaleString()}</b> removed</span>
+        <span class="wcompile-stat ${ (cr.netBlockDelta || 0) < 0 ? 'down' : 'up' }"><b>${(cr.netBlockDelta || 0) > 0 ? '+' : ''}${(cr.netBlockDelta || 0).toLocaleString()}</b> net</span>
+        <span class="wcompile-stat"><b>${cr.uniqueBlockTypes || 0}</b> varieties</span>
+        <span class="wcompile-stat"><b>${cr.assetsPlaced || 0}</b> assets placed</span>
+        ${bnd ? `<span class="wcompile-stat"><b>${bnd.size ? bnd.size[0] + '×' + bnd.size[1] + '×' + bnd.size[2] : '—'}</b> bounds</span>` : ''}
+      </div>
+      ${rows.length ? `<div class="wcompile-breakdown">${rows.map(r => `
+        <div class="wcompile-brow"><span class="n">${(r.count || 0).toLocaleString()}</span>
+          <span class="f">${escapeHtml(r.form || '?')}</span>
+          <span>${escapeHtml(r.block || '?')}</span>
+          <span class="bar" style="width:${Math.max(4, Math.round((r.count || 0) / maxN * 120))}px"></span></div>`).join('')}
+        ${(cr.blockBreakdown || []).length > 14 ? `<div class="wcompile-brow" style="color:#71717a">… ${(cr.blockBreakdown || []).length - 14} more variety(ies)</div>` : ''}
+      </div>` : ''}
+      ${warn.map(w => `<div class="wcompile-warn">⚠ ${escapeHtml(w)}</div>`).join('')}
+      ${confirmNeeded ? `
+      <div class="wcompile-warn">
+        <b>THIS BATCH IS BIG.</b> ${overBlocks ? `${(cr.blocksAdded || 0).toLocaleString()} blocks would be written (over the 10,000 caution line) — meshing a batch this big can stall the viewport for a moment. ` : ''}${overAssets ? `${cr.assetsPlaced} asset placements exceed the ${cr.assetCap || 250}-asset budget. ` : ''}Confirm deliberately.
+      </div>
+      <label class="wcompile-confirm"><input type="checkbox" id="wcompile-ok" ${confirmed ? 'checked' : ''}/>
+        I know — place exactly this batch</label>` : ''}
+    </div>`;
+  }
+
   /** PASTE OPS: the AI's door. Preview, then apply - never blind.
    *  The box is a WIDE MULTILINE paste area - a world-ops reply is
    *  hundreds of lines, and it used to arrive in a one-line input with
    *  a RENAME button on it. A live PREVIEW parses the JSON as it is
-   *  pasted, so "NOT JSON" happens while typing, not after OK. */
+   *  pasted (a debounced COMPILED dry-run under 50 KB), so "NOT JSON"
+   *  happens while typing and the real block impact is on screen before
+   *  OK is ever pressed. */
+  let worldPasteAutoTimer = null;
+  let worldPasteAutoSeq = 0;
+
   async function worldPasteOps() {
     const txt = await askText({
       title: 'PASTE WORLD JSON',
@@ -1207,23 +1303,42 @@
       confirmLabel: 'PREVIEW THE OPS',
       placeholder: '{\n  "format": "db.world.ops.v1",\n  "world": "riverside camp",\n  "ops": [\n    {"op": "place", "at": [10,1,10], "block": {"form": "cube", "mat": "planks"}}\n  ]\n}',
       previewLabel: 'WHAT THE STUDIO READS',
-      previewHint: '<span class="text-zinc-500">Paste the ops. The JSON is parsed as you type.</span>',
+      previewHint: '<span class="text-zinc-500">Paste the ops. The JSON is parsed as you type; small payloads also get a live compiled dry-run.</span>',
       onInput: (val) => {
         const m = val.match(/\{[\s\S]*\}/);
         if (!m) { setWorldPastePreview(val.trim() ? '<span class="text-amber-300">no JSON object yet…</span>' : ''); return; }
-        try {
-          const doc = JSON.parse(m[0]);
-          const ops = Array.isArray(doc.ops) ? doc.ops : [];
-          const count = {};
-          ops.forEach(o => { const k = String((o && o.op) || '?'); count[k] = (count[k] || 0) + 1; });
-          const light = ops.filter(o => String(o && o.op || '').startsWith('light.'));
-          setWorldPastePreview(
-            `<span class="text-emerald-300">${ops.length} op(s)</span>`
-            + (Object.keys(count).length ? ` · ${Object.entries(count).slice(0, 10).map(([k, v]) => `${k}×${v}`).join(', ')}` : '')
-            + (light.length ? ` · <span class="text-sky-300">${light.length} lighting op(s)</span>` : ''));
-        } catch (err) {
+        let doc = null;
+        try { doc = JSON.parse(m[0]); } catch (err) {
           setWorldPastePreview(`<span class="text-amber-300">still parsing… ${escapeHtml(String(err.message).slice(0, 60))}</span>`);
+          return;
         }
+        const ops = Array.isArray(doc.ops) ? doc.ops : [];
+        const count = {};
+        ops.forEach(o => { const k = String((o && o.op) || '?'); count[k] = (count[k] || 0) + 1; });
+        const light = ops.filter(o => String(o && o.op || '').startsWith('light.'));
+        setWorldPastePreview(
+          `<span class="text-emerald-300">${ops.length} op(s)</span>`
+          + (Object.keys(count).length ? ` · ${Object.entries(count).slice(0, 10).map(([k, v]) => `${k}×${v}`).join(', ')}` : '')
+          + (light.length ? ` · <span class="text-sky-300">${light.length} lighting op(s)</span>` : '')
+          + (m[0].length < 50000
+            ? ` <span class="text-zinc-600">· compiled check running…</span>`
+            : ` <span class="text-zinc-600">· over 50 KB — the compiled check runs on PREVIEW</span>`));
+        // The auto dry-run: payloads under 50 KB get the REAL compiled
+        // numbers while typing - debounced, sequenced, cancellable.
+        clearTimeout(worldPasteAutoTimer);
+        if (m[0].length >= 50000) return;
+        const seq = ++worldPasteAutoSeq;
+        worldPasteAutoTimer = setTimeout(async () => {
+          try {
+            const prev = await apiCall('/api/world/apply', {
+              method: 'POST', body: JSON.stringify({ ...doc, apply: false }) }, true);
+            if (seq !== worldPasteAutoSeq) return;
+            setWorldPastePreview(worldCompileCardHTML(prev.compileReport, false, false), 'THE COMPILED PREVIEW');
+          } catch (err) {
+            if (seq !== worldPasteAutoSeq) return;
+            setWorldPastePreview(`<span class="text-red-300">${escapeHtml(String(err.message || err).slice(0, 220))}</span>`, 'THE COMPILED PREVIEW');
+          }
+        }, 900);
       },
       actions: [
         { label: 'PASTE FROM CLIPBOARD', icon: 'content_paste',
@@ -1243,33 +1358,53 @@
       const m = txt.match(/\{[\s\S]*\}/);
       doc = JSON.parse(m ? m[0] : txt);
     } catch (err) { toast('NOT JSON', err.message, 'err'); return; }
+    let prev = null;
     try {
-      const prev = await withBusy('CHECKING THE OPS…', () => apiCall('/api/world/apply', {
+      prev = await withBusy('CHECKING THE OPS…', () => apiCall('/api/world/apply', {
         method: 'POST', body: JSON.stringify({ ...doc, apply: false }) }));
-      const n = prev.changes || 0;
-      const rep = (prev.report || []).slice(0, 6).join('\n');
-      askConfirm({
-        title: 'APPLY THE WORLD OPS?',
-        body: `${n} change(s) to ${prev.name}.\n${rep}`,
-        confirmLabel: 'APPLY',
-      }).then(async go => {
-        if (!go) return;
-        const r = await withBusy('APPLYING…', () => apiCall('/api/world/apply', {
-          method: 'POST', body: JSON.stringify({ ...doc, apply: true }) }));
-        await worldLoad(r.name);
-        toast('WORLD OPS APPLIED', `${r.changes} change(s)`, 'ok');
-        // The transient layer: sound cues, particles, projectiles, camera
-        // shake - played once, never saved. A moment is not a block.
-        worldPlayEvents(r.events || []);
-      });
-    } catch (err) { toast('OPS REJECTED', err.message, 'err'); }
+    } catch (err) { toast('OPS REJECTED', String(err.message || err), 'err'); return; }
+    const cr = prev.compileReport || {};
+    const needsConfirm = (cr.blocksAdded || 0) > 10000
+      || (cr.assetsPlaced || 0) > (cr.assetCap || 250);
+    // The compiled preview card IS the confirmation: exact numbers, the
+    // warning banner, and - over the caution lines - a checkbox that
+    // unlocks APPLY. Nothing big runs on one accidental click.
+    const go = await askConfirm({
+      title: needsConfirm ? 'APPLY THIS BIG BATCH?' : 'APPLY THE WORLD OPS?',
+      icon: 'data_object',
+      bodyHtml: `<div class="font-mono text-[10px] text-zinc-400 leading-snug mb-1.5">
+          ${prev.changes || 0} change(s) on <b class="text-zinc-200">${escapeHtml(prev.name)}</b></div>`
+        + (prev.report || []).slice(0, 4).map(r =>
+          `<div class="font-mono text-[9.5px] text-zinc-500 mb-0.5">${escapeHtml(r)}</div>`).join('')
+        + worldCompileCardHTML(cr, needsConfirm, false),
+      confirmLabel: needsConfirm ? 'APPLY — LOCKED UNTIL CONFIRMED' : 'APPLY',
+      gate: needsConfirm ? '#wcompile-ok' : null,
+    });
+    if (!go) return;
+    try {
+      const r = await withBusy('APPLYING…', () => apiCall('/api/world/apply', {
+        method: 'POST', body: JSON.stringify({ ...doc, apply: true }) }));
+      await worldLoad(r.name);
+      const rc = r.compileReport || {};
+      toast('WORLD OPS APPLIED',
+        `${r.changes} change(s)`
+        + (rc.blocksAdded ? ` · ${rc.blocksAdded.toLocaleString()} block(s) written` : '')
+        + (rc.assetsPlaced ? ` · ${rc.assetsPlaced} asset(s)` : ''), 'ok');
+      // The transient layer: sound cues, particles, projectiles, camera
+      // shake - played once, never saved. A moment is not a block.
+      worldPlayEvents(r.events || []);
+    } catch (err) { toast('OPS REJECTED', String(err.message || err), 'err'); }
   }
 
-  function setWorldPastePreview(html) {
+  function setWorldPastePreview(html, label) {
     const host = document.getElementById('ask-preview');
     const wrap = document.getElementById('ask-preview-wrap');
     if (!host || !wrap) return;
     host.innerHTML = html || '';
+    if (label) {
+      const cap = document.getElementById('ask-preview-label');
+      if (cap) cap.textContent = label;
+    }
     wrap.classList.toggle('hidden', !html);
   }
 
@@ -1800,7 +1935,10 @@
       <div class="flex flex-col gap-1 px-2 py-1.5 rounded-xl bg-black/30 border border-amber-300/15">
         <div class="flex items-center justify-between">
           <span class="font-mono text-[9px] text-amber-200/90 uppercase tracking-wider">Lighting</span>
-          <span class="font-mono text-[8.5px] text-zinc-600" id="world-light-hint">zones + modes</span>
+          <span class="flex items-center gap-1">
+            <button id="world-light-gizmos" class="px-1.5 py-0.5 rounded-full font-mono text-[8px] font-semibold border border-white/10 bg-white/20 text-zinc-100 tactile-btn" title="Show or hide the light markers in the viewport - the glowing orbs, reach spheres and ground rings. The lights keep shining either way.">GIZMOS</button>
+            <span class="font-mono text-[8.5px] text-zinc-600" id="world-light-hint">zones + modes</span>
+          </span>
         </div>
         <div class="flex flex-col gap-1 max-h-40 overflow-y-auto pr-0.5" id="world-light-zones">
           <div class="font-mono text-[9px] text-zinc-600 px-1">no light zones yet</div>

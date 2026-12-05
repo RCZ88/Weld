@@ -162,7 +162,12 @@
     return new Promise(res => { askResolve = res; });
   }
 
-  /** Returns a Promise of true/false. */
+  /** Returns a Promise of true/false.
+   *  opts.bodyHtml renders rich content (a preview card, a breakdown table)
+   *  instead of plain text; opts.gate ('#id-of-a-checkbox') starts the OK
+   *  button DISABLED and enables it only when that checkbox is ticked -
+   *  the big-batch confirmation the world paste door needs, so a runaway
+   *  12,000-block apply never runs on one accidental click. */
   function askConfirm(opts) {
     const o = opts || {};
     renderAskActions(o);
@@ -170,7 +175,12 @@
     document.getElementById('ask-icon-wrap').className = 'w-7 h-7 rounded-lg flex items-center justify-center shrink-0 border '
       + (o.danger ? 'bg-red-500/15 border-red-400/30 text-red-300' : 'bg-white/10 border-white/20 text-zinc-100');
     document.getElementById('ask-title').textContent = o.title || 'Are you sure?';
-    document.getElementById('ask-body').textContent = o.body || '';
+    const body = document.getElementById('ask-body');
+    if (o.bodyHtml) {
+      body.innerHTML = o.bodyHtml || '';
+    } else {
+      body.textContent = o.body || '';
+    }
     document.getElementById('ask-field').classList.add('hidden');
     const _sr = document.getElementById('ask-scope-row');
     _sr.classList.add('hidden'); _sr.classList.remove('flex'); _sr.innerHTML = '';
@@ -180,6 +190,20 @@
     ok.className = 'px-5 py-2 rounded-full font-mono text-xs font-bold tactile-btn '
       + (o.danger ? 'bg-red-500/90 hover:bg-red-500 text-white'
                   : 'bg-white hover:bg-zinc-100 text-zinc-950 shadow-glow-white');
+    if (o.gate) {
+      // THE GATE: OK stays locked until the named checkbox is ticked.
+      ok.disabled = true;
+      ok.style.opacity = '0.45';
+      const sync = () => {
+        const box = document.querySelector(o.gate);
+        ok.disabled = !(box && box.checked);
+        ok.style.opacity = (box && box.checked) ? '1' : '0.45';
+      };
+      setTimeout(() => {
+        const box = document.querySelector(o.gate);
+        if (box) box.addEventListener('change', sync);
+      }, 0);
+    }
     askModal.classList.remove('hidden');
     askModal.classList.add('flex');
     setTimeout(() => ok.focus(), 20);

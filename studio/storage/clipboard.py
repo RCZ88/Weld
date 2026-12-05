@@ -62,7 +62,14 @@ class ClipboardMixin:
 
     def journal(self, kind: str, label: str, undo: dict, redo: dict) -> None:
         """Record one operation. undo/redo are plain-JSON op descriptions the
-        _apply_op executor knows how to run."""
+        _apply_op executor knows how to run - a single op dict or a LIST of
+        them (one Ctrl+Z for a whole multi-write action).
+
+        Suppressed while a composite writer (an intake round, a redo) is mid-
+        flight, so only the ONE entry the operator thinks in lands - never
+        one per document."""
+        if getattr(self, "_journal_suppress", False):
+            return
         data = self._journal_read()
         # A new action forgets the redo branch, the way every undo stack works.
         cursor = max(0, min(int(data.get("cursor") or 0), len(data["entries"])))
@@ -76,6 +83,20 @@ class ClipboardMixin:
         data["cursor"] = len(data["entries"])
         self._journal_write(data)
 
+    def _capture_head_row(self, project_id: str) -> dict:
+        """The head revision's content row, JSON-safe - what a REPLACE or a
+        TAKE is about to overwrite, so undo can put the exact bytes back."""
+        with self._connect() as conn:
+            proj = conn.execute("SELECT head_commit_id FROM projects WHERE id=?",
+                                (project_id,)).fetchone()
+            if not proj:
+                return {}
+            c = conn.execute("SELECT * FROM commits WHERE project_id=? AND id=?",
+                             (project_id, proj["head_commit_id"])).fetchone()
+        if not c:
+            return {}
+        return {k: c[k] for k in c.keys()}
+
     def undo_state(self) -> dict:
         data = self._journal_read()
         cursor = int(data.get("cursor") or 0)
@@ -88,6 +109,30 @@ class ClipboardMixin:
             "depth": cursor,
         }
 
+    def journal_entries(self, limit: int = 40) -> dict:
+        """The journal itself, newest first - what the header's HISTORY
+        popover lists: everything the studio did that can be undone."""
+        data = self._journal_read()
+        cursor = int(data.get("cursor") or 0)
+        entries = data["entries"]
+        out = []
+        for i, e in enumerate(entries):
+            out.append({
+                "id": e.get("id"), "kind": e.get("kind"),
+                "label": e.get("label"), "at": e.get("at"),
+                # applied = live in the workspace (undo walks back through
+                # these); undone = already rolled back (redo re-applies).
+                "state": "applied" if i < cursor else "undone",
+                "isNext": i == cursor - 1,
+            })
+        out.reverse()
+        return {"ok": True, "entries": out[:max(1, min(int(limit or 40), 200))],
+                "canUndo": cursor > 0, "canRedo": cursor < len(entries),
+                "undoLabel": entries[cursor - 1]["label"] if cursor > 0 else "",
+                "redoLabel": entries[cursor]["label"] if cursor < len(entries) else "",
+                "depth": cursor,
+                "file": self._journal_path.name}
+
     def undo(self) -> dict:
         data = self._journal_read()
         cursor = int(data.get("cursor") or 0)
@@ -95,9 +140,21 @@ class ClipboardMixin:
             return {"ok": False, "error": "Nothing to undo."}
         entry = data["entries"][cursor - 1]
         try:
+            # Applying an op must never journal: a redo that re-runs an
+            # intake would otherwise file a second entry for the same paste.
+            self._journal_suppress = True
+            self._journal_active_entry = entry
             note = self._apply_op(entry["undo"], undoing=True)
         except Exception as exc:
             return {"ok": False, "error": f"Undo failed: {exc}"}
+        finally:
+            self._journal_suppress = False
+            self._journal_active_entry = None
+        # Re-read before moving the cursor: a replay-style redo (reintake,
+        # reapply_resize) may have REWRITTEN its entry's undo mid-flight to
+        # reference the fresh ids it just minted - writing the stale copy
+        # read before the apply would silently drop that repair.
+        data = self._journal_read()
         data["cursor"] = cursor - 1
         self._journal_write(data)
         boot = self.get_bootstrap_state()
@@ -114,9 +171,15 @@ class ClipboardMixin:
             return {"ok": False, "error": "Nothing to redo."}
         entry = entries[cursor]
         try:
+            self._journal_suppress = True
+            self._journal_active_entry = entry
             note = self._apply_op(entry["redo"], undoing=False)
         except Exception as exc:
             return {"ok": False, "error": f"Redo failed: {exc}"}
+        finally:
+            self._journal_suppress = False
+            self._journal_active_entry = None
+        data = self._journal_read()
         data["cursor"] = cursor + 1
         self._journal_write(data)
         boot = self.get_bootstrap_state()
@@ -129,7 +192,16 @@ class ClipboardMixin:
     # the op executor - one place that knows how to run every op, in both
     # directions, so undo and redo can never drift apart
     # ------------------------------------------------------------------
-    def _apply_op(self, op: dict, undoing: bool) -> str:
+    def _apply_op(self, op, undoing: bool) -> str:
+        # A composite op: a LIST of ops run in order - one journal entry,
+        # several writes, undone and redone as the one action they were.
+        if isinstance(op, list):
+            notes = []
+            for one in op:
+                n = self._apply_op(one, undoing=undoing)
+                if n:
+                    notes.append(n)
+            return "; ".join(notes) if notes else ""
         what = str((op or {}).get("op") or "")
         if what == "restore_project":
             return self._restore_project(op.get("data") or {}, op.get("wasActive") or False)
@@ -177,7 +249,225 @@ class ClipboardMixin:
             return f"{len(out.get('pastedIds') or [])} cop{'y' if len(out.get('pastedIds') or []) == 1 else 'ies'} made again"
         if what == "noop":
             return ""
+        # ---- the mutation hooks (2026.12.5-2): takes, replaces, creates,
+        # resizes and whole pasted rounds are undoable too. "the history
+        # system should be like for most of the actions."
+        if what == "drop_commits":
+            # Undo of a new take (or of the versions a paste filed): remove
+            # the commit rows that were added, walk the head pointer back to
+            # each commit's parent, park the artifacts in the trash.
+            n = 0
+            for d in op.get("list") or []:
+                try:
+                    self._drop_commit(str(d.get("projectId") or ""),
+                                      str(d.get("commitId") or ""))
+                    n += 1
+                except Exception:
+                    pass
+            return f"{n} revision(s) rolled back"
+        if what == "restore_heads":
+            # Undo of a replace: the overwritten head revision's exact row
+            # goes back, artifact files included.
+            n = 0
+            for d in op.get("list") or []:
+                try:
+                    self._restore_head_row(str(d.get("projectId") or ""),
+                                           d.get("row") or {})
+                    n += 1
+                except Exception:
+                    pass
+            return f"{n} replaced revision(s) restored"
+        if what == "recreate_project":
+            # Redo of a create: the asset is inserted again from the stored
+            # payload (a NEW id if the slug is taken, like any create).
+            self._insert_project(op.get("payload") or {})
+            return "asset created again"
+        if what == "restore_commit":
+            # Redo of a dropped take: the EXACT revision row goes back (same
+            # id, same bytes), the head pointer walks forward onto it. The
+            # inverse of _drop_commit, so undo/redo can never drift.
+            return self._restore_commit_row(str(op.get("projectId") or ""),
+                                            op.get("row") or {})
+        if what == "reintake":
+            # Redo of a pasted round: the same payload runs through the same
+            # door. The replay mints NEW asset ids, so the entry's undo is
+            # rewritten to reference what THIS replay actually wrote - the
+            # next Ctrl+Z walks back the real rows, not stale ones.
+            payload = dict(op.get("payload") or {})
+            payload["redoReplay"] = True
+            boot = self.intake_documents(payload)
+            self._rewrite_active_undo(self.intake_undo_ops(boot.get("intake") or []))
+            return "the paste filed again"
+        if what == "reapply_take":
+            # Legacy redo of a new take, kept for journals written by older
+            # builds. Compiles again (a fresh id); the entry's undo follows.
+            boot = self.compile_and_save(op.get("payload") or {})
+            return "revision re-applied"
+        if what == "replace_head_again":
+            self.replace_head_commit(op.get("payload") or {})
+            return "head replaced again"
+        if what == "reapply_resize":
+            boot = self.resize_documents(op.get("body") or {})
+            # Same self-heal as reintake: the replay minted new revisions,
+            # so the entry's undo drops what the replay actually created.
+            made = [{"projectId": r.get("id"), "commitId": r.get("commitId")}
+                    for r in (boot.get("resize") or [])
+                    if r.get("ok") and r.get("commitId")]
+            if made:
+                self._rewrite_active_undo({"op": "drop_commits", "list": made})
+            return "resize applied again"
         raise ValueError(f"unknown journal op {what!r}")
+
+    # ------------------------------------------------------------------
+    # take/replace rollback helpers (2026.12.5-2)
+    # ------------------------------------------------------------------
+    def intake_undo_ops(self, results) -> list:
+        """The composite undo for ONE pasted round, built from its results:
+        remove the assets it created, drop the commits it added, restore the
+        heads it replaced. Shared by intake_documents (which journals it)
+        and by the reintake redo (which rewrites the entry's undo with the
+        replay's fresh ids)."""
+        ops = []
+        created = [r["projectId"] for r in (results or [])
+                   if r.get("route") == "asset" and r.get("projectId")]
+        if created:
+            ops.append({"op": "delete_projects", "ids": created})
+        dropped = [{"projectId": r["projectId"], "commitId": r.get("commitId", "")}
+                   for r in (results or [])
+                   if r.get("route") == "version" and r.get("projectId")
+                   and r.get("commitId")]
+        if dropped:
+            ops.append({"op": "drop_commits", "list": dropped})
+        restored = [{"projectId": r["projectId"], "row": r.get("prevHead") or {}}
+                    for r in (results or [])
+                    if r.get("route") == "replace" and r.get("projectId")
+                    and r.get("prevHead")]
+        if restored:
+            ops.append({"op": "restore_heads", "list": restored})
+        return ops
+
+    def _rewrite_active_undo(self, undo_op) -> None:
+        """After a replay-style redo, point the entry's undo at the rows the
+        replay actually wrote, so undo-after-redo cannot miss."""
+        if not undo_op:
+            return
+        entry = getattr(self, "_journal_active_entry", None)
+        if not entry:
+            return
+        data = self._journal_read()
+        for e in data["entries"]:
+            if e.get("id") == entry.get("id"):
+                e["undo"] = undo_op
+                break
+        self._journal_write(data)
+
+    def _restore_commit_row(self, project_id: str, row: dict) -> str:
+        """Put one dropped revision back, byte for byte, and walk the head
+        onto it - the exact inverse of _drop_commit."""
+        if not project_id or not row or not row.get("id"):
+            return ""
+        with self._connect() as conn:
+            conn.execute(
+                """INSERT OR REPLACE INTO commits (id, project_id, seq, tag, branch,
+                   parent_id, merge_parent_id, time, status, note, bounds, struct,
+                   anim, errors, params_json, report, dsl, thumbnail, created_at)
+                   VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                (row["id"], project_id, row.get("seq") or 1,
+                 row.get("tag") or "", row.get("branch") or "main",
+                 row.get("parent_id"), row.get("merge_parent_id"),
+                 row.get("time") or "", row.get("status") or "",
+                 row.get("note") or "", row.get("bounds") or "",
+                 row.get("struct") or "", row.get("anim") or "",
+                 row.get("errors") or 0, row.get("params_json") or "{}",
+                 row.get("report") or "", row.get("dsl") or "",
+                 row.get("thumbnail") or "", row.get("created_at") or ""))
+            conn.execute(
+                "UPDATE projects SET head_commit_id=?, updated_at=? WHERE id=?",
+                (row["id"], now_iso(), project_id))
+            conn.execute(
+                "UPDATE branches SET head_commit_id=? WHERE project_id=? AND name=?",
+                (row["id"], project_id, row.get("branch") or "main"))
+        # Artifacts come back from the trash if they were parked there; the
+        # rows alone always restore the source (it lives in the database).
+        cdir = self.projects_dir / project_id / "commits" / row["id"]
+        if not cdir.exists():
+            trashed = self._trash_dir / f"{project_id}_commit_{row['id']}"
+            if trashed.exists():
+                shutil.move(str(trashed), str(cdir))
+        else:
+            self._write_commit_artifacts(project_id, {
+                "id": row["id"], "tag": row.get("tag") or "",
+                "branch": row.get("branch") or "main",
+                "time": row.get("time") or "", "status": row.get("status") or "",
+                "note": row.get("note") or "", "bounds": row.get("bounds") or "",
+                "struct": row.get("struct") or "", "anim": row.get("anim") or "",
+                "errors": row.get("errors") or 0, "params": {},
+                "report": row.get("report") or "", "dsl": row.get("dsl") or "",
+                "thumbnail": row.get("thumbnail") or "",
+            })
+        self._write_project_manifest(project_id)
+        return "revision restored"
+
+    def _drop_commit(self, project_id: str, commit_id: str) -> None:
+        """Remove ONE revision, walk the head back to its parent."""
+        if not project_id or not commit_id:
+            return
+        with self._connect() as conn:
+            c = conn.execute("SELECT * FROM commits WHERE project_id=? AND id=?",
+                             (project_id, commit_id)).fetchone()
+            if not c:
+                return                      # already gone - nothing to drop
+            nxt = conn.execute(
+                "SELECT id, parent_id FROM commits WHERE project_id=? AND seq<? ORDER BY seq DESC LIMIT 1",
+                (project_id, c["seq"])).fetchone()
+            conn.execute("DELETE FROM commits WHERE project_id=? AND id=?",
+                         (project_id, commit_id))
+            head = nxt["id"] if nxt else None
+            conn.execute(
+                "UPDATE projects SET head_commit_id=?, updated_at=? WHERE id=?",
+                (head, now_iso(), project_id))
+            conn.execute(
+                "UPDATE branches SET head_commit_id=? WHERE project_id=? AND head_commit_id=?",
+                (head, project_id, commit_id))
+        # The artifacts move aside (the trash keeps them) so a
+        # rebuild-from-disk never resurrects a rolled-back revision.
+        cdir = self.projects_dir / project_id / "commits" / commit_id
+        if cdir.exists():
+            self._trash_dir.mkdir(parents=True, exist_ok=True)
+            dst = self._trash_dir / f"{project_id}_commit_{commit_id}"
+            if dst.exists():
+                shutil.rmtree(dst, ignore_errors=True)
+            shutil.move(str(cdir), str(dst))
+        self._write_project_manifest(project_id)
+
+    def _restore_head_row(self, project_id: str, row: dict) -> None:
+        """Put one overwritten head revision's row back, byte for byte."""
+        if not project_id or not row or not row.get("id"):
+            return
+        with self._connect() as conn:
+            conn.execute(
+                """UPDATE commits SET time=?, status=?, note=?, bounds=?, struct=?,
+                       anim=?, errors=?, report=?, dsl=?, created_at=?
+                   WHERE id=? AND project_id=?""",
+                (row.get("time") or "", row.get("status") or "",
+                 row.get("note") or "", row.get("bounds") or "",
+                 row.get("struct") or "", row.get("anim") or "",
+                 row.get("errors") or 0, row.get("report") or "",
+                 row.get("dsl") or "", row.get("created_at") or "",
+                 row["id"], project_id))
+            conn.execute("UPDATE projects SET updated_at=? WHERE id=?",
+                         (now_iso(), project_id))
+        self._write_commit_artifacts(project_id, {
+            "id": row["id"], "tag": row.get("tag") or "",
+            "branch": row.get("branch") or "main",
+            "time": row.get("time") or "", "status": row.get("status") or "",
+            "note": row.get("note") or "", "bounds": row.get("bounds") or "",
+            "struct": row.get("struct") or "", "anim": row.get("anim") or "",
+            "errors": row.get("errors") or 0, "params": {},
+            "report": row.get("report") or "", "dsl": row.get("dsl") or "",
+            "thumbnail": row.get("thumbnail") or "",
+        })
+        self._write_project_manifest(project_id)
 
     # ------------------------------------------------------------------
     # delete -> trash, and restore

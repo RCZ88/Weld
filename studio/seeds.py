@@ -155,6 +155,17 @@ noise dark=#7070706a light=#a0a0a06a scale=3 amount=0.4
 bevel light=0.1 dark=0.15
 outline color=#555555
 ''',
+    # (2026.12.5-1) The SFX track's own starter. Until now a new sfx asset
+    # fell back to the MODEL starter - a bone tree in a sound bank - so
+    # the very first thing an operator (or an AI reading the asset) saw
+    # in a "sound bank" was a coloured torso. This is the real grammar:
+    # three cues, one per voice family, each one PLAYABLE on arrival.
+    "sfx": '''soundbank "__NAME__"
+sfx ui_confirm  chime  freq=880 gain=0.45 dur=0.35 tune=2.0
+sfx hit_thud    thump  dur=0.16 gain=0.8 noise=0.12
+sfx swing_whoosh whoosh dur=0.3 gain=0.5 noise=1.0
+note "starter bank - three cues, one per family; PLAY to hear them"
+''',
 }
 
 

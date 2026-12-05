@@ -1,2 +1,13 @@
+# DesignBridge Studio - runtime requirements
+#
+# The studio server itself is dependency-free (stdlib http.server + sqlite3).
+# These are the optional extras:
+#
+#   Pillow   only for the JPG side of the export format mapping
+#            (2026.12.4-10): a scope that maps textures to .jpg converts
+#            the PNG render on the way out. Without it the export says
+#            exactly that; PNG keeps working everywhere.
+#
 fastapi>=0.115.0
 uvicorn[standard]>=0.30.0
+Pillow>=10.0.0

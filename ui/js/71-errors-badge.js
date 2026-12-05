@@ -18,7 +18,13 @@
   const ERRS = { total: -1, assets: [], folders: [], at: 0 };
 
   /* The pill in the header. Hidden when the library is clean; amber when
-   * it is only warnings-grade (1 error); red as it grows. */
+   * it is only warnings-grade (1 error); red as it grows. (2026.12.5-1) It
+   * is inserted in the MIDDLE strip, right before the search door - it is
+   * a status, it belongs with the status cluster. It used to be injected
+   * at the end of the pinned left cluster, the widest never-shrinking pill
+   * on the bar, which is how it ended up painted over the search bar on
+   * full windows: the middle strip absorbs a cramped bar, and the element
+   * next to it is the one that pays. */
   (function buildErrorsBadge() {
     const pill = document.createElement('button');
     pill.id = 'errors-badge';
@@ -28,8 +34,8 @@
       + '<span id="errors-badge-count">0</span>'
       + '<span class="hidden min-[1600px]:inline text-[9.5px] font-semibold opacity-80">ERRORS</span>';
     pill.addEventListener('click', openErrorsPanel);
-    const host = document.getElementById('top-project-btn');
-    if (host && host.parentElement) host.parentElement.insertBefore(pill, host.nextSibling);
+    const host = document.getElementById('cmd-k-btn');
+    if (host && host.parentElement) host.parentElement.insertBefore(pill, host);
   })();
 
   async function refreshErrorsBadge(force) {

@@ -1,5 +1,76 @@
 # FEATURE SOLUTIONS — the request, the approaches, the choice, the why
 
+## The 2026.12.5-1 solution log
+
+**1. "The dropdown's search bar shows when the dropdown is not opened,
+and it covers things."** Approaches considered: (a) raise the specificity
+of `.hidden` (a utility-class arms race with the CDN), (b) load the
+studio stylesheet BEFORE Tailwind (breaks the deliberate override order
+the rest of the file depends on), (c) stop relying on the utility at all.
+Chose (c): the component's open state is now its OWN class in the
+component's own stylesheet (`.dbcombo-menu` default `display:none`,
+`.dbcombo-menu.open` flex), which nothing can out-cascade, and the JS
+toggles `.open` (still syncing `.hidden` for anything that checks it).
+The same audit added `#id.hidden{display:none!important}` guards for the
+pods' collapsed pills and the errors badge — the class of bug is now
+structurally closed, not patched per-instance. This also fixed the "dead"
+BUILD-tab collapse button: it was never dead, it was buried under
+invisible always-open menus that ate the click.
+
+**2. "The error badge overlaps the search bar."** Approaches: (a) hide
+more pills at narrower widths (a breakpoints treadmill), (b) let the left
+cluster shrink (a glass pill crushed to nothing looks broken), (c) MOVE
+the badge. Chose (c) + a strip-behaviour fix: the badge is a STATUS, so
+it stands in the status strip right before the search door, and the
+middle strip left-anchors and clips at its own edge (a centred overflow
+spills both ways - that is how the overlap read). Verified in the
+browser at 1920 and 2560px with the badge forced visible: a 12px gap.
+
+**3. "The light should be made bigger, which should affect how it
+illuminates - the physical size. Also direct me to where it is."**
+Approaches for size: (a) reuse `markerSize` and make it scale the light
+too (conflates the handle with the lamp - the operator tunes them for
+different reasons), (b) scale `radius` (reach is a different axis; a
+bigger bulb is not a farther throw), (c) a new `size` field that scales
+the bulb AND the distance/decay (physical: a bigger lamp at the same
+power covers more area, softer). Chose (c), defaults preserving every
+saved zone (missing size = 1 = the old lamp). The beacon: a camera
+flight lands you NEAR, never AT - a 2.4s additive beam + two sonar rings
+at the lamp says "here", visible with gizmos off, fired by the row name,
+GO TO, and the viewport gizmo click.
+
+**4. "Exporting hundreds of assets should be faster, and the loading
+should show more detail."** Approaches: (a) chunked progress headers
+(requires fetch streaming + special client), (b) WebSocket push (new
+transport for one feature), (c) a job registry with polling. Chose (c):
+POST /api/export/job starts a worker thread, GET status polls every
+380ms (done/total/current/cancel), GET fetch delivers the bytes.
+Threshold at 8 assets - below it the job machinery costs more than the
+work it measures, so the direct route stays. Performance: one read pass
+(one SQLite connection instead of one per asset) + a 4-worker
+ThreadPoolExecutor prebuild (zlib and the image codecs release the GIL).
+The UI wraps the ONE shared `exportAssets(...)` in a layer that loads
+last, so every export door in the studio inherits both behaviours
+without touching a single caller.
+
+**5. "The AI should be able to create and customize its own SFX."**
+The sound-bank track already compiled, previewed, and exported WAVs -
+what was missing were the DOORS. Fixed each: a real compiling starter
+document (was: a model document in a sound bank's clothes), a SOUND BANK
+card in the START NEW ASSET dialog, a one-click WAV button on the bank's
+card (was: buried in a right-click menu's format list), sfx named in
+the `create` op's vocabulary, and AUTHOR A SOUND BANK as a Plan Studio
+preset.
+
+**6. "World building as an automation - the AI needs to select the
+models and know their sizes first."** The ops already existed (`size`
+read → `world` → `world.validate`); what was missing was the SHAPE being
+taught. The SCENE & WORLD preset now states the phases by name (measure
+first, terrain, exact placement, lighting, validate-until-clean), the
+`world` op's vocabulary says the two-phase flow, and the world builder's
+own STAGED/FULL selection phase moved into the SETTINGS page (it was a
+world-panel toggle with no home in settings).
+
 One section per request in this round. Each section answers the four
 questions the operator asked to be documented: **what was requested**, **the
 approaches that were on the table**, **which one was chosen and why**, and
@@ -366,3 +437,262 @@ build 2026.12.4-7 loads clean, the paste dialog, the lighting card, the
 zone point light, the corner-docked taskbar, the folder fix-all, the
 parts bar, and the sound-bank card were each exercised in the real DOM
 with zero console errors.
+
+---
+
+# The 2026.12.4-10 solution log — every request, the decision and why
+
+## 1. "I can't copy the prompt — it tells me to pick the fields first"
+
+**The diagnosis.** The fields WERE picked — the essentials were on by
+default. The failure was a race: the copy handler required `PS.prompt`
+to be non-empty, and the prompt is built by a debounced server round
+trip (~300 ms after open). A click that landed before the build got a
+message that blamed the operator for the app's own timing.
+
+**The approaches on the table:** (a) disable the button until the
+prompt lands; (b) make the toast gentler; (c) build on demand.
+(a) is the same refusal with a greyer paint — the button is the whole
+point of the screen. (b) is cosmetic. **Chosen: (c)** — `psCopyPrompt()`
+awaits the SHARED manifest promise (`psLoadManifest`, the same one the
+opener uses, so a mid-load click waits rather than duplicating the
+fetch), rebuilds the prompt via `psRebuild()`, and copies the moment
+it lands. Only a server error stops a copy now; "Pick the fields
+first" is gone from the codebase, and a new non-negotiable rule says a
+COPY button that demands prerequisites is a bug.
+
+## 2. "Why is there a switch between the prompt and the paste?"
+
+**The diagnosis.** The Plan Studio was two tabs of one modal, split by
+mode (configure vs execute). But the round trip is one workflow: build
+the prompt → copy → paste the reply → run. A mode split across a tab
+switch turned one workflow into a navigation puzzle, and the copy
+button was hidden on the execute tab besides.
+
+**The approaches on the table:** (a) keep the tabs but always show both
+buttons; (b) one screen, two columns; (c) one scrolling column.
+**Chosen: (b)** — the round's INPUTS (task, presets, scope, fields,
+capabilities) in the left column; the round trip's two ENDS stacked in
+the right column (THE PROMPT with its own COPY PROMPT, PASTE & EXECUTE
+with the live preview and RUN IT). (c) was rejected because a single
+column makes the prompt and the paste box fight for the same vertical
+space. The CSS is the interesting part: the body is a flex column, the
+grid is `flex: 1 1 auto` with `grid-template-rows: minmax(0, 1fr)` —
+WITHOUT that row cap the grid's row grew past the card and the last
+field rows slid UNDER the footer, clipped mid-text (found by driving
+the browser, fixed by the cap). `openPlanStudio('execute')` (the old
+"Run a plan" doors) focuses the paste box instead of switching.
+
+## 3. "Can't we make it show the setup button on the main screen?"
+
+**The diagnosis.** The Plan Studio lived INSIDE the AUTOMATE surface:
+open the surface (a segmented control + the A hotkey), then find the
+button inside its card stack. Two steps and a hidden prerequisite for
+the studio's most powerful door.
+
+**The decision.** A dedicated AUTOMATE button in the top bar's centre
+cluster (`#top-automate-btn`), always visible (label folds out at
+1400px, icon never hides), opening `openPlanStudio()` from anywhere.
+The AUTOMATE surface keeps its own door for those who live there; the
+command palette gains the same round. Nothing else moved.
+
+## 4. "A setting that maps which type of model exports as what — model as JSON, texture as JPG"
+
+**The approaches on the table:** (a) a global enum on the settings
+store (UI-only); (b) a per-asset meta; (c) a scoped setting shaped
+`{track: format}`.
+(a) cannot express "textures leave this folder as jpg"; (b) is a
+per-asset chore, not a setting. **Chosen: (c)** — `export_formats` in
+the same `scope_settings` table and `SCOPE_KEYS` vocabulary as every
+other scoped default, so it layers per track (folder beats project
+beats global), resolves through the same ladder, and is speakable by
+the existing `scope` plan op and `/api/scopes/set`. The cleaner drops
+unknown tracks and impossible pairs (texture→glb) and CLEARS on an
+empty result rather than saving a broken row. `fmt=mapped` on the
+single and bulk export routes resolves the asset's track through the
+ladder; `.jpg` converts the real render through Pillow (an honest
+error if the package is absent) so a jpg export is a REAL JPEG, not a
+renamed PNG. The DEFAULTS follow each track's natural interchange:
+model/structure/flora → json, prop → glb (profile-built props have no
+boxmodel json — the demo coffee_mug taught us), texture → png,
+sfx → wav.
+
+## 5. "The palette / animation / project-and-folder settings need to be in the SETTINGS page, not only behind a folder right-click"
+
+**The diagnosis.** Five surfaces owned pieces of the settings: the
+folder right-click (a one-off style-lock dialog), the LOCKS page
+(style + animation + raw scoped defaults), a SETUP popover (slot
+bindings/blockshape/target size/budget), the ANIMATE modal (animation
+lock), and the SETTINGS button (a small relay dialog — that also hid
+below a 2000px-wide window, so on a normal screen there was no SETTINGS
+button at all).
+
+**The approaches on the table:** (a) link the SETTINGS button to the
+LOCKS page; (b) build a NEW settings page that duplicates those
+editors; (c) make ONE settings page that owns everything, and turn
+every old door into a redirect.
+(b) duplicates every editor (the exact scatter the complaint is about);
+(a) leaves the relay dialog orphaned and the button hidden. **Chosen:
+(c)** — `ui/js/79-settings-page.js` builds the SCOPE RAIL (ENGINE &
+RELAY / GLOBAL / every project / every folder / the WHAT APPLIES WHERE
+resolver) and, per scope, the full editor stack: colour palette, animation
+defaults, scoped defaults (with real editors, not raw JSON), and the
+export mapping. The SETTINGS button is always visible and opens this
+page; the folder right-click opens it ON the folder's scope; the LOCKS
+page is a redirect; the relay form keeps its IDs and its SAVE RELAY
+footer. One lesson baked into the code: the rail paints from a
+MutationObserver on the modal's class list, not from patching
+`openSettings` — 17-wiring binds the button to the original function
+object at boot, so a later reassignment of the name is invisible to
+the click. Watching the class is the one hook no door can dodge.
+
+---
+
+# The 2026.12.4-9 solution log — every request, the decision and why
+
+## 1. "Pasting a World JSON spirals into a runaway loop spamming random assets"
+
+**The diagnosis.** The pasted JSON was AI-written, and the world prompt
+taught the catalog - so the AI (never having seen the names) emitted a
+loop over "all assets" with invented or wildcard-ish names. The old
+resolver resolved what it could and SKIPPED the rest op by op, so nothing
+stopped the loop; 10,000 while-passes × several assets per pass later,
+the scene was full of strangers.
+
+**The decision, made as three walls rather than one:**
+1. **Strict resolution at the op level** (worlds.py `_resolve_asset`):
+   exact id / exact name / explicit alias, or a FATAL WorldAssetError
+   naming the closest real names (did-you-mean). A fatal error — not a
+   SKIPPED row — because a half-resolved paste is exactly the runaway
+   state the operator caught. Nothing is written when it fires.
+2. **The budget at the expansion level** (`MAX_ASSET_PLACEMENTS = 250`):
+   counted at EMISSION time inside `_expand`, so a malformed `for`/`while`
+   dies before a single placement runs. Chose counting-at-emission over
+   counting-at-execution because a runaway loop's cost is the expansion
+   itself. `assetCap` in the document header raises it deliberately — a
+   conscious decision, never an accident.
+3. **The prompt level** (worlds prompt): forbid the pattern by name
+   ("NEVER loop over all assets or invent unrequested asset placements")
+   and teach the exact-resolution consequence, so the model avoids the
+   walls instead of hitting them.
+
+**Why not fuzzy matching?** The user's own words: the world filled with
+assets that were never asked for. A fuzzy resolver IS that failure mode.
+Exact + did-you-mean gives the AI the fix in the error message.
+
+## 2. "Self-check scripts are stale relative to the new features"
+
+**self_check_source.py**: rewritten to run every track through the REAL
+compiler — the flora branches were dead code referencing undefined
+variables (never reachable, so never noticed); now flora renders a real
+side silhouette via `fb.ascii_side`. The boxmodel lint question was
+"lint the JSON file" vs "lint what the AI writes": chosen the second —
+the compiled model rig is serialized into the boxmodel shape and linted
+by the very same `lint_boxmodel` R1–R10, so one rule set covers both
+formats. Units: every bounds line is doubled with the metre conversion
+(16 vox = 1 m, 1 cell = 1 m) because world-mode placement needs metres
+and the AI should not do arithmetic.
+
+**self_check_world.py**: chose BOTH modes over one. With a studio
+workspace it does the real dry-run (asset names checked, and now the
+compileReport). Without one — or with `--offline` — a pure-python
+simulator using the studio's own expression evaluator expands the same
+control ops and counts the same cells (erase counts the box ceiling,
+clear is reported as unknown, and the report says so). Exit codes: a
+runaway loop, an invalid yoff, an unknown asset name, or a >10,000-block
+/ >250-asset spike → exit 1, matching the studio's confirmation gate;
+`--allow-spike` accepts a deliberate batch.
+
+## 3. "Unify the automation entry, rename the confusing buttons"
+
+**The decision**: ONE modal, PLAN STUDIO / AUTOMATION, two tabs —
+CONFIGURE & PROMPT AI and PASTE & EXECUTE PLAN — instead of merging the
+two old dialogs' code. The stepper (67) became tab 1's body; the paste
+dialog's preview engine (46) became tab 2's preview; the old openRunbook
+is now a stub that opens tab 2, so every existing caller (command
+palette, AUTOMATE panel, prompts shelf) finds one door. The confusing
+names were replaced with the honest ones: "AI Permissions & Scope",
+"Generate Plan Prompt" (the copy button), "AI Capabilities" (the
+cheatsheet, now inline), and the TASK / GOAL field at the top.
+
+**Autonomous presets**: four one-click chips that pre-populate the goal
+and the sections rather than auto-RUNNING anything — the human-as-relay
+architecture means the operator always stays between the machine and the
+library; a preset that acted on its own would break the contract.
+
+**Task groups**: server-side columns (task_group_id, task_title via
+ALTER TABLE — existing tables are never rebuilt) + the plan JSON fields
++ the runner passing them on apply. A follow-up plan pasted while a task
+runs inherits the group automatically — that IS the relay loop
+(Plan → Report → Plan 2) the operator described; the history draws each
+group as one collapsible folder.
+
+## 4. "Folder multi-selection, checkboxes, shift-click, empty folders"
+
+**Chosen model**: folder selection as its own state
+(`state.folderSelection`) beside the asset selection, NOT "folders
+expand to their assets on tick". Reasons: (a) an empty folder must be
+selectable — expansion erases it; (b) the two counts must stay visible
+("3 folders, 12 assets selected"); (c) batch delete needs to remove the
+folder ROWS too, not just their contents. Ctrl+click keeps its old
+meaning (folder + contents in one motion) AND now selects the folder
+itself. Shift+click ranges across the merged visible-target list
+(folders and assets in tree order), the same way asset ranges work.
+
+**Batch delete undo**: the VCS already snapshots the whole studio state
+(`vcs_commit`) — chosen over a bespoke undo log because one mechanism
+the operator can already see (the versions pill) beats a second one they
+cannot. The confirm dialog says a restore point is committed first.
+
+## 5. "Multi-folder batch fix points at a single folder"
+
+**The decision**: the UI passes the full `folders[]` to the endpoint, and
+the endpoint walks each scoped folder (`_multi_folder_projects` — one
+SQL-backed read per folder, deduped for overlapping scopes). Display:
+removable scope chips + a + ADD FOLDER combo picker, rather than a
+multi-select — chips read as "this round is THIS set of folders" and can
+be trimmed without reopening anything. Each broken row is badged with its
+own folder, because "village/tower" vs "mobs/tower" was exactly the
+ambiguity the operator named. The one-folder picker stays for the common
+case and RESETS the scope when used.
+
+## 6. "Native dropdowns cannot be typed into"
+
+**dbComboSelect** as a progressive enhancement, not a replacement: the
+native `<select>` stays in the DOM as the source of truth (options are
+read at open time so rebuilt hosts stay in sync; picking fires a real
+change event so existing listeners never know), and a MutationObserver
+enhances `.ds-select` + `[data-combo]` selects as they appear. Chose this
+over rewriting every dropdown call site: ~40 select usages across 20
+files, one component, zero call-site changes. Multi/size selects and
+`data-combo="off"` are left native. The menu flips up or down by
+measuring the button's viewport room, so nothing clips off-screen.
+
+## 7. Plus the -8 handoff items (landed in this build)
+
+- **Compile report before apply**: counted at execution time inside
+  `apply_world_ops` (the same run that applies), not a separate simulator
+  — the preview and the apply can never disagree. The dialog gates APPLY
+  behind a checkbox when the caution lines are crossed; the ask dialog
+  gained `bodyHtml` + `gate` options rather than a new dialog type.
+- **Light gizmos**: one composite group per zone (orb + billboard +
+  range sphere + ground ring + selection halo). markerSize scales the
+  core/billboard only — the reach ring/sphere track radius — so "make
+  the marker bigger" can never accidentally mean "light more area".
+  Click-to-focus is an eased camera tween on the studio's own orb model,
+  not a camera swap; viewport picking runs in capture phase and stops
+  propagation, so a light click never places a block.
+- **Full scenario snapshots**: saved as extra fields on the scenario
+  (`assetAnims`, `groupAnims`) keyed by `projectId@at`, normalized in
+  `_normalize_world` so old worlds load unchanged. The mid-apply save
+  reads the LIVE placement dict (the bug the verifier caught: the saved
+  list is only written at the end of an apply).
+- **world.validate**: a read endpoint + a read plan op sharing one
+  storage method; AABBs computed from each asset's head-revision bounds
+  string × scale with a rotY-aware footprint (yaw rotates x/z, height
+  unchanged), because a rotated tower's footprint is not its bounding
+  box's transpose.
+- **Form ID 12**: NATURAL_COLUMN defined at 12 (a tapered organic
+  column), ground_extend → 13, diag_brace_45 → 14 — moved rather than
+  macro-emitted, because the engine's FormLUT is positional and a
+  compile-time macro would leave the engine's table without rows 13/14.

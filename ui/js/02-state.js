@@ -35,6 +35,7 @@
     blocks: [],
     folders: [],
     selection: [],
+    folderSelection: [],      // 2026.12.4-9: folders are selectable too
     verSelection: [],
     selectMode: false,
     settings: {
@@ -178,6 +179,7 @@
       if (s.sunGizmo !== undefined) sunGizmo = !!s.sunGizmo;
       if (s.viewFolded !== undefined) viewFolded = !!s.viewFolded;
       if (s.showEdges !== undefined) showEdges = !!s.showEdges;
+      if (s.showDims !== undefined) showDims = !!s.showDims;
       if (typeof s.sunAzi === 'number') sunAzi = s.sunAzi;
       if (typeof s.sunEle === 'number') sunEle = s.sunEle;
       if (typeof s.skyLevel === 'number') skyLevel = s.skyLevel;

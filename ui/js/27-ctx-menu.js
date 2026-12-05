@@ -98,6 +98,13 @@
   window.addEventListener('resize', closeCtxMenu);
 
   const EXPORT_FORMATS = [
+    // THE SETTINGS-DRIVEN EXPORT (2026.12.4-10): the per-track mapping
+    // from the SETTINGS page ("the model leaves as .json and the texture
+    // as .jpg"), resolved through the scope ladder — global, project,
+    // folder — for every asset in the round. First in the list because
+    // it is the one that never needs thinking about: set it once, pick
+    // it forever.
+    { fmt: 'mapped', label: 'Per export settings (mapping)' },
     { fmt: 'glb', label: 'glTF binary (.glb)' },
     { fmt: 'obj', label: 'Wavefront (.obj)' },
     { fmt: 'json', label: 'Engine JSON' },
@@ -230,14 +237,24 @@
     // row answers before it is opened, from the same list the SETUP card
     // reads, so the two can never disagree.
     const folderLock = ((state.locks || []).find(l => l.scope === 'dir:' + path) || {}).body || '';
+    // Is THIS folder one of a multi-folder selection (2026.12.4-9)? Then
+    // the fix rounds scope to every selected folder at once.
+    const selFolders = (state.folderSelection || []).filter(f => f !== path);
+    const fixFolders = selFolders.length ? [path, ...selFolders] : null;
     return [
       // FIX ALL IN THIS FOLDER, top-level and first. It used to hide two
       // menus deep (Batch rounds -> Fix all errors in this folder), which
       // reads as "not there" to anyone who is not already looking for it.
-      // The hint shows the broken count before the dialog opens.
-      { label: 'Fix all in this folder…', icon: 'healing',
+      // The hint shows the broken count before the dialog opens. When
+      // other folders are ticked, the round scopes to ALL of them.
+      { label: fixFolders && fixFolders.length > 1
+          ? `Fix all across ${fixFolders.length} selected folders…`
+          : 'Fix all in this folder…', icon: 'healing',
         hint: (() => {
-          const broken = ids.filter(id => {
+          const scope = fixFolders
+            ? ids.concat(...fixFolders.slice(1).map(f => assetsUnder(f))) : ids;
+          const uniq = [...new Set(scope)];
+          const broken = uniq.filter(id => {
             const p = state.projects[id] || {};
             const head = (p.commits || []).find(c => c.id === p.headCommitId)
               || (p.commits || []).slice(-1)[0];
@@ -245,7 +262,7 @@
           }).length;
           return broken ? `${broken} broken` : 'all compile';
         })(),
-        run: () => bwOpen('fix', path) },
+        run: () => bwOpen('fix', path, fixFolders || undefined) },
       { label: `Select all ${n} inside`, icon: 'checklist', disabled: !n,
         run: () => { state.selectMode = true; state.selection = ids; renderAll(); } },
       { label: 'Folder card', icon: 'badge',
@@ -273,16 +290,15 @@
       '-',
       {
         /* The style palette of a folder is its dir:-scoped style lock —
-         * the same thing the LOCKS page edits, reached from the folder
-         * itself so "this folder looks wrong" never has to become a
-         * hunt through the SETUP tab. */
+         * now edited on THE SETTINGS PAGE (2026.12.4-10), reached from
+         * the folder itself so "this folder looks wrong" never has to
+         * become a hunt. The right-click opens the SAME page the
+         * SETTINGS button opens, with this folder already picked. */
         label: 'Style palette for this folder…', icon: 'palette',
         hint: folderLock.trim() ? 'locked' : '',
         children: [
-          { label: 'Open this folder’s style config', icon: 'tune', hint: 'locks page',
-            run: () => openLocksPage('dir:' + path) },
-          { label: 'Edit the style lock text…', icon: 'edit_note',
-            run: () => quickFolderStyleLock(path) },
+          { label: 'Open this folder’s settings', icon: 'tune', hint: 'settings page',
+            run: () => openSettingsPage('dir:' + path) },
           { label: 'Clear this folder’s style lock', icon: 'lock_open', danger: true,
             disabled: !folderLock.trim(),
             hint: folderLock.trim() ? '' : 'nothing set',
@@ -309,9 +325,11 @@
     ];
   }
 
-  /** The folder's own art direction, from the right-click: the current
-   *  dir:-scoped lock prefilled, saved back to the same scope. Passing
-   *  `clearing` swaps the dialog into a confirm-and-wipe. */
+  /** The folder's style lock, cleared from the right-click. Setting and
+   *  editing the lock moved to THE SETTINGS PAGE (2026.12.4-10) — the
+   *  same page the SETTINGS button opens, with this folder preselected —
+   *  so the folder's palette is edited in the same room as the project
+   *  and studio ones instead of a one-off dialog. */
   async function quickFolderStyleLock(path, clearing) {
     if (!requireServer()) return;
     const scope = 'dir:' + path;
@@ -321,42 +339,22 @@
       current = ((r.locks || []).find(l => l.scope === scope) || {}).body || '';
       state.locks = r.locks || [];          // keeps the SETUP card honest too
     } catch {}
-    if (clearing) {
-      if (!current.trim()) return;
-      if (!await askConfirm({
-        title: 'CLEAR THIS FOLDER’S STYLE LOCK', danger: true,
-        body: `${path}/ goes back to whatever the project and studio locks say. Assets are not touched.`,
-        confirmLabel: 'CLEAR',
-      })) return;
-    } else {
-      const typed = await askText({
-        icon: 'palette',
-        title: `STYLE PALETTE — ${path}/`,
-        body: `${n_Assets(path)} asset(s) inside. This lock layers ON TOP of the project and studio locks, for everything in this folder and anything nested under it.`,
-        label: 'Palette and art direction for this folder',
-        help: 'Name each colour, e.g.  base #2d323f, accent #ef4444 — the names reach the AI as a table on every prompt.',
-        value: current, multiline: true,
-        placeholder: 'Palette: #2d323f base, #1e222b shadow, #ef4444 accent only.\nEverything in this folder is weathered stone and faded cloth.',
-        confirmLabel: 'SAVE FOLDER LOCK',
-        actions: [
-          { label: 'OPEN THE FULL LOCKS PAGE', icon: 'tune',
-            title: 'Style lock, animation lock and scoped defaults for this folder, on one page',
-            run: () => { askClose(null); openLocksPage(scope); } },
-        ],
-      });
-      if (typed === null) return;
-      current = String(typed);
-    }
+    if (!clearing) { openSettingsPage(scope); return; }
+    if (!current.trim()) return;
+    if (!await askConfirm({
+      title: 'CLEAR THIS FOLDER’S STYLE LOCK', danger: true,
+      body: `${path}/ goes back to whatever the project and studio locks say. Assets are not touched.`,
+      confirmLabel: 'CLEAR',
+    })) return;
     try {
       await apiCall('/api/locks/set', { method: 'POST',
-        body: JSON.stringify({ scope, body: clearing ? '' : current }) });
+        body: JSON.stringify({ scope, body: '' }) });
       try {
         const r = await apiCall('/api/locks', { method: 'POST', body: JSON.stringify({}) });
         state.locks = r.locks || [];
       } catch {}
       await refreshPromptPreview();
-      toast(clearing || !current.trim() ? 'FOLDER LOCK CLEARED' : 'FOLDER LOCK SAVED',
-        `${path}/ ${clearing || !current.trim() ? 'follows the broader locks again' : 'has its own style now'}`, 'ok');
+      toast('FOLDER LOCK CLEARED', `${path}/ follows the broader locks again`, 'ok');
     } catch (err) { toast('SAVE FAILED', err.message, 'err'); }
   }
 
@@ -523,7 +521,12 @@
     revealAsset(pid);
   }
 
-  /** Shared by every export path, so the version scope means one thing. */
+  /** Shared by every export path, so the version scope means one thing.
+   *  (2026.12.5-1) The direct route - for the small, everyday handful.
+   *  8+ assets route through exportAssetsRouted into a JOB with a
+   *  progress HUD (80-export-jobs.js): counts, current asset, ETA,
+   *  CANCEL. The callers below all use the router, so every door in
+   *  the studio gets both behaviours from one place. */
   function exportAssets(ids, fmt, scope, commitIds, zipName) {
     if (!ids.length || !requireServer()) return;
     const q = new URLSearchParams({ ids: ids.join(','), fmt, versions: scope || 'head' });
@@ -537,4 +540,5 @@
       .then(res => toast('DOWNLOADED', `${res.name} · ${prettyBytes(res.bytes)}`, 'ok'))
       .catch(err => toast('EXPORT FAILED', err.message, 'err'));
   }
+  window.exportAssets = exportAssets;
 

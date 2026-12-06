@@ -358,34 +358,30 @@
   })();
 
   /* ------------------------------------------------------------------ *
-   * The top rail: BUILD | SCENE for the stage, AUTOMATE for the slab,
-   * PROMPTS for the palette popup. One place that says what the studio
-   * is doing right now.
+   * The mode rail: BUILD | SCENE | WORLD | AUTOMATE.
+   * (2026.12.5-3) THE RAIL MOVED HOME. It used to inject itself into the
+   * header's right cluster - where it joined VERSIONS, undo/redo/history,
+   * PROMPTS, a second AUTOMATE pill, the ortho toggle, SETTINGS and
+   * NEW_ASSET, and the header crushed the search bar at every width the
+   * pile was not designed for. A mode switcher belongs where the work
+   * is: the BOTTOM DOCK, leading the camera cluster. The separate
+   * AUTOMATE pill it also added to the header is now the rail's fourth
+   * segment - one rail, four modes, zero header crowding.
    * ------------------------------------------------------------------ */
   (function buildModeRail() {
-    const anchor = document.getElementById('toggle-2d-ortho-btn');
-    const host = (anchor && anchor.parentElement) || document.body;
-    const rail = document.createElement('div');
-    rail.className = 'flex items-center rounded-full glass-pod-panel border border-white/15 overflow-hidden tactile-btn';
-    rail.id = 'mode-rail';
-    rail.innerHTML = `
-      <button id="rail-build" class="px-3 py-1 font-mono text-[10.5px] font-semibold text-zinc-950 bg-white tactile-btn" title="One asset, the whole workbench (default)">BUILD</button>
-      <button id="rail-scene" class="px-3 py-1 font-mono text-[10.5px] font-semibold text-zinc-300 hover:text-white tactile-btn" title="Several assets placed on one stage">SCENE</button>
-      <button id="rail-world" class="px-3 py-1 font-mono text-[10.5px] font-semibold text-zinc-300 hover:text-white tactile-btn" title="The block canvas: place the twelve forms by hand, or with the AI's world JSON">WORLD</button>`;
-    const auto = document.createElement('button');
-    auto.id = 'automate-btn';
-    auto.className = 'flex items-center gap-1.5 px-3 py-1 rounded-full glass-pod-panel text-zinc-300 hover:text-white border border-white/15 tactile-btn font-mono text-[10.5px] font-medium';
-    auto.title = 'The AI round trip: roles, prompts, plans (A)';
-    auto.innerHTML = '<span class="material-symbols-outlined text-[13px]">bolt</span><span class="hidden min-[1600px]:inline">AUTOMATE</span>';
-    if (anchor) {
-      host.insertBefore(rail, anchor);
-      host.insertBefore(auto, anchor);
-    } else { host.appendChild(rail); host.appendChild(auto); }
+    const host = document.getElementById('mode-rail-home');
+    if (!host) return;
+    host.innerHTML = `
+      <button id="rail-build" class="px-3 py-1 rounded-full font-mono text-[11px] font-semibold text-zinc-950 bg-white tactile-btn" title="One asset, the whole workbench (default)">BUILD</button>
+      <button id="rail-scene" class="px-3 py-1 rounded-full font-mono text-[11px] font-semibold text-zinc-300 hover:text-white tactile-btn" title="Several assets placed on one stage">SCENE</button>
+      <button id="rail-world" class="px-3 py-1 rounded-full font-mono text-[11px] font-semibold text-zinc-300 hover:text-white tactile-btn" title="The block canvas: place the twelve forms by hand, or with the AI's world JSON">WORLD</button>
+      <button id="automate-btn" class="px-3 py-1 rounded-full font-mono text-[11px] font-semibold text-zinc-300 hover:text-white tactile-btn" title="The AI round trip: roles, prompts, plans (A)">AUTO</button>`;
 
     window._paintModeRail = () => {
-      const build = rail.querySelector('#rail-build');
-      const scene = rail.querySelector('#rail-scene');
-      const wbtn = rail.querySelector('#rail-world');
+      const build = host.querySelector('#rail-build');
+      const scene = host.querySelector('#rail-scene');
+      const wbtn = host.querySelector('#rail-world');
+      const abtn = host.querySelector('#automate-btn');
       // The world flag lives on window because 63-world-builder.js loads
       // after this file: its `let` binding does not exist yet when this
       // IIFE first paints the rail.
@@ -395,15 +391,16 @@
         el.classList.toggle('text-zinc-950', on);
         el.classList.toggle('text-zinc-300', !on);
       };
-      set(build, !sceneModeOn && !worldOn);
+      set(build, !sceneModeOn && !worldOn && !automateOpen);
       set(scene, sceneModeOn);
       set(wbtn, worldOn);
+      set(abtn, automateOpen);
     };
     window._paintModeRail();
-    rail.querySelector('#rail-build').addEventListener('click', () => { setSceneMode(false); if (window.__worldModeOn) setWorldMode(false); });
-    rail.querySelector('#rail-scene').addEventListener('click', () => setSceneMode(true));
-    rail.querySelector('#rail-world').addEventListener('click', () => setWorldMode(!window.__worldModeOn));
-    auto.addEventListener('click', () => setAutomateOpen(!automateOpen));
+    host.querySelector('#rail-build').addEventListener('click', () => { setSceneMode(false); if (window.__worldModeOn) setWorldMode(false); setAutomateOpen(false); });
+    host.querySelector('#rail-scene').addEventListener('click', () => { setSceneMode(true); setAutomateOpen(false); });
+    host.querySelector('#rail-world').addEventListener('click', () => { setWorldMode(!window.__worldModeOn); setAutomateOpen(false); });
+    host.querySelector('#automate-btn').addEventListener('click', () => setAutomateOpen(!automateOpen));
     window.addEventListener('keydown', e => {
       if (e.key.toLowerCase() === 'a' && !e.metaKey && !e.ctrlKey && !e.altKey
           && document.activeElement && !['INPUT', 'TEXTAREA'].includes(document.activeElement.tagName)

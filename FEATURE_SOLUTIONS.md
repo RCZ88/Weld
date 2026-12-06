@@ -1,5 +1,141 @@
 # FEATURE SOLUTIONS — the request, the approaches, the choice, the why
 
+## The 2026.12.5-3 solution log
+
+**1. "The top area is WAY too crowded, everything stacked horizontally,
+the search bar crushed invisible."** The diagnosis first: the header was
+not merely dense, it was a MAGNET — three other scripts injected their
+controls into its right cluster at runtime (the BUILD/SCENE/WORLD mode
+rail, a second AUTOMATE pill, PROMPTS), so the designed bar grew to 15+
+controls at boot regardless of what the markup said. Approaches: (a)
+more responsive-collapse tiers (a breakpoints treadmill — the next
+injection re-breaks it), (b) an overflow "…" menu in the header (hides
+the problem; the mode switcher becomes a hunt), (c) a PLACEMENT RULE
+plus homes for the migrants. Chose (c): LEFT = identity (logo, project,
+VERSIONS + its dirty badge), MIDDLE = status + THE SEARCH BAR as a real
+flexible bar (`flex-1 min-w-[130px] max-w-[480px]` — spare width flows
+INTO it, so crushing it requires crushing the window itself) + AUTOMATE
++ PROMPTS, RIGHT = edit actions only (undo/redo/history as one joined
+segmented pill — the "place that fits" for journal controls, beside
+SETTINGS and NEW_ASSET). The mode rail moved to the BOTTOM DOCK leading
+the camera cluster (a mode switcher belongs where the work is), with
+AUTOMATE merged as its fourth segment — one rail, four modes, one fewer
+header pill. The BRANCHES pill moved into the VERSIONS window (same
+domain), reachable also via B. Verified by a vision-model review at
+1366/1920/2560: no overlap, nothing cut off, search fully readable —
+rated 6/10 (dense but functional) at 1920, 3/10 at 2560.
+
+**2. "The circle buttons when something is selected are way too full —
+scroll or don't make it all one row."** Approaches: (a) horizontal
+scroll (hidden controls are undiscoverable), (b) an overflow menu (the
+common tools must stay one click), (c) TWO ROWS by role. Chose (c): the
+SCENE CARTRIDGES header split into a title row (title · count · list/grid
+· minimize) and a toolbar row (NEW · FIND · SELECT · ANIM · SORT ·
+broom) — fixed-size icons, flexible gaps, nothing covered at any pod
+width; the broom (injected before SORT by 64-dates-stats.js) lands in
+the toolbar row naturally.
+
+**3. "All the features of a single model should have their batch
+version — and the user should be able to give a custom instruction on
+the selection."** The parity audit: the single-model surface has fix /
+restyle / resize / animate / map textures / rename / move / track /
+export / delete / lint / copy-source; the batch menu had all but
+custom-edit, lint-as-a-report and the missing-animation catch-up.
+Approaches for custom edit: (a) client-side prompt gluing (a second
+prompt builder to drift from the server's), (b) reuse the repair round
+with the instruction stuffed into the doctrine (a lie in the contract),
+(c) a real server round: `editbatch_prompt` — the operator's instruction
+is THE contract, the grammar rides once per track, full sources ride
+per asset, the output contract is one fence per asset under the same
+names, so the intake and the filing block work unchanged. Chose (c),
+wired into the workshop modal as a mode (instruction editable, prompt
+rebuilt debounced). LINT THE SET: the R1-R10 lint over the selection as
+a report modal (the read-out FIX THE ERRORS acts on). Verified: the
+menu carries 13 ops; the custom flow ran end to end in the browser.
+
+**4. "The animation popup should show the display and details of the
+animations, the user can edit them, hovering should show the
+animation."** The old control was a bare `<select>` — names only.
+Approaches: (a) enrich the `<select>` (a dropdown cannot host live
+previews or edit buttons), (b) a modal per pick (a modal for a
+one-click switch is ceremony), (c) a shared anchored POPUP component.
+Chose (c): `82-clip-picker.js` — every clip row with its stats
+(duration, keys, bones, events, loop), HOVER previews the clip live on
+the placed asset (the tick loops already animate; hover just switches
+the clip pointer and restores it on leave), click picks, STAND STILL
+stops, and the pencil opens the clip's OWN DSL (extracted from the head
+source) in the multiline editor — SAVE merges it as the asset's next
+revision through the same `/api/animate/apply` the paste door uses, so
+the compiler stays the only judge. Integrated into the world's placed
+assets AND the scene's placed actors (with a new scene tick so actors
+animate outside timelines too).
+
+**5. "Add missing animation: add a requirement to a folder, check all
+members, prompt for the ones still missing."** Approaches: (a) a new
+"gap prompt" builder (a second prompt format to maintain), (b) reuse
+the batch animate prompt as-is (it asks for every clip — a catch-up
+that rewrites what already exists), (c) teach the EXISTING batch
+`missingOnly`: per rig, CLIPS WANTED becomes exactly the required clips
+it lacks (judged against its folder lock), complete rigs drop out, and
+the prompt explicitly says not to resend existing names (a resent name
+REPLACES). Chose (c) — one prompt format, one paste door, plus the
+coverage scan first so the operator sees who is missing what before
+any round. Doors: the folder right-click and the batch menu. Verified:
+lock → coverage ['death'] → prompt asks exactly 'death' and says do-NOT
+resend → merge compiles → coverage complete → second round empty.
+
+**6. "Show EVERYTHING that will be applied when creating a model into
+that folder — in detail."** Approaches: (a) reuse the identity card's
+call and render it in place (the identity card is asset-scoped; folder
+preview needs folder-scoped ladders for every key at once), (b) a new
+one-call endpoint that gathers everything the folder applies.
+Chose (b): `/api/folder/preview` — lock ladder + text, anim lock with
+descriptions, scoped-default ladders (slot bindings, block shape,
+target size, style budget), export formats — and the START NEW ASSET
+dialog renders it the moment a folder is picked (a typed new folder
+re-reads too; the studio-defaults answer is stated just as loudly).
+The BULK banner got the Clips row in the same pass (the animLock
+already rode the batch prompt; now the banner SAYS so before the
+prompt is copied).
+
+**7. "The settings should have a full connection with the JSON AI
+input/output — every section a copy prompt + paste result, ONE prompt
+that sets everything, the JSON setting which setting goes to which
+path."** Approaches: (a) per-section ad-hoc prompts (N formats to
+drift), (b) a generic "settings chat" with no schema (nothing to
+validate), (c) db.settings.v1: one document (sections[] of
+{section, scope, value}), one prompt builder that teaches the format +
+the scope vocabulary + the current values, one applier that validates
+every row first and reports refusals without blocking the good rows.
+Chose (c), on the standing JSON contract rules (explicit fields, no
+silent drops): rows carry their own scope (global / dir:<folder>), so
+one paste can set a folder's palette, another folder's clips and the
+studio relay at once; value null CLEARS; engine/mirror are studio-wide
+and refuse other scopes; styleLock clears through the same set_lock
+door the page uses. UI: the whole-tree row on the settings page header
++ an AI chip on EVERY section card (menu: copy prompt / paste JSON).
+
+**8. "A markdown spec on how the system compiles models and animations
+so a Java Minecraft-like game can compile them too."** Approaches: (a)
+point at the code (not a spec), (b) document the JSON schema only (a
+schema without the runtime math produces engines that render but
+animate differently), (c) the full pipeline walkthrough: DSL → parse →
+validate → boxmodel JSON → the exact runtime math, with the easing
+formulas ported verbatim and a Java class sketch. Chose (c):
+COMPILATION_SYSTEM_SPEC.md — including the reset-to-rest rule,
+per-bone per-channel sampling, stepped playback, event firing on
+crossing, and the bit-for-bit test list.
+
+**9. "Spec the block-gap handling: 1/8 accuracy, the GCD, no gaps in
+any permutation."** STACKING_GRID_SPEC.md states the law as the operator
+proposed it and the code executes it: every core form's height in
+eighths, the GCD as THE snap grid, `yoff` as the sub-cell lift, the
+four placement rules (real top surface, side-inherit, asset-top ray
+height, flat ground), the ops validation, rendering/collision guidance,
+and — the proof as code — the property test that every reachable
+surface is a grid multiple for every permutation.
+
+
 ## The 2026.12.5-1 solution log
 
 **1. "The dropdown's search bar shows when the dropdown is not opened,

@@ -96,6 +96,16 @@
               class="w-full px-3 py-2 rounded-xl recessed-well font-mono text-[10.5px] leading-relaxed text-white placeholder-zinc-500 resize-y"
               placeholder="Prefilled from the folder's own lock when you rescan. Edit it here for this round only."></textarea>
           </div>
+          <!-- (2026.12.5-3) custom-edit only: THE INSTRUCTION. The edit is
+               the operator's own words; everything else in the round
+               (sources, doctrine, filing, paste) is the workshop's. -->
+          <div class="hidden flex-col gap-1.5" id="bw-instruction-wrap">
+            <label class="font-mono text-[11px] text-zinc-400 uppercase">The instruction every asset gets</label>
+            <textarea id="bw-instruction" rows="3" spellcheck="false"
+              class="w-full px-3 py-2 rounded-xl recessed-well font-mono text-[10.5px] leading-relaxed text-amber-100 placeholder-zinc-500 resize-y"
+              placeholder="e.g. all eyes glowing amber, heads 2 voxels higher, same silhouettes"></textarea>
+            <p class="font-mono text-[9px] text-zinc-600 leading-snug">Editing the instruction rebuilds the prompt - everything it does not name stays exactly as it is.</p>
+          </div>
           <!-- the round's switches -->
           <div class="flex items-center justify-between gap-2 px-2 py-1.5 rounded-xl bg-black/30 border border-white/[0.06] flex-wrap">
             <span class="font-mono text-[10px] text-zinc-500 uppercase tracking-wider shrink-0">Include</span>
@@ -170,6 +180,20 @@
     });
     root.querySelector('#bw-src').addEventListener('change', e => { BW.includeSource = e.target.checked; bwBuild(); });
     root.querySelector('#bw-doctrine').addEventListener('change', e => { BW.doctrine = e.target.checked; bwBuild(); });
+    // (2026.12.5-3) The CUSTOM EDIT instruction: editing it rebuilds the
+    // round's prompt (debounced - a keystroke is not a round).
+    {
+      let instrTimer = null;
+      const instrEl = root.querySelector('#bw-instruction');
+      if (instrEl) instrEl.addEventListener('input', () => {
+        BW.instruction = instrEl.value;
+        if (BW.mode !== 'custom') return;
+        clearTimeout(instrTimer);
+        instrTimer = setTimeout(() => {
+          if (BW.mode === 'custom' && (BW.selIds || []).length) selBatchScan();
+        }, 700);
+      });
+    }
     root.querySelector('#bw-copy').addEventListener('click', async () => {
       if (!BW.prompt) { toast('NOTHING TO COPY', 'Rescan the folder first.', 'warn'); return; }
       try {
@@ -194,7 +218,8 @@
     const btn = document.getElementById('bw-file');
     if (!btn) return;
     const fo = readFilingOptions(document.getElementById('bw-filing'));
-    btn.textContent = foFileButtonLabel(BW.mode === 'restyle' ? 'restyle' : 'fix', fo.placement);
+    btn.textContent = foFileButtonLabel(
+      BW.mode === 'restyle' ? 'restyle' : BW.mode === 'custom' ? 'edit' : 'fix', fo.placement);
     const note = document.getElementById('bw-note');
     if (note) {
       const def = FO_PLACEMENTS[fo.placement] || {};
@@ -278,6 +303,13 @@
     document.getElementById('bw-chips-wrap').classList.toggle('hidden', mode !== 'fix');
     document.getElementById('bw-lock-wrap').classList.toggle('hidden', mode !== 'restyle');
     document.getElementById('bw-lock-wrap').classList.toggle('flex', mode === 'restyle');
+    // (2026.12.5-3) the CUSTOM EDIT round's instruction block shows only
+    // for that mode.
+    const iw = document.getElementById('bw-instruction-wrap');
+    if (iw) {
+      iw.classList.toggle('hidden', mode !== 'custom');
+      iw.classList.toggle('flex', mode === 'custom');
+    }
     const sel = document.getElementById('bw-folder');
     sel.innerHTML = folderOptionsHtml();
     if (folder && [...sel.options].some(o => o.value === folder)) sel.value = folder;
@@ -432,7 +464,10 @@
       const boot = await fileIntake({
         text, mode: 'auto', dup: fo.placement || 'version',
         folder: fo.folder || BW.folder, track: 'auto',
-        note: (BW.selIds || []).length ? 'selection round'
+        note: (BW.selIds || []).length
+          ? (BW.mode === 'custom'
+              ? 'batch edit round: ' + String(BW.instruction || '').slice(0, 80)
+              : 'selection round')
           : BW.mode === 'fix' ? 'batch repair round' : 'batch restyle round',
       });
       if (boot === null) { toast('FILING CANCELLED', 'Nothing was written.', 'warn'); return; }
@@ -441,7 +476,9 @@
       document.getElementById('bw-answer').value = '';
       renderIntakeResults(rows);
       markFresh(rows.filter(r => r.projectId).map(r => r.projectId));
-      await afterMutation(boot, BW.mode === 'fix' ? 'BATCH REPAIR FILED' : 'BATCH RESTYLE FILED',
+      await afterMutation(boot,
+        BW.mode === 'custom' ? 'BATCH EDIT FILED'
+          : BW.mode === 'fix' ? 'BATCH REPAIR FILED' : 'BATCH RESTYLE FILED',
         `${rows.length} revision(s) · ${pass} compiling`
         + (rows.length - pass ? ` · ${rows.length - pass} still failing` : ''),
         rows.length - pass ? 'warn' : 'ok');

@@ -90,8 +90,9 @@
     // --- Header
     document.getElementById('header-project-name').textContent = p.name;
     document.getElementById('header-track-pill').textContent = p.track.toUpperCase();
-    document.getElementById('top-branch-label').textContent = p.activeBranch;
-    document.getElementById('top-commit-label').textContent = '@' + c.tag;
+    // (2026.12.5-3) top-branch-label / top-commit-label went with the
+    // removed BRANCHES header pill - the branch map lives in the VERSIONS
+    // window now. hud-head-tag still carries branch@tag in the corner HUD.
     document.getElementById('hud-head-tag').textContent = `${p.activeBranch}@${c.tag}`;
     document.getElementById('left-collapsed-label').textContent = `${p.name} · ${p.activeBranch}`;
     document.getElementById('project-count-pill').textContent =
@@ -116,7 +117,13 @@
       ping.className = ping.className.replace(/bg-(red|emerald)-400/, 'bg-red-400');
       flashLedRing(ping);
     }
-    document.getElementById('pipeline-pill').textContent = pass ? 'PIPELINE READY' : 'PIPELINE BLOCKED';
+    // (2026.12.5-4) The pill shares a 452px slab header with the mode
+    // toggle, so its text is the short form; the tooltip carries the
+    // long one. Title space is worth more than the word "PIPELINE".
+    const pill = document.getElementById('pipeline-pill');
+    pill.textContent = pass ? 'READY' : 'BLOCKED';
+    pill.title = pass ? 'Pipeline ready — the asset compiles clean'
+      : 'Pipeline blocked — the asset has compile errors';
     // One 1.6s ring flash per compile result; the LED is otherwise still.
     function flashLedRing(el) {
       el.style.opacity = '0.6';

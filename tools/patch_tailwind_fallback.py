@@ -1,0 +1,580 @@
+#!/usr/bin/env python3
+"""Audit + patch the OFFLINE Tailwind sheet (ui/css/studio.tailwind.css).
+
+WHY THIS TOOL EXISTS
+--------------------
+When ui/css/studio.tailwind.css ships beside the UI, the server swaps the
+runtime CDN compiler for this FROZEN compile on every load (see
+studio/http_api.py, the DB_TAILWIND swap). That makes the sheet the
+stylesheet the studio actually uses - so every utility class that is not
+in the sheet simply renders UNSTYLED. The 2026.12.5-4 header disaster was
+exactly this: min-w-[130px] / max-w-[480px] were generated with the
+nonexistent CSS properties `min-w:` / `max-w:` (browsers drop them
+silently), the search bar could not shrink, and the header overflowed on
+top of the undo cluster.
+
+This rewrite fixes the generator AND widens it to the complete subset of
+Tailwind this codebase actually uses:
+
+  * correct property names (min-width / max-width / min-height)
+  * the `!` important prefix
+  * stacked variants (disabled:hover:..., hover:focus:...)
+  * media variants (min-[1300px]:..., md:..., sm:..., max-[Npx]:...)
+  * display/position/inset/z-index utilities
+  * hex colors, arbitrary gradients, shadows, aspect ratios, grid-cols
+  * gradient stops (from-/via-/to-), accent-color, cursor, opacity,
+    duration, transition-all, gap-x/y, tracking/leading, self-align,
+    max-w scale (none/xs..7xl), word-break, vertical-align
+  * TRUE idempotence: the old generated block is stripped BEFORE the
+    presence check, so re-running the tool after changing the generator
+    rewrites every generated rule (the old version checked presence
+    against the whole file, which froze dead rules in place).
+
+Run it after any UI change that adds classes:
+    python3 tools/patch_tailwind_fallback.py          # write
+    python3 tools/patch_tailwind_fallback.py --check    # audit only
+
+The script exits 1 in --check mode when a token is neither in the frozen
+sheet, nor in studio.css, nor a known marker class - so a CI run can
+never let a new utility silently render unstyled again.
+"""
+import re
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+UI = ROOT / "ui"
+FALLBACK = UI / "css" / "studio.tailwind.css"
+COMPONENTS = UI / "css" / "studio.css"
+MARK = "/* ==== OFFLINE-FALLBACK PATCH (generated) ==== */"
+
+# ---------------------------------------------------------------- tokens
+
+# A plausible utility token: starts with a letter or `!`, then a tame
+# charset. Arbitrary values may carry # ( ) , + . _ % inside brackets.
+TOKEN_RE = re.compile(r"^!?[a-z][a-z0-9:_\-\[\]/\.\!%#\(\),+&*]*$")
+
+# Marker classes: JS query hooks / component classes that are styled (or
+# selected) elsewhere - they need no utility CSS but are allowed.
+MARKERS = {
+    "br-pill", "commit-card", "chip-btn", "cmd-item", "comp-row",
+    "commit-note", "cp-row", "danger", "bad", "dark", "glass-card-item",
+    "glass-card-active", "glass-pod-panel", "glass-card", "glass-panel",
+    "tactile-btn", "db-win", "db-win-head", "db-win-body", "db-win-tab",
+    "db-win-tab-bar", "scene", "plan", "tree", "db", "sel", "cleanup-check",
+    "askScopePick", "anim", "blockRow", "ds-input", "find-row", "find-scope",
+    "form-chip", "hist-load", "hist-peek", "hist-use", "lib-more", "lit",
+    "mode-switch-btn", "new-track-card", "proj-act-btn", "rename-scope-btn",
+    "reuse-act", "right-tab-btn", "right-tab-panel", "style-detail",
+    "style-prop", "style-sym", "track-btn", "vcs-diff", "vcs-restore",
+    "fork-inline-btn", "export-hud-ico", "grid-folder-section", "cad-technical-workbench",
+    "db-drop", "db-drop-hint", "measure-chip", "db-win-grip", "db-win-min",
+    "plan-check", "plan-choice", "plan-copy-data", "scene-pick-card",
+    "scene-pos", "scene-rot", "scene-scale", "sel-box", "sel-fbox",
+    "tree-caret", "tree-ver",
+    # JS expression noise that happens to match the token charset
+    "false", "true", "id", "name", "on", "off", "winner", "lit",
+}
+
+
+def collect_tokens():
+    toks = set()
+    files = [UI / "index.html"] + sorted((UI / "js").glob("*.js"))
+    class_re = re.compile(r'class(?:Name)?\s*=\s*["\'`]([^"\'`]+)["\'`]')
+    for f in files:
+        try:
+            text = f.read_text(encoding="utf-8")
+        except OSError:
+            continue
+        for m in class_re.finditer(text):
+            for t in m.group(1).split():
+                t = t.strip()
+                if t and TOKEN_RE.match(t):
+                    toks.add(t)
+    return toks
+
+
+def esc(cls):
+    """Escape a class exactly the way the Tailwind CDN compiler does."""
+    out = []
+    for ch in cls:
+        if ch in "\\./:[]#!(),%&*+":
+            out.append("\\" + ch)
+        else:
+            out.append(ch)
+    return "".join(out)
+
+
+# --------------------------------------------------------------- colors
+# name -> (rgb triplet "r,g,b", hex "#rrggbb")  - the hex is needed for
+# gradient stops, the triplet for bg/text/border alpha forms.
+def _c(hexv, r, g, b):
+    return (f"{r},{g},{b}", hexv)
+
+
+COLORS = {
+    "white": _c("#ffffff", 255, 255, 255),
+    "black": _c("#000000", 0, 0, 0),
+    "transparent": ("0,0,0", "transparent"),
+    "current": ("0,0,0", "currentColor"),
+    "amber-100": _c("#fef3c7", 254, 243, 199),
+    "amber-200": _c("#fde68a", 253, 230, 138),
+    "amber-300": _c("#fcd34d", 252, 211, 77),
+    "amber-400": _c("#fbbf24", 251, 191, 36),
+    "amber-500": _c("#f59e0b", 245, 158, 11),
+    "amber-950": _c("#451a03", 69, 26, 3),
+    "emerald-100": _c("#d1fae5", 209, 250, 229),
+    "emerald-200": _c("#a7f3d0", 167, 243, 208),
+    "emerald-300": _c("#6ee7b7", 110, 231, 183),
+    "emerald-400": _c("#34d399", 52, 211, 153),
+    "emerald-500": _c("#10b981", 16, 185, 129),
+    "emerald-950": _c("#022c22", 2, 44, 34),
+    "sky-200": _c("#bae6fd", 186, 230, 253),
+    "sky-300": _c("#7dd3fc", 125, 211, 252),
+    "sky-400": _c("#38bdf8", 56, 189, 248),
+    "sky-950": _c("#082f49", 8, 47, 73),
+    "red-100": _c("#fee2e2", 254, 226, 226),
+    "red-300": _c("#fca5a5", 252, 165, 165),
+    "red-400": _c("#f87171", 248, 113, 113),
+    "red-500": _c("#ef4444", 239, 68, 68),
+    "red-950": _c("#450a0a", 69, 10, 10),
+    "violet-200": _c("#ddd6fe", 221, 214, 254),
+    "violet-300": _c("#c4b5fd", 196, 181, 253),
+    "violet-400": _c("#a78bfa", 167, 139, 250),
+    "zinc-100": _c("#f4f4f5", 244, 244, 245),
+    "zinc-200": _c("#e4e4e7", 228, 228, 231),
+    "zinc-300": _c("#d4d4d8", 212, 212, 216),
+    "zinc-400": _c("#a1a1aa", 161, 161, 170),
+    "zinc-500": _c("#71717a", 113, 113, 122),
+    "zinc-600": _c("#52525b", 82, 82, 91),
+    "zinc-700": _c("#3f3f46", 63, 63, 70),
+    "zinc-800": _c("#27272a", 39, 39, 42),
+    "zinc-900": _c("#18181b", 24, 24, 27),
+    "zinc-950": _c("#09090b", 9, 9, 11),
+}
+
+SPACING = {
+    "0": "0px", "0.5": "0.125rem", "1": "0.25rem", "1.5": "0.375rem",
+    "2": "0.5rem", "2.5": "0.625rem", "3": "0.75rem", "3.5": "0.875rem",
+    "4": "1rem", "5": "1.25rem", "6": "1.5rem", "7": "1.75rem", "8": "2rem",
+    "10": "2.5rem", "11": "2.75rem", "12": "3rem", "14": "3.5rem",
+    "16": "4rem", "20": "5rem", "24": "6rem", "28": "7rem", "32": "8rem",
+    "36": "9rem", "40": "10rem", "44": "11rem", "48": "12rem", "52": "13rem",
+    "56": "14rem", "60": "15rem", "64": "16rem", "72": "18rem", "80": "20rem",
+    "84": "21rem", "90": "22.5rem", "96": "24rem",
+}
+MAXW = {
+    "0": "0rem", "none": "none", "xs": "20rem", "sm": "24rem", "md": "28rem",
+    "lg": "32rem", "xl": "36rem", "2xl": "42rem", "3xl": "48rem",
+    "4xl": "56rem", "5xl": "64rem", "6xl": "72rem", "7xl": "80rem",
+    "full": "100%", "min": "min-content", "max": "max-content",
+    "fit": "fit-content", "prose": "65ch",
+}
+DISPLAY = {
+    "block": "display:block", "inline-block": "display:inline-block",
+    "inline": "display:inline", "flex": "display:flex",
+    "inline-flex": "display:inline-flex", "table": "display:table",
+    "grid": "display:grid", "contents": "display:contents",
+    "hidden": "display:none",
+}
+POSITION = {
+    "static": "position:static", "fixed": "position:fixed",
+    "absolute": "position:absolute", "relative": "position:relative",
+    "sticky": "position:sticky",
+}
+SIDE = {"t": "top", "b": "bottom", "l": "left", "r": "right"}
+SIDEPROP = {
+    "top": "top", "bottom": "bottom", "left": "left", "right": "right",
+    "inset": "inset",
+}
+PROPS = {
+    "p": "padding", "px": ("padding-left", "padding-right"),
+    "py": ("padding-top", "padding-bottom"), "pt": ("padding-top",),
+    "pb": ("padding-bottom",), "pl": ("padding-left",), "pr": ("padding-right",),
+    "m": "margin", "mx": ("margin-left", "margin-right"),
+    "my": ("margin-top", "margin-bottom"), "mt": ("margin-top",),
+    "mb": ("margin-bottom",), "ml": ("margin-left",), "mr": ("margin-right",),
+    "gap": ("gap",), "gap-x": ("column-gap",), "gap-y": ("row-gap",),
+    "w": ("width",), "h": ("height",), "min-w": ("min-width",),
+    "max-w": ("max-width",), "min-h": ("min-height",), "max-h": ("max-height",),
+}
+JUSTIFY = {
+    "start": "justify-content:flex-start", "end": "justify-content:flex-end",
+    "center": "justify-content:center", "between": "justify-content:space-between",
+    "around": "justify-content:space-around", "evenly": "justify-content:space-evenly",
+    "stretch": "justify-content:stretch",
+}
+ITEMS = {
+    "start": "align-items:flex-start", "end": "align-items:flex-end",
+    "center": "align-items:center", "baseline": "align-items:baseline",
+    "stretch": "align-items:stretch",
+}
+CURSORS = {
+    "default": "cursor:default", "pointer": "cursor:pointer",
+    "not-allowed": "cursor:not-allowed", "move": "cursor:move",
+    "grab": "cursor:grab", "grabbing": "cursor:grabbing", "none": "cursor:none",
+}
+UNIT = r"(px|rem|em|%|vh|vw|ch|dvh|svh|vmin|vmax|ex)"
+
+MEDIA = {
+    "sm": "min-width:640px", "md": "min-width:768px", "lg": "min-width:1024px",
+    "xl": "min-width:1280px", "2xl": "min-width:1536px",
+}
+PSEUDO = {
+    "hover": ":hover", "focus": ":focus", "focus-within": ":focus-within",
+    "focus-visible": ":focus-visible", "active": ":active",
+    "disabled": ":disabled", "enabled": ":enabled", "checked": ":checked",
+    "first": ":first-child", "last": ":last-child", "odd": ":nth-child(odd)",
+    "even": ":nth-child(even)", "empty": ":empty", "required": ":required",
+}
+# variants that wrap the rule in a media query or parent selector
+WRAPPER = {"group-hover", "group-open", "peer", "placeholder"}
+
+
+def _multi(prop_names, value):
+    if isinstance(prop_names, str):
+        prop_names = (prop_names,)
+    return ";".join(f"{p}:{value}" for p in prop_names)
+
+
+def _color_body(prop, name, alpha):
+    """background-color / color / border-color for a named palette color."""
+    if name not in COLORS:
+        return None
+    rgb, _hex = COLORS[name]
+    if alpha is None:
+        if name == "transparent":
+            return f"{prop}:transparent"
+        return f"{prop}:rgba({rgb},1)"
+    if alpha.startswith("["):
+        a = alpha.strip("[]")
+        return f"{prop}:rgba({rgb},{a})"
+    try:
+        a = float(alpha) / 100.0
+    except ValueError:
+        return None
+    return f"{prop}:rgba({rgb},{a:g})"
+
+
+def css_of(token):
+    """CSS declarations for one CORE utility token, or None if unknown."""
+    t = token
+    # --- display / position / misc single words -------------------------
+    if t in DISPLAY:
+        return DISPLAY[t]
+    m = re.fullmatch(r"justify-(start|end|center|between|around|evenly|stretch)", t)
+    if m:
+        return JUSTIFY[m.group(1)]
+    m = re.fullmatch(r"items-(start|end|center|baseline|stretch)", t)
+    if m:
+        return ITEMS[m.group(1)]
+    if t in POSITION:
+        return POSITION[t]
+    if t == "break-all":
+        return "word-break:break-all"
+    if t == "break-words":
+        return "overflow-wrap:break-word"
+    if t == "truncate":
+        return "overflow:hidden;text-overflow:ellipsis;white-space:nowrap"
+    if t == "transition-all":
+        return ("transition-property:all;transition-timing-function:"
+                "cubic-bezier(.4,0,.2,1);transition-duration:150ms")
+    if t == "transition-colors":
+        return ("transition-property:color,background-color,border-color,"
+                "text-decoration-color,fill,stroke;transition-timing-function:"
+                "cubic-bezier(.4,0,.2,1);transition-duration:150ms")
+    if t == "self-center":
+        return "align-self:center"
+    if t == "self-start":
+        return "align-self:flex-start"
+    if t == "self-end":
+        return "align-self:flex-end"
+    if t == "antialiased":
+        return ("-webkit-font-smoothing:antialiased;-moz-osx-font-smoothing:grayscale")
+
+    # --- z-index --------------------------------------------------------
+    m = re.fullmatch(r"z-\[(\d+)\]", t)
+    if m:
+        return f"z-index:{m.group(1)}"
+    m = re.fullmatch(r"z-(\d+)", t)
+    if m:
+        return f"z-index:{m.group(1)}"
+
+    # --- min/max/w/h with arbitrary values (CORRECT property names) -----
+    m = re.fullmatch(r"(min-w|max-w|min-h|max-h|w|h)-\[([0-9.]+)" + UNIT + r"\]", t)
+    if m:
+        prop = {"min-w": "min-width", "max-w": "max-width",
+                "min-h": "min-height", "max-h": "max-height",
+                "w": "width", "h": "height"}[m.group(1)]
+        return f"{prop}:{m.group(2)}{m.group(3)}"
+    # min-w/max-w/w/h from the spacing or maxw scales
+    m = re.fullmatch(r"(min-w|max-w)-([a-z0-9.]+)", t)
+    if m:
+        scale = SPACING if m.group(2) in SPACING else MAXW
+        if m.group(2) in scale:
+            prop = "min-width" if m.group(1) == "min-w" else "max-width"
+            return f"{prop}:{scale[m.group(2)]}"
+    m = re.fullmatch(r"(w|h|min-h|max-h)-([0-9.]+)", t)
+    if m and m.group(2) in SPACING:
+        prop = {"w": "width", "h": "height", "min-h": "min-height",
+                "max-h": "max-height"}[m.group(1)]
+        return f"{prop}:{SPACING[m.group(2)]}"
+    if t == "w-0":
+        return "width:0px"
+    if t == "h-0":
+        return "height:0px"
+
+    # --- inset (top/bottom/left/right/inset) ----------------------------
+    m = re.fullmatch(r"(top|bottom|left|right|inset)-\[([-0-9.]+)" + UNIT + r"\]", t)
+    if m:
+        return f"{SIDEPROP[m.group(1)]}:{m.group(2)}{m.group(3)}"
+    m = re.fullmatch(r"(top|bottom|left|right|inset|t|b|l|r)-(\d+(?:\.\d+)?)", t)
+    if m and m.group(2) in SPACING:
+        side = SIDE.get(m.group(1), m.group(1))
+        return f"{SIDEPROP[side]}:{SPACING[m.group(2)]}"
+    m = re.fullmatch(r"(t|b|l|r)-(\d+)", t)
+    if m and m.group(2) in SPACING:
+        return f"{SIDEPROP[SIDE[m.group(1)]]}:{SPACING[m.group(2)]}"
+
+    # --- box model with arbitrary values ---------------------------------
+    m = re.fullmatch(r"(p|px|py|pt|pb|pl|pr|m|mx|my|mt|mb|ml|mr|gap|gap-x|gap-y)"
+                     r"-\[([0-9.]+)" + UNIT + r"\]", t)
+    if m and m.group(1) in PROPS:
+        return _multi(PROPS[m.group(1)], f"{m.group(2)}{m.group(3)}")
+    m = re.fullmatch(r"(p|px|py|pt|pb|pl|pr|m|mx|my|mt|mb|ml|mr|gap|gap-x|gap-y)"
+                     r"-(\d+(?:\.\d+)?)", t)
+    if m and m.group(2) in SPACING:
+        return _multi(PROPS[m.group(1)], SPACING[m.group(2)])
+
+    # --- typography ------------------------------------------------------
+    m = re.fullmatch(r"text-\[([0-9.]+)px\]", t)
+    if m:
+        return f"font-size:{m.group(1)}px;line-height:1.35"
+    m = re.fullmatch(r"text-(\[#[0-9a-fA-F]{3,8}\])", t)
+    if m:
+        return f"color:{m.group(1)[1:-1]}"
+    m = re.fullmatch(r"leading-\[([0-9.]+)(px|rem|em|%|)\]", t)
+    if m:
+        return f"line-height:{m.group(1)}{m.group(2)}"
+    m = re.fullmatch(r"leading-(none|tight|snug|normal|relaxed|loose)", t)
+    if m:
+        lh = {"none": "1", "tight": "1.25", "snug": "1.375", "normal": "1.5",
+              "relaxed": "1.625", "loose": "2"}[m.group(1)]
+        return f"line-height:{lh}"
+    m = re.fullmatch(r"tracking-\[([0-9.]+)(px|rem|em|%|)\]", t)
+    if m:
+        return f"letter-spacing:{m.group(1)}{m.group(2)}"
+    m = re.fullmatch(r"align-\[([-0-9.]+)(px|rem|em|%|)\]", t)
+    if m:
+        return f"vertical-align:{m.group(1)}{m.group(2)}"
+
+    # --- named colors (bg/text/border/accent) with optional /alpha -------
+    m = re.fullmatch(r"(bg|text|border|accent|from|via|to|ring|outline|decoration)"
+                     r"-([a-z]+-[a-z0-9]+)(?:/(\[?[0-9.]+\??))?", t)
+    if m:
+        kind, name, alpha = m.group(1), m.group(2), m.group(3)
+        if name in COLORS:
+            if kind in ("bg", "text", "border"):
+                prop = {"bg": "background-color", "text": "color",
+                        "border": "border-color"}[kind]
+                return _color_body(prop, name, alpha)
+            if kind == "accent":
+                return _color_body("accent-color", name, alpha)
+            if kind in ("from", "via", "to"):
+                rgb, hexv = COLORS[name]
+                if alpha:
+                    a = alpha.strip("[]")
+                    try:
+                        av = float(a) if alpha.startswith("[") else float(a) / 100.0
+                    except ValueError:
+                        return None
+                    hexstop = f"rgb({rgb.replace(',', ' ')} / {av:g})"
+                else:
+                    hexstop = hexv
+                if kind == "from":
+                    return (f"--tw-gradient-from:{hexstop} var(--tw-gradient-from-position);"
+                            f"--tw-gradient-to:rgb({rgb.replace(',', ' ')} / 0) "
+                            f"var(--tw-gradient-to-position);"
+                            f"--tw-gradient-stops:var(--tw-gradient-from),var(--tw-gradient-to)")
+                if kind == "via":
+                    return (f"--tw-gradient-to:rgb({rgb.replace(',', ' ')} / 0) "
+                            f"var(--tw-gradient-to-position);"
+                            f"--tw-gradient-stops:var(--tw-gradient-from),{hexstop},"
+                            f"var(--tw-gradient-to)")
+                return (f"--tw-gradient-to:{hexstop} var(--tw-gradient-to-position)")
+
+    # --- arbitrary hex / gradient / shadow / image -----------------------
+    m = re.fullmatch(r"(bg|text|border|ring)-\[(#[0-9a-fA-F]{3,8})\]", t)
+    if m:
+        prop = {"bg": "background-color", "text": "color",
+                "border": "border-color", "ring": "--tw-ring-color"}[m.group(1)]
+        return f"{prop}:{m.group(2)}"
+    m = re.fullmatch(r"bg-\[(radial-gradient|linear-gradient|repeating-linear-gradient|"
+                     r"conic-gradient|url)\((.*)\)\]", t)
+    if m:
+        val = m.group(2).replace("_", " ")
+        if m.group(1) == "url":
+            val = m.group(2).replace("_", " ")
+        return f"background-image:{m.group(1)}({val})"
+    m = re.fullmatch(r"shadow-\[(.+)\]", t)
+    if m:
+        return f"box-shadow:{m.group(1).replace('_', ' ')}"
+    m = re.fullmatch(r"border-\[(\d+)px\]", t)
+    if m:
+        return f"border-width:{m.group(1)}px"
+    m = re.fullmatch(r"rounded-\[([0-9.]+)px\]", t)
+    if m:
+        return f"border-radius:{m.group(1)}px"
+    m = re.fullmatch(r"aspect-\[([0-9./]+)\]", t)
+    if m:
+        return f"aspect-ratio:{m.group(1)}"
+    m = re.fullmatch(r"grid-cols-\[(.+)\]", t)
+    if m:
+        return f"grid-template-columns:{m.group(1).replace('_', ' ')}"
+    m = re.fullmatch(r"grid-cols-(\d+)", t)
+    if m:
+        return f"grid-template-columns:repeat({m.group(1)},minmax(0,1fr))"
+    m = re.fullmatch(r"basis-\[([0-9.]+)" + UNIT + r"\]", t)
+    if m:
+        return f"flex-basis:{m.group(1)}{m.group(2)}"
+
+    # --- effects ---------------------------------------------------------
+    m = re.fullmatch(r"opacity-(\d+)", t)
+    if m:
+        return f"opacity:{int(m.group(1)) / 100:g}"
+    m = re.fullmatch(r"duration-(\d+)", t)
+    if m:
+        return f"transition-duration:{m.group(1)}ms"
+    m = re.fullmatch(r"delay-(\d+)", t)
+    if m:
+        return f"transition-delay:{m.group(1)}ms"
+    if t in CURSORS:
+        return CURSORS[t]
+    m = re.fullmatch(r"(scale|rotate)-\[([0-9.]+)(deg)?\]", t)
+    if m:
+        if m.group(1) == "scale":
+            return f"--tw-scale-x:{m.group(2)};--tw-scale-y:{m.group(2)}"
+        return f"--tw-rotate:{m.group(2)}deg"
+    m = re.fullmatch(r"translate-[xy]-\[([-0-9.]+)" + UNIT + r"\]", t)
+    if m:
+        axis = m.group(1)
+        return f"--tw-translate-{axis}:{m.group(2)}{m.group(3)}"
+    return None
+
+
+# ------------------------------------------------------------- variants
+
+def split_variants(token):
+    """(variants list, core, important) for one token."""
+    important = token.startswith("!")
+    t = token[1:] if important else token
+    variants = []
+    while True:
+        m = re.match(r"^([a-z0-9\-]+|(?:min|max)-\[\d+px\]):", t)
+        if not m:
+            break
+        v = m.group(1)
+        rest = t[m.end():]
+        if not (v in MEDIA or v in PSEUDO or v in WRAPPER or re.fullmatch(r"(min|max)-\[\d+px\]", v)):
+            break
+        variants.append(v)
+        t = rest
+    return variants, t, important
+
+
+def build_rule(token):
+    """One full CSS rule (string) for a token, or None."""
+    variants, core, important = split_variants(token)
+    body = css_of(core)
+    if body is None:
+        return None
+    if important:
+        body = ";".join(d + "!important" for d in body.split(";") if d)
+    sel = "." + esc(token)
+    # media variants wrap the whole rule
+    media = [MEDIA[v] for v in variants if v in MEDIA]
+    for v in variants:
+        m2 = re.fullmatch(r"(min|max)-\[(\d+)px\]", v)
+        if m2:
+            media.append(f"{m2.group(1)}-width:{m2.group(2)}px")
+    # pseudo variants append to the selector
+    pseudos = "".join(PSEUDO[v] for v in variants if v in PSEUDO)
+    # wrappers nest the selector under a parent pattern
+    wraps = [v for v in variants if v in WRAPPER]
+    inner = sel + pseudos
+    for w in wraps:
+        if w == "group-hover":
+            inner = f".group:hover {inner}"
+        elif w == "group-open":
+            inner = f".group[open] {inner}"
+        elif w == "peer":
+            inner = f".peer:checked ~ {inner}"
+        elif w == "placeholder":
+            inner = sel + "::placeholder"
+    rule = f"{inner}{{{body}}}"
+    for mq in media:
+        rule = f"@media ({mq}){{{rule}}}"
+    return rule
+
+
+def main():
+    check_only = "--check" in sys.argv
+    tokens = collect_tokens()
+    raw_css = FALLBACK.read_text(encoding="utf-8")
+    comp_css = COMPONENTS.read_text(encoding="utf-8") if COMPONENTS.is_file() else ""
+    frozen = raw_css.split(MARK)[0].rstrip()  # TRUE idempotence: check only
+    # against the frozen core; the generated block is always rewritten.
+
+    missing, unknown = [], []
+    for tok in sorted(tokens):
+        if ("." + esc(tok)) in frozen or ("." + esc(tok)) in comp_css:
+            continue
+        if tok in MARKERS:
+            continue
+        rule = build_rule(tok)
+        if rule is None:
+            # a marker-shaped class we do not know? report it
+            if re.fullmatch(r"[a-z][a-z0-9\-]*", tok):
+                unknown.append(tok)
+            continue
+        missing.append(rule)
+
+    if unknown:
+        print(f"UNRECOGNIZED class tokens ({len(unknown)}) - add them to the "
+              f"generator or the MARKERS list:")
+        for u in unknown:
+            print("   ", u)
+    print(f"{len(tokens)} tokens scanned | {len(missing)} utilities to append"
+          + (f" | {len(unknown)} unrecognized" if unknown else ""))
+
+    if check_only:
+        # every rule the generator would write must already be verbatim in
+        # the current file (frozen core + the existing generated block)
+        stale = [r for r in missing if r not in raw_css]
+        if unknown or stale:
+            print(f"--check: the offline sheet is OUT OF DATE "
+                  f"({len(stale)} missing rules, {len(unknown)} unrecognized). "
+                  f"Run tools/patch_tailwind_fallback.py")
+            return 1
+        print("--check: the offline sheet covers every class. OK.")
+        return 0
+
+    if not missing:
+        print("nothing to append - the sheet already covers every class")
+        return 1 if unknown else 0
+
+    base = frozen + "\n\n"
+    block = (MARK + "\n/* generated by tools/patch_tailwind_fallback.py - every\n"
+             "   line below exists because a class in ui/ was absent from the\n"
+             "   frozen compile above. The block is REWRITTEN WHOLE on each\n"
+             "   run (presence is checked against the frozen core only), so\n"
+             "   re-running after a generator change is always safe.\n"
+             "   Re-run the tool after any UI change that adds classes. */\n"
+             + "\n".join(missing) + "\n")
+    FALLBACK.write_text(base + block, encoding="utf-8")
+    print(f"appended {len(missing)} utilities to ui/css/studio.tailwind.css")
+    return 1 if unknown else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

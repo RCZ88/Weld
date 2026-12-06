@@ -239,6 +239,7 @@
     bulkArt.lockChain = [];
     bulkArt.folderStyle = null;
     bulkArt.folderStyleLabel = '';
+    bulkArt.animLock = null;
     if (!API.LIVE) { renderBulkArt(); renderBulkStyleBanner(); return; }
     try {
       // The identity card's lock ladder IS the answer: everything that
@@ -258,6 +259,13 @@
         bulkArt.folderStyleLabel = styleChain.winnerLabel || 'the folder';
       }
     } catch { /* offline: the row just says it cannot see it */ }
+    // (2026.12.5-3) the folder's animation lock, for the Clips row.
+    try {
+      const a = await apiCall('/api/anim-lock', {
+        method: 'POST', body: JSON.stringify({ folder }),
+      }, true);
+      if (a && a.lock) bulkArt.animLock = a.lock;
+    } catch { /* the Clips row just says "no lock" */ }
     renderBulkArt();
     renderBulkStyleBanner();
   }
@@ -315,6 +323,26 @@
           + (bulkArt.folderStyle
               ? ` <span class="text-zinc-500">— from ${escapeHtml(bulkArt.folderStyleLabel)}</span>`
               : ' <span class="text-zinc-500">— the studio default (this folder sets no budget)</span>');
+    }
+
+    // (2026.12.5-3) THE FOLDER'S ANIMATION LOCK, VISIBLE IN THE BANNER.
+    // "have you handled the prompt so that each of the generated models
+    // follows the template animations even when it's from random generation
+    // and the user selects that folder?" The lock already rides the prompt
+    // (animLock on /api/prompt/batch); now the banner SAYS SO - every
+    // required clip by name, so "the models will follow the folder's
+    // template" is visible before the prompt is copied.
+    const animHost = document.getElementById('bulk-style-anim');
+    if (animHost) {
+      const clips = (bulkArt.animLock && bulkArt.animLock.clips) || [];
+      animHost.innerHTML = clips.length
+        ? `<div class="flex items-center gap-1.5 flex-wrap">
+             <span class="material-symbols-outlined text-[11px] text-sky-300 shrink-0">animation</span>
+             <span class="font-mono text-[9px] text-sky-200 font-semibold">REQUIRED CLIPS</span>
+             ${clips.map(c => `<span class="px-1.5 py-0.5 rounded-full bg-sky-400/10 border border-sky-400/25 font-mono text-[8.5px] text-sky-200" title="${escapeHtml(c.desc || '')}">${escapeHtml(c.name)}</span>`).join('')}
+             <span class="font-mono text-[8.5px] text-zinc-500">every model in this batch carries them — the prompt says so</span>
+           </div>`
+        : '<div class="font-mono text-[8.5px] text-zinc-600">no animation lock on this folder — models arrive with the default clip set (tick ANIM to ask for clips anyway)</div>';
     }
 
     const palHost = document.getElementById('bulk-style-palette');

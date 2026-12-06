@@ -471,3 +471,58 @@ placed on top of a placed library asset lands on the model's real top
 (the world builder snaps the exact ray-hit height to the grid). The
 world prompt teaches the whole contract via
 `studio.blockshape.stacking_contract_text()`.
+
+## 18. db.settings.v1 — the settings tree as one JSON document (ADOPTED 2026.12.5-3)
+
+"Every single section of the settings should have the copy prompt and
+paste the result — and one prompt in JSON output that can set
+everything, and the JSON should be able to set which setting goes to
+which path." One document format, one prompt builder, one applier
+(`studio/settings_ai.py`; the UI is the settings page's whole-tree row
+plus an AI chip on every section card).
+
+```
+db.settings.v1
+  sections: [{ section, scope, value }]
+  section ∈ styleLock | animLock | slotBindings | blockshape | targetSize
+           | style | exportFormats | engine | exportMirror
+  scope     "global" (the default) | "dir:<folder>" — the JSON says
+            WHICH PATH each setting lands on; a more specific scope
+            layers on top of a broader one exactly like the UI
+  value     the section's own kind: text (styleLock, targetSize) or
+            object (everything else); null CLEARS the setting
+  invariants: unknown sections and malformed values are REFUSED and
+              reported, never silently applied; engine + exportMirror
+              accept scope "global" only; one bad row never blocks
+              the good ones; the applier re-answers with the whole
+              fresh document
+```
+
+- **Read**: `POST /api/settings/ai {sections?, scopes?}` → `{doc}` (the
+  current tree; narrowing to one card's sections is how the per-section
+  chips ask).
+- **Prompt**: `POST /api/prompt/settings {sections?, focus?}` → the one
+  prompt: the format, the scope vocabulary, what each section IS, and
+  the CURRENT values of the requested sections.
+- **Apply**: `POST /api/settings/ai/apply {doc | json | sections}` — a
+  bare JSON object, a fenced ```json block, or a bare list; validates
+  every row first, applies through the SAME doors the settings page
+  uses (`set_lock`, `set_scope_setting`, `update_settings`), and
+  answers `{applied[], refused[]}`.
+
+Example — one paste, three scopes:
+
+```json
+{ "format": "db.settings.v1",
+  "sections": [
+    { "section": "animLock", "scope": "dir:mobs",
+      "value": { "clips": [{"name": "death", "desc": "collapse + fade"}] } },
+    { "section": "exportFormats", "scope": "global",
+      "value": { "model": "json", "texture": "jpg" } },
+    { "section": "targetSize", "scope": "dir:props", "value": null }
+  ] }
+```
+
+The companion engine-facing specs (the model/animation compile
+pipeline, and the stacking-grid GCD law) live in
+`COMPILATION_SYSTEM_SPEC.md` and `STACKING_GRID_SPEC.md`.

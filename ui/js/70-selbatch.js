@@ -27,12 +27,25 @@
       const head = (p.commits || []).find(c => c.id === p.headCommitId) || (p.commits || []).slice(-1)[0];
       return head && ((head.status || 'PASS') !== 'PASS' || head.errors);
     });
+    const rigs = ids.filter(id => {
+      const p = state.projects[id] || {};
+      return resolvedTrack(p) === 'model';
+    });
     return [
       { id: 'fix', icon: 'healing', label: 'FIX THE ERRORS',
         title: `One repair prompt for every broken asset in the selection, one reply, filed as their next revisions`,
         badge: broken.length ? `${broken.length} broken` : 'all compile',
         disabled: !broken.length,
         run: () => selBatchFix(ids, broken) },
+      // (2026.12.5-3) THE CUSTOM EDIT ROUND - "basically all of the
+      // features of what you can do on a single model should have their
+      // batch version... where the user can edit and give custom
+      // instruction on those." One instruction, every selected asset,
+      // one reply, filed as their next revisions.
+      { id: 'custom', icon: 'edit_note', label: 'CUSTOM EDIT…',
+        title: 'Write one instruction - it is applied to every selected asset, one reply, filed as their next revisions',
+        badge: `${n} document(s)`,
+        run: () => selBatchCustomEdit(ids) },
       { id: 'restyle', icon: 'palette', label: 'RESTYLE',
         title: 'Apply one style lock to every asset in the selection - the folder\'s own lock is the default contract',
         badge: `${models.length} asset(s)`,
@@ -45,13 +58,28 @@
         run: () => { setSelectMode(false); openBatchMapping(); } },
       { id: 'animate', icon: 'animation', label: 'ANIMATE',
         title: 'Clips for the selection\'s rigs - one prompt, one reply',
-        badge: `${models.length} rig(s)`,
-        disabled: !models.length,
+        badge: `${rigs.length} rig(s)`,
+        disabled: !rigs.length,
         run: () => { setSelectMode(false); document.getElementById('open-animate-btn')?.click(); } },
+      // (2026.12.5-3) ADD MISSING ANIMATIONS: judged against each rig's
+      // folder lock - only the rigs that MISS required clips ride the
+      // round, and the prompt asks for exactly what each one lacks.
+      { id: 'anims', icon: 'motion_photos_on', label: 'ADD MISSING ANIMATIONS',
+        title: 'Check every selected rig against its folder\'s required clips, then one prompt for exactly the ones missing them',
+        badge: `${rigs.length} rig(s)`,
+        disabled: !rigs.length,
+        run: () => selBatchMissingAnims(ids, rigs) },
       { id: 'contents', icon: 'content_copy', label: 'COPY THE CONTENTS',
         title: 'Every selected asset\'s current document, each under its name - for a chat that needs the sources',
         badge: `${n} document(s)`,
         run: () => selBatchCopyContents(ids) },
+      // (2026.12.5-3) LINT THE SET: the boxmodel lint (R1-R10) across the
+      // selection - what fix-the-errors reads, as a read-out first.
+      { id: 'lint', icon: 'rule', label: 'LINT THE SET',
+        title: 'Run the boxmodel lint (R1-R10) on every selected model - the report, before any round trip',
+        badge: `${models.length} model(s)`,
+        disabled: !models.length,
+        run: () => selBatchLint(models) },
       { id: 'resize', icon: 'open_in_full', label: 'BATCH RESIZE',
         title: 'Scale every selected asset\'s geometry by one factor (or fit each to a height), filed as their next revisions',
         badge: `${n} asset(s)`,
@@ -322,25 +350,50 @@
     document.getElementById('bw-prompt').textContent = '';
     let r;
     try {
-      r = await withBusy('SCANNING THE SELECTION…', () => apiCall('/api/prompt/fixbatch', {
+      // (2026.12.5-3) A CUSTOM EDIT round carries the operator's own
+      // instruction; everything else is the same one-prompt machinery.
+      const ep = BW.mode === 'custom' ? '/api/prompt/editbatch' : '/api/prompt/fixbatch';
+      const body = BW.mode === 'custom'
+        ? { projectIds: BW.selIds || [], instruction: BW.instruction || '',
+            includeSource: BW.includeSource, doctrine: BW.doctrine }
+        : { projectIds: BW.selIds || [], includeSource: BW.includeSource,
+            doctrine: BW.doctrine };
+      r = await withBusy('SCANNING THE SELECTION…', () => apiCall(ep, {
         method: 'POST',
-        body: JSON.stringify({ projectIds: BW.selIds || [], includeSource: BW.includeSource,
-                               doctrine: BW.doctrine }) }));
+        body: JSON.stringify(body) }));
     } catch (err) {
       scanHost.innerHTML = `<div class="font-mono text-[10px] text-red-300">scan failed: ${escapeHtml(err.message)}</div>`;
       return;
     }
-    BW.broken = r.broken || [];
-    BW.waiting = r.waiting || [];
-    BW.prompt = r.prompt || '';
-    if (!BW.broken.length) {
+    if (BW.mode === 'custom') {
+      const items = r.items || [];
+      const skipped = r.skipped || [];
+      if (!items.length) {
+        scanHost.innerHTML = `<div class="font-mono text-[10px] text-red-300">nothing to edit - ${escapeHtml((skipped[0] || 'no compiled documents in the selection'))}</div>`;
+        document.getElementById('bw-prompt').textContent = '';
+        document.getElementById('bw-prompt-meta').textContent = '';
+        return;
+      }
       scanHost.innerHTML = `
+        <div class="flex items-center gap-2 flex-wrap">
+          <span class="material-symbols-outlined text-[14px] text-amber-300">edit_note</span>
+          <span class="font-mono text-[10.5px] text-zinc-200">${items.length} asset(s) get the instruction</span>
+          ${r.waiting && r.waiting.length ? `<span class="font-mono text-[9.5px] text-zinc-500">+ ${r.waiting.length} in the next round</span>` : ''}
+          ${skipped.length ? `<span class="font-mono text-[9.5px] text-zinc-500">· ${skipped.length} skipped (no compiled document)</span>` : ''}
+        </div>
+        <div class="flex flex-wrap gap-1">${items.map(it =>
+          `<span class="px-1.5 py-0.5 rounded-full bg-white/[0.05] border border-white/[0.09] font-mono text-[9px] text-zinc-300" title="${escapeHtml(it.folder || 'unfiled')}/">${escapeHtml(it.name)} <span class="text-zinc-600">${it.kind}</span></span>`).join('')}</div>`;
+    } else {
+      BW.broken = r.broken || [];
+      BW.waiting = r.waiting || [];
+      if (!BW.broken.length) {
+        scanHost.innerHTML = `
         <div class="flex items-center gap-2">
           <span class="material-symbols-outlined text-[14px] text-emerald-300">verified</span>
           <span class="font-mono text-[10.5px] text-emerald-200">Every ticked asset compiles — nothing to repair.</span>
         </div>`;
-    } else {
-      scanHost.innerHTML = `
+      } else {
+        scanHost.innerHTML = `
         <div class="flex items-center gap-2 flex-wrap">
           <span class="material-symbols-outlined text-[14px] text-amber-300">error</span>
           <span class="font-mono text-[10.5px] text-zinc-200">${BW.broken.length} broken asset(s) in the selection</span>
@@ -349,8 +402,222 @@
         </div>
         <div class="flex flex-wrap gap-1">${BW.broken.map(b =>
           `<span class="px-1.5 py-0.5 rounded-full bg-white/[0.05] border border-white/[0.09] font-mono text-[9px] text-zinc-300">${escapeHtml(b.name)} <span class="text-red-300">${b.errors}e</span></span>`).join('')}</div>`;
+      }
     }
+    BW.prompt = r.prompt || '';
     document.getElementById('bw-prompt').textContent = BW.prompt || '(nothing to ask)';
     document.getElementById('bw-prompt-meta').textContent = BW.prompt
       ? `${BW.prompt.length.toLocaleString()} chars` : '';
   }
+
+  /* The lint report's own modal - one read-out card, closable, that
+   * never touches any other window. */
+  function selBatchReportDom(title, html) {
+    let root = document.getElementById('selbatch-report-modal');
+    if (root) { root.remove(); }
+    root = document.createElement('div');
+    root.id = 'selbatch-report-modal';
+    root.className = 'fixed inset-0 z-[132] items-center justify-center bg-black/70 backdrop-blur-md p-6';
+    root.innerHTML = `
+      <div class="glass-pod-panel w-full max-w-xl max-h-[86vh] rounded-[24px] p-5 flex flex-col gap-3 animate-modal-in relative">
+        <div class="absolute inset-x-0 top-0 h-[1px] bg-gradient-to-r from-transparent via-white/40 to-transparent"></div>
+        <div class="flex items-center justify-between gap-2">
+          <div class="flex items-center gap-2.5 min-w-0">
+            <div class="w-7 h-7 rounded-lg bg-white/10 border border-white/20 flex items-center justify-center text-zinc-100 shrink-0">
+              <span class="material-symbols-outlined text-[15px]">rule</span>
+            </div>
+            <h2 class="font-mono text-xs font-bold text-white">${escapeHtml(title)}</h2>
+          </div>
+          <button class="w-7 h-7 rounded-full bg-white/[0.07] hover:bg-white/[0.15] text-zinc-400 hover:text-white flex items-center justify-center tactile-btn shrink-0" id="selbatch-report-close">
+            <span class="material-symbols-outlined text-[15px]">close</span>
+          </button>
+        </div>
+        <div class="flex-1 min-h-0 overflow-y-auto pr-1 font-mono text-[10px] leading-relaxed" id="selbatch-report-body">${html}</div>
+      </div>`;
+    document.body.appendChild(root);
+    root.classList.remove('hidden');
+    root.classList.add('flex');
+    root.addEventListener('click', e => { if (e.target === root) root.remove(); });
+    root.querySelector('#selbatch-report-close').addEventListener('click', () => root.remove());
+    window.addEventListener('keydown', e => {
+      if (e.key === 'Escape') { root.remove(); }
+    }, { once: true });
+    return root;
+  }
+
+  /* ------------------------------------------------------------------ *
+   * (2026.12.5-3) THE CUSTOM EDIT ROUND - one operator instruction,
+   * every selected asset, one prompt, one reply, filed as each asset's
+   * next revision. The BW modal in mode 'custom': the instruction is
+   * the contract, everything else (sources, doctrine, filing, paste)
+   * is the workshop's own machinery.
+   * ------------------------------------------------------------------ */
+  async function selBatchCustomEdit(ids) {
+    const instruction = await askText({
+      title: `CUSTOM EDIT — ${ids.length} ASSET${ids.length === 1 ? '' : 'S'}`,
+      label: 'The instruction every selected asset gets',
+      help: 'Write the edit once - the AI applies it to every asset in the selection, '
+        + 'one reply, filed as each asset\'s NEXT REVISION. Everything the instruction '
+        + 'does not name stays exactly as it is. Example: "give every mob glowing amber '
+        + 'eyes and raise the head by 2 voxels".',
+      icon: 'edit_note', multiline: true, wide: true,
+      confirmLabel: 'BUILD THE EDIT PROMPT',
+      placeholder: 'e.g. all eyes glowing amber, heads 2 voxels higher, same silhouettes',
+      body: ids.slice(0, 6).map(id => (state.projects[id] || {}).name || id).join(', ')
+        + (ids.length > 6 ? `, +${ids.length - 6} more` : ''),
+    });
+    if (instruction === null || !String(instruction).trim()) return;
+    const root = bwDom();
+    BW.mode = 'custom';
+    BW.selIds = ids.slice();
+    BW.instruction = String(instruction).trim();
+    root.classList.remove('hidden');
+    root.classList.add('flex');
+    document.getElementById('bw-title').textContent = `BATCH EDIT — THE SELECTION`;
+    document.getElementById('bw-sub').textContent =
+      `one instruction, ${ids.length} ticked asset(s), one prompt, one reply, filed as their next revisions`;
+    document.getElementById('bw-chips-wrap').classList.add('hidden');
+    document.getElementById('bw-lock-wrap').classList.add('hidden');
+    document.getElementById('bw-lock-wrap').classList.remove('flex');
+    const instr = document.getElementById('bw-instruction-wrap');
+    if (instr) {
+      instr.classList.remove('hidden');
+      instr.classList.add('flex');
+      document.getElementById('bw-instruction').value = BW.instruction;
+    }
+    const sel = document.getElementById('bw-folder');
+    sel.innerHTML = folderOptionsHtml();
+    const note = sel.parentElement.querySelector('label');
+    if (note) note.textContent = 'Folder (a selection round ignores this)';
+    document.getElementById('bw-answer').value = '';
+    const folders = {};
+    (ids || []).forEach(id => {
+      const f = String((state.projects[id] || {}).folder || '').trim();
+      if (f) folders[f] = (folders[f] || 0) + 1;
+    });
+    BW.folder = Object.keys(folders).sort((a, b) => folders[b] - folders[a])[0] || '';
+    bwRenderFiling();
+    await selBatchScan();
+  }
+  window.selBatchCustomEdit = selBatchCustomEdit;
+
+  /* ------------------------------------------------------------------ *
+   * (2026.12.5-3) LINT THE SET - the boxmodel lint across the selection:
+   * the same R1-R10 read-out FIX THE ERRORS acts on, as a report first.
+   * ------------------------------------------------------------------ */
+  async function selBatchLint(models) {
+    if (!models.length || !requireServer()) return;
+    const total = models.length;
+    let done = 0;
+    busyProgress(0, total);
+    busyOn('LINTING THE SET…', `0 / ${total}`);
+    const rows = [];
+    try {
+      for (const id of models.slice(0, 40)) {
+        const p = state.projects[id] || {};
+        const head = (p.commits || []).find(c => c.id === p.headCommitId)
+          || (p.commits || []).slice(-1)[0];
+        done++;
+        busyProgress(done, total);
+        busyOn('LINTING THE SET…', `${done} / ${total} · ${p.name || id}`);
+        try {
+          const src = head && head.dsl;
+          if (!src) { rows.push({ name: p.name || id, issues: ['(no source to lint)'] }); continue; }
+          const r = await apiCall('/api/boxmodel/lint', {
+            method: 'POST', body: JSON.stringify({ json: src }),
+          }, true);
+          const issues = (r.issues || [])
+            .filter(i => (i.level || '') !== 'info')
+            .map(i => `${i.rule || '?'} ${i.level || ''} ${i.msg || i.message || ''}`.trim());
+          rows.push({ name: p.name || id, issues });
+        } catch (err) {
+          rows.push({ name: p.name || id, issues: ['lint failed: ' + err.message] });
+        }
+      }
+    } finally { busyOff(); }
+    const clean = rows.filter(r => !r.issues.length).length;
+    const html = `
+      <div class="flex items-center gap-2 mb-2">
+        <span class="material-symbols-outlined text-[16px] ${clean === rows.length ? 'text-emerald-300' : 'text-amber-300'}">
+          ${clean === rows.length ? 'verified' : 'rule'}</span>
+        <span class="font-mono text-xs font-bold text-white">BOXMODEL LINT — ${rows.length} MODEL(S)</span>
+        <span class="font-mono text-[10px] ${clean === rows.length ? 'text-emerald-300' : 'text-amber-300'}">
+          ${clean} clean · ${rows.length - clean} with findings</span>
+      </div>
+      <div class="flex flex-col gap-1.5">
+        ${rows.map(r => `
+          <div class="flex flex-col gap-0.5 px-3 py-2 rounded-xl ${r.issues.length ? 'bg-amber-400/[0.05] border border-amber-400/25' : 'bg-emerald-400/[0.05] border border-emerald-400/20'}">
+            <div class="flex items-center gap-2">
+              <span class="material-symbols-outlined text-[13px] ${r.issues.length ? 'text-amber-300' : 'text-emerald-300'}">${r.issues.length ? 'error' : 'check_circle'}</span>
+              <span class="font-mono text-[10.5px] text-zinc-100 font-semibold">${escapeHtml(r.name)}</span>
+            </div>
+            ${r.issues.length ? `<div class="font-mono text-[9.5px] text-amber-200/80 leading-snug pl-[22px]">${r.issues.map(escapeHtml).join('<br>')}</div>` : ''}
+          </div>`).join('')}
+      </div>`;
+    selBatchReportDom('BOXMODEL LINT — THE SELECTION', html);
+    toast('LINT DONE', `${clean} of ${rows.length} clean - the report is open.`, clean === rows.length ? 'ok' : 'warn');
+  }
+  window.selBatchLint = selBatchLint;
+
+  /* ------------------------------------------------------------------ *
+   * (2026.12.5-3) ADD MISSING ANIMATIONS - the folder-lock catch-up
+   * round: coverage first, then one prompt that asks for exactly the
+   * clips each rig is missing, then the animate modal's paste door.
+   * ------------------------------------------------------------------ */
+  async function selBatchMissingAnims(ids, rigs) {
+    if (!rigs.length || !requireServer()) return;
+    let r = null;
+    try {
+      r = await withBusy('CHECKING THE LOCK…', () => apiCall('/api/animate/coverage', {
+        method: 'POST', body: JSON.stringify({ assets: rigs }),
+      }));
+    } catch (err) { toast('COVERAGE FAILED', err.message, 'err'); return; }
+    const rows = r.assets || [];
+    const incomplete = rows.filter(a => a.missing && a.missing.length);
+    const noLock = rows.filter(a => !a.required.length);
+    if (noLock.length === rows.length) {
+      toast('NO LOCK TO JUDGE BY',
+        'None of these rigs has a folder with required clips. Set one first (ANIMATE → ANIMATION LOCK).', 'warn');
+      return;
+    }
+    if (!incomplete.length) {
+      toast('NOTHING MISSING',
+        `Every rig carries its whole required set (${rows.length} checked).`, 'ok');
+      return;
+    }
+    const go = await askConfirm({
+      title: `ADD MISSING ANIMATIONS — ${incomplete.length} RIG(S)?`,
+      bodyHtml: `<div class="font-mono text-[10.5px] leading-relaxed">
+        ${incomplete.map(a => `<div class="flex items-center gap-2"><span class="text-zinc-200">${escapeHtml(a.name)}</span>
+          <span class="text-amber-300">missing: ${escapeHtml(a.missing.join(', '))}</span></div>`).join('')}
+        <div class="mt-2 text-zinc-500">One prompt asks for exactly these clips; the answer pastes back into the
+        animate panel (MERGE INTO EVERY RIG) - each rig keeps the clips it already has.</div>
+      </div>`,
+      confirmLabel: 'COPY THE CATCH-UP PROMPT',
+    });
+    if (!go) return;
+    const wantIds = incomplete.map(a => a.id);
+    let pr = null;
+    try {
+      pr = await withBusy('BUILDING THE CATCH-UP PROMPT…', () => apiCall('/api/animate/prompt-batch', {
+        method: 'POST',
+        body: JSON.stringify({ assets: wantIds, missingOnly: true }),
+      }));
+    } catch (err) { toast('PROMPT FAILED', err.message, 'err'); return; }
+    if (!pr.prompt) { toast('NOTHING TO ASK', 'The round came back empty.', 'warn'); return; }
+    await copyTextRobust(pr.prompt);
+    toast('CATCH-UP PROMPT COPIED',
+      `${pr.count || wantIds.length} rig(s) - paste the answer back in ANIMATE → batch → MERGE INTO EVERY RIG.`, 'ok');
+    // Open the animate modal in batch mode with exactly these rigs ticked.
+    setSelectMode(false);
+    const btn = document.getElementById('open-animate-btn');
+    if (btn) btn.click();
+    setTimeout(() => {
+      const b = document.getElementById('animate-mode-batch');
+      if (b) b.click();
+      // The paste hint carries the round.
+      const hint = document.getElementById('animate-paste-hint');
+      if (hint) hint.textContent = 'Paste the catch-up answer here — every rig keeps the clips it already has.';
+    }, 120);
+  }
+  window.selBatchMissingAnims = selBatchMissingAnims;

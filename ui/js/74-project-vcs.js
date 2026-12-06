@@ -42,6 +42,13 @@
             <div class="font-mono text-sm font-bold text-white uppercase tracking-wide">Project versions</div>
             <div class="font-mono text-[9.5px] text-zinc-400">the whole library as one git — status · commit · log · restore</div>
           </div>
+          <!-- (2026.12.5-3) THE BRANCH MAP DOOR: the BRANCHES pill moved
+               out of the header (the bar was carrying 15+ controls and
+               the search bar was being crushed) - the map is this
+               window's domain, so it lives here now, plus the B key. -->
+          <button class="px-3 h-8 rounded-full bg-white/[0.06] hover:bg-white/[0.16] border border-white/15 flex items-center justify-center gap-1.5 font-mono text-[10.5px] font-semibold text-zinc-200 hover:text-white tactile-btn shrink-0" id="open-branch-graph-btn" title="Visual commit & branch map (B)">
+            <span class="material-symbols-outlined text-[15px]">hub</span><span>BRANCH MAP</span>
+          </button>
           <button class="px-3 h-8 rounded-full bg-white/[0.09] hover:bg-white/[0.2] border border-white/20 flex items-center justify-center gap-1.5 font-mono text-[10.5px] font-bold text-zinc-100 hover:text-white tactile-btn shrink-0" id="vcs-close" title="Close (Esc)">
             <span class="material-symbols-outlined text-[15px]">close</span><span>CLOSE</span>
           </button>

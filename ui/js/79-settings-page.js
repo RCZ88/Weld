@@ -333,6 +333,7 @@
           <span class="font-mono text-[10px] font-bold text-amber-200 uppercase tracking-wide">Colour palette &amp; art direction</span>
           <span class="font-mono text-[9px] ${styleLock ? 'text-emerald-300' : 'text-zinc-600'}">${styleLock ? 'set ' + (styleLock.at || '').slice(0, 10) : 'nothing set'}</span>
           <div class="flex-1"></div>
+          <button type="button" class="flex items-center gap-1 px-2 py-1 rounded-full bg-amber-400/[0.12] hover:bg-amber-400/25 border border-amber-400/30 font-mono text-[9px] font-semibold text-amber-200 tactile-btn shrink-0" data-set-ai="styleLock" title="The AI round for this section: copy the prompt, paste the db.settings.v1 answer">AI</button>
           <button class="px-2.5 py-1 rounded-full bg-white/[0.08] hover:bg-white/[0.16] border border-white/[0.12] font-mono text-[9.5px] font-semibold text-zinc-100 tactile-btn" id="sp-style-save">SAVE</button>
           <button class="px-2.5 py-1 rounded-full bg-white/[0.05] hover:bg-white/[0.12] border border-white/10 font-mono text-[9.5px] font-semibold text-zinc-400 hover:text-red-300 tactile-btn" id="sp-style-clear" ${styleLock ? '' : 'disabled style="opacity:.4"'}>CLEAR</button>
         </div>
@@ -348,6 +349,7 @@
           <span class="font-mono text-[10px] font-bold text-sky-200 uppercase tracking-wide">Animation defaults</span>
           <span class="font-mono text-[9px] ${anim ? 'text-emerald-300' : 'text-zinc-600'}">${anim ? (anim.clips || []).length + ' required clip(s)' : 'nothing required'}</span>
           <div class="flex-1"></div>
+          <button type="button" class="flex items-center gap-1 px-2 py-1 rounded-full bg-amber-400/[0.12] hover:bg-amber-400/25 border border-amber-400/30 font-mono text-[9px] font-semibold text-amber-200 tactile-btn shrink-0" data-set-ai="animLock" title="The AI round for this section: copy the prompt, paste the db.settings.v1 answer">AI</button>
           <button class="px-2.5 py-1 rounded-full bg-white/[0.08] hover:bg-white/[0.16] border border-white/[0.12] font-mono text-[9.5px] font-semibold text-zinc-100 tactile-btn" id="sp-anim-save">SAVE</button>
           <button class="px-2.5 py-1 rounded-full bg-white/[0.05] hover:bg-white/[0.12] border border-white/10 font-mono text-[9.5px] font-semibold text-zinc-400 hover:text-red-300 tactile-btn" id="sp-anim-clear" ${anim ? '' : 'disabled style="opacity:.4"'}>CLEAR</button>
         </div>
@@ -361,7 +363,11 @@
 
       <!-- SCOPED DEFAULTS ---------------------------------------------- -->
       <div class="rounded-2xl border border-white/[0.1] bg-white/[0.03] p-3.5 flex flex-col gap-2.5">
-        <div class="font-mono text-[10px] font-bold text-zinc-200 uppercase tracking-wide">Scoped defaults</div>
+        <div class="flex items-center gap-2">
+          <div class="font-mono text-[10px] font-bold text-zinc-200 uppercase tracking-wide">Scoped defaults</div>
+          <div class="flex-1"></div>
+          <button type="button" class="flex items-center gap-1 px-2 py-1 rounded-full bg-amber-400/[0.12] hover:bg-amber-400/25 border border-amber-400/30 font-mono text-[9px] font-semibold text-amber-200 tactile-btn shrink-0" data-set-ai="slotBindings,blockshape,targetSize,style" title="The AI round for this card: copy the prompt, paste the db.settings.v1 answer">AI</button>
+        </div>
         <div>
           <div class="flex items-center gap-1.5">
             <span class="font-mono text-[9.5px] text-zinc-400 uppercase tracking-wider">texture bindings</span>
@@ -416,6 +422,7 @@
           <span class="font-mono text-[10px] font-bold text-emerald-200 uppercase tracking-wide">Export format mapping</span>
           <span class="font-mono text-[9px] ${expRow ? 'text-emerald-300' : 'text-zinc-600'}">${expRow ? Object.keys(expVal).length + ' track(s) set' : 'nothing set — the studio defaults'}</span>
           <div class="flex-1"></div>
+          <button type="button" class="flex items-center gap-1 px-2 py-1 rounded-full bg-amber-400/[0.12] hover:bg-amber-400/25 border border-amber-400/30 font-mono text-[9px] font-semibold text-amber-200 tactile-btn shrink-0" data-set-ai="exportFormats" title="The AI round for this section: copy the prompt, paste the db.settings.v1 answer">AI</button>
           <button class="px-2.5 py-1 rounded-full bg-white/[0.08] hover:bg-white/[0.16] border border-white/[0.12] font-mono text-[9.5px] font-semibold text-zinc-100 tactile-btn" id="sp-exp-save">SAVE MAPPING</button>
           <button class="px-2.5 py-1 rounded-full bg-white/[0.05] hover:bg-white/[0.12] border border-white/10 font-mono text-[9.5px] font-semibold text-zinc-400 hover:text-red-300 tactile-btn" id="sp-exp-clear" ${expRow ? '' : 'disabled style="opacity:.4"'}>CLEAR</button>
         </div>
@@ -438,6 +445,7 @@
           <span class="font-mono text-[10px] font-bold text-violet-200 uppercase tracking-wide">Storage &amp; paths</span>
           <span class="font-mono text-[9px] text-zinc-600" id="sp-paths-state">reading…</span>
           <div class="flex-1"></div>
+          <button type="button" class="flex items-center gap-1 px-2 py-1 rounded-full bg-amber-400/[0.12] hover:bg-amber-400/25 border border-amber-400/30 font-mono text-[9px] font-semibold text-amber-200 tactile-btn shrink-0" data-set-ai="exportMirror" title="The AI round for the mirror: copy the prompt, paste the db.settings.v1 answer">AI</button>
         </div>
         <div class="flex flex-col gap-0.5 font-mono text-[9.5px]" id="sp-paths-map">
           <div class="text-zinc-500">where everything lives…</div>
@@ -796,4 +804,103 @@
       paintSettingsRail();
       if (_setSel !== SET_ENGINE) paintSettingsScope(_setSel);
     }).observe(modal, { attributes: true, attributeFilter: ['class'] });
+  })();
+
+  /* ------------------------------------------------------------------ *
+   * (2026.12.5-3) THE SETTINGS AI ROUND - db.settings.v1.
+   * "why doesnt the setting have a full on connection with the json ai
+   * input output setting for it? wheres the prompt for the ai to
+   * configure those?... why is not every single section of the settings
+   * have the copy prompt and paste the result? and like one prompt in
+   * json output that can set everything? and the json should be able to
+   * set which setting goes to which path and stuff like that."
+   *
+   * ONE document format (db.settings.v1), ONE prompt builder
+   * (/api/prompt/settings), ONE applier (/api/settings/ai/apply). The
+   * whole-settings row at the top of the page runs the round for
+   * EVERYTHING; each section card's AI chip runs the same round
+   * narrowed to that card. The JSON carries its own scope per row, so
+   * one paste can set a folder's palette, another folder's clips and
+   * the studio-wide relay in one document - and every refusal is
+   * reported, never silent.
+   * ------------------------------------------------------------------ */
+  async function setAiCopyPrompt(sections, focus) {
+    if (!requireServer()) return;
+    busyOn('BUILDING THE SETTINGS PROMPT…', sections.length ? sections.join(', ') : 'every section');
+    try {
+      const r = await apiCall('/api/prompt/settings', {
+        method: 'POST',
+        body: JSON.stringify({ sections: sections.length ? sections : undefined, focus: focus || '' }),
+      }, true);
+      if (!r.prompt) { toast('NOTHING TO COPY', 'The prompt came back empty.', 'warn'); return; }
+      await copyTextRobust(r.prompt);
+      toast('SETTINGS PROMPT COPIED',
+        `${(r.prompt || '').length.toLocaleString()} chars${sections.length ? ` - ${sections.join(', ')}` : ' - every section'}. Paste the AI's db.settings.v1 answer back on the amber button.`, 'ok');
+    } catch (err) {
+      toast('PROMPT FAILED', err.message, 'err');
+    } finally { busyOff(); }
+  }
+
+  async function setAiPasteApply(sections) {
+    if (!requireServer()) return;
+    const txt = await askText({
+      title: sections && sections.length ? `PASTE THE AI JSON — ${sections.join(', ').toUpperCase()}` : 'PASTE THE AI JSON — EVERY SECTION',
+      label: 'the db.settings.v1 answer (one fenced ```json block, or the bare JSON)',
+      help: 'Each row says which SECTION lands on WHICH SCOPE (global, dir:<folder>). '
+        + 'A row with value null CLEARS that setting. Unknown sections and bad values are refused and reported - '
+        + 'never applied silently.',
+      icon: 'auto_awesome', multiline: true, wide: true,
+      confirmLabel: 'APPLY THE SETTINGS',
+      placeholder: '{\n  "format": "db.settings.v1",\n  "sections": [\n    { "section": "animLock", "scope": "dir:mobs",\n      "value": { "clips": [{"name": "idle", "desc": "..."}] } }\n  ]\n}',
+    });
+    if (txt === null || !String(txt).trim()) return;
+    busyOn('APPLYING THE SETTINGS…', 'validating + applying');
+    try {
+      const r = await apiCall('/api/settings/ai/apply', {
+        method: 'POST', body: JSON.stringify({ doc: txt, sections: sections.length ? sections : undefined }),
+      }, true);
+      const applied = r.applied || [];
+      const refused = r.refused || [];
+      if (applied.length) {
+        toast('SETTINGS APPLIED',
+          `${applied.length} section(s): ${applied.map(a => `${a.section}@${a.scope}`).slice(0, 4).join(', ')}${applied.length > 4 ? ` +${applied.length - 4}` : ''}`
+          + (refused.length ? ` · ${refused.length} refused (see the toast log)` : ''), refused.length ? 'warn' : 'ok');
+        // The page re-reads everything it paints - the rail, the current
+        // scope's editors, and the engine panel fields.
+        await paintSettingsRail();
+        if (_setSel !== SET_ENGINE) await paintSettingsScope(_setSel);
+        else if (typeof loadSettingsIntoForm === 'function') { try { await loadSettingsIntoForm(); } catch {} }
+        if (typeof refreshPromptPreview === 'function') { try { refreshPromptPreview(); } catch {} }
+      } else {
+        toast('NOTHING APPLIED', refused.length
+          ? `every row refused: ${refused[0].error || 'unknown'}`
+          : 'that document carried no settings rows', 'warn');
+      }
+    } catch (err) {
+      toast('APPLY REJECTED', err.message, 'err');
+    } finally { busyOff(); }
+  }
+
+  /* The AI chip on each section card: the same round, narrowed. */
+  (function wireSettingsAi() {
+    document.addEventListener('click', e => {
+      const chip = e.target.closest('[data-set-ai]');
+      if (!chip) return;
+      const sections = String(chip.dataset.setAi || '').split(',').map(s => s.trim()).filter(Boolean);
+      const r = chip.getBoundingClientRect();
+      openCtxMenu(r.left, r.bottom + 6, [
+        { label: sections.length === 1 ? `Copy the AI prompt — ${sections[0]}` : `Copy the AI prompt — ${sections.length} sections`,
+          icon: 'content_copy',
+          hint: 'teaches db.settings.v1 + the current values',
+          run: () => setAiCopyPrompt(sections) },
+        { label: 'Paste the AI\'s JSON',
+          icon: 'content_paste',
+          hint: 'validated - refusals are reported',
+          run: () => setAiPasteApply(sections) },
+      ], sections.length ? sections.join(' · ') : 'the whole tree');
+    });
+    const wholeCopy = document.getElementById('sp-ai-copy-whole');
+    const wholePaste = document.getElementById('sp-ai-paste-whole');
+    if (wholeCopy) wholeCopy.addEventListener('click', () => setAiCopyPrompt([], ''));
+    if (wholePaste) wholePaste.addEventListener('click', () => setAiPasteApply([]));
   })();

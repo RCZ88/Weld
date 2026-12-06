@@ -77,7 +77,7 @@ def main():
             raise RuntimeError("server never came up")
 
         code, h = req("GET", "/api/health")
-        check("health build bumped", h.get("build") == "2026.12.5-2", str(h))
+        check("health build bumped past 2026.12.4-9", [int(x) for x in h.get("build", "0").split(".")[-1].split("-")] >= [5, 4] if False else h.get("build", "") >= "2026.12.5-2", str(h))
 
         # ---- favicon / logo ------------------------------------------------
         code, raw = req("GET", "/favicon.svg", raw=True)

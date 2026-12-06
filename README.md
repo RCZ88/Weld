@@ -27,6 +27,66 @@ No tool calling. No API key. No third-party packages. No GPU needed to compile.
 
 ---
 
+## What's new in 2026.12.5-3 — the header un-crushed, batch parity + custom edit, the clip picker, db.settings.v1, and two engine specs
+
+- **THE HEADER, RE-BALANCED.** The top bar carried 15+ controls at
+  runtime (three of them injected into it by other scripts) and the
+  search bar was crushed invisible on normal windows. The redesign is a
+  placement rule: identity LEFT (logo, project, VERSIONS), status + a
+  REAL FLEXIBLE SEARCH BAR + AUTOMATE + PROMPTS in the MIDDLE,
+  edit-actions RIGHT (undo / redo / history as one joined segmented
+  pill). The BUILD / SCENE / WORLD / AUTO mode rail moved to the bottom
+  dock beside the camera cluster; BRANCHES moved into the VERSIONS
+  window. Verified by a vision-model review at 1366 / 1920 / 2560 px:
+  no overlap, nothing cut off, search fully readable.
+- **THE BATCH MENU AT PARITY — CUSTOM EDIT.** "Everything you can do to
+  one model, in batch." SELECT BATCH PROCESSES now carries thirteen
+  rounds, including **CUSTOM EDIT**: write one instruction ("all eyes
+  glowing amber") and it is applied to every ticked asset — one prompt
+  carrying the grammar + every full source, one reply, filed as each
+  asset's next revision. Plus **LINT THE SET** (the R1–R10 boxmodel lint
+  as a read-out report) and **ADD MISSING ANIMATIONS** (below).
+- **THE CLIP PICKER — a real popup for choosing an animation.** The
+  world's placed assets (and the scene's actors) no longer pick clips
+  from a bare dropdown: every clip row shows its details (duration,
+  keys, bones, events, loop), **hovering a row previews the clip live
+  on the asset**, and the pencil opens the clip's own lines in an
+  editor — saved as the asset's next revision, judged by the compiler.
+- **ADD MISSING ANIMATIONS — the folder catch-up round.** Add a new
+  required clip to a folder's animation defaults, then right-click the
+  folder: the studio scans every member against the lock, shows who is
+  missing what, and copies ONE prompt that asks for exactly the missing
+  clips (and tells the AI not to resend what exists). Paste the reply
+  in ANIMATE → batch → MERGE INTO EVERY RIG.
+- **WHAT THE FOLDER WILL APPLY — before anything is created.** Pick a
+  destination folder in START NEW ASSET and the dialog spells out
+  everything that folder applies: the style lock ladder + full text,
+  every required clip with its description, every scoped default (slot
+  bindings, block shape, target size, style budget) as its own
+  inheritance ladder, and the export format mapping. The batch dialog's
+  banner states the same clips before its prompt is copied.
+- **db.settings.v1 — the settings tree as one JSON round trip.** Every
+  section card on the SETTINGS page carries an **AI** chip (copy the
+  prompt for that card / paste its answer), and the page header carries
+  the whole-tree round: **COPY THE SETTINGS PROMPT** builds the one
+  prompt that teaches the format and shows every current value;
+  **PASTE THE AI JSON** applies it — each row says which SECTION lands
+  on WHICH PATH (global / dir:<folder>), refusals are reported row by
+  row, never silent. The bulk-create banner + the folder preview say
+  the same for art direction.
+- **TWO ENGINE SPECS — for your own game engine.**
+  **[COMPILATION_SYSTEM_SPEC.md](COMPILATION_SYSTEM_SPEC.md)** — the
+  full model + animation compile pipeline: the DSL, the
+  `designbridge.boxmodel.v1` contract, the bone/mesh math, and the
+  ENTIRE runtime animation math (the clock, per-bone per-channel
+  sampling, all twelve easing formulas, stepped playback, events,
+  sockets) ported verbatim for a Java implementation.
+  **[STACKING_GRID_SPEC.md](STACKING_GRID_SPEC.md)** — the block-gap
+  law: the 1/8-block unit, the Core-12 heights table, the GCD snap
+  grid with its proof, the `yoff` sub-cell lift, the four placement
+  rules, and property-test vectors so mixed shapes stack flush in any
+  permutation.
+
 ## What's new in 2026.12.5-2 — the import ledger, undo for everything, a measure mode, the mark, and the GCD stacking grid
 
 - **THE IMPORT LEDGER — every pasted AI round, and where every model
@@ -703,6 +763,7 @@ There are two workbenches. Both are local, both save your work, and both export 
 | **THE SOUND BANK CARD** — named cues with one-click PLAY, PLAY ALL, and the WAV download right on the card. What plays is, sample for sample, what the engine downloads. | <img src="docs/sfx-bank-card.png" alt="The SOUND BANK card listing cues with play buttons and a WAV export" width="100%"> |
 | **THE PLAN STUDIO** — one screen: the goal, the scope, the fields on the left; the live prompt with its COPY button and the paste-and-RUN box on the right. No tab dance. | <img src="docs/plan-studio.png" alt="The Plan Studio modal: task, presets, scope and fields on the left, the prompt and the paste box on the right" width="100%"> |
 | **THE SETTINGS PAGE** — one rail, every scope (engine, global, projects, folders), and per-scope editors: the palette, animation defaults, scoped defaults, the export format mapping, and the world builder's asset-list phase. | <img src="docs/settings-page.png" alt="The settings page with its scope rail and the export format mapping and world builder editors" width="100%"> |
+| **THE STUDIO AT 1366 (build 2026.12.5-4)** — the header un-crushed: identity on the left, THE SEARCH BAR flexible in the middle (130px at 1366, 480px at 2560 — it can never be squeezed again), edit actions on the right; the BUILD/SCENE/WORLD/AUTO rail in the bottom dock, with the tab chips riding the dock as a scrollable cluster. Zero overlapping controls, measured at 1280/1366/1920/2560. | <img src="docs/studio-2026.12.5-4.png" alt="The studio at 1366px: clean header with a visible search bar, left cartridge pod, CAD workbench on the right, mode rail and tabs in the bottom dock" width="100%"> |
 | **WORLD LIGHTING, BY HAND OR BY AI** — light zones with colour, reach, power, animation, the marker handle and the physical SIZE slider; GO TO flies you there and pings a beacon. | <img src="docs/world-lighting.png" alt="The world builder lighting card with zone rows and size sliders" width="100%"> |
 | **EXPORTS THAT SHOW THEIR WORK** — from eight assets up, the export is a job with a count, the current asset, an ETA and a working CANCEL. | <img src="docs/export-hud.png" alt="The export progress HUD showing 1 of 20 exported with a progress bar" width="100%"> |
 | **⌘K FROM ANYWHERE** — every action in the studio, searchable. | <img src="docs/command-palette.png" alt="The command palette" width="100%"> |

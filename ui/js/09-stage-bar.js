@@ -341,6 +341,9 @@
       }
     }
     if (window.__worldTick) { try { window.__worldTick(dt); } catch {} }
+    // (2026.12.5-3) Placed scene actors play their own clip outside a
+    // timeline too - the clip picker sets it, this tick animates it.
+    if (window.__sceneTick) { try { window.__sceneTick(dt); } catch {} }
     if (window.VFX) { try { VFX.tick(dt); } catch {} }
     if (autoRotate) { orb.az += dt * 0.45; applyCamera(); }
     renderer.render(scene, camera);

@@ -1,0 +1,107 @@
+#!/usr/bin/env python3
+"""E2E for build 2026.12.5-4 — the frozen stylesheet contract.
+
+Run:  python3 checks/e2e_test_2026.12.5-4.py [port]
+
+The 2026.12.5-4 fix was about one file: ui/css/studio.tailwind.css.
+The server swaps the CDN compiler for that frozen sheet on every
+load, so the sheet must cover every utility class the UI uses. This
+suite locks that contract in place:
+
+  1. health reports the current build
+  2. the served page uses the offline sheet (no CDN tailwind tag)
+  3. the sheet covers every class in ui/ (the tool's --check, run as
+     a subprocess, must exit 0)
+  4. the DEAD declarations that broke the header cannot come back:
+     no `min-w:` / `max-w:` / `min-h:` properties anywhere
+  5. the header's critical utilities are actually IN the sheet with
+     correct declarations (min-w-[130px], max-w-[480px], max-w-[340px]
+     replacements, the min-[1300px]: ladder, !important variants)
+  6. the CSS is syntactically loadable (every line rule parses; no
+     unbalanced braces)
+"""
+import re
+import subprocess
+import sys
+import urllib.request
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+SHEET = ROOT / "ui" / "css" / "studio.tailwind.css"
+PORT = sys.argv[1] if len(sys.argv) > 1 else "8765"
+BASE = f"http://127.0.0.1:{PORT}"
+PASS = FAIL = 0
+
+
+def check(name, ok, why=""):
+    global PASS, FAIL
+    print(("  PASS  " if ok else "  FAIL  ") + name + (f" — {why}" if why and not ok else ""))
+    PASS, FAIL = PASS + (1 if ok else 0), FAIL + (0 if ok else 1)
+
+
+def main():
+    print("== health ==")
+    with urllib.request.urlopen(BASE + "/api/health", timeout=15) as r:
+        h = __import__("json").loads(r.read().decode())
+    check("health reports the current build (>= 2026.12.5-4)",
+          h.get("build", "") >= "2026.12.5-4", str(h.get("build")))
+
+    print("== the served page uses the offline sheet ==")
+    with urllib.request.urlopen(BASE + "/", timeout=15) as r:
+        html = r.read().decode()
+    check("no CDN tailwind script tag in the served HTML",
+          "cdn.tailwindcss.com" not in html)
+    check("the offline sheet link is present",
+          "ui/css/studio.tailwind.css" in html)
+    check("the served page carries the current build tag",
+          "DB_BUILD = '2026.12.5-4'" in html)
+
+    print("== the sheet covers every class in ui/ ==")
+    proc = subprocess.run(
+        [sys.executable, str(ROOT / "tools" / "patch_tailwind_fallback.py"), "--check"],
+        capture_output=True, text=True, cwd=str(ROOT))
+    check("patch_tailwind_fallback --check exits 0", proc.returncode == 0,
+          (proc.stdout + proc.stderr).strip()[-200:])
+
+    print("== the dead-declaration class of bug cannot come back ==")
+    css = SHEET.read_text(encoding="utf-8")
+    bad = re.findall(r"\{[^}]*(?:^|;)\s*(min-w|max-w|min-h):[^;}]*", css)
+    check("no `min-w:` / `max-w:` / `min-h:` pseudo-properties", not bad, str(bad[:3]))
+
+    print("== the header's critical utilities, with correct declarations ==")
+    # (selector, expected declaration) — selectors written as they appear
+    # in the sheet, backslash escapes and all; re.escape does the matching.
+    for cls, want in [
+        (r".min-w-\[130px\]", "min-width:130px"),
+        (r".max-w-\[480px\]", "max-width:480px"),
+        (r".max-w-\[200px\]", "max-width:200px"),
+        (r".min-\[1300px\]\:inline", "display:inline"),
+        (r".min-\[1500px\]\:inline", "display:inline"),
+        (r".min-\[1700px\]\:inline", "display:inline"),
+        (r".min-\[1800px\]\:inline-flex", "display:inline-flex"),
+        (r".\!p-2", "padding:0.5rem!important"),
+        (r".justify-start", "justify-content:flex-start"),
+    ]:
+        pat = re.escape(cls) + r"\s*\{[^}]*" + re.escape(want)
+        check(f"{cls} → {want}", re.search(pat, css) is not None)
+
+    print("== the sheet parses (balanced braces, sane rule shapes) ==")
+    depth = 0
+    line_ok = True
+    for line in css.splitlines():
+        line = line.strip()
+        if not line or line.startswith("/*") or line.startswith("*") or line.startswith("@"):
+            depth += line.count("{") - line.count("}")
+            continue
+        depth += line.count("{") - line.count("}")
+        if "{" in line and not re.match(r"^[.#@\[]|from|to|[0-9]", line[:1] or "#"):
+            line_ok = False
+    check("braces balanced through the whole sheet", depth == 0, f"depth={depth}")
+    check("every rule line starts sane", line_ok)
+
+    print(f"\n{PASS} passed, {FAIL} failed")
+    sys.exit(1 if FAIL else 0)
+
+
+if __name__ == "__main__":
+    main()

@@ -221,11 +221,32 @@ indices derived from the rendered geometry.
 
 ## 8. Version stamps
 
-Build stamp: `2026.12.5-2` (UI header shows `BUILD 12.5-2`; `/api/health`
-and `/api/changelog` agree). Every script URL carries `?v=2026.12.5-2`, and
+Build stamp: `2026.12.5-4` (UI header shows `BUILD 12.5-4`; `/api/health`
+and `/api/changelog` agree). Every script URL carries `?v=2026.12.5-4`, and
 a browser whose stored stamp differs from the running build drops all
 remembered window state once at boot. If a bundle and its stamp disagree,
 the page is stale — hard-refresh.
+
+## 8zz. The -4 feature map (what landed in 2026.12.5-4)
+
+- **The frozen stylesheet round.** The offline Tailwind sheet
+  (`ui/css/studio.tailwind.css`) IS the stylesheet — the server swaps
+  the CDN compiler for it unconditionally. `tools/patch_tailwind_fallback.py`
+  was rewritten (correct property names, full utility grammar, `!` +
+  stacked + media variants, true idempotence, `--check` gate); 112
+  utilities regenerated; the dead `min-w:`/`max-w:` declarations are
+  gone and `checks/e2e_test_2026.12.5-4.py` (17 checks) locks the
+  contract. ANY UI change that adds a class must re-run the tool.
+- **The header flex chain finished**: the status cluster shrinkable and
+  capped at 200px (the search bar gets the spare width first), the
+  VERSIONS word label at 1500px+, measured 0 overlapping controls at
+  1280/1366/1920/2560.
+- **The tabs bar rides the bottom dock** (dbTabPlace in
+  `ui/js/73-windows.js`; the fixed corner is only the collapsed-dock
+  fallback). While tabs ride the dock, the anim cluster sheds its
+  optional read-outs first; `overflow:hidden` guards the bleed.
+- **The right slab header is one line** (truncating title, AUTO label,
+  READY/BLOCKED pill); the ortho strip header wraps to two rows.
 
 ## 8z. The -2 feature map (what landed in 2026.12.5-2)
 

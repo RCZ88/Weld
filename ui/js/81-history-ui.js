@@ -23,42 +23,40 @@
 
   const HIST = { timer: null };
 
-  /* The three buttons. They live in the header's LEFT cluster, next to
-   * VERSIONS - a pinned group that never shrinks and never overflows,
-   * which is exactly where a "walk history back" control belongs (the
-   * middle strip is the flexible one: on a normal window it clips its
-   * overflow by design, which would hide these). */
+  /* The three buttons. (2026.12.5-3) They live in the RIGHT cluster of
+   * the header - the edit-actions toolbar, #hist-cluster - as one
+   * joined segmented pill. They used to sit in the LEFT identity
+   * cluster, which was already carrying versions + project + build
+   * chips and was crushing the search bar; the right cluster is
+   * where an edit action belongs, beside SETTINGS and NEW_ASSET. */
   function histButtonsDom() {
     if (document.getElementById('hist-undo-btn')) return;
-    const anchor = document.getElementById('build-stamp');
-    if (!anchor || !anchor.parentElement) return;
-    const wrap = document.createElement('div');
-    wrap.className = 'flex items-center gap-1 shrink-0 pl-1.5 ml-0.5 border-l border-white/10';
-    wrap.innerHTML = `
-      <button class="w-7 h-7 rounded-full bg-white/[0.05] hover:bg-white/[0.12] border border-white/10 text-zinc-400 hover:text-white disabled:opacity-30 disabled:hover:bg-white/[0.05] disabled:cursor-default flex items-center justify-center tactile-btn"
+    const anchor = document.getElementById('hist-cluster');
+    if (!anchor) return;
+    anchor.innerHTML = `
+      <button class="w-7 h-7 rounded-full hover:bg-white/[0.12] text-zinc-400 hover:text-white disabled:opacity-30 disabled:hover:bg-transparent disabled:cursor-default flex items-center justify-center tactile-btn"
         id="hist-undo-btn" title="Nothing to undo yet — Ctrl+Z does the same">
         <span class="material-symbols-outlined text-[15px]">undo</span>
       </button>
-      <button class="w-7 h-7 rounded-full bg-white/[0.05] hover:bg-white/[0.12] border border-white/10 text-zinc-400 hover:text-white disabled:opacity-30 disabled:hover:bg-white/[0.05] disabled:cursor-default flex items-center justify-center tactile-btn"
+      <button class="w-7 h-7 rounded-full hover:bg-white/[0.12] text-zinc-400 hover:text-white disabled:opacity-30 disabled:hover:bg-transparent disabled:cursor-default flex items-center justify-center tactile-btn"
         id="hist-redo-btn" title="Nothing to redo — Ctrl+Y does the same">
         <span class="material-symbols-outlined text-[15px]">redo</span>
       </button>
-      <button class="w-7 h-7 rounded-full bg-white/[0.05] hover:bg-white/[0.12] border border-white/10 text-zinc-400 hover:text-white flex items-center justify-center tactile-btn"
+      <button class="w-7 h-7 rounded-full hover:bg-white/[0.12] text-zinc-400 hover:text-white flex items-center justify-center tactile-btn"
         id="hist-log-btn" title="HISTORY — everything this studio did that can be undone, newest first">
         <span class="material-symbols-outlined text-[15px]">history</span>
       </button>`;
-    anchor.parentElement.insertBefore(wrap, anchor.nextSibling);
-    wrap.querySelector('#hist-undo-btn').addEventListener('click', async () => {
+    anchor.querySelector('#hist-undo-btn').addEventListener('click', async () => {
       if (!requireServer()) return;
       await window.CLIPBOARD.undo();
       histRefresh();
     });
-    wrap.querySelector('#hist-redo-btn').addEventListener('click', async () => {
+    anchor.querySelector('#hist-redo-btn').addEventListener('click', async () => {
       if (!requireServer()) return;
       await window.CLIPBOARD.redo();
       histRefresh();
     });
-    wrap.querySelector('#hist-log-btn').addEventListener('click', openHistoryLog);
+    anchor.querySelector('#hist-log-btn').addEventListener('click', openHistoryLog);
   }
 
   /** Read the journal state and paint the buttons. Cheap (one tiny GET),

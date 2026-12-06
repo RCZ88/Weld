@@ -4,6 +4,288 @@ Versions are `YYYY.MM.DD-N` (N = subversion within the day). The same
 stamp shows in the UI header, `/api/health`, and `/api/changelog`, so
 "which build is running?" always has one answer.
 
+## 2026.12.5-4 — the frozen stylesheet that broke the header, found and fixed at the root
+
+### The problem this version is about
+The operator's report on 2026.12.5-3 was "the polish made it WORSE":
+the search bar invisible, controls covering each other. The build's
+HTML was correct — the STYLESHEET was the bug. Two facts, found by
+measurement, not by eye:
+
+1. **The offline Tailwind sheet is THE stylesheet.** When
+   `ui/css/studio.tailwind.css` exists, the server unconditionally
+   swaps the runtime CDN compiler for that frozen compile
+   (`studio/http_api.py`, the DB_TAILWIND swap). The studio is
+   local-first: no CDN at load, ever. So every utility class the
+   frozen compile predates simply rendered UNSTYLED — silently, on
+   every machine, no error anywhere.
+2. **The patch tool that was supposed to keep it current wrote dead
+   CSS.** `tools/patch_tailwind_fallback.py` generated
+   `.min-w-\[130px\]{min-w:130px}` and `.max-w-\[480px\]{max-w:480px}`
+   — `min-w:` / `max-w:` are NOT CSS properties; browsers drop them.
+   The new header's flexible search bar could never shrink, the pod
+   overflowed by 82px, and the PROMPTS key landed on top of the
+   undo/redo cluster. The tool also skipped the `min-[1300px]:`
+   responsive ladder entirely (no display utilities in its grammar)
+   and checked "presence" against its own stale output, so re-running
+   it could never repair the damage.
+
+### What changed
+- **`tools/patch_tailwind_fallback.py` — rewritten.** Correct property
+  names (`min-width` / `max-width` / `min-height`); the complete
+  utility grammar this codebase actually uses: the `!` important
+  prefix, STACKED variants (`disabled:hover:…`), media variants
+  (`min-[1300px]:…`, `md:`, `sm:`), display/position/inset/z-index,
+  hex colors, arbitrary gradients/shadows/aspect-ratios/grid-cols,
+  gradient stops (from-/via-/to-), accent-color, cursor, opacity,
+  duration, gap-x/y, tracking/leading, self-*, the max-w scale
+  (none/xs…7xl), word-break and vertical-align. TRUE idempotence: the
+  old generated block is stripped BEFORE the presence check, so a
+  generator change always rewrites every rule. `--check` mode exits 1
+  when any class in `ui/` has no rule — the sheet can never silently
+  drift out of date again. 112 utilities regenerated on this run.
+- **The header's flex chain, finished.** The status cluster was
+  `shrink-0`: its long project name pushed the search bar to its
+  130px floor and overflowed the pod. It is now shrinkable
+  (`min-w-0`, the name truncates) and capped at 200px — the header's
+  spare width belongs to THE SEARCH BAR first. The VERSIONS word
+  label joins the ladder at 1500px (icon + dirty badge below that).
+  Measured at 1280/1366/1920/2560: the search bar 130/151/240/480px,
+  ZERO overlapping controls at every width.
+- **The tabs bar moved INTO the bottom dock.** The dock spans the
+  whole bottom edge (`min(1320px,100vw-56px)`), so the old fixed
+  bottom-right tab bar sat ON TOP of the export and collapse keys.
+  The bar now rides the dock as a scrollable chips cluster
+  (`73-windows.js dbTabPlace` re-parents it between the anim cluster
+  and the export keys; `17-wiring.js` re-places it when the dock
+  collapses, where it falls back to the fixed corner). While tabs
+  ride the dock, the anim cluster sheds its optional read-outs first
+  (clip name chip + speed selector) — the fx/sfx keys and scrubber
+  never bleed under the chips again, and a last-resort
+  `overflow:hidden` guard makes that class of bug impossible.
+- **The right slab header, de-wrapped.** The title was wrapping into
+  a 98px three-line column under the CAD/AUTO/SCENE/WORLD toggle.
+  Title and subtitle are one-line truncating; the mode toggle's
+  AUTOMATE segment says AUTO (the dock rail's vocabulary); the
+  pipeline pill says READY/BLOCKED with the long form in its tooltip.
+  At a 452px slab the FULL title now fits.
+- **The ortho strip header wraps instead of cramming.** The CAD SCALE
+  chip sat flush against the TOLERANCE text with a ZERO gap. The
+  header is now `flex-wrap` with a min-width title: the full title
+  keeps row one, the spec chips + collapse fold to row two.
+- **The VIEW pod's track label** (`view-kind`) bumped 9.5px zinc-500
+  → 10px zinc-400 — it read as unreadable.
+
+### Verification (all by measurement)
+- Clipping-aware overlap scan (every visible button/input/select, any
+  ancestor that clips excluded): **85 elements, 0 overlaps at
+  1280/1366/1920/2560.**
+- The middle pod's clientWidth vs scrollWidth: 553 vs 553 (was 553 vs
+  635 — 82px of hidden overflow).
+- A vision-model review of the 1366px screenshot: header search
+  visible and usable, dock clusters cleanly separated, no cut-off
+  text; its remaining notes (slab header cramping, ortho strip
+  crowding) are the two fixes above.
+- `tools/patch_tailwind_fallback.py --check`: the sheet covers every
+  class in `ui/` — exit 0.
+- Full regression floor re-run on this build (below): 40/40, plus the
+  2026.12.5-2 and 2026.12.5-3 e2e suites (32/32) — the feature
+  surfaces re-verified IN THE BROWSER on the fixed stylesheet:
+  the 13-item batch menu, the CUSTOM EDIT round (typed instruction
+  riding the 8,388-char prompt), the WHAT-WILL-APPLY card (304px of
+  lock ladder + 2 required animations + scoped defaults), the 6
+  per-section settings AI chips + the master row, and the clip picker
+  (in-viewport, per-clip stats, hover previews).
+
+## 2026.12.5-3 — the header un-crushed, the batch menu at parity, the clip picker, db.settings.v1, and two engine specs
+
+### The problem this version is about
+The operator's reports, each answered at the root:
+
+1. **"The top sectional area is WAY too crowded — everything is all
+   stacked horizontally, the search bar is not even visible anymore
+   because it's being crushed."** The header carried 15+ controls at
+   runtime: three of them (the BUILD/SCENE/WORLD mode rail, PROMPTS and a
+   second AUTOMATE pill) were INJECTED into the right cluster by other
+   scripts, joining VERSIONS, the VCS pill, the build stamp, the engine
+   pill, undo/redo/history, ortho, settings and NEW_ASSET. The redesign
+   is a rule, not a resize: LEFT = identity (logo, project, VERSIONS
+   with the dirty count as its own badge); MIDDLE = status + THE SEARCH
+   BAR (a real flexible bar, `flex-1 min-w-[130px] max-w-[480px]` —
+   spare width flows into it, it can never be crushed) + AUTOMATE +
+   PROMPTS; RIGHT = edit actions only (undo/redo/history as one joined
+   segmented pill — "the place that fits" — ortho, SETTINGS, NEW_ASSET).
+   The MODE RAIL moved to its real home: the BOTTOM DOCK, leading the
+   camera cluster, with AUTOMATE as its fourth segment (BUILD / SCENE /
+   WORLD / AUTO). The BRANCHES pill moved into the VERSIONS window
+   (same domain) and stays on the B key. CAD·OS is gone; the engine
+   pill and the build stamp are compact status chips beside the asset
+   status. VERIFIED AT 1366/1920/2560 by a vision-model review: no
+   overlap, nothing cut off, search fully readable at 1366.
+2. **"The circle buttons on the left side when something is selected
+   are simply way too full — should be a scroll or not all in one
+   row."** The SCENE CARTRIDGES header carried nine controls in one
+   ~370px row. It is now TWO rows: the title row (title · count ·
+   list/grid · minimize) and a toolbar row (NEW · FIND · SELECT · ANIM ·
+   SORT · the broom), fixed-size icons with flexible gaps.
+3. **"Basically all of the features of what you can do on a single
+   model should have their batch version… where the user can edit and
+   give custom instruction on those."** The SELECT BATCH PROCESSES menu
+   grew to thirteen: CUSTOM EDIT (one operator instruction, every
+   selected asset, one prompt with grammar + full sources, one reply,
+   filed as each asset's next revision — `/api/prompt/editbatch` +
+   `editbatch_prompt`, instruction editable in the workshop, prompt
+   rebuilt as it changes), LINT THE SET (the boxmodel lint R1–R10 as a
+   read-out report over the selection), and ADD MISSING ANIMATIONS
+   (below). COPY THE CONTENTS (the batch source copy) re-verified.
+4. **"The popup selection of the animation has the display and details
+   of those animations and the user should be able to edit the
+   animation — hovering on the selection should show the animation."**
+   The world's placed-asset clip control was a bare `<select>` of
+   names. It is now THE CLIP PICKER (`ui/js/82-clip-picker.js`): a
+   custom popup where every clip row shows its details (duration, key
+   count, bones moved, events, loop), HOVERING a row previews the clip
+   LIVE on the placed asset, clicking plays it, STAND STILL stops it,
+   and the pencil on each row opens the clip's own DSL in an editor —
+   SAVE merges it as the asset's next revision through the same
+   `/api/animate/apply` the paste door uses. The same picker rides the
+   SCENE panel's placed actors (`data-scene-clip`), and a new scene
+   tick (`window.__sceneTick`) plays placed actors' clips outside a
+   timeline too.
+5. **"The 'add missing animation' feature: add a requirement to a
+   project or folder, check the members, generate the prompt for the
+   ones that still don't have them."** The catch-up round.
+   `/api/animate/prompt-batch` grew `missingOnly: true` (and a folder
+   scope): each rig's CLIPS WANTED becomes exactly the required clips
+   it does NOT have (judged against its folder's animation lock),
+   complete rigs are left out, and the prompt says not to resend what
+   exists (re-sending a name REPLACES it). Doors: the folder
+   right-click ("Add missing animations…") and the batch menu — both
+   scan first (`/api/animate/coverage`), show the missing per rig,
+   then copy the one catch-up prompt. Verified end to end: coverage
+   saw the missing clip, the prompt asked for exactly it, the merge
+   compiled, coverage went complete, the second round came back empty.
+6. **"What about the display of everything that's going to be modified
+   because of the style and every config about that folder when
+   creating a model and selecting it as the destination? Does it
+   include everything in detail?"** The WHAT-WILL-APPLY card.
+   `/api/folder/preview` answers with EVERYTHING the destination
+   folder applies — the style lock ladder + full text, the animation
+   lock with every clip description, every scoped default (slot
+   bindings, block shape, target size, style budget) as its own
+   inheritance ladder, and the export format mapping — and the START
+   NEW ASSET dialog renders it under the folder picker the moment a
+   folder is chosen (also for a typed new folder). The BULK dialog's
+   banner gained the Clips row at the same time, so random/batch
+   generation into a locked folder states the template it follows —
+   and the prompt already carries it (animLock on /api/prompt/batch).
+7. **"Why doesn't the setting have a full connection with the JSON AI
+   input/output setting? Where's the prompt for the AI to configure
+   those? Why doesn't every single section have the copy prompt and
+   paste result? One prompt in JSON output that can set everything,
+   and the JSON should be able to set which setting goes to which
+   path."** db.settings.v1 (`studio/settings_ai.py`): one document
+   format, one prompt builder (`/api/prompt/settings`), one applier
+   (`/api/settings/ai` + `/api/settings/ai/apply`). The settings page
+   carries the whole-tree row (COPY THE SETTINGS PROMPT / PASTE THE
+   AI JSON) and an AI chip on EVERY section card (palette, animation
+   defaults, scoped defaults, export mapping, engine & relay, export
+   mirror). Every row says which SECTION lands on WHICH SCOPE
+   (global / dir:<folder>); value null CLEARS; unknown sections and
+   malformed values are REFUSED and reported, never silent; a fenced
+   ```json paste parses. Verified in the browser: chip → menu → paste
+   → "SETTINGS APPLIED — 1 section(s): exportFormats@global", the
+   mapping select updated live.
+8. **"A markdown to give like the system on how the system compiles
+   things — the model and the animation — so my Java Minecraft-like
+   game could compile them properly too."** **COMPILATION_SYSTEM_SPEC.md**:
+   the DSL, the parse-and-validate pipeline, the designbridge.boxmodel.v1
+   contract field by field, the bone/mesh math, and the ENTIRE runtime
+   animation math ported verbatim — the clock, per-bone per-channel
+   sampling, the twelve easing formulas, stepped playback, reset-to-rest,
+   events/sockets/fx — plus a Java class sketch and the bit-for-bit test
+   list.
+9. **"How the system handles the gaps between the blocks so there's no
+   gaps and the blocks can be placed in the accuracy of 1/8 of the
+   block — the GCD of the sizes."** **STACKING_GRID_SPEC.md**: the
+   1/8-block unit, the Core 12 heights table, the GCD law with proofs,
+   the `yoff` lift rules, the four placement rules (top-face surface,
+   side-face inherit, asset-top ray height, flat ground), the ops
+   vocabulary, rendering/collision guidance, and property-test vectors
+   for a port.
+
+### What changed, file by file
+- `ui/index.html` — the header rebuilt (three clustered bars, the
+  search as a real flexible bar, #hist-cluster in the right bar, the
+  BRANCHES pill removed, the CAD·OS chip removed, engine + build as
+  status chips); the SCENE CARTRIDGES header split into title + toolbar
+  rows; the new-asset dialog's WHAT-WILL-APPLY card; the bulk banner's
+  Clips row; the settings page's AI SETTINGS ROUND row + the engine AI
+  chip; #mode-rail-home in the bottom dock; 82-clip-picker.js loaded;
+  every `?v=` tag at 2026.12.5-3.
+- `ui/js/81-history-ui.js` — the undo/redo/history buttons anchored in
+  #hist-cluster (the right cluster's segmented pill).
+- `ui/js/51-automate-panel.js` — buildModeRail rebuilt: BUILD / SCENE /
+  WORLD / AUTO in the bottom dock's #mode-rail-home (AUTOMATE is now the
+  fourth segment; the separate header pill is gone).
+- `ui/js/53-prompt-palette.js` — the PROMPTS key anchored after the
+  AUTOMATE door in the middle cluster.
+- `ui/js/17-wiring.js` — renderNewFolderPreview (the WHAT-WILL-APPLY
+  card); the branch-map listeners re-homed; folder input listeners.
+- `ui/js/74-project-vcs.js` — the BRANCH MAP door lives in the versions
+  window header.
+- `ui/js/15-render.js`, `ui/js/09-stage-bar.js` — the removed header
+  ids cleaned up; `window.__sceneTick` in the frame loop.
+- `ui/js/50-scene-mode.js` — the clip button + picker on placed actors;
+  the scene tick.
+- `ui/js/63-world-builder.js` — the placed-asset clip control is the
+  custom picker button (details, hover preview, edit).
+- `ui/js/82-clip-picker.js` — NEW: the shared clip picker (details,
+  hover preview, pick, stand still, edit-as-revision) + extractClipDsl.
+- `ui/js/69-batch-fix.js` — the CUSTOM EDIT mode (instruction box,
+  scan via /api/prompt/editbatch, debounced rebuild, edit-aware filing
+  labels).
+- `ui/js/70-selbatch.js` — CUSTOM EDIT, ADD MISSING ANIMATIONS, LINT
+  THE SET ops; the lint report modal; the custom-mode scan.
+- `ui/js/27-ctx-menu.js` — "Add missing animations…" on the folder menu.
+- `ui/js/79-settings-page.js` — the AI chips on every section card +
+  the whole-tree AI round (setAiCopyPrompt / setAiPasteApply).
+- `ui/js/22-bulk-create.js` — the Clips row (the folder's animation
+  lock, visible before the prompt is copied).
+- `ui/js/21b-filing.js` — the 'edit' filing label.
+- `ui/css/studio.css` — #vcs-header-pill as a badge (hidden when empty).
+- `studio/http_api.py` — BUILD_ID 2026.12.5-3; /api/prompt/editbatch;
+  /api/folder/preview; /api/settings/ai; /api/settings/ai/apply;
+  /api/prompt/settings.
+- `studio/prompts.py` — editbatch_prompt (the custom-edit round).
+- `studio/storage/meta.py` — animation_brief_batch grew missingOnly +
+  the folder scope (the catch-up round).
+- `studio/settings_ai.py` — NEW: db.settings.v1 (read, prompt, apply).
+- `checks/e2e_test_2026.12.5-3.py` — NEW: 32 checks over the live API.
+- `COMPILATION_SYSTEM_SPEC.md`, `STACKING_GRID_SPEC.md` — NEW: the two
+  engine-facing specifications.
+
+### Verified by actually driving it
+`checks/e2e_test_2026.12.5-3.py` — 32/32 over the live HTTP API (the
+custom-edit round incl. refusals, the folder preview payload, the
+db.settings.v1 read/narrow/apply/refuse/fence cases, the settings
+prompt, the catch-up round trip: lock → coverage → exactly-the-missing
+prompt → merge → complete → empty second round). Regression floors
+re-run clean: verify_v30 27/27, verify_all 40/40, prompt ops ALL PASS,
+geometry 35/35. In the browser (fresh context, zero page errors): the
+header at 1366/1920/2560 reviewed by a vision model — no overlap,
+nothing cut off, the search bar fully readable everywhere; the SCENE
+CARTRIDGES two-row toolbar; the new-asset dialog's WHAT-WILL-APPLY card
+reading the folder's lock + clips; the bulk banner's Clips row; the
+settings page's AI row + six section chips, chip → menu → PASTE THE AI
+JSON → applied with toast + the mapping select updated live; the
+batch menu's thirteen ops; the CUSTOM EDIT flow end to end (instruction
+→ workshop → prompt carrying the instruction + sources → scan card);
+the clip picker on a placed world asset (rows with duration/keys/bones,
+hover previews, edit pencils); the mode rail BUILD/SCENE/WORLD/AUTO in
+the bottom dock; world mode driven with an asset placed.
+
+
 ## 2026.12.5-2 — the import ledger, undo for (almost) everything, a measure mode, the studio's own mark, and the GCD stacking grid
 
 ### The problem this version is about

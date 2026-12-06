@@ -3,6 +3,46 @@
 Date: 2026-12-4 · Everything below was produced by running the code in this
 bundle; no claim is based on a compile alone.
 
+## 0a. QA log — 2026.12.5-4 (the frozen stylesheet round)
+
+| suite | command | result |
+|---|---|---|
+| this build's e2e | `python3 checks/e2e_test_2026.12.5-4.py 8770` | **17 passed, 0 failed** |
+| full regression floor | `python3 checks/verify_all.py 8770` (live server) | **40 passed, 0 failed** |
+| e2e 2026.12.5-2 (re-run) | `python3 checks/e2e_test_2026.12.5-2.py 8770` | **41 passed, 0 failed** |
+| e2e 2026.12.5-3 (re-run) | `python3 checks/e2e_test_2026.12.5-3.py 8770` | **32 passed, 0 failed** |
+| geometry regressions | `python3 checks/test_geometry.py` | **35 passed, 0 failed** |
+| model primitives | `python3 checks/test_model_prims.py` | **ALL PASS** |
+| prompt ops | `python3 checks/verify_prompt_ops.py` | **ALL OPS TESTS PASSED** |
+| offline-sheet coverage | `python3 tools/patch_tailwind_fallback.py --check` | **exit 0** |
+| js syntax sweep | `node --check` on every touched file | OK |
+| py compile sweep | `py_compile` on every touched module | OK |
+
+The bug this round was found by MEASUREMENT, not by eye: the header
+overflowed by 82px because `min-w-[130px]`/`max-w-[480px]` had been
+generated with the nonexistent CSS properties `min-w:`/`max-w:`, and the
+`min-[1300px]:` responsive ladder was missing from the offline stylesheet
+entirely — the studio always serves that frozen sheet (the CDN swap is
+unconditional whenever the file exists), so every arbitrary utility
+added after the sheet was compiled silently rendered unstyled. The patch
+tool was rewritten (correct properties, full grammar, `!` variants,
+stacked variants, media variants, true idempotence, `--check` gate) and
+112 utilities regenerated. Browser-driven verification on the fixed
+sheet: a clipping-aware overlap scan over every visible interactive
+element — **85 elements, 0 overlaps at 1280/1366/1920/2560**; the search
+bar 130/151/240/480px across those widths; the tabs bar re-homed INSIDE
+the bottom dock (the old fixed corner sat on the export keys) with the
+anim cluster degrading first and a scrollable chip row; the slab header
+on one line with the full title fitting at a 452px slab; the ortho strip
+header wrapping to two rows instead of jamming its chips; vision-model
+reviews of the 1366px screenshot before and after, with every remaining
+note from the "before" review fixed and re-measured. Feature surfaces
+re-verified live on the fixed sheet: the 13-item batch menu, CUSTOM EDIT
+(typed instruction riding the 8,388-char prompt), the WHAT-WILL-APPLY
+card (lock ladder + 2 required animations + scoped defaults), the 6
+per-section settings AI chips + the master prompt row, and the clip
+picker (in-viewport, per-clip stats, hover previews).
+
 ## 0. QA log — 2026.12.4-10 (the Plan Studio / settings / export-mapping round)
 
 | suite | command | result |

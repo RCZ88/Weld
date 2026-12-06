@@ -500,30 +500,61 @@ class MetaMixin:
         and asks for a `@asset <name>` separator so the paste can be split
         again. This is what a folder of mobs needs: one round trip, not one
         per enemy.
+
+        (2026.12.5-3) missingOnly=True is the ADD-MISSING-ANIMATIONS
+        round: each rig's CLIPS WANTED becomes exactly the required clips
+        it does NOT have yet (judged against its folder's animation lock),
+        rigs that already carry the whole set are left out entirely, and
+        the prompt says so - so "I added a new required clip to the
+        folder, now catch everyone up" is one round, not a re-animate of
+        everything.
         """
+        missing_only = bool(payload.get("missingOnly"))
         boot = self.get_bootstrap_state()
         ids = [str(x).strip() for x in (payload.get("assets") or [])
                if str(x).strip() and (boot.get("projects") or {}).get(str(x).strip())]
+        # A folder scope with no explicit ids: the whole folder, so a
+        # "catch up everyone" round can be started from the folder itself.
+        scope = (payload.get("scope") or "").strip()
+        if not ids and scope.startswith("dir:"):
+            path = scope[4:]
+            ids = [pid for pid, p in (boot.get("projects") or {}).items()
+                   if (p.get("folder") or "") == path
+                   or (p.get("folder") or "").startswith(path + "/")]
         if not ids:
             raise ValueError("Pick at least one model to animate.")
         if len(ids) > 16:
             raise ValueError("16 rigs is the batch limit - split the round.")
-        rigs, lock_names = [], []
+        rigs, lock_names, complete = [], [], []
         for pid in ids:
             proj = boot["projects"][pid]
             doc = self._compiled_head_model(pid, boot)
             if doc is None:
+                if missing_only:
+                    continue          # nothing compiled: nothing to judge
                 raise ValueError(f"'{proj['name']}' has no compiling model revision yet.")
             rows = self._anim_rig_rows(doc)
             existing = sorted((getattr(doc, "anims", None) or {}).keys())
             existing_fx = sorted((getattr(doc, "fx", None) or {}).keys())
             lock_lines, wanted = self.anim_lock_prompt_block(pid)
             if not wanted:
+                if missing_only:
+                    continue          # no lock: nothing required, nothing missing
                 wanted = ["idle", "walk", "attack", "hit", "death"]
+            if missing_only:
+                miss = [c for c in wanted if c not in existing]
+                if not miss:
+                    complete.append(proj["name"])
+                    continue
+                wanted = miss
             rigs.append({"id": pid, "name": proj["name"], "rows": rows,
                          "existing": existing, "existingFx": existing_fx,
                          "lockLines": lock_lines, "wanted": wanted})
             lock_names += wanted
+        if missing_only and not rigs:
+            return {"ok": True, "prompt": "", "assets": [], "complete": complete,
+                    "missingOnly": True,
+                    "count": 0}
 
         P = [
             f"Write keyframe animation for {len(rigs)} existing rig(s), in one answer.",
@@ -535,6 +566,15 @@ class MetaMixin:
             "any model, bone or box - the geometry is approved and will be reused.",
             "",
         ]
+        if missing_only:
+            P += [
+                "This is a CATCH-UP round: every rig below is missing required clips",
+                "from its folder's animation lock. Write ONLY the missing clips named",
+                "per rig - the clips each rig already has stay untouched (the studio",
+                "merges the answer into each document, so re-sending an existing clip",
+                "name would REPLACE it - only send what is asked for).",
+                "",
+            ]
         P += self.ANIM_SYNTAX
         P.append("")
         P.append("THE RIGS - these bone names are the only legal targets:")
@@ -546,7 +586,7 @@ class MetaMixin:
                 P.extend(r["lockLines"])
             P.append("  CLIPS WANTED: " + ", ".join(r["wanted"]))
             if r["existing"]:
-                P.append("  already has (re-sending a name replaces it): " + ", ".join(r["existing"]))
+                P.append("  already has (do NOT resend): " + ", ".join(r["existing"]))
             if r["existingFx"]:
                 P.append("  fx already defined (reuse first): " + ", ".join(r["existingFx"]))
         P.append("")
@@ -561,7 +601,9 @@ class MetaMixin:
         P += self.ANIM_EXAMPLE
         return {"ok": True, "prompt": "\n".join(P),
                 "assets": [{"id": r["id"], "name": r["name"], "clips": r["wanted"]}
-                           for r in rigs]}
+                           for r in rigs],
+                "complete": complete, "missingOnly": missing_only,
+                "count": len(rigs)}
 
     def apply_animation_batch(self, payload: dict) -> dict:
         """Merge a multi-asset animation answer into each named rig.

@@ -51,8 +51,8 @@
     }
   };
 </script>
-<link rel="stylesheet" href="ui/css/studio.css?v=2026.12.5-2">
-<script>window.DB_BUILD = '2026.12.5-2';</script>
+<link rel="stylesheet" href="ui/css/studio.css?v=2026.12.5-4">
+<script>window.DB_BUILD = '2026.12.5-4';</script>
 </head>
 <body class="h-screen w-screen relative overflow-hidden bg-[#08090c] cad-technical-workbench font-sans antialiased">
 
@@ -138,104 +138,113 @@
 <!-- ======================================================================= -->
 <!-- 2. TOP ANCHORED HUD: COMMAND BAR & STUDIO STRIP                          -->
 <!-- ======================================================================= -->
-<header class="absolute top-5 inset-x-0 flex items-center justify-between px-7 z-30 pointer-events-none gap-4">
-  <!-- Studio branding & engine pill (side clusters are pinned: they never
-       shrink, the middle one absorbs a cramped window instead) -->
-  <div class="pointer-events-auto flex items-center gap-2.5 glass-pod-panel px-3.5 py-1.5 rounded-full shrink-0">
+<header class="absolute top-5 inset-x-0 flex items-center justify-between px-7 z-30 pointer-events-none gap-3">
+  <!-- (2026.12.5-3) THE HEADER, RE-BALANCED. The old bar carried 15+
+       controls edge to edge - identity chips, engine status, versions,
+       build stamp, undo/redo/history, project, branch map in the LEFT
+       pill alone - and on a normal window the pinned clusters crushed
+       the middle strip until the search door vanished. The rule now:
+
+         LEFT   = identity + WHERE you are (4 elements, nothing else)
+         MIDDLE = status + THE SEARCH BAR (flexible - it absorbs the
+                  spare width, so it can never be crushed) + AUTOMATE
+         RIGHT  = edit actions (undo/redo/history), view, settings, new
+
+       Everything that was crowding the bar moved to where it belongs:
+       the branch map lives in the VERSIONS window (same domain), the
+       VCS dirty count is a badge on the VERSIONS button, the engine
+       status and the build stamp are compact status chips beside the
+       asset status, and the CAD·OS decorative chip is gone. -->
+  <div class="pointer-events-auto flex items-center gap-2 glass-pod-panel px-3.5 py-1.5 rounded-full shrink-0">
     <div class="w-7 h-7 rounded-full bg-gradient-to-b from-white/25 to-white/5 border border-white/20 flex items-center justify-center text-zinc-100 shadow-md tactile-btn cursor-pointer" id="brand-home-btn" title="DesignBridge Studio">
       <span class="material-symbols-outlined text-[15px]">deployed_code</span>
     </div>
-    <div class="flex items-center gap-2 pr-1 border-r border-white/10">
-      <span class="font-semibold text-xs tracking-tight text-white font-mono">DESIGNBRIDGE</span>
-      <span class="font-mono text-[10.5px] font-semibold px-2 py-0.5 rounded-full bg-white/[0.08] text-zinc-300 border border-white/15 hidden min-[1800px]:inline">CAD·OS</span>
-      <span class="font-mono text-[10px] font-semibold px-2 py-0.5 rounded-full bg-white/[0.06] text-zinc-400 border border-white/10 cursor-pointer hover:text-white transition-colors hidden min-[1600px]:inline" id="engine-status-pill" title="Storage engine status — click for Studio settings">CONNECTING…</span>
-      <button class="flex items-center gap-1 px-2 py-0.5 rounded-full bg-white/[0.07] hover:bg-white/[0.16] border border-white/15 font-mono text-[10px] font-semibold text-zinc-200 hover:text-white tactile-btn" id="vcs-header-btn" title="Project versions: the whole library as one git — what changed since the last commit, commit a milestone, review or restore the log">
-        <span class="material-symbols-outlined text-[12px]">commit</span><span>VERSIONS</span>
-      </button>
-      <span id="vcs-header-pill" title="Uncommitted working changes vs the last project version" class="hidden min-[1400px]:inline"></span>
-      <span class="font-mono text-[10px] font-semibold px-2 py-0.5 rounded-full bg-white/[0.06] text-zinc-400 border border-white/10 cursor-pointer hover:text-white transition-colors" id="build-stamp" title="UI build: 2026.12.5-2. If this is older than the bundle you just unzipped, the page is stale — hard-refresh with Ctrl+Shift+R (Cmd+Shift+R on Mac). Click for the changelog.">BUILD 12.5-2</span>
-    </div>
-    <button class="flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-white/[0.07] hover:bg-white/[0.14] border border-white/10 font-mono text-[11px] font-medium text-zinc-200 hover:text-white tactile-btn min-w-0 max-w-[300px] shrink-0" id="top-project-btn" title="Which project you are in — switch, create, or see its history">
+    <span class="font-semibold text-xs tracking-tight text-white font-mono">DESIGNBRIDGE</span>
+    <span class="w-px h-4 bg-white/10"></span>
+    <button class="flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-white/[0.07] hover:bg-white/[0.14] border border-white/10 font-mono text-[11px] font-medium text-zinc-200 hover:text-white tactile-btn min-w-0 max-w-[280px] shrink-0" id="top-project-btn" title="Which project you are in — switch, create, or see its history">
       <span class="material-symbols-outlined text-[13px] text-zinc-400">folder_special</span>
       <span id="top-project-label" class="truncate">All projects</span>
       <span class="text-zinc-500 shrink-0" id="top-project-count"></span>
     </button>
-    <button class="hidden min-[1800px]:flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-white/[0.05] hover:bg-white/[0.1] border border-white/10 font-mono text-[11px] font-medium text-zinc-300 hover:text-white tactile-btn shrink-0" id="top-branch-map-btn" title="Open branch map (B)">
-      <span class="material-symbols-outlined text-[13px] text-zinc-400">account_tree</span>
-      <span id="top-branch-label">main</span>
-      <span class="text-zinc-500" id="top-commit-label">@v1</span>
+    <!-- VERSIONS, with the uncommitted count as its own badge: one button,
+         one domain (the library's git), no neighbouring pill competing
+         for the row. -->
+    <button class="flex items-center gap-1 px-2 py-0.5 rounded-full bg-white/[0.07] hover:bg-white/[0.16] border border-white/15 font-mono text-[10px] font-semibold text-zinc-200 hover:text-white tactile-btn shrink-0" id="vcs-header-btn" title="Project versions: the whole library as one git — what changed since the last commit, commit a milestone, review or restore the log">
+      <span class="material-symbols-outlined text-[12px]">commit</span><span class="hidden min-[1500px]:inline">VERSIONS</span>
+      <span id="vcs-header-pill" title="Uncommitted working changes vs the last project version" class="font-mono text-[9px] font-semibold px-1.5 py-0.5 rounded-full bg-white/[0.06] text-zinc-400 border border-white/10"></span>
     </button>
   </div>
 
-  <!-- Universal action & rig strip — the flexible cluster. On a window too
-       narrow for everything it LEFT-ANCHORS and clips at its own right
-       edge (never centred: a centred overflow spills over BOTH edges,
-       which is how the errors badge ended up painted over the search
-       bar), so NEW_ASSET can never be pushed off screen. Labels drop out
-       in tiers first (see the min-[...] variants). -->
+  <!-- Status + THE SEARCH BAR + AUTOMATE — the flexible cluster. The
+       search is no longer a fixed-width door that vanished when the
+       pinned clusters filled the bar: it is a real bar with min-w and
+       flex-1, so spare width flows into it and it can never be crushed.
+       The middle strip left-anchors and clips at its own edge, so
+       AUTOMATE can never be pushed off screen either. -->
   <div class="pointer-events-auto flex items-center gap-3 glass-pod-panel px-4 py-1.5 rounded-full min-w-0 flex-1 justify-start overflow-hidden">
-    <div class="flex items-center gap-2 pl-1 pr-3 border-r border-white/10 shrink-0 min-w-0">
-      <span class="relative flex h-2 w-2">
+    <!-- (2026.12.5-4) Capped at 200px: the header's spare width belongs
+         to THE SEARCH BAR first - a long project name truncates, the
+         full name lives in the project chip and the stage HUD anyway. -->
+    <div class="flex items-center gap-2 pl-1 pr-3 border-r border-white/10 min-w-0 max-w-[200px]">
+      <span class="relative flex h-2 w-2 shrink-0">
         <span class="absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-0 transition-opacity duration-300" id="header-led-ping" title="flashes once per compile result, otherwise still"></span>
         <span class="relative inline-flex rounded-full h-2 w-2 bg-emerald-400 shadow-[0_0_8px_rgba(16,185,129,0.7)]" id="header-led-dot"></span>
       </span>
-      <span class="font-mono text-xs font-semibold text-white truncate max-w-[220px]" id="header-project-name">—</span>
+      <span class="font-mono text-xs font-semibold text-white truncate min-w-0" id="header-project-name">—</span>
       <span class="font-mono text-[10.5px] font-semibold px-2 py-0.5 rounded-full bg-white/[0.08] text-zinc-300 border border-white/15 uppercase hidden min-[1800px]:inline-flex" id="header-track-pill">MODEL</span>
       <span class="font-mono text-[10.5px] font-semibold px-2 py-0.5 rounded-full bg-emerald-950/70 text-emerald-300 border border-emerald-500/30 hidden min-[1800px]:flex items-center gap-1 shadow-glow-emerald" id="header-status-pill">
         <span class="w-1 h-1 rounded-full bg-emerald-400"></span><span id="header-status-text">WATERTIGHT</span>
       </span>
     </div>
 
-    <!-- THE ERRORS BADGE LIVES HERE (2026.12.5-1). It used to be injected
-         at the END of the left cluster - the widest, never-shrinking pill
-         on the bar - so on any window where the pinned clusters filled
-         the bar the badge was the element that ran into the search
-         button's space. It is a STATUS, so it stands with the status
-         cluster: 71-errors-badge.js inserts it right here, before the
-         search door. -->
+    <!-- THE ERRORS BADGE LIVES HERE (2026.12.5-1): a status, standing
+         with the status cluster, right before the search bar.
+         71-errors-badge.js inserts it right here. -->
 
-    <button class="flex items-center gap-2 px-3 py-1 rounded-full bg-white/[0.05] hover:bg-white/[0.1] border border-white/10 font-mono text-[11px] text-zinc-400 hover:text-zinc-200 tactile-btn shrink-0" id="cmd-k-btn">
-      <span class="material-symbols-outlined text-[13px]">search</span>
-      <span class="hidden min-[1600px]:inline">Search actions...</span>
-      <kbd class="px-1.5 py-0.5 rounded bg-white/10 text-[10.5px] text-zinc-300 border border-white/10 font-mono hidden min-[1600px]:inline">⌘K</kbd>
+    <!-- (2026.12.5-3) The engine pill and the build stamp are STATUS,
+         so they sit with the status cluster - compact chips, never in
+         the action clusters' way. -->
+    <span class="font-mono text-[10px] font-semibold px-2 py-0.5 rounded-full bg-white/[0.06] text-zinc-400 border border-white/10 cursor-pointer hover:text-white transition-colors hidden min-[1600px]:inline" id="engine-status-pill" title="Storage engine status — click for Studio settings">CONNECTING…</span>
+    <span class="font-mono text-[10px] font-semibold px-2 py-0.5 rounded-full bg-white/[0.06] text-zinc-400 border border-white/10 cursor-pointer hover:text-white transition-colors hidden min-[1700px]:inline" id="build-stamp" title="UI build: 2026.12.5-4. If this is older than the bundle you just unzipped, the page is stale — hard-refresh with Ctrl+Shift+R (Cmd+Shift+R on Mac). Click for the changelog.">BUILD 12.5-4</span>
+
+    <button class="flex items-center gap-2 flex-1 min-w-[130px] max-w-[480px] px-3 py-1 rounded-full bg-black/30 hover:bg-black/45 border border-white/10 hover:border-white/20 font-mono text-[11px] text-zinc-400 hover:text-zinc-200 tactile-btn justify-start" id="cmd-k-btn" title="Search everything — actions, assets, folders, source (Ctrl+K)">
+      <span class="material-symbols-outlined text-[14px] shrink-0">search</span>
+      <span class="truncate flex-1 text-left opacity-80">Search assets, actions, folders…</span>
+      <kbd class="px-1.5 py-0.5 rounded bg-white/10 text-[10.5px] text-zinc-300 border border-white/10 font-mono shrink-0 hidden min-[1500px]:inline">⌘K</kbd>
     </button>
 
-    <!-- THE AUTOMATE DOOR (2026.12.4-10): the Plan Studio used to live
-         only inside the AUTOMATE surface - open the surface, then hunt
-         the button. This one opens it from anywhere, always visible. -->
+    <!-- THE AUTOMATE DOOR (2026.12.4-10): the Plan Studio opens from
+         anywhere, always visible. -->
     <button class="flex items-center gap-1.5 px-3 py-1 rounded-full bg-amber-400/[0.14] hover:bg-amber-400/25 border border-amber-400/30 text-amber-200 hover:text-amber-100 font-mono text-[11px] font-semibold tactile-btn shrink-0" id="top-automate-btn" title="PLAN STUDIO / AUTOMATION — the AI's scope & prompt, the paste box and RUN, all on one screen">
       <span class="material-symbols-outlined text-[14px]">auto_awesome</span>
-      <span class="hidden min-[1400px]:inline">AUTOMATE</span>
+      <span class="hidden min-[1300px]:inline">AUTOMATE</span>
     </button>
 
-    <!-- THE CTX BAR IS GONE (2026.12.5-1). "The ctx bar thing which
-         still is nonsense on what it is for" - it counted the compiled
-         prompt's rough token size with five squares, at 2000px+ only,
-         explaining nothing. The honest size of the round already rides
-         the prompt well's own badge (BUILDING… / ~N TOK / OFFLINE),
-         where the copy that matters lives. Nothing references it. -->
+    <!-- THE CTX BAR IS GONE (2026.12.5-1) — it explained nothing. -->
   </div>
 
   <!-- Viewport mode & blueprint toggle -->
-  <div class="pointer-events-auto flex items-center gap-3 shrink-0">
+  <div class="pointer-events-auto flex items-center gap-2.5 shrink-0">
+    <!-- UNDO / REDO / HISTORY (2026.12.5-2, re-homed 2026.12.5-3): the
+         journal controls open the RIGHT cluster - the edit-actions
+         toolbar - as one joined segmented pill. 81-history-ui.js injects
+         the three buttons into #hist-cluster. Ctrl+Z / Ctrl+Y remain. -->
+    <div class="flex items-center gap-0.5 glass-pod-panel p-1 rounded-full shrink-0" id="hist-cluster" title="The undo journal — Ctrl+Z / Ctrl+Y do the same"></div>
+
     <button class="flex items-center gap-2 px-3.5 py-1.5 rounded-full glass-pod-panel text-zinc-300 hover:text-white border border-white/15 tactile-btn shrink-0" id="toggle-2d-ortho-btn" title="Toggle 2D orthographic blueprints">
       <span class="material-symbols-outlined text-[15px] text-zinc-300">square_foot</span>
       <span class="font-mono text-[11px] font-semibold tracking-wide hidden min-[1600px]:inline">2D_ORTHO_VIEWS</span>
       <span class="w-1.5 h-1.5 rounded-full bg-emerald-400 shadow-[0_0_6px_#10b981]" id="ortho-status-dot"></span>
     </button>
 
-    <div class="hidden min-[1800px]:flex items-center glass-pod-panel p-1 rounded-full shrink-0">
-      <button class="flex items-center gap-1.5 px-3 py-1 rounded-full font-mono text-[11px] font-medium text-zinc-400 hover:text-zinc-200 tactile-btn" id="open-branch-graph-btn" title="Visual commit & branch map (B)">
-        <span class="material-symbols-outlined text-[13px]">hub</span>
-        <span class="hidden xl:inline">BRANCHES</span>
-      </button>
-    </div>
+    <!-- (2026.12.5-3) The BRANCHES pill moved out of the header: the
+         branch map is the VERSIONS domain, so the button now lives in
+         the versions window header and on the keyboard (B). One fewer
+         pill on a bar that was carrying too many. -->
 
-    <!-- SETTINGS, ALWAYS REACHABLE (2026.12.4-10): this button used to
-         hide below a 2000px-wide window, which is why "the settings
-         page" was unreachable on a normal screen. It opens the full
-         page: palette, animation defaults, scoped defaults, export
-         mapping and the engine & LLM relay. -->
+    <!-- SETTINGS, ALWAYS REACHABLE (2026.12.4-10): opens the full page —
+         palette, animation defaults, scoped defaults, export mapping,
+         engine & LLM relay. -->
     <button class="flex items-center gap-1.5 px-3 py-1.5 rounded-full glass-pod-panel text-zinc-300 hover:text-white border border-white/15 tactile-btn shrink-0" id="open-settings-btn" title="Studio settings — palette, animation defaults, scoped defaults, export mapping, engine & LLM relay (,)">
       <span class="material-symbols-outlined text-[15px] text-zinc-300">tune</span>
       <span class="font-mono text-[11px] font-semibold tracking-wide hidden min-[1500px]:inline">SETTINGS</span>
@@ -260,43 +269,58 @@
       <div class="pod-resizer-rail"></div><div class="pod-resizer-pill"></div>
     </div>
 
-    <!-- A. SCENE CARTRIDGES -->
-    <div class="flex items-center justify-between pb-3 border-b border-white/[0.08]">
-      <div class="flex items-center gap-2">
-        <span class="w-1.5 h-1.5 rounded-full bg-zinc-300"></span>
-        <span class="font-mono text-[11px] font-semibold text-zinc-200 tracking-wider uppercase">SCENE CARTRIDGES</span>
-        <span class="font-mono text-[10.5px] font-medium px-2 py-0.5 rounded-full bg-white/[0.06] text-zinc-300 border border-white/10" id="project-count-pill">00</span>
+    <!-- A. SCENE CARTRIDGES
+         (2026.12.5-3) THE HEADER ROW, SPLIT IN TWO. It used to carry the
+         title, the counter, NEW, list/grid, ANIM, the cleanup broom, SORT,
+         FIND, SELECT and MINIMIZE — nine controls in one ~370px row, which
+         read as "way too full, all in one row". It is now two rows: the
+         TITLE row (title · count · view toggle · minimize) and a TOOLBAR
+         row beneath it (NEW · FIND · SELECT · ANIM · SORT + the cleanup
+         broom 64-dates-stats.js inserts before SORT). Fixed-size icons,
+         flexible gaps — nothing covered, nothing squeezed, at any pod
+         width. -->
+    <div class="flex flex-col gap-1.5 pb-3 border-b border-white/[0.08]">
+      <div class="flex items-center justify-between gap-2">
+        <div class="flex items-center gap-2 min-w-0">
+          <span class="w-1.5 h-1.5 rounded-full bg-zinc-300 shrink-0"></span>
+          <span class="font-mono text-[11px] font-semibold text-zinc-200 tracking-wider uppercase truncate">SCENE CARTRIDGES</span>
+          <span class="font-mono text-[10.5px] font-medium px-2 py-0.5 rounded-full bg-white/[0.06] text-zinc-300 border border-white/10 shrink-0" id="project-count-pill">00</span>
+        </div>
+        <div class="flex items-center gap-1.5 shrink-0">
+          <!-- LIST / GRID: the same library, as a dense tree or as preview
+               cards. -->
+          <div class="flex items-center rounded-full bg-white/[0.06] border border-white/10 overflow-hidden tactile-btn" id="lib-view-toggle">
+            <button class="w-6 h-6 flex items-center justify-center text-zinc-400 hover:text-white" id="lib-view-list" title="List view — compact rows with inline revisions">
+              <span class="material-symbols-outlined text-[14px]">view_list</span>
+            </button>
+            <button class="w-6 h-6 flex items-center justify-center text-zinc-400 hover:text-white" id="lib-view-grid" title="Grid view — every asset as a preview card">
+              <span class="material-symbols-outlined text-[14px]">grid_view</span>
+            </button>
+          </div>
+          <button class="w-6 h-6 rounded-full bg-white/[0.06] hover:bg-white/[0.15] border border-white/10 flex items-center justify-center text-zinc-400 hover:text-white tactile-btn" id="min-left-pod" title="Collapse panel ([)">
+            <span class="material-symbols-outlined text-[14px]">remove</span>
+          </button>
+        </div>
       </div>
-      <div class="flex items-center gap-1.5">
-        <button class="flex items-center gap-1 pl-2 pr-1.5 h-6 rounded-full bg-white/[0.08] hover:bg-white/[0.18] border border-white/15 font-mono text-[10.5px] font-semibold text-zinc-200 hover:text-white tactile-btn" id="left-new-menu-btn" title="Add assets — one, a batch, or a pasted AI reply (N)">
+      <div class="flex items-center gap-1">
+        <button class="flex items-center gap-1 pl-2 pr-1.5 h-6 rounded-full bg-white/[0.08] hover:bg-white/[0.18] border border-white/15 font-mono text-[10.5px] font-semibold text-zinc-200 hover:text-white tactile-btn shrink-0" id="left-new-menu-btn" title="Add assets — one, a batch, or a pasted AI reply (N)">
           <span class="material-symbols-outlined text-[13px]">add</span><span>NEW</span>
           <span class="material-symbols-outlined text-[13px] text-zinc-400">expand_more</span>
         </button>
-        <!-- LIST / GRID: the same library, as a dense tree or as preview
-             cards. ANIM decides whether hovering plays the asset's first
-             animation clip or shows its still, spinning form. -->
-        <div class="flex items-center rounded-full bg-white/[0.06] border border-white/10 overflow-hidden tactile-btn" id="lib-view-toggle">
-          <button class="w-6 h-6 flex items-center justify-center text-zinc-400 hover:text-white" id="lib-view-list" title="List view — compact rows with inline revisions">
-            <span class="material-symbols-outlined text-[14px]">view_list</span>
-          </button>
-          <button class="w-6 h-6 flex items-center justify-center text-zinc-400 hover:text-white" id="lib-view-grid" title="Grid view — every asset as a preview card">
-            <span class="material-symbols-outlined text-[14px]">grid_view</span>
-          </button>
-        </div>
-        <button class="w-6 h-6 rounded-full bg-white/[0.06] hover:bg-white/[0.15] border border-white/10 flex items-center justify-center text-zinc-400 hover:text-white tactile-btn" id="lib-anim-btn" title="Hover previews: play the asset's first animation clip (ANIM) or show its still form (STILL)">
-          <span class="material-symbols-outlined text-[14px]">animation</span>
-        </button>
-        <button class="w-6 h-6 rounded-full bg-white/[0.06] hover:bg-white/[0.15] border border-white/10 flex items-center justify-center text-zinc-400 hover:text-white tactile-btn" id="left-sort-btn" title="Sort the asset list">
-          <span class="material-symbols-outlined text-[14px]">sort</span>
-        </button>
-        <button class="w-6 h-6 rounded-full bg-white/[0.06] hover:bg-white/[0.15] border border-white/10 flex items-center justify-center text-zinc-400 hover:text-white tactile-btn" id="left-find-btn" title="Find a model, version, folder or line of source (⌘F)">
+        <div class="flex-1"></div>
+        <button class="w-6 h-6 rounded-full bg-white/[0.06] hover:bg-white/[0.15] border border-white/10 flex items-center justify-center text-zinc-400 hover:text-white tactile-btn shrink-0" id="left-find-btn" title="Find a model, version, folder or line of source (⌘F)">
           <span class="material-symbols-outlined text-[14px]">search</span>
         </button>
-        <button class="w-6 h-6 rounded-full bg-white/[0.06] hover:bg-white/[0.15] border border-white/10 flex items-center justify-center text-zinc-400 hover:text-white tactile-btn" id="left-select-btn" title="Select assets to act on together — or just ctrl-click a card, and shift-click for a range">
+        <button class="w-6 h-6 rounded-full bg-white/[0.06] hover:bg-white/[0.15] border border-white/10 flex items-center justify-center text-zinc-400 hover:text-white tactile-btn shrink-0" id="left-select-btn" title="Select assets to act on together — or just ctrl-click a card, and shift-click for a range">
           <span class="material-symbols-outlined text-[14px]">checklist</span>
         </button>
-        <button class="w-6 h-6 rounded-full bg-white/[0.06] hover:bg-white/[0.15] border border-white/10 flex items-center justify-center text-zinc-400 hover:text-white tactile-btn" id="min-left-pod" title="Collapse panel ([)">
-          <span class="material-symbols-outlined text-[14px]">remove</span>
+        <!-- ANIM decides whether hovering plays the asset's first
+             animation clip or shows its still, spinning form. -->
+        <button class="w-6 h-6 rounded-full bg-white/[0.06] hover:bg-white/[0.15] border border-white/10 flex items-center justify-center text-zinc-400 hover:text-white tactile-btn shrink-0" id="lib-anim-btn" title="Hover previews: play the asset's first animation clip (ANIM) or show its still form (STILL)">
+          <span class="material-symbols-outlined text-[14px]">animation</span>
+        </button>
+        <button class="w-6 h-6 rounded-full bg-white/[0.06] hover:bg-white/[0.15] border border-white/10 flex items-center justify-center text-zinc-400 hover:text-white tactile-btn shrink-0" id="left-sort-btn" title="Sort the asset list">
+          <span class="material-symbols-outlined text-[14px]">sort</span>
         </button>
       </div>
     </div>
@@ -346,7 +370,7 @@
       <div class="flex items-center gap-1.5 font-mono text-[10.5px]">
         <span class="material-symbols-outlined text-[13px] text-zinc-300">visibility</span>
         <span class="text-zinc-300 uppercase font-semibold tracking-wide">VIEW</span>
-        <span class="text-zinc-500 text-[9.5px] truncate" id="view-kind"></span>
+        <span class="text-zinc-400 text-[10px] truncate" id="view-kind"></span>
         <button class="ml-auto w-5 h-5 rounded-md hover:bg-white/10 flex items-center justify-center tactile-btn" id="view-collapse" title="Collapse">
           <span class="material-symbols-outlined text-[13px] text-zinc-400" id="view-chevron">expand_less</span>
         </button>
@@ -565,8 +589,13 @@
           <span class="material-symbols-outlined text-[15px]">terminal</span>
         </div>
         <div class="min-w-0">
-          <h2 class="font-mono text-xs font-semibold text-white tracking-wide uppercase" id="slab-title">CAD PROMPT ENGINE</h2>
-          <p class="font-mono text-[9.5px] text-zinc-400 tracking-wider" id="slab-sub">SYNTHETIC TOPOLOGY LOOP</p>
+          <!-- (2026.12.5-4) One line each, truncating: the slab is
+               resizable, so the header must degrade at ANY width instead
+               of wrapping the title into a 98px three-line column. The
+               right cluster (mode toggle, pipeline pill, collapse) is
+               shrink-0 and always fully visible; the title gives way. -->
+          <h2 class="font-mono text-xs font-semibold text-white tracking-wide uppercase truncate" id="slab-title">CAD PROMPT ENGINE</h2>
+          <p class="font-mono text-[9.5px] text-zinc-400 tracking-wider truncate" id="slab-sub">SYNTHETIC TOPOLOGY LOOP</p>
         </div>
       </div>
       <div class="flex items-center gap-2 shrink-0">
@@ -579,7 +608,7 @@
              exactly like AUTOMATE. -->
         <div class="flex items-center rounded-full recessed-well border border-white/10 overflow-hidden tactile-btn shrink-0" id="slab-mode-toggle" title="Switch this sidebar between the CAD workbench, the AI round trip, the scene stage and the world builder">
           <button class="px-2.5 py-0.5 font-mono text-[10px] font-bold text-zinc-950 bg-white tactile-btn" id="slab-mode-cad">CAD</button>
-          <button class="px-2.5 py-0.5 font-mono text-[10px] font-bold text-zinc-400 hover:text-white tactile-btn" id="slab-mode-auto">AUTOMATE</button>
+          <button class="px-2.5 py-0.5 font-mono text-[10px] font-bold text-zinc-400 hover:text-white tactile-btn" id="slab-mode-auto" title="AUTOMATE — the AI round trip">AUTO</button>
           <button class="px-2.5 py-0.5 font-mono text-[10px] font-bold text-zinc-400 hover:text-white tactile-btn" id="slab-mode-scene" title="The scene stage: several assets on one stage">SCENE</button>
           <button class="px-2.5 py-0.5 font-mono text-[10px] font-bold text-zinc-400 hover:text-white tactile-btn" id="slab-mode-world" title="The block canvas: the twelve forms, by hand or with the AI's world JSON">WORLD</button>
         </div>
@@ -1625,13 +1654,18 @@
 <!-- ======================================================================= -->
 <div class="absolute bottom-24 left-1/2 -translate-x-1/2 z-20 pointer-events-auto" id="ortho-blueprint-container">
   <div class="glass-pod-panel p-3.5 rounded-[22px] flex flex-col gap-2.5 shadow-2xl relative" id="ortho-blueprint-content">
-    <div class="flex items-center justify-between px-1">
+    <!-- (2026.12.5-4) The strip header WRAPS instead of cramming: the
+         title takes the width it needs (truncating only as a last
+         resort) and the spec chips + collapse fold to a second row on
+         narrow strips. The old one-row flex jammed the CAD SCALE chip
+         flush against the TOLERANCE text with a zero gap. -->
+    <div class="flex items-center justify-between flex-wrap gap-x-2 gap-y-1.5 px-1">
       <div class="flex items-center gap-2">
-        <span class="material-symbols-outlined text-[14px] text-zinc-400">architecture</span>
-        <span class="font-mono text-[11px] font-semibold text-zinc-200 tracking-wider uppercase">2D ORTHOGRAPHIC BLUEPRINT PROJECTIONS</span>
-        <span class="font-mono text-[9.5px] bg-white/10 text-zinc-300 border border-white/15 px-2 py-0.5 rounded-full">CAD SCALE 1:1</span>
+        <span class="material-symbols-outlined text-[14px] text-zinc-400 shrink-0">architecture</span>
+        <span class="font-mono text-[11px] font-semibold text-zinc-200 tracking-wider uppercase truncate min-w-[150px]">2D ORTHOGRAPHIC PROJECTIONS</span>
+        <span class="font-mono text-[9.5px] bg-white/10 text-zinc-300 border border-white/15 px-2 py-0.5 rounded-full shrink-0">CAD SCALE 1:1</span>
       </div>
-      <div class="flex items-center gap-2">
+      <div class="flex items-center gap-2 shrink-0">
         <span class="font-mono text-[10.5px] text-zinc-400">TOLERANCE ±0.02mm</span>
         <button class="w-5 h-5 rounded-full bg-white/[0.08] hover:bg-white/[0.15] text-zinc-400 hover:text-white flex items-center justify-center tactile-btn" id="min-ortho-btn" title="Minimize blueprint strip">
           <span class="material-symbols-outlined text-[13px]">remove</span>
@@ -1695,6 +1729,16 @@
 <footer class="absolute bottom-5 inset-x-0 flex items-center justify-center px-7 z-30 pointer-events-none" id="bottom-dock-container">
   <div class="pointer-events-auto flex items-center gap-4 glass-pod-panel px-4 py-2 rounded-full max-w-5xl w-full justify-between relative overflow-hidden" id="bottom-dock-content">
     <div class="absolute inset-x-0 top-0 h-[1px] bg-gradient-to-r from-transparent via-white/35 to-transparent"></div>
+
+    <!-- (2026.12.5-3) THE MODE RAIL'S HOME — BUILD / SCENE / WORLD /
+         AUTOMATE. The rail used to inject itself into the header's right
+         cluster, where it joined six other controls and crushed the
+         search bar at every window the header was not designed for. A
+         mode switcher belongs where the work is — the bottom dock,
+         leading the camera cluster. 51-automate-panel.js injects the
+         rail here; the AUTOMATE segment replaces the separate pill it
+         used to add to the header. -->
+    <div class="flex items-center gap-1 bg-black/50 p-1 rounded-full border border-white/[0.08] shadow-glass-well" id="mode-rail-home"></div>
 
     <!-- Machined camera view discs -->
     <div class="flex items-center gap-1 bg-black/50 p-1 rounded-full border border-white/[0.08] shadow-glass-well">
@@ -1987,6 +2031,14 @@
             <span class="material-symbols-outlined ds-field-icon text-[13px]">create_new_folder</span>
             <input class="w-full pl-8 pr-3.5 py-2 rounded-xl recessed-well font-mono text-xs placeholder-zinc-500" id="new-design-folder" placeholder="New folder, e.g. STRATA / mobs" type="text"/>
           </div>
+          <!-- (2026.12.5-3) WHAT THIS FOLDER WILL APPLY. Selecting a
+               destination folder decides far more than where the file
+               lands: the style lock ladder, the required animation clips,
+               the scoped defaults and the export mapping all follow the
+               folder. This card states EVERYTHING that will be applied,
+               in detail, BEFORE the asset is created - quality control at
+               the door, not after the wrong style lands. -->
+          <div class="hidden mt-2 rounded-xl border border-sky-400/25 bg-sky-400/[0.04] p-2.5 flex flex-col gap-1.5" id="new-design-folder-preview"></div>
         </div>
       </div>
       <p class="font-mono text-[10px] text-zinc-500 leading-snug">
@@ -2585,6 +2637,15 @@
         <span class="font-mono text-[9px] text-zinc-500 uppercase tracking-wider w-[52px] shrink-0 pt-0.5">Palette</span>
         <div class="flex items-center gap-1 flex-wrap min-w-0 flex-1" id="bulk-style-palette"></div>
       </div>
+      <!-- (2026.12.5-3) THE FOLDER'S REQUIRED CLIPS, STATED IN THE BANNER:
+           the animation lock already rides the batch prompt (animLock on
+           /api/prompt/batch) - now the banner says so, every clip by
+           name, so "the generated models follow the folder's template"
+           is visible before the prompt is copied. -->
+      <div class="flex items-start gap-2 min-w-0">
+        <span class="font-mono text-[9px] text-zinc-500 uppercase tracking-wider w-[52px] shrink-0 pt-0.5">Clips</span>
+        <div class="flex flex-col gap-0.5 min-w-0 flex-1" id="bulk-style-anim"></div>
+      </div>
       <div class="font-mono text-[9px] text-zinc-600 leading-snug">Inner scopes override outer ones — a folder lock layers on top of the project and studio locks. Bend any of it for this batch in step 2.</div>
     </div>
     </div><!-- /stage 1 -->
@@ -2746,6 +2807,28 @@
       </button>
     </div>
 
+    <!-- (2026.12.5-3) THE SETTINGS AI ROUND — "why is not every single
+         section of the settings have the copy prompt and paste the
+         result? and like one prompt in json output that can set
+         everything?" One row, the whole tree: COPY builds the ONE
+         prompt that teaches db.settings.v1 and shows every current
+         value; PASTE applies the AI's db.settings.v1 answer - sections
+         land on the scopes they name, refusals are reported, never
+         silent. Each section card below carries its own AI chip for
+         the same round narrowed to that card. -->
+    <div class="flex items-center gap-2 px-4 py-2 border-b border-white/[0.08] shrink-0 flex-wrap">
+      <span class="material-symbols-outlined text-[13px] text-amber-300 shrink-0">auto_awesome</span>
+      <span class="font-mono text-[9.5px] font-bold text-amber-200 uppercase tracking-wide shrink-0">AI SETTINGS ROUND</span>
+      <span class="font-mono text-[9px] text-zinc-500 hidden min-[1400px]:inline">db.settings.v1 — one JSON sets every section, and which scope each lands on</span>
+      <div class="flex-1"></div>
+      <button class="px-2.5 py-1 rounded-full bg-white/[0.08] hover:bg-white/[0.16] border border-white/[0.12] font-mono text-[9px] font-semibold text-zinc-100 tactile-btn shrink-0" id="sp-ai-copy-whole" title="Builds the ONE prompt: the db.settings.v1 format, the scope vocabulary, and every current value - the AI's answer pastes back below">
+        COPY THE SETTINGS PROMPT
+      </button>
+      <button class="px-2.5 py-1 rounded-full bg-amber-400/[0.16] hover:bg-amber-400/25 border border-amber-400/30 font-mono text-[9px] font-semibold text-amber-200 tactile-btn shrink-0" id="sp-ai-paste-whole" title="Paste the AI's db.settings.v1 answer - every section lands on the scope it names; refusals are reported, never silent">
+        PASTE THE AI JSON
+      </button>
+    </div>
+
     <div class="flex-1 min-h-0 flex">
       <!-- THE SCOPE RAIL: the engine & relay, then global, every project
            and every folder — the settings ranges you can point at. -->
@@ -2763,6 +2846,9 @@
             <span class="material-symbols-outlined text-[16px] text-emerald-300">bolt</span>
             <div class="font-mono text-[12px] font-bold text-white uppercase">ENGINE &amp; LLM RELAY</div>
             <span class="font-mono text-[9px] text-zinc-600">studio-wide — persisted to the local SQLite store by studio_server.py</span>
+            <div class="flex-1"></div>
+            <!-- (2026.12.5-3) the AI chip, same as every section card -->
+            <button type="button" class="flex items-center gap-1 px-2 py-1 rounded-full bg-amber-400/[0.12] hover:bg-amber-400/25 border border-amber-400/30 font-mono text-[9px] font-semibold text-amber-200 tactile-btn shrink-0" data-set-ai="engine" title="The AI round for the relay: copy the prompt, paste the db.settings.v1 answer">AI</button>
           </div>
 
           <div class="p-3 rounded-2xl recessed-well font-mono text-[11px] space-y-1">
@@ -2840,86 +2926,90 @@
 
 <!-- The Studio app: ordered classic scripts sharing one scope.
      01-api.js loads first, 45-boot.js last. See ui/js/ headers. -->
-<script src="ui/js/01-api.js?v=2026.12.5-2"></script>
-<script src="ui/js/02-state.js?v=2026.12.5-2"></script>
-<script src="ui/js/03-ui-kit.js?v=2026.12.5-2"></script>
-<script src="ui/js/03b-combo.js?v=2026.12.5-2"></script>
-<script src="ui/js/04-pods.js?v=2026.12.5-2"></script>
-<script src="ui/js/05-stage-core.js?v=2026.12.5-2"></script>
-<script src="ui/js/06-lit-mode.js?v=2026.12.5-2"></script>
-<script src="ui/js/07-slot-textures.js?v=2026.12.5-2"></script>
-<script src="ui/js/08-build-inspector.js?v=2026.12.5-2"></script>
-<script src="ui/js/09-stage-bar.js?v=2026.12.5-2"></script>
-<script src="ui/js/10-blueprints.js?v=2026.12.5-2"></script>
-<script src="ui/js/11-components.js?v=2026.12.5-2"></script>
-<script src="ui/js/12-prompt-engine.js?v=2026.12.5-2"></script>
-<script src="ui/js/13-dsl-well.js?v=2026.12.5-2"></script>
-<script src="ui/js/14-style-controls.js?v=2026.12.5-2"></script>
-<script src="ui/js/15-render.js?v=2026.12.5-2"></script>
-<script src="ui/js/16-crud.js?v=2026.12.5-2"></script>
-<script src="ui/js/17-wiring.js?v=2026.12.5-2"></script>
-<script src="ui/js/18-tracks.js?v=2026.12.5-2"></script>
-<script src="ui/js/19-forms.js?v=2026.12.5-2"></script>
-<script src="ui/js/20-reuse.js?v=2026.12.5-2"></script>
-<script src="ui/js/21-selection.js?v=2026.12.5-2"></script>
-<script src="ui/js/21b-filing.js?v=2026.12.5-2"></script>
-<script src="ui/js/22-bulk-create.js?v=2026.12.5-2"></script>
-<script src="ui/js/23-batch-prompts.js?v=2026.12.5-2"></script>
-<script src="ui/js/24-hover-preview.js?v=2026.12.5-2"></script>
-<script src="ui/js/25-intake.js?v=2026.12.5-2"></script>
-<script src="ui/js/26-rename.js?v=2026.12.5-2"></script>
-<script src="ui/js/27-ctx-menu.js?v=2026.12.5-2"></script>
-<script src="ui/js/28-versions.js?v=2026.12.5-2"></script>
-<script src="ui/js/29-split.js?v=2026.12.5-2"></script>
-<script src="ui/js/30-selbar.js?v=2026.12.5-2"></script>
-<script src="ui/js/31-find.js?v=2026.12.5-2"></script>
-<script src="ui/js/32-ask-dialogs.js?v=2026.12.5-2"></script>
-<script src="ui/js/33-dragdrop.js?v=2026.12.5-2"></script>
-<script src="ui/js/34-jsonpick.js?v=2026.12.5-2"></script>
-<script src="ui/js/35-animate.js?v=2026.12.5-2"></script>
-<script src="ui/js/36-setup-groups.js?v=2026.12.5-2"></script>
-<script src="ui/js/37-palettes.js?v=2026.12.5-2"></script>
-<script src="ui/js/38-prompt-shelf.js?v=2026.12.5-2"></script>
-<script src="ui/js/39-textures-slots.js?v=2026.12.5-2"></script>
-<script src="ui/js/40-texture-library.js?v=2026.12.5-2"></script>
-<script src="ui/js/41-blockplan.js?v=2026.12.5-2"></script>
-<script src="ui/js/42-workspaces.js?v=2026.12.5-2"></script>
-<script src="ui/js/43-blockshape-mode.js?v=2026.12.5-2"></script>
-<script src="ui/js/44-slotmap-doors.js?v=2026.12.5-2"></script>
-<script src="ui/js/46-runbook.js?v=2026.12.5-2"></script>
-<script src="ui/js/47-scoped-defaults.js?v=2026.12.5-2"></script>
-<script src="ui/js/48-plan-runner.js?v=2026.12.5-2"></script>
-<script src="ui/js/50-scene-mode.js?v=2026.12.5-2"></script>
-<script src="ui/js/51-automate-panel.js?v=2026.12.5-2"></script>
-<script src="ui/js/52-vfx.js?v=2026.12.5-2"></script>
-<script src="ui/js/53-prompt-palette.js?v=2026.12.5-2"></script>
-<script src="ui/js/54-batch-mapping.js?v=2026.12.5-2"></script>
-<script src="ui/js/56-clipboard-keys.js?v=2026.12.5-2"></script>
-<script src="ui/js/57-light-controls.js?v=2026.12.5-2"></script>
-<script src="ui/js/58-automate-extras.js?v=2026.12.5-2"></script>
-<script src="ui/js/59-style-locks-page.js?v=2026.12.5-2"></script>
-<script src="ui/js/60-bulk-bar.js?v=2026.12.5-2"></script>
-<script src="ui/js/61-feature-matrix.js?v=2026.12.5-2"></script>
-<script src="ui/js/62-hw-stats.js?v=2026.12.5-2"></script>
-<script src="ui/js/63-world-builder.js?v=2026.12.5-2"></script>
-<script src="ui/js/64-dates-stats.js?v=2026.12.5-2"></script>
-<script src="ui/js/65-texture-shapes.js?v=2026.12.5-2"></script>
-<script src="ui/js/66-identity-card.js?v=2026.12.5-2"></script>
-<script src="ui/js/67-plan-steps.js?v=2026.12.5-2"></script>
-<script src="ui/js/68-setup-applied.js?v=2026.12.5-2"></script>
-<script src="ui/js/69-batch-fix.js?v=2026.12.5-2"></script>
-<script src="ui/js/70-selbatch.js?v=2026.12.5-2"></script>
-<script src="ui/js/71-errors-badge.js?v=2026.12.5-2"></script>
-<script src="ui/js/72-texgroups.js?v=2026.12.5-2"></script>
-<script src="ui/js/73-windows.js?v=2026.12.5-2"></script>
-<script src="ui/js/74-project-vcs.js?v=2026.12.5-2"></script>
-<script src="ui/js/75-world-light.js?v=2026.12.5-2"></script>
-<script src="ui/js/76-parts-batch.js?v=2026.12.5-2"></script>
-<script src="ui/js/77-sfx-track.js?v=2026.12.5-2"></script>
-<script src="ui/js/78-scene-timeline.js?v=2026.12.5-2"></script>
-<script src="ui/js/79-settings-page.js?v=2026.12.5-2"></script>
-<script src="ui/js/80-export-jobs.js?v=2026.12.5-2"></script>
-<script src="ui/js/81-history-ui.js?v=2026.12.5-2"></script>
-<script src="ui/js/45-boot.js?v=2026.12.5-2"></script>
+<script src="ui/js/01-api.js?v=2026.12.5-4"></script>
+<script src="ui/js/02-state.js?v=2026.12.5-4"></script>
+<script src="ui/js/03-ui-kit.js?v=2026.12.5-4"></script>
+<script src="ui/js/03b-combo.js?v=2026.12.5-4"></script>
+<script src="ui/js/04-pods.js?v=2026.12.5-4"></script>
+<script src="ui/js/05-stage-core.js?v=2026.12.5-4"></script>
+<script src="ui/js/06-lit-mode.js?v=2026.12.5-4"></script>
+<script src="ui/js/07-slot-textures.js?v=2026.12.5-4"></script>
+<script src="ui/js/08-build-inspector.js?v=2026.12.5-4"></script>
+<script src="ui/js/09-stage-bar.js?v=2026.12.5-4"></script>
+<script src="ui/js/10-blueprints.js?v=2026.12.5-4"></script>
+<script src="ui/js/11-components.js?v=2026.12.5-4"></script>
+<script src="ui/js/12-prompt-engine.js?v=2026.12.5-4"></script>
+<script src="ui/js/13-dsl-well.js?v=2026.12.5-4"></script>
+<script src="ui/js/14-style-controls.js?v=2026.12.5-4"></script>
+<script src="ui/js/15-render.js?v=2026.12.5-4"></script>
+<script src="ui/js/16-crud.js?v=2026.12.5-4"></script>
+<script src="ui/js/17-wiring.js?v=2026.12.5-4"></script>
+<script src="ui/js/18-tracks.js?v=2026.12.5-4"></script>
+<script src="ui/js/19-forms.js?v=2026.12.5-4"></script>
+<script src="ui/js/20-reuse.js?v=2026.12.5-4"></script>
+<script src="ui/js/21-selection.js?v=2026.12.5-4"></script>
+<script src="ui/js/21b-filing.js?v=2026.12.5-4"></script>
+<script src="ui/js/22-bulk-create.js?v=2026.12.5-4"></script>
+<script src="ui/js/23-batch-prompts.js?v=2026.12.5-4"></script>
+<script src="ui/js/24-hover-preview.js?v=2026.12.5-4"></script>
+<script src="ui/js/25-intake.js?v=2026.12.5-4"></script>
+<script src="ui/js/26-rename.js?v=2026.12.5-4"></script>
+<script src="ui/js/27-ctx-menu.js?v=2026.12.5-4"></script>
+<script src="ui/js/28-versions.js?v=2026.12.5-4"></script>
+<script src="ui/js/29-split.js?v=2026.12.5-4"></script>
+<script src="ui/js/30-selbar.js?v=2026.12.5-4"></script>
+<script src="ui/js/31-find.js?v=2026.12.5-4"></script>
+<script src="ui/js/32-ask-dialogs.js?v=2026.12.5-4"></script>
+<script src="ui/js/33-dragdrop.js?v=2026.12.5-4"></script>
+<script src="ui/js/34-jsonpick.js?v=2026.12.5-4"></script>
+<script src="ui/js/35-animate.js?v=2026.12.5-4"></script>
+<script src="ui/js/36-setup-groups.js?v=2026.12.5-4"></script>
+<script src="ui/js/37-palettes.js?v=2026.12.5-4"></script>
+<script src="ui/js/38-prompt-shelf.js?v=2026.12.5-4"></script>
+<script src="ui/js/39-textures-slots.js?v=2026.12.5-4"></script>
+<script src="ui/js/40-texture-library.js?v=2026.12.5-4"></script>
+<script src="ui/js/41-blockplan.js?v=2026.12.5-4"></script>
+<script src="ui/js/42-workspaces.js?v=2026.12.5-4"></script>
+<script src="ui/js/43-blockshape-mode.js?v=2026.12.5-4"></script>
+<script src="ui/js/44-slotmap-doors.js?v=2026.12.5-4"></script>
+<script src="ui/js/46-runbook.js?v=2026.12.5-4"></script>
+<script src="ui/js/47-scoped-defaults.js?v=2026.12.5-4"></script>
+<script src="ui/js/48-plan-runner.js?v=2026.12.5-4"></script>
+<script src="ui/js/50-scene-mode.js?v=2026.12.5-4"></script>
+<script src="ui/js/51-automate-panel.js?v=2026.12.5-4"></script>
+<script src="ui/js/52-vfx.js?v=2026.12.5-4"></script>
+<script src="ui/js/53-prompt-palette.js?v=2026.12.5-4"></script>
+<script src="ui/js/54-batch-mapping.js?v=2026.12.5-4"></script>
+<script src="ui/js/56-clipboard-keys.js?v=2026.12.5-4"></script>
+<script src="ui/js/57-light-controls.js?v=2026.12.5-4"></script>
+<script src="ui/js/58-automate-extras.js?v=2026.12.5-4"></script>
+<script src="ui/js/59-style-locks-page.js?v=2026.12.5-4"></script>
+<script src="ui/js/60-bulk-bar.js?v=2026.12.5-4"></script>
+<script src="ui/js/61-feature-matrix.js?v=2026.12.5-4"></script>
+<script src="ui/js/62-hw-stats.js?v=2026.12.5-4"></script>
+<script src="ui/js/63-world-builder.js?v=2026.12.5-4"></script>
+<script src="ui/js/64-dates-stats.js?v=2026.12.5-4"></script>
+<script src="ui/js/65-texture-shapes.js?v=2026.12.5-4"></script>
+<script src="ui/js/66-identity-card.js?v=2026.12.5-4"></script>
+<script src="ui/js/67-plan-steps.js?v=2026.12.5-4"></script>
+<script src="ui/js/68-setup-applied.js?v=2026.12.5-4"></script>
+<script src="ui/js/69-batch-fix.js?v=2026.12.5-4"></script>
+<script src="ui/js/70-selbatch.js?v=2026.12.5-4"></script>
+<script src="ui/js/71-errors-badge.js?v=2026.12.5-4"></script>
+<script src="ui/js/72-texgroups.js?v=2026.12.5-4"></script>
+<script src="ui/js/73-windows.js?v=2026.12.5-4"></script>
+<script src="ui/js/74-project-vcs.js?v=2026.12.5-4"></script>
+<script src="ui/js/75-world-light.js?v=2026.12.5-4"></script>
+<script src="ui/js/76-parts-batch.js?v=2026.12.5-4"></script>
+<script src="ui/js/77-sfx-track.js?v=2026.12.5-4"></script>
+<script src="ui/js/78-scene-timeline.js?v=2026.12.5-4"></script>
+<script src="ui/js/79-settings-page.js?v=2026.12.5-4"></script>
+<script src="ui/js/80-export-jobs.js?v=2026.12.5-4"></script>
+<script src="ui/js/81-history-ui.js?v=2026.12.5-4"></script>
+<!-- (2026.12.5-3) THE CLIP PICKER - the custom popup every animation
+     selection uses: clip details, hover-to-preview, and the pencil that
+     edits the clip's own lines as a new revision. -->
+<script src="ui/js/82-clip-picker.js?v=2026.12.5-4"></script>
+<script src="ui/js/45-boot.js?v=2026.12.5-4"></script>
 </body>
 </html>

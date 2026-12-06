@@ -263,6 +263,14 @@
           return broken ? `${broken} broken` : 'all compile';
         })(),
         run: () => bwOpen('fix', path, fixFolders || undefined) },
+      // (2026.12.5-3) ADD MISSING ANIMATIONS - "the user adds a new
+      // animation requirement to a folder... check if the animations are
+      // there or not of all the members, and for the ones that still
+      // don't have them generate the prompt". Right where the folder is.
+      { label: 'Add missing animations…', icon: 'motion_photos_on',
+        hint: 'catch the rigs up to the folder\'s required clips',
+        disabled: !ids.length,
+        run: () => selBatchMissingAnims(ids, ids) },
       { label: `Select all ${n} inside`, icon: 'checklist', disabled: !n,
         run: () => { state.selectMode = true; state.selection = ids; renderAll(); } },
       { label: 'Folder card', icon: 'badge',

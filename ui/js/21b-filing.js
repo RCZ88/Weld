@@ -85,6 +85,8 @@
     if (placement === 'replace') return 'REPLACE THEIR HEADS';
     if (kind === 'fix') return 'FILE AS THE FIXED VERSIONS';
     if (kind === 'restyle') return 'FILE AS THE RESTYLED VERSIONS';
+    // (2026.12.5-3) the custom-edit round says what it does too.
+    if (kind === 'edit') return 'FILE AS THE EDITED VERSIONS';
     return 'FILE AS NEW VERSIONS';
   }
 

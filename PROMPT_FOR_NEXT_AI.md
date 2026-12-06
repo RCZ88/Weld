@@ -2,7 +2,7 @@
 
 > This is the handoff prompt for any AI session that picks the project up
 > next. Paste this whole file as your first message. It describes what the
-> system IS right now (build `2026.12.5-2`), what was just verified by
+> system IS right now (build `2026.12.5-4`), what was just verified by
 > actually driving the app, and the rules that must never be broken.
 
 ## WHO YOU ARE IN THIS PROJECT
@@ -32,7 +32,70 @@ timelines, and the Run-a-Plan protocol. Start it with:
 python3 studio_server.py --port 8765 --workspace ./workspace
 ```
 
-## THE CURRENT BUILD: 2026.12.5-2 — what just changed and why
+## THE CURRENT BUILD: 2026.12.5-4 — the frozen stylesheet round
+
+The operator reported "the polish made it WORSE": the search bar
+invisible, controls covering each other. The HTML was correct — THE
+STYLESHEET was the bug, and the finding is now LAW:
+
+1. **The studio always serves the FROZEN Tailwind sheet.** When
+   `ui/css/studio.tailwind.css` exists, the server unconditionally
+   swaps the CDN runtime compiler for it (the DB_TAILWIND swap in
+   studio/http_api.py). Local-first means no CDN at load, ever — so
+   any utility class the frozen compile predates renders UNSTYLED,
+   silently. `tools/patch_tailwind_fallback.py` keeps the sheet
+   current: it had been generating DEAD CSS (`min-w:` / `max-w:` are
+   not properties) and skipping the `min-[1300px]:` ladder, which is
+   exactly what crushed the header. The tool is rewritten: correct
+   properties, the full grammar (`!` variants, stacked variants,
+   media variants, display/inset/hex/gradients/shadows/stops), TRUE
+   idempotence (the old generated block is stripped before the
+   presence check), and a `--check` mode that exits 1 when any class
+   in ui/ has no rule — wired into `checks/e2e_test_2026.12.5-4.py`.
+   **THE LAW: any UI change that adds a class RUNS THE TOOL, and its
+   e2e must stay green.**
+2. **The header re-measured at 1280/1366/1920/2560**: the status
+   cluster is shrinkable and capped (200px — the search bar gets the
+   spare width first), the VERSIONS word label joins the ladder at
+   1500px, the search bar measures 130/151/240/480px, and a
+   clipping-aware overlap scan (every visible interactive element,
+   clipped content excluded) reports 0 overlaps at every width.
+3. **The tabs bar rides the bottom dock** (dbTabPlace in
+   73-windows.js re-parents it; the old fixed corner sat ON TOP of the
+   export keys because the dock now spans the whole bottom edge). It
+   falls back to the fixed corner only when the dock is collapsed;
+   while tabs ride the dock the anim cluster sheds its optional
+   read-outs first and an overflow:hidden guard makes the
+   bleed-under-a-neighbour class of bug impossible.
+4. **The right slab header is one line** (title truncates, the mode
+   toggle says AUTO, the pipeline pill says READY/BLOCKED with the
+   long form in its tooltip); the ortho strip header WRAPS to two rows
+   instead of jamming its spec chips; the VIEW pod's track label is
+   10px zinc-400.
+
+## THE PREVIOUS BUILD: 2026.12.5-3 — the header un-crushed, the batch
+menu at parity, the clip picker, db.settings.v1, two engine specs
+
+The angry list, each answered at the root (full file-by-file detail in
+CHANGELOG.md §2026.12.5-3): the header re-clustered (LEFT identity /
+MIDDLE status + THE SEARCH BAR / RIGHT edit actions; the mode rail to
+the bottom dock; BRANCHES into the VERSIONS window), the SCENE
+CARTRIDGES header split into title + toolbar rows, the batch menu grew
+to THIRTEEN (CUSTOM EDIT — one editable instruction, one prompt, one
+reply, filed as each asset's next revision; LINT THE SET; ADD MISSING
+ANIMATIONS), the CLIP PICKER replaced every bare clip `<select>`
+(details per clip, hover previews, in-place DSL editing,
+`/api/animate/apply` merge), `/api/folder/preview` drives the
+WHAT-WILL-APPLY card under every folder picker (lock ladder + anim
+lock with every clip description + every scoped default ladder +
+export formats), db.settings.v1 wired the settings page to the AI
+(one master prompt + per-section AI chips, `/api/prompt/settings` +
+`/api/settings/ai/apply`, refusals reported), and the two engine
+specs were written: COMPILATION_SYSTEM_SPEC.md (the whole compile +
+animation math for the operator's Java game port) and
+STACKING_GRID_SPEC.md (the 1/8-block GCD stacking law).
+
+## THE OLDER BUILD: 2026.12.5-2 — what changed and why
 
 Seven operator asks; each got a real mechanism:
 
@@ -409,6 +472,19 @@ policy, naming conventions, the naming-drift table, the schemas).
 
 ## WHAT WAS VERIFIED IN THIS BUILD (by driving the real app)
 
+- **2026.12.5-4 (the frozen stylesheet round), all green:**
+  `checks/e2e_test_2026.12.5-4.py` 17/17 (the served page uses the
+  offline sheet, no CDN tag, the --check coverage gate, no dead
+  `min-w:`/`max-w:` declarations, every critical header utility with
+  its correct declaration, balanced braces); `verify_all.py` 40/40;
+  `e2e_test_2026.12.5-2.py` 41/41; `e2e_test_2026.12.5-3.py` 32/32;
+  geometry 35/35; prims; prompt ops. Browser-driven on the fixed
+  sheet: the clipping-aware overlap scan — 85 visible interactive
+  elements, 0 overlaps at 1280/1366/1920/2560 — plus the feature
+  surfaces re-verified live: the 13-item batch menu, CUSTOM EDIT
+  (typed instruction riding the 8,388-char prompt), the
+  WHAT-WILL-APPLY card, the 6 per-section settings AI chips + master
+  row, the clip picker (in-viewport, per-clip stats, hover previews).
 - **`checks/verify_v30.py` — 27 checks, ALL PASS unchanged** on a scratch
   workspace over the live HTTP API (the -10 contract it pins is intact:
   the scoped mapping, fmt=mapped single + bulk exports, the scope plan
@@ -488,15 +564,32 @@ policy, naming conventions, the naming-drift table, the schemas).
 13. **The Plan Studio stays ONE screen** (-10): the prompt, its copy
     button and the paste box live together; do not re-introduce a tab
     switch between configure and execute.
+14. **The offline stylesheet is the real stylesheet** (2026.12.5-4):
+    the server swaps the CDN Tailwind compiler for the frozen sheet
+    unconditionally — there is no "it works online" escape hatch. Any
+    UI change that introduces a class MUST run
+    `python3 tools/patch_tailwind_fallback.py` (and its `--check` must
+    exit 0 — it is part of checks/e2e_test_2026.12.5-4.py). A layout
+    bug that only shows on the operator's machine is, first, a
+    missing-utility bug in that sheet.
+15. **Nothing may overlap, ever** (2026.12.5-4): a fixed chrome
+    element (dock, tab bar, strip) never sits on top of another; a
+    flexible cluster degrades in steps (hide optional read-outs
+    first, then wrap) instead of bleeding under a neighbour. When you
+    change layout, re-run the clipping-aware overlap scan at
+    1280/1366/1920/2560 — geometry, not eyeballs, is the judge.
 
 ## FIRST MOVES FOR YOU
 
 1. Read APP_STATE_SPEC.md fully; skim CHANGELOG.md top-down; read
    FEATURE_SOLUTIONS.md (§"The 2026.12.4-10 solution log" is the newest)
    and JSON_FORMATS.md §15 (the export mapping contract).
-2. Run the regression floors:
-   `python3 checks/verify_v30.py` (27 checks) and
+2. Run the regression floors against a live server:
+   `python3 checks/verify_all.py <port>` (40 checks),
+   `checks/e2e_test_2026.12.5-{2,3,4}.py <port>`, and
    `python3 studio_server.py --workspace <ws> --audit`.
+   Before shipping ANY UI change: `python3 tools/patch_tailwind_fallback.py`
+   then its `--check` (rule 14).
 3. Drive the studio like the operator does before changing UI code — a
    headless browser against a running server is how every -5 through
    -10 bug was found. Do not trust "it should work".

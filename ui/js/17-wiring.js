@@ -144,6 +144,9 @@
     const col = document.getElementById('bottom-dock-collapsed');
     col.classList.toggle('hidden', !hidden);
     col.classList.toggle('flex', hidden);
+    // The tabs bar rides the dock when it is expanded and falls back to
+    // the fixed corner when it is collapsed (73-windows.js).
+    if (window.dbTabPlace) window.dbTabPlace();
     if (!silent) syncSettings({ dockCollapsed: hidden });
   }
   const toggleDock = () => setDockCollapsed(!document.getElementById('bottom-dock-content').classList.contains('hidden'));
@@ -401,7 +404,9 @@
     renderBranchMap();
   }
   function closeBranchMap() { dagModal.classList.add('hidden'); dagModal.classList.remove('flex'); }
-  document.getElementById('open-branch-graph-btn').addEventListener('click', openBranchMap);
+  // (2026.12.5-3) the header BRANCHES pill is gone; the map opens from
+  // the VERSIONS window, the left pod's MAP button, and the B key.
+  window.openBranchMap = openBranchMap;
   /* LIST / GRID and STILL / ANIM: the library view and the hover preview
    * behaviour. Grid shows every asset as a preview card; ANIM makes the
    * hover pane play the asset's first clip instead of its still form. */
@@ -550,7 +555,6 @@
     }
   });
 
-  document.getElementById('top-branch-map-btn').addEventListener('click', openBranchMap);
   document.getElementById('left-open-map-btn').addEventListener('click', openBranchMap);
   document.getElementById('close-branch-map-btn').addEventListener('click', closeBranchMap);
   dagModal.addEventListener('click', e => { if (e.target === dagModal) closeBranchMap(); });
@@ -640,7 +644,117 @@
     const isNew = sel.value === '__new__';
     wrap.classList.toggle('hidden', !isNew);
     if (!isNew) custom.value = '';
+    renderNewFolderPreview();
   }
+
+  /* ------------------------------------------------------------------ *
+   * (2026.12.5-3) WHAT THIS FOLDER WILL APPLY. "whats going to be
+   * modified because of the style and every config about that project
+   * folder location when creating a model and selecting that folder as
+   * the destination??? does it include everything in detail???" Yes:
+   * one /api/folder/preview call renders EVERYTHING the destination
+   * folder applies - the style lock (whole ladder + winner), the
+   * required animation clips, every scoped default (slot bindings,
+   * block shape, target size, style budget), and the export format
+   * mapping - in the dialog, BEFORE anything is created.
+   * ------------------------------------------------------------------ */
+  let _newFolderPreviewSeq = 0;
+  async function renderNewFolderPreview() {
+    const host = document.getElementById('new-design-folder-preview');
+    if (!host) return;
+    const sel = document.getElementById('new-design-folder-select');
+    const custom = document.getElementById('new-design-folder');
+    const folder = sel && sel.value === '__new__'
+      ? ((custom || {}).value || '').trim()
+      : (sel ? sel.value : '').trim();
+    const seq = ++_newFolderPreviewSeq;
+    if (!folder) {
+      host.classList.add('hidden');
+      host.innerHTML = '';
+      return;
+    }
+    host.classList.remove('hidden');
+    host.innerHTML = '<div class="font-mono text-[9px] text-zinc-500">reading the folder\u2019s config…</div>';
+    let r;
+    try {
+      r = await apiCall('/api/folder/preview', {
+        method: 'POST', body: JSON.stringify({ folder }),
+      }, true);
+    } catch (err) {
+      host.innerHTML = `<div class="font-mono text-[9px] text-amber-200/70">could not read the folder\u2019s config: ${escapeHtml(err.message)}</div>`;
+      return;
+    }
+    if (seq !== _newFolderPreviewSeq) return;   // a newer pick already paints
+
+    const row = (icon, label, valueHtml) => `
+      <div class="flex items-start gap-2">
+        <span class="material-symbols-outlined text-[12px] text-sky-300/80 shrink-0 mt-[1px]">${icon}</span>
+        <div class="min-w-0 flex flex-col gap-0.5">
+          <span class="font-mono text-[9px] font-bold text-zinc-300 uppercase tracking-wide">${label}</span>
+          <div class="font-mono text-[9px] text-zinc-400 leading-snug">${valueHtml}</div>
+        </div>
+      </div>`;
+    const ladder = (chain) => (chain || []).map(c =>
+      `<span class="px-1.5 py-0.5 rounded-full font-mono text-[8.5px] border ${
+        c.winner ? 'bg-amber-400/20 text-amber-200 border-amber-400/40'
+        : c.set ? 'bg-white/[0.08] text-zinc-200 border-white/18'
+        : 'bg-white/[0.02] text-zinc-600 border-white/[0.06]'}">${escapeHtml(c.label || c.scope)}${c.set ? ' •' : ''}</span>`)
+      .join('<span class="material-symbols-outlined text-[9px] text-zinc-600">chevron_right</span>');
+
+    const parts = [];
+    // The style lock: the whole ladder, the winner first-line, and the
+    // full text behind a details toggle (everything in detail).
+    const locks = r.locks || {};
+    const setLevels = (locks.chain || []).filter(c => c.set);
+    parts.push(row('lock', setLevels.length ? 'Style lock (from ' + escapeHtml((setLevels[setLevels.length - 1] || {}).label || 'scope') + ')' : 'Style lock',
+      setLevels.length
+        ? `<div>${ladder(locks.chain)}</div>
+           <div class="mt-0.5 text-zinc-300 whitespace-pre-wrap max-h-24 overflow-y-auto">${escapeHtml(locks.text || '')}</div>`
+        : 'nothing locked — style is free'));
+    // The animation lock: every required clip + its description.
+    const anim = r.animLock || {};
+    const clips = anim.clips || [];
+    parts.push(row('animation', clips.length ? `Required animations (${clips.length})` : 'Required animations',
+      clips.length
+        ? clips.map(c => `<div class="text-zinc-300"><span class="text-sky-300">${escapeHtml(c.name)}</span>${c.desc ? ` — ${escapeHtml(c.desc)}` : ''}</div>`).join('')
+          + (anim.notes ? `<div class="mt-0.5 text-zinc-500">notes: ${escapeHtml(anim.notes)}</div>` : '')
+        : 'no animation requirements'));
+    // The scoped defaults: slot bindings, block shape, target size, style
+    // budget - each with ITS own ladder so the inner-override rule is
+    // visible, exactly like the settings page.
+    const defs = r.defaults || {};
+    const dRow = (key, label) => {
+      const d = defs[key];
+      if (!d || !d.value) return null;
+      return row('tune', label,
+        `<div>${ladder(d.ladder)}</div>
+         <div class="mt-0.5 text-zinc-300">${escapeHtml(typeof d.value === 'object' ? JSON.stringify(d.value) : String(d.value))}</div>`);
+    };
+    for (const [key, label] of [
+      ['slot_bindings', 'Slot bindings'], ['blockshape', 'Block shape'],
+      ['target_size', 'Target size'], ['style', 'Style budget'],
+    ]) {
+      const h = dRow(key, label);
+      if (h) parts.push(h);
+    }
+    // The export format mapping.
+    const fmts = r.exportFormats || {};
+    const fmtKeys = Object.keys(fmts);
+    if (fmtKeys.length && (fmtKeys.some(k => fmts[k] !== ({
+      model: 'json', prop: 'glb', texture: 'png', structure: 'json',
+      flora: 'json', sfx: 'wav' })[k]) || true)) {
+      parts.push(row('download', 'Export formats',
+        `<div class="flex flex-wrap gap-1">${fmtKeys.map(k =>
+          `<span class="px-1.5 py-0.5 rounded-full bg-white/[0.06] border border-white/[0.09] text-zinc-300">${escapeHtml(k)} → <span class="text-emerald-300">.${escapeHtml(fmts[k])}</span></span>`).join('')}</div>`));
+    }
+    host.innerHTML = `
+      <div class="flex items-center gap-1.5 pb-1 border-b border-sky-400/20">
+        <span class="material-symbols-outlined text-[13px] text-sky-300">folder_special</span>
+        <span class="font-mono text-[9.5px] font-bold text-sky-200 uppercase tracking-wide">What ${escapeHtml(folder)}/ will apply</span>
+      </div>
+      ${parts.join('')}`;
+  }
+  window.__renderNewFolderPreview = renderNewFolderPreview;
   function refreshFolderList() {
     const sel = document.getElementById('new-design-folder-select');
     if (!sel) return;
@@ -650,6 +764,13 @@
     toggleNewFolderInput();
   }
   document.getElementById('new-design-folder-select').addEventListener('change', toggleNewFolderInput);
+  // (2026.12.5-3) Typing a NEW folder name also re-reads the preview (a
+  // not-yet-existing folder applies only the studio defaults, which is
+  // worth saying out loud too).
+  {
+    const nf = document.getElementById('new-design-folder');
+    if (nf) nf.addEventListener('input', () => renderNewFolderPreview());
+  }
 
   function markTrackCards() {
     document.querySelectorAll('.new-track-card').forEach(c => {

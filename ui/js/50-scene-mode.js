@@ -280,7 +280,14 @@
           <input class="scene-rot bg-black/50 border border-white/[0.1] rounded-md px-1.5 py-0.5 font-mono text-[9.5px] text-zinc-200 focus:ring-0" data-scene-rot="1" value="${Math.round(THREE.MathUtils.radToDeg(r) * 10) / 10}" placeholder="turn°"/>
           <input class="scene-scale bg-black/50 border border-white/[0.1] rounded-md px-1.5 py-0.5 font-mono text-[9.5px] text-zinc-200 focus:ring-0" data-scene-scale="1" value="${Math.round(s * 1000) / 1000}" placeholder="scale"/>
           <button class="px-1 rounded-md bg-white/[0.07] hover:bg-white/[0.16] border border-white/[0.1] font-mono text-[9px] text-zinc-200 tactile-btn" data-scene-dup="${i}" title="Duplicate">DUP</button>
-        </div>` : ''}
+        </div>
+        ${it.clips && Object.keys(it.clips).length ? `
+        <button class="w-full flex items-center gap-1 px-1.5 py-1 rounded-md bg-black/40 hover:bg-black/60 border border-white/[0.09] font-mono text-[9px] text-zinc-300 tactile-btn justify-start" data-scene-clip="${i}"
+          title="Pick the clip this actor plays - hover a clip to preview it live, the pencil edits the clip itself">
+          <span class="material-symbols-outlined text-[11px] text-sky-300 shrink-0">animation</span>
+          <span class="truncate">${it.clip && it.clip.keys ? (Object.entries(it.clips).find(([n, o]) => o === it.clip)?.[0] || 'clip') : 'stand still'}</span>
+          <span class="material-symbols-outlined text-[11px] text-zinc-500 shrink-0 ml-auto">expand_more</span>
+        </button>` : ''}` : ''}
       </div>`;
     }).join('');
     host.querySelectorAll('[data-scene-sel]').forEach(b =>
@@ -319,6 +326,33 @@
         const v = parseFloat(sc.value);
         if (!isNaN(v) && v > 0) it.grp.scale.setScalar(v);
         frameScene();
+      });
+      // (2026.12.5-3) THE CLIP PICKER on a placed actor: the same custom
+      // popup the world uses - details per clip, hover previews the clip
+      // live on this actor, the pencil edits the clip as a new revision.
+      const cp = host.querySelector('[data-scene-clip]');
+      if (cp) cp.addEventListener('click', () => {
+        const was = it.clip || null;
+        const nameOf = c => Object.entries(it.clips || {})
+          .find(([n, o]) => o === c || n === c)?.[0] || '';
+        openClipPicker({
+          anchor: cp,
+          clips: it.clips || {},
+          current: nameOf(was),
+          projectName: it.name,
+          projectId: it.pid,
+          onPick: v => {
+            // sceneTLClip evaluates the clip OBJECT, so the picker's name
+            // resolves through the actor's own clips map.
+            it.clip = v && it.clips[v] ? it.clips[v] : null;
+            it.clipT = 0;
+            renderScenePanel();
+          },
+          onHover: v => {
+            it.clip = (v && it.clips[v]) ? it.clips[v] : was;
+            it.clipT = 0;
+          },
+        });
       });
     }
   }
@@ -602,4 +636,22 @@
     _origSetSceneMode(on);
     if (on) { renderScenePanel(); renderSceneList(); }
     else { window._worldPickerArmed = false; }
+  };
+
+  /* ------------------------------------------------------------------ *
+   * (2026.12.5-3) THE SCENE TICK - placed actors animate outside a
+   * timeline too. The timeline's own loop (78) already ticks actors it
+   * fired clips at; this tick covers the REST of the time - the clip
+   * the CLIP PICKER set on a placed actor plays from the moment it is
+   * picked, with no timeline running. sceneTLClip (78, global scope)
+   * evaluates the pose against the actor's own rig, exactly as the
+   * timeline does - one evaluator, no second math.
+   * ------------------------------------------------------------------ */
+  window.__sceneTick = function sceneTick(dt) {
+    if (!sceneModeOn) return;
+    for (const it of sceneItems) {
+      if (it.clip && it.clips && it.boneSubs) {
+        sceneTLClip(it, dt);
+      }
+    }
   };

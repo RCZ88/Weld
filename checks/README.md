@@ -42,3 +42,17 @@ merged map) plus the UI contract as static source checks (no tab switch,
 copy-on-demand, the always-visible AUTOMATE and SETTINGS buttons, the
 scope rail, the locks-page redirect, the export menu entry, the -10
 stamps).
+
+THE BUILD E2E SUITES — one per round, each locks that round's contract:
+
+  python3 checks/e2e_test_2026.12.5-2.py [port]  # 41 checks: the import ledger, undo/redo, the mark, the stacking grid, paths + mirror
+  python3 checks/e2e_test_2026.12.5-3.py [port]  # 32 checks: editbatch, folder preview, db.settings.v1, settings prompt, missing-anim catch-up
+  python3 checks/e2e_test_2026.12.5-4.py [port]  # 17 checks: THE FROZEN STYLESHEET — the served page uses the offline sheet, no CDN tag, the coverage gate (tools/patch_tailwind_fallback.py --check), no dead min-w:/max-w: declarations, every critical header utility with its correct declaration, balanced braces
+
+The 2026.12.5-4 suite is the gate for every future UI change: it FAILS the
+moment a class in ui/ has no rule in ui/css/studio.tailwind.css (the sheet
+the server ALWAYS serves — the CDN swap is unconditional) or the moment a
+dead pseudo-property sneaks back. Run the tool after touching any markup:
+
+  python3 tools/patch_tailwind_fallback.py           # write the missing utilities
+  python3 tools/patch_tailwind_fallback.py --check    # audit only, exit 1 when stale

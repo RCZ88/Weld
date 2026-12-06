@@ -768,6 +768,17 @@
    * holding the floor at its content width. */
   #dock-anim-cluster { min-width: 0; }
   #dock-anim-cluster .flex-1 { min-width: 0; }
+  /* (2026.12.5-4) When the tabs bar rides the dock (db-tabs-visible),
+   * the anim cluster sheds its optional read-outs FIRST — the clip name
+   * chip and the speed selector — so the fx/sfx keys and the scrubber
+   * never overflow under the tab chips. Play, scrub and fx/sfx stay.
+   * This is the same shed-bulk-in-steps philosophy as the media
+   * queries below, triggered by dock occupancy instead of width. */
+  body.db-tabs-visible #dock-anim-cluster > div:nth-of-type(1),
+  body.db-tabs-visible #dock-anim-cluster > div:nth-of-type(2) { display: none; }
+  /* Last-resort guard: whatever happens to the dock's width, the anim
+   * cluster can never bleed under a neighbouring cluster again. */
+  #dock-anim-cluster { overflow: hidden; }
   #anim-name-label {
     max-width: 110px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   }
@@ -1170,40 +1181,59 @@
 
   /* THE TASKBAR: a minimized popup docks here instead of folding into a
    * floating header nobody can find again. One chip per minimized popup:
-   * click restores, x closes properly.
-   * IT DOCKS IN A CORNER, not the bottom centre: the centre-bottom is
-   * the bottom dock's own ground (the stage controls live there), and a
-   * tab bar sitting on top of it covered the panel the operator was
-   * using. Default: bottom-right; the corner toggle on the bar flips it
-   * to the left, and the choice is remembered. */
+   * click restores, x closes properly. The bar's HOME is inside the
+   * bottom dock (the comment below); the corner is only the fallback. */
+  /* THE TABS BAR (2026.12.5-4). The dock spans the whole bottom edge
+   * (min(1320px, 100vw - 56px), see the dock section above), so there
+   * is no free bottom corner left: the old fixed bottom-right bar sat
+   * ON TOP of the export and collapse buttons. The bar now lives INSIDE
+   * the dock as a scrollable chips cluster (73-windows.js dbTabPlace
+   * re-parents it); it only takes the old fixed corner when the dock is
+   * collapsed, because the collapsed dock is a small centre pill and
+   * the corners are free again. */
   #db-taskbar {
-    position: fixed; right: 12px; bottom: 10px; z-index: 400;
     display: flex; align-items: center; gap: 6px;
+    padding: 4px 6px;
+    border-radius: 9999px;
+    min-width: 0;
+  }
+  #db-taskbar.hidden { display: none !important; }
+  /* In-dock mode: a sub-pill in the dock's own language, horizontally
+   * scrollable when the tab chips run long - nothing ever gets
+   * covered, the row just scrolls. */
+  #bottom-dock-content > #db-taskbar {
+    background: rgba(0, 0, 0, 0.5);
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    box-shadow: none;
+    backdrop-filter: none; -webkit-backdrop-filter: none;
+    max-width: 260px;
+    overflow-x: auto; overflow-y: hidden;
+    scrollbar-width: thin;
+    scrollbar-color: rgba(255, 255, 255, 0.25) transparent;
+    flex-shrink: 1;
+  }
+  #bottom-dock-content > #db-taskbar::-webkit-scrollbar { height: 5px; }
+  #bottom-dock-content > #db-taskbar::-webkit-scrollbar-thumb {
+    background: rgba(255, 255, 255, 0.22); border-radius: 9999px;
+  }
+  /* In the dock the bar is one cluster among peers: the TABS label and
+   * the corner-flip switch are corner-mode furniture and stay hidden. */
+  #bottom-dock-content > #db-taskbar .db-taskbar-label { display: none; }
+  #bottom-dock-content > #db-taskbar #db-task-corner { display: none; }
+  #bottom-dock-content > #db-taskbar .db-task-chip { flex: 0 0 auto; }
+  #bottom-dock-content > #db-taskbar .db-task-chip .db-task-title { max-width: 130px; }
+  /* Corner fallback mode (dock collapsed): the old fixed bar. */
+  body > #db-taskbar {
+    position: fixed; right: 12px; bottom: 10px; z-index: 400;
     max-width: min(46vw, 640px);
     padding: 5px 7px;
-    border-radius: 9999px;
     background: rgba(10, 12, 16, 0.88);
     border: 1px solid rgba(255,255,255,0.14);
     box-shadow: 0 18px 44px -12px rgba(0,0,0,0.85);
     backdrop-filter: blur(10px);
     -webkit-backdrop-filter: blur(10px);
   }
-  #db-taskbar.db-corner-left { right: auto; left: 12px; }
-  #db-taskbar.hidden { display: none !important; }
-  /* Reserve the dock's height under every modal while the bar is up, so
-   * the tab chips never sit on a footer button. The card centres inside
-   * the shorter content box and lifts clear of the dock. */
-  body.db-tabs-visible .fixed.inset-0,
-  body.db-tabs-visible #batch-map-modal,
-  body.db-tabs-visible #scene-pick-modal,
-  body.db-tabs-visible #stats-modal,
-  body.db-tabs-visible #cleanup-modal,
-  body.db-tabs-visible #plan-steps-modal,
-  body.db-tabs-visible #prompt-palette,
-  body.db-tabs-visible #locks-page,
-  body.db-tabs-visible #feature-matrix-modal {
-    padding-bottom: 62px;
-  }
+  body > #db-taskbar.db-corner-left { right: auto; left: 12px; }
   .db-taskbar-label {
     display: flex; align-items: center; gap: 4px;
     padding: 0 7px 0 4px; margin-right: 1px;
@@ -1260,13 +1290,16 @@
   .db-task-chip.is-min .material-symbols-outlined { color: #fff; }
 
   /* THE HEADER VERSIONS PILL: the project VCS lives in the project UI now
-   * (next to the build stamp), not in the automate panel. */
+   * (next to the build stamp), not in the automate panel. (2026.12.5-3)
+   * It is a badge ON the VERSIONS button now, so an empty pill must not
+   * render as a floating empty chip. */
   #vcs-header-pill {
     font-family: ui-monospace, monospace;
     font-size: 9px; padding: 1px 7px; border-radius: 9999px;
     background: rgba(255,255,255,0.06); border: 1px solid rgba(255,255,255,0.1);
     color: #a1a1aa;
   }
+  #vcs-header-pill:empty { display: none; }
   #vcs-header-pill.dirty { color: #fbbf24; border-color: rgba(251,191,36,0.35); background: rgba(251,191,36,0.08); }
 
   /* THE PLAN-STEPS CARD, WIDE: kept for the restored-tab case - the

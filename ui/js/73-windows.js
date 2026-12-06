@@ -840,6 +840,36 @@
     });
     dbTabSave();
   }
+  /* ===================================================================
+   * THE TABS BAR'S HOME (2026.12.5-4). The dock spans the whole bottom
+   * edge (min(1320px, 100vw - 56px)), so there is no free bottom corner
+   * anymore - the old fixed bottom-right bar sat ON TOP of the export
+   * and collapse buttons. The bar now lives INSIDE the dock, as a
+   * scrollable chips cluster between the anim cluster and the export
+   * keys. When the operator collapses the dock, the bar falls back to
+   * the fixed corner (the collapsed dock is a small centre pill, both
+   * corners are free again). 17-wiring.js re-places it on every dock
+   * collapse/expand through window.dbTabPlace().
+   * =================================================================== */
+  function dbTabPlace() {
+    const bar = document.getElementById('db-taskbar');
+    if (!bar) return;
+    const dock = document.getElementById('bottom-dock-content');
+    if (dock && !dock.classList.contains('hidden')) {
+      // In-dock: a cluster of the dock itself, right before the export
+      // keys (the dock's last cluster). The flexible anim cluster
+      // absorbs the width; the chips row scrolls when it runs long.
+      if (bar.parentElement !== dock) {
+        const last = dock.querySelector(':scope > div:last-child');
+        if (last && last !== bar) dock.insertBefore(bar, last);
+        else dock.appendChild(bar);
+      }
+      return;
+    }
+    // Corner fallback (dock collapsed): the old fixed bar on body.
+    if (bar.parentElement !== document.body) document.body.appendChild(bar);
+  }
+  window.dbTabPlace = dbTabPlace;
   function dbTabRender() {
     let bar = document.getElementById('db-taskbar');
     if (!bar) {
@@ -862,11 +892,13 @@
       // get Enter/Space for free through the delegated click handler.
       document.body.appendChild(bar);
     }
+    dbTabPlace();
     const entries = Object.values(dbTabs)
       .filter(t => t && (t.open || t.minimized))
       .sort((a, b) => (a.ts || 0) - (b.ts || 0));
-    // Reserve the dock's height under every modal so the bar never sits on
-    // top of a footer button. Only while the bar is actually showing.
+    // The tabs bar lives INSIDE the bottom dock (see dbTabPlace), so no
+    // modal needs a reservation to keep clear of it - the dock already
+    // owns that band of the screen.
     document.body.classList.toggle('db-tabs-visible', entries.length > 0);
     const sig = entries.map(t => t.key + '|' + t.title + '|' + (t.minimized ? 1 : 0) + '|' + (t.ts || 0)).join('~');
     if (bar.dataset.tabSig === sig) return;

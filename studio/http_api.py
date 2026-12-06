@@ -36,6 +36,7 @@ from studio.prompts import (blockplan_prompt, build_batch_prompt,
 from studio.prompts_batch import blockshapes_prompt, slotmap_prompt_batch
 from studio.roles import role_prompt, roles_list
 from studio.runbook import plan_prompt_manifest, plan_runbook, runbook_prompt
+from studio.settings_ai import settings_ai_apply, settings_ai_json
 from studio.storage import StudioStorage
 
 
@@ -49,7 +50,7 @@ SCRIPT_DIR = Path(__file__).resolve().parent.parent
 # shows it in the header (#build-stamp) and /api/health reports it, so
 # "which build is running?" always has a one-glance answer. Keep it in
 # sync with the stamp in ui/index.html when you bump it.
-BUILD_ID = "2026.12.5-2"
+BUILD_ID = "2026.12.5-4"
 
 
 
@@ -1294,6 +1295,74 @@ def make_handler(storage: StudioStorage, html_path: Path):
                         not in ("false", "0", "no"))
                     r["folders"] = storage.list_folders()
                     return self._send_json(r)
+                # ---- the CUSTOM EDIT round (2026.12.5-3) -------------------
+                # "basically all of the features of what you can do on a
+                # single model should have their batch version... where the
+                # user can edit and give custom instruction on those." One
+                # operator instruction, every selected asset, one reply,
+                # filed as each asset's next revision.
+                if path == "/api/prompt/editbatch":
+                    from studio.prompts import editbatch_prompt
+                    r = editbatch_prompt(
+                        storage,
+                        project_ids=body.get("projectIds"),
+                        instruction=(body.get("instruction") or "").strip(),
+                        include_source=str(body.get("includeSource", "true")).lower()
+                        not in ("false", "0", "no"),
+                        doctrine=str(body.get("doctrine", "true")).lower()
+                        not in ("false", "0", "no"))
+                    return self._send_json(r)
+                # ---- THE FOLDER PREVIEW (2026.12.5-3) ----------------------
+                # "whats going to be modified because of the style and every
+                # config about that project folder location when creating a
+                # model and selecting that folder as the destination?? does
+                # it include everything in detail???" One call answers with
+                # EVERYTHING the destination folder applies: the style lock
+                # ladder + text, the animation lock, every scoped default
+                # (slot bindings, block shape, target size, style budget)
+                # as its own inheritance ladder, and the export format
+                # mapping - exactly what a new asset filed there inherits.
+                if path == "/api/folder/preview":
+                    folder = (body.get("folder") or "").strip()
+                    try:
+                        lock_chain = storage.lock_chain_for_folder(folder)
+                    except Exception:
+                        lock_chain = {}
+                    try:
+                        defaults = storage.defaults_chain_for_folder(folder)
+                    except Exception:
+                        defaults = {}
+                    try:
+                        anim_lock = storage.anim_lock_for_folder(folder)
+                    except Exception:
+                        anim_lock = {"clips": []}
+                    try:
+                        export_formats = storage.export_formats_for_folder(folder)
+                    except Exception:
+                        export_formats = {}
+                    return self._send_json({
+                        "ok": True, "folder": folder,
+                        "locks": lock_chain,
+                        "animLock": anim_lock,
+                        "defaults": defaults,
+                        "exportFormats": export_formats,
+                    })
+                # ---- THE SETTINGS AI JSON (2026.12.5-3) --------------------
+                # "why doesnt the setting have a full on connection with the
+                # json ai input output setting for it? wheres the prompt for
+                # the ai to configure those?... one prompt in json output
+                # that can set everything... the json should be able to set
+                # which setting goes to which path and stuff like that."
+                # db.settings.v1: the whole settings tree as one document an
+                # AI can read, propose and hand back; per-section copy/paste
+                # is the same document narrowed to one card.
+                if path == "/api/settings/ai":
+                    return self._send_json(settings_ai_json(storage, body))
+                if path == "/api/settings/ai/apply":
+                    return self._send_json(settings_ai_apply(storage, body))
+                if path == "/api/prompt/settings":
+                    from studio.settings_ai import settings_ai_prompt
+                    return self._send_json(settings_ai_prompt(storage, body))
                 if path == "/api/prompt/restyle":
                     from studio.prompts import restyle_prompt
                     lock = (body.get("styleLock") or "").strip()

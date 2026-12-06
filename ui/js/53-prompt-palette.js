@@ -261,18 +261,20 @@
    * ------------------------------------------------------------------ */
   (function wirePromptPalette() {
     paletteDom();
-    // The header key: between the mode rail and the ortho controls, so
-    // "all prompts" is one click from anywhere in the studio.
-    const anchor = document.getElementById('automate-btn');
+    // (2026.12.5-3) The header key sits AFTER the AUTOMATE door, in the
+    // MIDDLE cluster - the flexible one - so it can never squeeze the
+    // search bar the way it did in the right cluster (the old anchor,
+    // the injected #automate-btn, lives in the bottom dock's mode rail
+    // now, and the right cluster is reserved for edit actions).
+    const anchor = document.getElementById('top-automate-btn');
     const host = (anchor && anchor.parentElement) || document.body;
     const btn = document.createElement('button');
     btn.id = 'prompt-palette-btn';
-    btn.className = 'flex items-center gap-1.5 px-3 py-1 rounded-full glass-pod-panel text-zinc-300 hover:text-white border border-white/15 tactile-btn font-mono text-[10.5px] font-medium';
+    btn.className = 'flex items-center gap-1.5 px-2.5 py-1 rounded-full glass-pod-panel text-zinc-300 hover:text-white border border-white/15 tactile-btn font-mono text-[10.5px] font-medium shrink-0';
     btn.title = 'Every prompt in one popup — copy one, or paste a reply and be taken to its door (Ctrl+P)';
     btn.innerHTML = '<span class="material-symbols-outlined text-[13px]">forum</span>'
       + '<span class="hidden min-[1600px]:inline">PROMPTS</span>';
-    if (anchor) host.insertBefore(btn, anchor);
-    else host.appendChild(btn);
+    host.insertBefore(btn, anchor.nextSibling);
     btn.addEventListener('click', () => openPromptPalette());
 
     window.addEventListener('keydown', e => {

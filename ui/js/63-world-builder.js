@@ -2273,10 +2273,19 @@
             </div>
             ${clips.length ? `<div class="flex items-center gap-1 min-w-0">
               <span class="material-symbols-outlined text-[10px] text-zinc-500 shrink-0">animation</span>
-              <select data-world-asset-anim="${i}" class="flex-1 min-w-0 bg-black/50 border border-white/10 rounded px-1 py-0.5 font-mono text-[8.5px] text-zinc-200 focus:outline-none">
-                <option value="">stand still</option>
-                ${clips.map(c => `<option value="${escapeHtml(c)}"${m.data.anim === c ? ' selected' : ''}>${escapeHtml(c)}${(m.clips[c] || {}).loop ? ' ↻' : ''}</option>`).join('')}
-              </select>
+              <!-- (2026.12.5-3) THE CLIP PICKER BUTTON. This used to be a bare
+                   <select> of clip names - no details, no preview, no way to
+                   edit. It opens 82-clip-picker.js now: every clip with its
+                   duration, keys, bones and events; HOVER previews the clip
+                   live on the placed asset; the pencil edits the clip's own
+                   lines as the asset's next revision. -->
+              <button data-world-asset-anim="${i}"
+                class="flex-1 min-w-0 flex items-center gap-1 bg-black/50 hover:bg-black/70 border border-white/10 rounded px-1.5 py-0.5 font-mono text-[8.5px] text-zinc-200 tactile-btn justify-start"
+                title="Pick the clip this asset plays - hover a clip to preview it live, the pencil edits the clip itself">
+                <span class="truncate">${m.data.anim ? escapeHtml(m.data.anim) : 'stand still'}</span>
+                ${(m.clips[m.data.anim] || {}).loop ? '<span class="material-symbols-outlined text-[10px] text-sky-300 shrink-0">replay</span>' : ''}
+                <span class="material-symbols-outlined text-[11px] text-zinc-500 shrink-0 ml-auto">expand_more</span>
+              </button>
               <input type="number" step="0.25" min="0.25" max="4" value="${m.data.animSpeed || 1}" data-world-asset-spd="${i}" title="playback speed" class="w-9 px-1 py-0.5 rounded bg-black/50 border border-white/10 font-mono text-[8.5px] text-zinc-200 focus:outline-none shrink-0"/>
             </div>` : ''}
           </div>`;
@@ -2284,15 +2293,33 @@
         : '<div class="px-2 py-1 font-mono text-[9.5px] text-zinc-500">No assets placed. ADD ASSET stands one on the ground — models with clips get a clip picker here.</div>';
       placed.querySelectorAll('[data-world-rmasset]').forEach(b =>
         b.addEventListener('click', () => worldRemoveAsset(Number(b.dataset.worldRmasset))));
-      placed.querySelectorAll('[data-world-asset-anim]').forEach(sel =>
-        sel.addEventListener('change', () => {
-          const m = worldPlacedMeshes[Number(sel.dataset.worldAssetAnim)];
+      // THE CLIP PICKER: hover previews the clip on the placed asset, click
+      // sets it, stand still stops it, the pencil edits the clip.
+      placed.querySelectorAll('[data-world-asset-anim]').forEach(btn =>
+        btn.addEventListener('click', () => {
+          const m = worldPlacedMeshes[Number(btn.dataset.worldAssetAnim)];
           if (!m) return;
-          m.data.anim = sel.value;
-          m.animT = 0;
-          const inDoc = (world.assets || []).find(a => a.asset === m.pid && String(a.at) === String(m.data.at));
-          if (inDoc) inDoc.anim = sel.value;
-          worldDirty = true;
+          const was = m.data.anim || '';
+          openClipPicker({
+            anchor: btn,
+            clips: m.clips || {},
+            current: was,
+            projectName: m.name,
+            projectId: m.pid,
+            onPick: v => {
+              m.data.anim = v;
+              m.animT = 0;
+              const inDoc = (world.assets || []).find(a => a.asset === m.pid && String(a.at) === String(m.data.at));
+              if (inDoc) inDoc.anim = v;
+              worldDirty = true;
+              paintWorldPanel();
+            },
+            onHover: v => {
+              m.data.anim = (v === null || v === undefined) ? was : v;
+              if (v === null || v === undefined) m.data.anim = was;
+              m.animT = 0;
+            },
+          });
         }));
       placed.querySelectorAll('[data-world-asset-spd]').forEach(inp =>
         inp.addEventListener('change', () => {

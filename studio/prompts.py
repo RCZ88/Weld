@@ -1391,6 +1391,165 @@ def fixbatch_prompt(storage, folder: str = "", project_ids: list = None,
             "includeSource": bool(include_source)}
 
 
+def editbatch_prompt(storage, project_ids: list = None, instruction: str = "",
+                     include_source: bool = True, doctrine: bool = True) -> dict:
+    """(2026.12.5-3) ONE custom-edit prompt for a SELECTION of assets.
+
+    "basically all of the features of what you can do on a single model
+    should have their batch version... or change something... where the
+    user can edit and give custom instruction on those." The batch fix
+    round repairs what the COMPILER says is broken; this round applies
+    whatever edit the OPERATOR says - one instruction, every selected
+    asset, one reply, filed as each asset's next revision.
+
+    Same shape as the repair round (grammar once per track, full sources,
+    one fenced block per asset, same names) so the intake and the filing
+    block work unchanged.
+    """
+    instruction = (instruction or "").strip()
+    if not instruction:
+        raise ValueError("Write the edit first - what should change in every selected asset?")
+    rows = _multi_folder_projects(storage, "", folders=None)
+    want = {str(x) for x in (project_ids or [])}
+    if not want:
+        raise ValueError("Tick some assets first.")
+    if want:
+        rows = [r for r in rows if r["id"] in want or r["name"] in want]
+    if not rows:
+        raise ValueError("None of the ticked assets are in the library anymore.")
+    # Only assets with a real head document can be edited; the rest are
+    # reported so the scan card can say so.
+    items, skipped = [], []
+    for r in rows:
+        head = r["head"]
+        if head and (head.get("dsl") or "").strip():
+            items.append(r)
+        else:
+            skipped.append(r["name"])
+    if not items:
+        raise ValueError("None of the selected assets have a compiled document to edit yet.")
+    over = []
+    if len(items) > 24:
+        over = items[24:]
+        items = items[:24]
+
+    kinds = []
+    for it in items:
+        # _folder_projects rows speak "track"; the grammar vocabulary is
+        # the kind the fixbatch round already speaks.
+        k = it.get("track") if it.get("track") in TRACK_KINDS else "model"
+        it["kind"] = k
+        if k not in kinds:
+            kinds.append(k)
+
+    P = [f"A BATCH EDIT ROUND - {len(items)} ASSET(S), ONE INSTRUCTION"]
+    P.append(
+        "Every asset below gets the SAME edit, written by the operator. Apply\n"
+        "it to all of them in ONE reply: the grammar for each kind appears\n"
+        "once, then each asset with its full current document. Answer with one\n"
+        "fenced block per asset - the complete edited document, never a patch.\n"
+        "The studio files each block as the asset's next revision, so a missing\n"
+        "fence is an asset left unedited.")
+    P.append("")
+    P.append("THE INSTRUCTION - apply this to every asset below, exactly:")
+    for ln in instruction.splitlines():
+        P.append("  " + ln)
+    P.append("")
+    P.append("HOW TO EDIT")
+    P.append("  - The instruction is the only change. Everything it does not name")
+    P.append("    stays exactly as it is - same palette, same proportions, same names.")
+    P.append("  - Keep each document's first keyword (model/design/texture/structure)")
+    P.append("    and its name exactly as given - the name is how the reply is filed.")
+    P.append("  - If the instruction is impossible for one asset (a texture edit on a")
+    P.append("    model, say so), still send its best document with a 'deviations:' line")
+    P.append("    after its fence naming what blocked you.")
+
+    for kind in kinds:
+        try:
+            base = db_core.prompt_for(kind, "(the assets to edit are listed below)")
+        except Exception:
+            base = f"[{kind} grammar unavailable]"
+        i = base.find("THE BRIEF")
+        if i >= 0:
+            base = base[:i]
+        i = base.find("OUTPUT CONTRACT")
+        if i >= 0:
+            base = base[:i]
+        base = re.sub(r"(?m)^([ \t]*)<<<[ \t]*DESIGN[ \t]*$", r"\1```", base)
+        base = re.sub(r"(?m)^([ \t]*)>>>[ \t]*$", r"\1```", base)
+        P.append("")
+        P.append("=" * 70)
+        P.append(f"THE {kind.upper()} GRAMMAR - applies to every {kind} below")
+        P.append(base.rstrip())
+        if kind == "structure":
+            P.append(STRUCTURE_GRAMMAR)
+        if GOTCHAS.get(kind):
+            P.append(GOTCHAS[kind])
+        if doctrine:
+            d = doctrine_block(kind)
+            if d:
+                P.append("")
+                P.append(d)
+
+    # The most common folder's lock rides the round, like the repair round,
+    # so a custom edit cannot silently restyle either.
+    folders = {}
+    for it in items:
+        f = (it.get("folder") or "").strip()
+        if f:
+            folders[f] = folders.get(f, 0) + 1
+    lock_root = sorted(folders.items(), key=lambda kv: -kv[1])[0][0] if folders else ""
+    try:
+        chain = storage.lock_chain_for_folder(lock_root)
+        lock_text = chain.get("text") or ""
+    except Exception:
+        lock_text = ""
+    if lock_text:
+        P.append("")
+        P.append(style_lock_text(lock_text, {}, kinds[0]))
+
+    P.append("")
+    P.append("THE ASSETS - one per number, in answer order")
+    for n, it in enumerate(items, 1):
+        P.append(f"{n}. {it['name']}  [{it['kind']}]"
+                 + (f"  in {it.get('folder')}/" if it.get("folder") else "")
+                 + f"  ({(it['head'].get('tag') or '')})")
+        if include_source and (it["head"].get("dsl") or "").strip():
+            P.append("   CURRENT SOURCE (apply the instruction to this document):")
+            for ln in (it["head"].get("dsl") or "").splitlines():
+                P.append("     " + ln)
+        else:
+            P.append("   (the source is already in this chat - resend the whole document anyway)")
+    if over:
+        P.append("")
+        P.append(f"{len(over)} more asset(s) are waiting for the next round:")
+        P.append("  " + ", ".join(it["name"] for it in over[:20])
+                 + (" ..." if len(over) > 20 else ""))
+
+    P.append("")
+    P.append(
+        "OUTPUT CONTRACT - the edit version, follow exactly\n"
+        "  1. One fenced code block per asset, in the order above, each starting\n"
+        "     with its first keyword line and the SAME name.\n"
+        "  2. Before each fence, one line:  ## <asset name>\n"
+        "  3. At most one short line per asset saying what you changed. Nothing\n"
+        "     else between fences. Complete documents only - never a patch.\n"
+        "  4. An asset the instruction does not fit: still send its best\n"
+        "     document, with a 'deviations:' line after its fence."
+    )
+    text = "\n".join(P)
+    return {"ok": True, "prompt": text, "length": len(text),
+            "items": [{"id": it["id"], "name": it["name"], "kind": it["kind"],
+                       "folder": it.get("folder") or "",
+                       "tag": it["head"].get("tag") or ""}
+                      for it in items],
+            "skipped": skipped,
+            "waiting": [it["name"] for it in over],
+            "count": len(items), "kinds": kinds,
+            "instruction": instruction,
+            "includeSource": bool(include_source)}
+
+
 def restyle_prompt(storage, folder: str = "", style_lock: str = "",
                    include_source: bool = False, doctrine: bool = True,
                    limit: int = 24, project_ids: list = None) -> dict:

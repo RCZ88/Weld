@@ -16,13 +16,14 @@
    * AUTO reads the track off the document's own first line, so one project
    * can hold a model this round and a texture the next.
    * ===================================================================== */
-  const TRACK_LABELS = { model: 'VOXEL MODEL', prop: 'CAD PROP', texture: 'TEXTURE', structure: 'STRUCTURE', sfx: 'SOUND BANK', auto: 'AUTO' };
-  const TRACK_ICONS = { model: 'view_in_ar', prop: 'precision_manufacturing', texture: 'texture', structure: 'domain', flora: 'park', sfx: 'graphic_eq', auto: 'auto_awesome' };
+  const TRACK_LABELS = { model: 'VOXEL MODEL', prop: 'CAD PROP', texture: 'TEXTURE', structure: 'STRUCTURE', sfx: 'SOUND BANK', vfx: 'VFX BANK', auto: 'AUTO' };
+  const TRACK_ICONS = { model: 'view_in_ar', prop: 'precision_manufacturing', texture: 'texture', structure: 'domain', flora: 'park', sfx: 'graphic_eq', vfx: 'flare', auto: 'auto_awesome' };
   // The prop grammar opens with `design`, not `prop`, and the sfx track
-  // declares itself `soundbank` - so the first keyword of a document maps
-  // to a track rather than being one.
-  const KIND_DECL = /^(model|prop|texture|design|structure|flora|soundbank|sfx)\b/;
-  const DECL_TO_KIND = { model: 'model', prop: 'prop', texture: 'texture', design: 'prop', structure: 'structure', flora: 'flora', soundbank: 'sfx', sfx: 'sfx' };
+  // declares itself `soundbank` while the vfx track declares itself
+  // `vfxbank` - so the first keyword of a document maps to a track rather
+  // than being one.
+  const KIND_DECL = /^(model|prop|texture|design|structure|flora|soundbank|sfx|vfxbank|vfx)\b/;
+  const DECL_TO_KIND = { model: 'model', prop: 'prop', texture: 'texture', design: 'prop', structure: 'structure', flora: 'flora', soundbank: 'sfx', sfx: 'sfx', vfxbank: 'vfx', vfx: 'vfx' };
 
   function detectKindFromSource(dsl) {
     for (const raw of String(dsl || '').split('\n')) {

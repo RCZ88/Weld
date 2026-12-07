@@ -21,10 +21,14 @@
 
 'use strict';
 
-  /* 8 is the crossover: below it the job machinery (a thread, a poll
-   * loop, a fetch) costs more than the work it measures. Above it the
-   * direct route cannot report anything at all. */
-  const EXPORT_JOB_MIN_ASSETS = 8;
+  /* (2026.12.6-1) 3 is the crossover: ONE or TWO assets stay on the
+   * one-request route (it is as fast as the work itself), but from three
+   * up the export is a JOB - "it's doing it one by one, so we can show
+   * how many models are done and how many are left" - and the HUD with
+   * its counts, current asset, ETA and CANCEL takes over. A two-asset
+   * zip still lands in under a second; a three-asset one is the first
+   * that takes long enough to deserve a progress face. */
+  const EXPORT_JOB_MIN_ASSETS = 3;
 
   const EXJ = {
     job: null,        // the live job id

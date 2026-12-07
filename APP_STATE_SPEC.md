@@ -221,11 +221,45 @@ indices derived from the rendered geometry.
 
 ## 8. Version stamps
 
-Build stamp: `2026.12.5-4` (UI header shows `BUILD 12.5-4`; `/api/health`
-and `/api/changelog` agree). Every script URL carries `?v=2026.12.5-4`, and
+Build stamp: `2026.12.6-1` (UI header shows `BUILD 12.6-1`; `/api/health`
+and `/api/changelog` agree). Every script URL carries `?v=2026.12.6-1`, and
 a browser whose stored stamp differs from the running build drops all
 remembered window state once at boot. If a bundle and its stamp disagree,
 the page is stale — hard-refresh.
+
+## 8zzz. The 2026.12.6-1 feature map (what landed in 2026.12.6-1)
+
+- **The corner tabs bar, home again** (`73-windows.js`, `studio.css`):
+  the minimized-tab bar is a fixed corner window (never re-parented
+  into the dock). Dock OPEN -> it rides above the dock's right end, and
+  the side panel on that side carries bottom padding while tabs are
+  docked (the overlapped band is empty padding; measured 0 covered
+  dock buttons). Dock COLLAPSED -> the true corner. A plain mouse
+  wheel scrolls the chips (wheel -> scrollLeft). z-40: open modals
+  cover the bar; it can never sit on a dialog's CLOSE button.
+- **The deduplicated header**: no AUTOMATE door, no header PROMPTS key
+  (the slab PROMPTS tab owns it; a sky PASTE ANY REPLY chip on its role
+  row opens the paste recognizer; Ctrl+P stays), no 2D_ORTHO key (the
+  ortho strip's own pill; keyboard O). A clean compile is the green dot
+  alone; only errors speak. Double-click the asset name for an inline
+  rename (PATCH /api/projects/<id>; renderAll yields to the editor).
+- **THE PROFILER** (`83-profiler.js`, new): heap sparkline (1 Hz, 2 min),
+  event-loop lag median/worst, freeze log (long tasks > 50ms), render
+  quality dial (pixel-ratio cap), idle badge. **The idle throttle**
+  (`09-stage-bar.js`): a still stage renders ~10fps, honestly labelled
+  `FPS · idle`. `preserveDrawingBuffer` off. The hardware card's zeros
+  were the `const HW` never reaching `window` — fixed; the card
+  DETACHES into a floating window, scrolls internally (340px cap /
+  148px floor) instead of clipping, auto-folds on short windows until
+  the user chooses.
+- **Intake jobs** (`intake.py` progress callback, `/api/intake/job` +
+  `/api/intake/job/status`, `25-intake.js`): 3+ document pastes run on
+  a worker thread and the busy bar counts `4 / 12 · <name>`; export job
+  HUD from 3 assets. The dock's clip chip opens the clip picker
+  (details, hover previews, pencil edit).
+- **The frozen sheet**: the fallback tool learned `cursor-text` +
+  `outline-none`, regenerated (114 utilities); this build's new
+  utilities are also plain CSS in studio.css.
 
 ## 8zz. The -4 feature map (what landed in 2026.12.5-4)
 

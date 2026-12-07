@@ -792,6 +792,12 @@
       get fxOn() { return fxOn; },
       get sfxOn() { return sfxOn; },
       get liveParticles() { return parts.length; },
+      /* (2026.12.6-1) For the render loop's idle throttle: TRUE when this
+       * engine still has anything moving - particles, emitters, projectiles
+       * or a shake in progress. A false here lets the loop stop redrawing
+       * a still stage. */
+      get active() { return !!(parts.length || emitters.length
+        || shots.length || shakeAmt > 0 || followBeams.length); },
     };
   })();
   window.VFX = VFX;

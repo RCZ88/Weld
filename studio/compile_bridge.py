@@ -167,6 +167,28 @@ def compile_source(dsl: str, style: dict = None) -> CompileResult:
             f"{bank_seconds(doc)} s of sound", f"{len(doc.sfx)} cue(s)",
             f"{len(doc.sfx)} cue(s)", verdicts)
 
+    if detect_kind_from_source(body) == "vfx":
+        # THE VFX TRACK (2026.12.6-2): a visual effects bank as the asset
+        # itself - the same fx statements the model track knows, standing
+        # alone. It compiles like any other document, previews its effects
+        # live on the card and the stage, and exports engine-readable JSON
+        # through the same resolver the events fire from.
+        from studio.vfxbank import parse_vfxbank, vfxbank_report, bank_seconds
+        doc = parse_vfxbank(body)
+        report = vfxbank_report(doc)
+        errors = len(doc.errors)
+        warnings = len(doc.warnings)
+        verdicts = {
+            "syntax": "PASS" if errors == 0 else "FAIL",
+            "geometry": "n/a (particles)",
+            "visual": "preview" if doc.fx else "no effects",
+        }
+        return CompileResult(
+            "vfx", doc, "PASS" if errors == 0 else "FAIL", report,
+            errors, warnings,
+            f"{bank_seconds(doc)} s of effects", f"{len(doc.fx)} fx",
+            f"{len(doc.fx)} fx", verdicts)
+
     if detect_kind_from_source(body) == "structure":
         if sb_core is None:
             raise RuntimeError(

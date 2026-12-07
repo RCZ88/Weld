@@ -1773,11 +1773,15 @@
   }
 
   function worldTick(dt) {
-    if (!worldModeOn || !world) return;
+    if (!worldModeOn || !world) return 0;
+    // (2026.12.6-1) Returns whether anything actually moved this frame, so
+    // the render loop's idle throttle knows a still world canvas from one
+    // with wind, bobbing or spinning groups under the pointer.
+    let moved = 0;
     worldAnimClock += dt;
     // Placed assets playing their clips.
     worldPlacedMeshes.forEach(m => {
-      if (m.data && m.data.anim) worldPoseAsset(m, dt);
+      if (m.data && m.data.anim) { worldPoseAsset(m, dt); moved++; }
     });
     // Block groups: wind, bob, spin, pulse. Each node resets to its base
     // then takes this frame's pose, so switching kinds leaves no residue.
@@ -1801,7 +1805,9 @@
         pivot.scale.set(s, s, s);
       }
       // explode is static (applied at rebuild); wind/bob/spin/pulse animate.
+      if (a.kind !== 'explode') moved++;
     });
+    return moved;
   }
   window.__worldTick = worldTick;
 

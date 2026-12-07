@@ -13,7 +13,7 @@ import time
 import urllib.request
 from pathlib import Path
 
-BUNDLE = Path("/home/z/my-project/work/designbridge/glmDesignBridgeBundle")
+BUNDLE = Path(__file__).resolve().parent.parent
 WS = Path("/tmp/db_e2e_ws")
 PORT = 8932
 BASE = f"http://127.0.0.1:{PORT}"
@@ -134,7 +134,7 @@ def main():
                  'box "b" from=(0,0,0) to=(12,24,12) colour "#aa4455"\n'
                  '## mug_b\n'
                  'model "mug_b"\nbone body\n'
-                 'cyl "c" at=(8,0,8) r=6 h=10 colour "#44aa66"\n')
+                 'box "c" from=(2,0,2) to=(14,10,14) colour "#44aa66"\n')
         code, ir = req("POST", "/api/intake", {"text": paste, "mode": "auto",
                                                "dup": "version", "folder": "e2e",
                                                "signature": {"by": "e2e-bot", "chat": "chat-9"}})

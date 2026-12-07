@@ -64,6 +64,15 @@ SCOPE_KEYS = {
         "kind": "object",
         "what": "shape budget (complexity, detail, symmetry, proportions) for new assets in scope",
     },
+    # THE MODEL GEOMETRY POLICY SCOPE (2026.12.6-4): "boxes" (the
+    # STRATA default - rule strata.geometry.v1) or "any" (a genuinely
+    # non-STRATA workflow where shaped primitives are allowed). Scoped so
+    # one folder of non-STRATA models can opt out without opening the
+    # whole studio, and layered exactly like the other locks.
+    "model_geometry": {
+        "kind": "string",
+        "what": "model geometry policy in scope: boxes (STRATA default, rule strata.geometry.v1) or any (non-STRATA workflow)",
+    },
     # THE EXPORT FORMAT MAPPING (2026.12.4-10): which file each KIND of
     # asset becomes when exported - "the model leaves as .json and the
     # texture as .jpg". Scoped like everything else, so one folder can
@@ -71,7 +80,7 @@ SCOPE_KEYS = {
     # resolution walks the same ladder the locks use.
     "export_formats": {
         "kind": "object",
-        "what": "per-track export format mapping (model/prop/texture/structure/flora/sfx -> format)",
+        "what": "per-track export format mapping (model/prop/texture/structure/flora/sfx/vfx -> format)",
     },
 }
 
@@ -82,7 +91,7 @@ SCOPE_KEYS = {
 # nothing behaves exactly as the studio did before the mapping existed.
 EXPORT_TRACK_DEFAULTS = {
     "model": "json", "prop": "glb", "texture": "png",
-    "structure": "json", "flora": "json", "sfx": "wav",
+    "structure": "json", "flora": "json", "sfx": "wav", "vfx": "json",
 }
 EXPORT_TRACK_FORMATS = {
     "model": ("json", "glb", "obj", "stl", "dsl", "zip", "png", "jpg", "report"),
@@ -91,7 +100,17 @@ EXPORT_TRACK_FORMATS = {
     "flora": ("json", "glb", "obj", "stl", "dsl", "zip", "png", "report"),
     "texture": ("png", "jpg", "dsl", "zip", "report"),
     "sfx": ("wav", "zip", "dsl", "report"),
+    "vfx": ("json", "zip", "dsl", "report"),
 }
+
+
+def _clean_model_geometry(value):
+    """"boxes" | "any", nothing else. Everything a caller might paste -
+    True, "box", "strict", a partial JSON - folds to the STRATA default
+    ("boxes"), because the policy is the strict side and only an explicit
+    "any" opens it."""
+    v = str(value or "").strip().lower()
+    return "any" if v == "any" else "boxes"
 
 
 def _clean_export_formats(value):
@@ -250,6 +269,10 @@ class ScopeMixin:
                     conn.execute("DELETE FROM scope_settings WHERE scope=? AND key=?",
                                  (scope, key))
                 return {"ok": True, "settings": self.list_scope_settings()}
+        elif key == "model_geometry":
+            # "boxes" | "any" only; the strict side is the default so an
+            # unusable value never opens a non-STRATA scope by accident.
+            value = _clean_model_geometry(value)
         else:
             value = str(value or "").strip()
         with self._connect() as conn:
@@ -300,6 +323,14 @@ class ScopeMixin:
                             "fromLabel": self.lock_label(hit[0])}
             else:
                 out[key] = {"value": None, "from": None, "fromLabel": ""}
+        # The animation requirement can also be set on ONE asset (the
+        # customize JSON's assets target); it is the innermost scope of
+        # all, so show it as what this asset actually sees.
+        if project_id:
+            own = self.get_meta(project_id, "anim_lock") or {}
+            if isinstance(own, dict) and own.get("clips"):
+                out["anim_lock"] = {"value": own, "from": "asset",
+                                    "fromLabel": "this asset"}
         return out
 
     def defaults_chain_for_folder(self, folder: str) -> dict:
@@ -426,12 +457,50 @@ class ScopeMixin:
                 return v.strip()
         return ""
 
+    def resolved_model_geometry(self, project_id: str) -> dict:
+        """{mode: boxes|any, fromLabel: where the answer came from}.
+
+        The box-only policy is the studio default; only an explicit
+        "any" at some scope opens it, so the default answer for an
+        unknown asset is the strict one. Walks the same chain every
+        other scoped setting walks - the asset's own meta is the
+        innermost scope, then the folder ladder, then the studio."""
+        rows = self._scope_rows()
+        for sc in reversed(self.scopes_for_asset(project_id)):
+            v = rows.get(sc, {}).get("model_geometry")
+            if isinstance(v, str) and v.strip():
+                return {"mode": _clean_model_geometry(v),
+                        "fromLabel": self.lock_label(sc)}
+        return {"mode": "boxes", "fromLabel": "studio default"}
+
+    def model_geometry_for_folder(self, folder: str) -> dict:
+        """The same resolution for a FOLDER - the policy a brand-new
+        asset filed there will compile under, before it exists."""
+        rows = self._scope_rows()
+        for sc in reversed(self.scopes_for_folder(folder or "")):
+            v = rows.get(sc, {}).get("model_geometry")
+            if isinstance(v, str) and v.strip():
+                return {"mode": _clean_model_geometry(v),
+                        "fromLabel": self.lock_label(sc)}
+        return {"mode": "boxes", "fromLabel": "studio default"}
+
     def resolved_anim_lock(self, project_id: str) -> dict:
         """The animation lock that covers one asset, most specific wins.
 
         Returns {"clips": [{name, desc}], "notes": str, "from": scope,
         "fromLabel": str} or {"clips": []} when nothing is locked.
+
+        (2026.12.6-2) THE ASSET'S OWN REQUIREMENT WINS. The customize JSON
+        can set an animation requirement on individual selected models,
+        not just folders; that per-asset lock lives in asset_meta and is
+        the innermost scope of all - "these three rigs need idle, walk
+        and hit_react, the folder's longer set is not for them".
         """
+        own = self.get_meta(project_id, "anim_lock") or {}
+        if isinstance(own, dict) and own.get("clips"):
+            return {"clips": own["clips"],
+                    "notes": own.get("notes") or "",
+                    "from": "asset", "fromLabel": "this asset"}
         rows = self._scope_rows()
         chain = self.scopes_for_asset(project_id)      # general -> specific
         for sc in reversed(chain):

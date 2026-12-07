@@ -104,7 +104,7 @@ SETTINGS_SECTIONS = {
         "scopes": ["global", "dir:", "prj:"],
         "kind": "object",
         "what": "Which file each KIND of asset becomes when exported: "
-                "model/prop/texture/structure/flora/sfx -> format "
+                "model/prop/texture/structure/flora/sfx/vfx -> format "
                 "(json/glb/obj/stl/png/jpg/wav/native).",
         "example": {"model": "json", "texture": "jpg"},
     },
@@ -309,7 +309,7 @@ def settings_ai_prompt(storage, body=None) -> dict:
     P.append("  - Colours are #RRGGBB hex. Sizes are voxel counts (16 vox = 1 m).")
     P.append("  - Export formats per track: model json/glb/obj/native,")
     P.append("    prop glb/obj/stl/native, texture png/jpg/native,")
-    P.append("    structure json/native, flora json/native, sfx wav/native.")
+    P.append("    structure json/native, flora json/native, sfx wav/native, vfx json/native.")
     P.append("  - Never invent folders in scopes; use folders from the current")
     P.append("    values, or \"global\".")
     text = "\n".join(P)

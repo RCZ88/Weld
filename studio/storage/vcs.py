@@ -223,7 +223,18 @@ class VCSMixin:
         return {"ok": True, "commits": commits, "head": head}
 
     def vcs_diff(self, payload: dict) -> dict:
-        """What changed between a commit and its parent (or vs now)."""
+        """What changed between a commit and its parent (or vs now).
+
+        (2026.12.6-3) THE LINE-LEVEL TRUTH, not just the file list. The
+        snapshot already carries every asset's full source, so the diff
+        is computed per changed asset as a unified line diff - the same
+        shape git shows: for each changed asset, the +N/-M line counts
+        and the first lines that appeared or vanished (capped, so a
+        whole-library rewrite never floods the UI). "The commit should
+        show the line changes difference" - now it does, for the
+        structure and every other kind of asset: the commit freezes the
+        whole project, so the diff reads like code review.
+        """
         cid = str(payload.get("id") or payload.get("commit") or "").strip()
         c = self._vcs_commit_by_id(cid)
         if not c:
@@ -235,14 +246,51 @@ class VCSMixin:
         removed = sorted(n for n in base if n not in cur)
         changed = sorted(n for n in cur
                          if n in base and cur[n]["hash"] != base[n]["hash"])
+
+        def line_diff(was: str, now: str, cap: int = 60):
+            """A small unified line diff: {plus: [..], minus: [..]}."""
+            import difflib
+            was_lines = (was or "").splitlines()
+            now_lines = (now or "").splitlines()
+            sm = difflib.SequenceMatcher(a=was_lines, b=now_lines, autojunk=False)
+            plus, minus = [], []
+            for tag, i1, i2, j1, j2 in sm.get_opcodes():
+                if tag == "equal":
+                    continue
+                if tag in ("delete", "replace"):
+                    for ln in was_lines[i1:i2]:
+                        if len(minus) < cap:
+                            minus.append(ln)
+                if tag in ("insert", "replace"):
+                    for ln in now_lines[j1:j2]:
+                        if len(plus) < cap:
+                            plus.append(ln)
+            return {"plus": plus, "minus": minus,
+                    "plusCount": len(plus), "minusCount": len(minus)}
+
+        changed_rows = []
+        for n in changed:
+            row = {"name": n, "was": base[n], "now": cur[n]}
+            src = line_diff((base[n] or {}).get("source", ""),
+                            (cur[n] or {}).get("source", ""))
+            row["diff"] = {"plus": src["plus"], "minus": src["minus"],
+                           "plusCount": len(src["plus"]), "minusCount": len(src["minus"])}
+            changed_rows.append(row)
+
+        def asset_row(name, a):
+            out = dict(a)
+            src = line_diff("", a.get("source", ""))
+            out["diff"] = {"plus": src["plus"], "minus": [],
+                           "plusCount": len(src["plus"]), "minusCount": 0}
+            return out
+
         return {"ok": True, "id": cid, "message": c.get("message"),
                 "at": c.get("at"), "author": c.get("author"),
                 "counts": {"added": len(added), "removed": len(removed),
                            "changed": len(changed)},
-                "added": [cur[n] for n in added],
+                "added": [asset_row(n, cur[n]) for n in added],
                 "removed": [base[n] for n in removed],
-                "changed": [{"name": n, "was": base[n], "now": cur[n]}
-                            for n in changed]}
+                "changed": changed_rows}
 
     def vcs_restore(self, payload: dict) -> dict:
         """Roll the LIBRARY back to a commit's snapshot.
@@ -295,7 +343,10 @@ class VCSMixin:
                         out = self.compile_and_save({
                             "projectId": pid, "rawAiResponse": src,
                             "userPrompt": f"project version restore {cid}",
-                            "mode": "edit", "note": f"restored by {cid}"})
+                            "mode": "edit", "note": f"restored by {cid}",
+                            # restoring an OLD revision's own source - not
+                            # authoring, the geometry gate stays open
+                            "geometryGate": False})
                         compiled += 1
                 except Exception:
                     report.append(f"{name}: could not recompile its restored source")

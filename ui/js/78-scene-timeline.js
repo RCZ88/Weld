@@ -443,14 +443,41 @@
     if (el) el.textContent = t.toFixed(2) + 's';
   }
 
-  /* The card paints with the scene panel (and survives its rebuilds:
-   * it is a sibling of #scene-items, not inside it). */
+  /* (2026.12.6-3) THE CARD PAINTS WITH THE SCENE PANEL — WITHOUT THE
+   * INFINITE LOOP. The old observer watched #scene-items' PARENT with
+   * subtree:true, and renderSceneTimelineCard() both INSERTS the card
+   * into that same parent and rewrites its innerHTML — so the card's own
+   * paint re-fired the observer, which repainted the card, which re-fired
+   * the observer: an endless microtask loop that wedged the whole tab the
+   * moment scene mode turned on ("switching to the scene mode just makes
+   * the website freeze").
+   *
+   * The fix is three rules, all structural:
+   *   1. watch ONLY #scene-items (childList, no subtree) — the card is a
+   *      SIBLING of the host, so the card's own DOM work is invisible to
+   *      the observer by construction;
+   *   2. a re-entrancy guard — even if a future edit makes the card paint
+   *      into the watched host again, the repaint it triggers is skipped
+   *      instead of looped;
+   *   3. one repaint per frame at most (rAF debounce) — a drag that
+   *      rebuilds the items every pointermove can never stack repaints. */
   (function watchScenePanel() {
+    let tlPainting = false;
+    let tlQueued = false;
     const mo = new MutationObserver(() => {
-      if (sceneModeOn) renderSceneTimelineCard();
+      if (!sceneModeOn || tlPainting) return;
+      if (tlQueued) return;
+      tlQueued = true;
+      requestAnimationFrame(() => {
+        tlQueued = false;
+        if (!sceneModeOn || tlPainting) return;
+        tlPainting = true;
+        try { renderSceneTimelineCard(); }
+        finally { tlPainting = false; }
+      });
     });
     const host = document.getElementById('scene-items');
-    if (host) mo.observe(host.parentElement || host, { childList: true, subtree: true });
+    if (host) mo.observe(host, { childList: true });
     if (sceneModeOn) renderSceneTimelineCard();
   })();
 

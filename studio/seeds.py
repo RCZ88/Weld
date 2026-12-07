@@ -166,6 +166,16 @@ sfx hit_thud    thump  dur=0.16 gain=0.8 noise=0.12
 sfx swing_whoosh whoosh dur=0.3 gain=0.5 noise=1.0
 note "starter bank - three cues, one per family; PLAY to hear them"
 ''',
+    # (2026.12.6-2) The VFX track's own starter - the visual sibling of the
+    # sound bank. Without it a new vfx asset fell back to the MODEL starter
+    # and a "visual effects bank" opened as a coloured torso. Three
+    # effects, one per motion family, each one PREVIEWABLE on arrival.
+    "vfx": '''vfxbank "__NAME__"
+fx impact_ring   ring    count=28 speed=38 color=#7dd3fc color2=#e0f2fe life=0.55
+fx hit_sparks    spark   count=22 speed=70 spread=25 gravity=60 color=#ffd34d color2=#ff7a1a
+fx charge_aura   aura    count=14 speed=8 life=0.9 color=#a78bfa
+note "starter bank - three effects, one per family; PREVIEW to see them move"
+''',
 }
 
 

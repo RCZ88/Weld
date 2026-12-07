@@ -232,9 +232,14 @@ def main() -> int:
         check("the paste box + RUN live on the same screen",
               "plan-studio-paste" in ps and "psRunPlan" in ps
               and "PASTE &amp; EXECUTE" in ps)
-        check("the top rail button opens the studio from anywhere",
-              'id="top-automate-btn"' in idx
-              and "wireTopAutomateButton" in ps)
+        check("the Plan Studio opens from the AUTO surface + the palette",
+              # (2026.12.6-1) the header's third copy of the AUTOMATE door
+              # is INTENTIONALLY GONE - one home per feature. The studio
+              # stays reachable from the slab's AUTO surface and Ctrl+K;
+              # the wiring must survive without the button.
+              'id="top-automate-btn"' not in idx
+              and "wireTopAutomateButton" in ps
+              and "openPlanStudio" in ps)
         settings_line = next((ln for ln in idx.splitlines()
                               if 'id="open-settings-btn"' in ln), "")
         check("the SETTINGS button is always visible (no hidden width tier)",

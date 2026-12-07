@@ -88,7 +88,11 @@
     }
 
     // --- Header
-    document.getElementById('header-project-name').textContent = p.name;
+    // (2026.12.6-1) Skip the paint while the name is being edited in
+    // place (17-wiring.js): renderAll rewrites this text node on every
+    // state change, which would eat the operator's input mid-typing.
+    const nameEl = document.getElementById('header-project-name');
+    if (nameEl && !nameEl.querySelector('input')) nameEl.textContent = p.name;
     document.getElementById('header-track-pill').textContent = p.track.toUpperCase();
     // (2026.12.5-3) top-branch-label / top-commit-label went with the
     // removed BRANCHES header pill - the branch map lives in the VERSIONS
@@ -105,13 +109,18 @@
     const dot = document.getElementById('header-led-dot');
     const ping = document.getElementById('header-led-ping');
     if (pass) {
-      sPill.className = 'font-mono text-[10.5px] font-semibold px-2 py-0.5 rounded-full bg-emerald-950/70 text-emerald-300 border border-emerald-500/30 flex items-center gap-1 shadow-glow-emerald';
-      sText.textContent = p.track === 'prop' ? 'WATERTIGHT' : 'VERIFIED';
+      // (2026.12.6-1) DOT ONLY. "VERIFIED / WATERTIGHT" said what the green
+      // LED beside the name already says, so a clean compile collapses the
+      // pill to that dot - and only a failure speaks, red, with the count.
+      sPill.className = 'font-mono rounded-full bg-emerald-950/70 border border-emerald-500/30 hidden min-[1500px]:inline-flex items-center justify-center shadow-glow-emerald px-1.5 py-[3px]';
+      sPill.title = 'Verified — this revision compiles clean (the green dot). ' + (p.track === 'prop' ? 'Watertight.' : '');
+      sText.textContent = '';
       dot.className = 'relative inline-flex rounded-full h-2 w-2 bg-emerald-400 shadow-[0_0_8px_rgba(16,185,129,0.7)]';
       ping.className = ping.className.replace(/bg-(red|emerald)-400/, 'bg-emerald-400');
       flashLedRing(ping);
     } else {
-      sPill.className = 'font-mono text-[10.5px] font-semibold px-2 py-0.5 rounded-full bg-red-950/80 text-red-300 border border-red-500/40 flex items-center gap-1';
+      sPill.className = 'font-mono text-[10.5px] font-semibold px-2 py-0.5 rounded-full bg-red-950/80 text-red-300 border border-red-500/40 hidden min-[1500px]:inline-flex items-center gap-1';
+      sPill.title = 'This revision has compile errors — open the report';
       sText.textContent = `${c.errors} ERROR${c.errors === 1 ? '' : 'S'}`;
       dot.className = 'relative inline-flex rounded-full h-2 w-2 bg-red-400';
       ping.className = ping.className.replace(/bg-(red|emerald)-400/, 'bg-red-400');
@@ -455,6 +464,9 @@
     // The SFX track's own card - the cue list with PLAY buttons - paints
     // with everything else when a sound bank is on stage (77-sfx-track.js).
     if (window.__renderSfxCard) { try { window.__renderSfxCard(); } catch {} }
+    // The VFX track's own card - the effect list with live mini previews
+    // and STAGE buttons - paints the same way (84-vfx-bank-card.js).
+    if (window.__renderVfxCard) { try { window.__renderVfxCard(); } catch {} }
 
     slot.querySelectorAll('[data-more]').forEach(b => b.addEventListener('click', e => {
       e.stopPropagation();
@@ -775,8 +787,18 @@
           : ['+ More pitting', '+ Stronger veins', '+ Rougher surface'];
     const row = document.getElementById('quick-chips-row');
     row.innerHTML = chips.map(ch =>
-      `<button class="chip-btn px-2.5 py-1 rounded-full bg-white/[0.05] hover:bg-white/[0.1] border border-white/10 font-mono text-[10.5px] font-medium text-zinc-300 hover:text-white whitespace-nowrap tactile-btn">${escapeHtml(ch)}</button>`
+      `<button class="chip-btn px-2.5 py-1 rounded-full bg-white/[0.05] hover:bg-white/[0.1] border border-white/10 font-mono text-[10.5px] font-medium text-zinc-300 hover:text-white whitespace-nowrap shrink-0 tactile-btn">${escapeHtml(ch)}</button>`
     ).join('');
+    // (2026.12.6-3) The plain wheel scrolls the chip row (the row never
+    // wraps — a wrapped second line landed on the bulk bar below it).
+    if (!row.dataset.wheelWired) {
+      row.dataset.wheelWired = '1';
+      row.addEventListener('wheel', ev => {
+        if (row.scrollWidth <= row.clientWidth) return;
+        ev.preventDefault();
+        row.scrollLeft += (ev.deltaY || 0) + (ev.deltaX || 0);
+      }, { passive: false });
+    }
     row.querySelectorAll('.chip-btn').forEach(b => b.addEventListener('click', () => {
       const inp = document.getElementById('prompt-input');
       inp.value = b.textContent.replace(/^\+\s*/, '');

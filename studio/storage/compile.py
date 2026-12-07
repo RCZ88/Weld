@@ -31,7 +31,48 @@ from studio.util import now_hhmm, now_iso, safe_slug
 
 
 class CompileMixin:
+    """The compile + save doors."""
     """Compile + commit pipeline and artifacts."""
+
+    def strata_geometry_gate(self, project_id: str, track: str, dsl: str,
+                             payload: dict = None):
+        """THE STRATA GEOMETRY PREFLIGHT (rule strata.geometry.v1).
+
+        Every door that AUTHORS a model revision runs this before
+        compiling: when the scope's policy is "boxes" (the studio
+        default) and the document declares a non-box primitive, the
+        write is REFUSED with the rule, the offending lines and the
+        override. Re-filing doors (restore, resize, undo/redo replay,
+        part edits, animation merges) pass "geometryGate": False in the
+        payload: they re-file EXISTING geometry and are not authoring
+        doors, so legacy revisions keep working - the compiler's own
+        capability is untouched, exactly as the policy demands.
+        """
+        payload = payload or {}
+        if payload.get("geometryGate") is False:
+            return
+        if str(track or "").lower() not in ("model", "auto", ""):
+            return                      # only the model track is box-only
+        try:
+            from designbridge import strata_geometry_lint, strata_geometry_refusal
+            from studio.dsl import detect_kind_from_source
+        except ImportError:
+            return
+        try:
+            kind = detect_kind_from_source(dsl)
+        except Exception:
+            kind = "model"
+        if kind != "model":
+            return                      # structures/props/textures pass
+        pol = self.resolved_model_geometry(project_id)
+        if pol.get("mode") == "any":
+            return                      # an operator opened this scope
+        violations = strata_geometry_lint(dsl)
+        if violations:
+            hint = ("set MODEL GEOMETRY to any on this scope (the settings "
+                    "page, or a \"model_geometry\":\"any\" scope/customize "
+                    "step)")
+            raise ValueError(strata_geometry_refusal(violations, hint))
 
 
 
@@ -260,6 +301,14 @@ document arrives, so a document that fails here fails there too.
         dsl = self.extract_dsl(raw_response)
         if not dsl:
             raise ValueError("No DSL content found in AI response")
+        # The geometry preflight: replace is an authoring door when it
+        # comes from intake (a pasted answer), a re-filing door when it
+        # replays an old op (clipboard) - which says so in the payload.
+        with self._connect() as _g:
+            _row = _g.execute("SELECT track FROM projects WHERE id=?",
+                              (project_id,)).fetchone()
+        self.strata_geometry_gate(project_id, _row["track"] if _row else "",
+                                  dsl, payload)
         try:
             _nm = (_doc_name(dsl) or "").lower()
         except Exception:
@@ -343,6 +392,14 @@ document arrives, so a document that fails here fails there too.
         dsl = self.extract_dsl(raw_response)
         if not dsl:
             raise ValueError("No DSL content found in AI response")
+        # The geometry preflight runs on every AUTHORING door: the paste
+        # door, the plan compile step, intake. Re-filing doors opt out in
+        # their payload (see strata_geometry_gate).
+        with self._connect() as _g:
+            _row = _g.execute("SELECT track FROM projects WHERE id=?",
+                              (project_id,)).fetchone()
+        self.strata_geometry_gate(project_id, _row["track"] if _row else "",
+                                  dsl, payload)
         # The model's own one-liner for THIS asset (under its '## name'
         # header) beats every generic label for the revision note.
         try:

@@ -61,7 +61,7 @@
     return pages;
   }
 
-  const PLAN_READ_OPS = new Set(['find', 'query', 'inspect', 'validate', 'snapshot']);
+  const PLAN_READ_OPS = new Set(['find', 'query', 'inspect', 'validate', 'snapshot', 'context', 'errors', 'size', 'lint', 'world.validate']);
 
   function planHasFlowOps(rows) {
     return rows.some(r => ['ask_human', 'relay', 'prompt', 'role', 'restyle', 'stage', 'note', 'open'].includes(r.op));
@@ -424,6 +424,25 @@
    * whole point of the read, so they are shown, not just carried. */
   function planDataRow(i, r) {
     if (!r.data) return '';
+    // THE CONTEXT PACKAGE: a summary of what the package carries, not a
+    // table - the assets it matched, the policy in force, the scope. The
+    // whole JSON rides the copied report either way.
+    if (r.op === 'context') {
+      const d = r.data || {};
+      const lib = d.library || {};
+      const pol = (d.rules && d.rules.geometryPolicy) || {};
+      const scope = (d.task && d.task.scope) || {};
+      const assets = (lib.matchingAssets || []).slice(0, 8);
+      return `
+      <div class="mt-1 px-3 py-2 rounded-xl bg-black/25 border border-white/[0.05] flex flex-col gap-1">
+        <div class="font-mono text-[9.5px] text-emerald-300 leading-snug">CONTEXT PACKAGE ${escapeHtml(d.format || 'strata.context.v1')} · build ${escapeHtml((d.studio && d.studio.build) || '?')} · stage ${escapeHtml(d.stage || 'task')} · ${escapeHtml(scope.label || 'the whole studio')}</div>
+        <div class="font-mono text-[9px] text-zinc-400 leading-snug">${escapeHtml(String(pol.statement || 'geometry policy')).slice(0, 120)}</div>
+        <div class="font-mono text-[9px] text-zinc-500 leading-snug">matching assets: ${escapeHtml(String(lib.matchingTotal ?? 0))}${lib.truncated ? ' (first page shown — page the rest with a query op)' : ''} · ${escapeHtml(String((lib.textures || []).length))} texture(s) · ${escapeHtml(String((lib.folders || []).length))} folder(s)</div>
+        ${assets.map(a => `<div class="font-mono text-[9px] text-zinc-300 leading-snug">${escapeHtml(a.name)} <span class="text-zinc-600">· ${escapeHtml(a.track)} · ${escapeHtml(a.folder || '(unfiled)')}</span></div>`).join('')}
+        ${lib.matchingTotal > assets.length ? `<div class="font-mono text-[9px] text-emerald-300/80">… ${lib.matchingTotal - assets.length} more — all of them ride the copied report</div>` : ''}
+        <button class="plan-copy-data self-start px-2 py-1 rounded-full bg-white/[0.06] hover:bg-white/[0.15] border border-white/10 font-mono text-[9px] font-semibold text-zinc-300 tactile-btn" data-plan-di="${i}">COPY THIS DATA</button>
+      </div>`;
+    }
     let rows = [];
     if (Array.isArray(r.data)) rows = r.data;
     else if (r.data.assets) rows = r.data.assets;

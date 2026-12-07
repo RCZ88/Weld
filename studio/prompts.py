@@ -846,17 +846,38 @@ def build_engineered_prompt(payload):
     if size_note:
         extra.append(size_note.rstrip())
     if kind == "model":
+        # (2026.12.6-4) THE GEOMETRY POLICY, CENTRAL. This block once taught
+        # "a barrel is a cyl, never stepped boxes" - the 2026.12.6-2
+        # consistency fix that made every door offer shaped primitives.
+        # The operator's newer, explicit requirement overrides it: EVERY
+        # STRATA MODEL IS BOXES ONLY (strata.geometry.v1). One rule, one
+        # lint (designbridge.strata_geometry_lint), every door - the
+        # engineered prompt, the model prompt, the batch/AUTO/restyle/fix
+        # prompts and the compile preflight all refuse the same lines.
+        from designbridge import (STRATA_GEOMETRY_RULE as _R,
+                                  STRATA_GEOMETRY_SINCE as _S)
         extra.append(
-            "WHAT THIS GRAMMAR CANNOT DO - do not attempt these\n"
-            "  There are no rotated boxes, no wedges, cylinders or slopes, no material\n"
-            "  ids, no emissive or glow channel, and no sockets. A box has exactly three\n"
-            "  attributes: from, to and color. Any other attribute is parsed and then\n"
-            "  silently discarded, so writing rot= or material_id= does nothing at all\n"
-            "  and you will not be told.\n"
-            "  Work within that: build slopes as stepped boxes, read glow as a bright\n"
-            "  saturated colour, and mark an attachment point as an empty bone. If the\n"
-            "  brief asks for something this grammar cannot express, say so plainly in\n"
-            "  your plan line rather than inventing syntax for it."
+            "WHAT THIS GRAMMAR HAS - and what the geometry policy forbids\n"
+            "  Boxes are the whole geometry vocabulary: box from=(x,y,z)\n"
+            "  to=(x,y,z) color=#rrggbb, several per bone, and\n"
+            "  [array count=<n> dx= dy= dz=] stamping (ribs, spikes, teeth\n"
+            "  in one line). Sockets name tip points (socket fist_r\n"
+            "  bone=arm_r offset=(x,y,z)); fx and sfx statements carry the\n"
+            "  model's own effects.\n"
+            f"  THE POLICY ({_R}, since {_S}): this studio's models are BOXES\n"
+            "  ONLY. cyl, tube, sphere, dome, cone, pyramid, wedge, hexagon,\n"
+            "  ngon and prism are REFUSED at the door - do not write them.\n"
+            "  Round and tapered masses are STEPPED BOX PROFILES: a barrel is\n"
+            "  3 nested boxes shrinking in width, a dome is a 2-3 step cap, a\n"
+            "  slope is 2-3 shelves, a bent limb is two offset boxes. 2-4 steps\n"
+            "  read as round at Minecraft scale.\n"
+            "  What genuinely does not exist: rotated boxes (rot= on a box is\n"
+            "  parsed and silently discarded - rotate the BONE), material\n"
+            "  ids, and emissive or glow channels (read glow as a bright\n"
+            "  saturated colour). Any attribute this grammar does not list is\n"
+            "  parsed and then silently discarded, and you will not be told.\n"
+            "  If the brief asks for something this grammar cannot express, say\n"
+            "  so plainly in your plan line rather than inventing syntax for it."
         )
 
     if full_dsl:

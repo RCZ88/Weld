@@ -56,6 +56,15 @@
         badge: `${models.length} model(s)/prop(s)`,
         disabled: !models.length,
         run: () => { setSelectMode(false); openBatchMapping(); } },
+      // (2026.12.6-2) FULL CUSTOMIZATION BATCH: one AI-authored JSON for
+      // every configuration surface - the animation requirement each
+      // SELECTED model must arrive with, plus texture bindings,
+      // blockshape, target size, track, folder, rename - not just the
+      // folder-scoped half (85-customize.js).
+      { id: 'customize', icon: 'tune', label: 'CUSTOMIZE (JSON)…',
+        title: 'One AI JSON for everything these models need: their own animation requirement, textures, blockshape, size, track, folder, rename',
+        badge: `${n} asset(s)`,
+        run: () => { setSelectMode(false); openBatchCustomize(ids); } },
       { id: 'animate', icon: 'animation', label: 'ANIMATE',
         title: 'Clips for the selection\'s rigs - one prompt, one reply',
         badge: `${rigs.length} rig(s)`,

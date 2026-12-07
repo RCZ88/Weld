@@ -257,25 +257,29 @@
   }
 
   /* ------------------------------------------------------------------
-   * WIRING — the PROMPTS key in the header, Ctrl+P, and Esc.
+   * WIRING — Ctrl+P, Esc, and the slab PROMPTS tab door.
+   * (2026.12.6-1) THE HEADER BUTTON IS GONE: the right slab's PROMPTS
+   * tab is the prompts' one home, and a second button on the header
+   * was duplication ("we're trying to avoid duplication of buttons").
+   * The palette itself stays - the PASTE ANY REPLY recognizer is not in
+   * the tab - so Ctrl+P opens it, and the tab's header carries a small
+   * PASTE ANY REPLY chip that opens it for the mouse.
    * ------------------------------------------------------------------ */
   (function wirePromptPalette() {
     paletteDom();
-    // (2026.12.5-3) The header key sits AFTER the AUTOMATE door, in the
-    // MIDDLE cluster - the flexible one - so it can never squeeze the
-    // search bar the way it did in the right cluster (the old anchor,
-    // the injected #automate-btn, lives in the bottom dock's mode rail
-    // now, and the right cluster is reserved for edit actions).
-    const anchor = document.getElementById('top-automate-btn');
-    const host = (anchor && anchor.parentElement) || document.body;
-    const btn = document.createElement('button');
-    btn.id = 'prompt-palette-btn';
-    btn.className = 'flex items-center gap-1.5 px-2.5 py-1 rounded-full glass-pod-panel text-zinc-300 hover:text-white border border-white/15 tactile-btn font-mono text-[10.5px] font-medium shrink-0';
-    btn.title = 'Every prompt in one popup — copy one, or paste a reply and be taken to its door (Ctrl+P)';
-    btn.innerHTML = '<span class="material-symbols-outlined text-[13px]">forum</span>'
-      + '<span class="hidden min-[1600px]:inline">PROMPTS</span>';
-    host.insertBefore(btn, anchor.nextSibling);
-    btn.addEventListener('click', () => openPromptPalette());
+    (function wireSlabDoor() {
+      const host = document.getElementById('prompt-shelf-roles');
+      if (host && !document.getElementById('prompt-palette-door')) {
+        const door = document.createElement('button');
+        door.id = 'prompt-palette-door';
+        door.className = 'px-2.5 py-1 rounded-full font-mono text-[9.5px] font-semibold border flex items-center gap-1 tactile-btn '
+          + 'bg-sky-400/[0.14] text-sky-200 border-sky-400/30 hover:bg-sky-400/25';
+        door.title = 'Paste ANY AI reply here — it is recognised and you are taken to the door it belongs to (Ctrl+P)';
+        door.innerHTML = '<span class="material-symbols-outlined text-[12px]">content_paste</span>PASTE ANY REPLY';
+        host.appendChild(door);
+        door.addEventListener('click', () => openPromptPalette());
+      }
+    })();
 
     window.addEventListener('keydown', e => {
       const typing = document.activeElement

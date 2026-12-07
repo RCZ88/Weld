@@ -221,11 +221,36 @@
       }
       it.grp.position.x = Math.round((floor.x - sceneDrag.off.x) * 10) / 10;
       it.grp.position.z = Math.round((floor.z - sceneDrag.off.z) * 10) / 10;
-      renderScenePanel();
+      // (2026.12.6-3) A DRAG NO LONGER REBUILDS THE WHOLE PANEL PER
+      // POINTERMOVE. The old full renderScenePanel() per move rebuilt
+      // every item card, every input and every listener 60+ times a
+      // second — jank that read as "the site freezes while I drag".
+      // The drag itself changed nothing but the dragged item's numbers,
+      // so the drag updates exactly those inputs in place; the full
+      // rebuild happens once, on pointerup.
+      sceneUpdateReadouts();
     });
-    const drop = () => { sceneDrag = null; };
+    const drop = () => {
+      if (sceneDrag) renderScenePanel();   // one full paint when the drag ends
+      sceneDrag = null;
+    };
     el.addEventListener('pointerup', drop);
     el.addEventListener('pointercancel', drop);
+  }
+
+  /** The drag's in-place readout: the selected item's x/z inputs only. */
+  function sceneUpdateReadouts() {
+    const it = sceneItems[sceneSelIdx];
+    if (!it || !sceneDrag || sceneDrag.idx !== sceneSelIdx) return;
+    const host = document.getElementById('scene-items');
+    if (!host) return;
+    const ins = host.querySelectorAll('[data-scene-pos]');
+    const p = it.grp.position;
+    [p.x, p.y, p.z].forEach((v, k) => {
+      const inp = host.querySelector(`[data-scene-pos="${k}"]`);
+      if (inp && document.activeElement !== inp) inp.value = Math.round(v * 10) / 10;
+    });
+    void ins;
   }
 
   /* ------------------------------------------------------------------ *
@@ -648,10 +673,16 @@
    * timeline does - one evaluator, no second math.
    * ------------------------------------------------------------------ */
   window.__sceneTick = function sceneTick(dt) {
-    if (!sceneModeOn) return;
+    if (!sceneModeOn) return 0;
+    // (2026.12.6-1) Returns whether any actor actually posed this frame,
+    // so the render loop's idle throttle can tell a still stage from one
+    // with actors mid-clip.
+    let moved = 0;
     for (const it of sceneItems) {
       if (it.clip && it.clips && it.boneSubs) {
         sceneTLClip(it, dt);
+        moved++;
       }
     }
+    return moved;
   };

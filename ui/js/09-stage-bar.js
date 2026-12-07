@@ -307,19 +307,33 @@
     });
   }
 
+  /* (2026.12.6-1) THE IDLE THROTTLE. A static model - nothing playing,
+   * nothing rotating, no particles, no world canvas animating - used to
+   * be re-rendered 60+ times a second forever, which read as "the studio
+   * eats my GPU/RAM and lags". The loop now watches what is actually
+   * moving (a playing clip, autorotate, live particles, a posing actor,
+   * an animated world group) and what the operator is doing (the last
+   * pointer / wheel / key), and when both have been still for ~1.8s it
+   * renders at ~10fps instead. The very first sign of life - a pointer
+   * pixel, a play - snaps back to full rate on the very next frame.
+   * window.__stageIdle tells the hardware card to mark the low rate as
+   * deliberate ("FPS · idle"), and the PROFILER window can pin full rate
+   * (window.__profFullRate) while it is watching. */
+  let stageLastActivity = performance.now();
+  let stageLastPointer = performance.now();
+  let stageLastRenderAt = 0;
+  ['pointermove', 'pointerdown', 'wheel', 'touchstart'].forEach(ev =>
+    window.addEventListener(ev, () => { stageLastPointer = performance.now(); }, { passive: true }));
+  window.addEventListener('keydown', () => { stageLastPointer = performance.now(); });
+  window.__profFullRate = false;
+
   function animate(now) {
     requestAnimationFrame(animate);
     if (!HAS3D) return;
     const dt = Math.min((now - lastFrame) / 1000, 0.05);
-    frameMs = (now - lastFrame);
+    const frameMs = (now - lastFrame);
     lastFrame = now; frames++;
-    if (window.HW) { try { HW.tick(now, frameMs); } catch {} }
-    if (now - fpsLast >= 750) {
-      const fps = Math.round((frames * 1000) / (now - fpsLast));
-      const el = document.getElementById('hud-fps');
-      if (el) el.textContent = fps.toFixed(1);
-      frames = 0; fpsLast = now;
-    }
+    const playing = isPlaying && !scrubbing && animDuration > 0 && Object.keys(clipsOf()).length;
     if (isPlaying && !scrubbing && animDuration > 0 && Object.keys(clipsOf()).length) {
       const clip = clipsOf()[activeClip];
       // Hit-stop: the clock freezes for the beat the hit asked for. Only
@@ -340,12 +354,33 @@
         advanceEvents(prevT, animTime);
       }
     }
-    if (window.__worldTick) { try { window.__worldTick(dt); } catch {} }
+    let worldMoved = 0, sceneMoved = 0;
+    if (window.__worldTick) { try { worldMoved = window.__worldTick(dt) || 0; } catch {} }
     // (2026.12.5-3) Placed scene actors play their own clip outside a
     // timeline too - the clip picker sets it, this tick animates it.
-    if (window.__sceneTick) { try { window.__sceneTick(dt); } catch {} }
+    if (window.__sceneTick) { try { sceneMoved = window.__sceneTick(dt) || 0; } catch {} }
+    const vfxActive = !!(window.VFX && VFX.active);
     if (window.VFX) { try { VFX.tick(dt); } catch {} }
     if (autoRotate) { orb.az += dt * 0.45; applyCamera(); }
+    // What is actually moving this frame decides whether the stage is idle.
+    if (playing || autoRotate || vfxActive || worldMoved || sceneMoved
+        || scrubbing || window.__profFullRate) stageLastActivity = now;
+    window.__stageIdle = (now - Math.max(stageLastActivity, stageLastPointer)) > 1800;
+    if (window.__stageIdle && (now - stageLastRenderAt) < 100) {
+      // IDLE: skip the draw entirely this frame; the bookkeeping above
+      // stays cheap and honest, and any interaction renders immediately.
+      return;
+    }
+    // FPS is measured on frames the loop actually DRAWS, so the number
+    // says what the operator is seeing, not what rAF is doing.
+    if (window.HW) { try { HW.tick(now, frameMs); } catch {} }
+    if (now - fpsLast >= 750) {
+      const fps = Math.round((frames * 1000) / (now - fpsLast));
+      const el = document.getElementById('hud-fps');
+      if (el) el.textContent = fps.toFixed(1);
+      frames = 0; fpsLast = now;
+    }
+    stageLastRenderAt = now;
     renderer.render(scene, camera);
     // Camera shake offsets are undone the instant the frame is drawn, so
     // the orbit never accumulates drift from the noise it just saw.

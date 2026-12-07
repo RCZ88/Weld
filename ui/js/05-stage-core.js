@@ -53,10 +53,39 @@
     // so the old 4000 far plane clipped the corners of big worlds.
     camera = new THREE.PerspectiveCamera(40, window.innerWidth / window.innerHeight, 0.1, 12000);
     renderer = new THREE.WebGLRenderer({
-      antialias: true, alpha: true, preserveDrawingBuffer: true, powerPreference: 'high-performance',
+      // (2026.12.6-1) preserveDrawingBuffer is OFF: it made the browser
+      // keep a full copy of every frame's backbuffer, a standing RAM/CPU
+      // tax paid 60 times a second for a feature nothing needed - the
+      // thumbnail path already renders once, right before it reads pixels.
+      antialias: true, alpha: true, preserveDrawingBuffer: false, powerPreference: 'high-performance',
     });
     renderer.setSize(window.innerWidth, window.innerHeight);
     renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    /* (2026.12.6-1) RENDER QUALITY - the honest lever for "it lags".
+     * A 4K screen at devicePixelRatio 2 shades four times the pixels of a
+     * 1080p one; a cap of 1.25 or 1 looks identical on a voxel stage and
+     * costs a fraction of the GPU. The PROFILER window turns this dial;
+     * the choice is applied here at boot and remembered in settings. */
+    (function applySavedRenderScale() {
+      try {
+        const saved = JSON.parse(localStorage.getItem('designbridge.hw.scale') || 'null');
+        if (saved && saved > 0) renderer.setPixelRatio(Math.min(window.devicePixelRatio, saved));
+      } catch {}
+    })();
+    window.__setRenderScale = function (cap) {
+      if (!renderer) return;
+      const v = Math.max(0.5, Math.min(2, +cap || 2));
+      renderer.setPixelRatio(Math.min(window.devicePixelRatio, v));
+      try { localStorage.setItem('designbridge.hw.scale', String(v)); } catch {}
+      renderer.render(scene, camera);
+    };
+    window.__renderScaleCap = function () {
+      try {
+        const saved = JSON.parse(localStorage.getItem('designbridge.hw.scale') || 'null');
+        if (saved && saved > 0) return saved;
+      } catch {}
+      return Math.min(window.devicePixelRatio, 2);
+    };
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 1.15;
     vp.appendChild(renderer.domElement);
@@ -213,30 +242,43 @@
   let dimsGroup = null;
 
   function dimsLabelSprite(text, color) {
-    // 512x64: a W/H/L label in voxels AND metres is ~19 monospace chars at
-    // 26px - a 256-wide canvas clipped it mid-string ("6 vox" with no W and
-    // no metres). The pill is sized to the text, not to the canvas.
+    // (2026.12.6-3) THE CANVAS IS THE PILL, SO THE SPRITE CAN'T DISTORT.
+    // The old version drew the pill centered on a fixed 512x64 canvas but
+    // then scaled the sprite to a FIXED 9:2.25 box — so whenever the text
+    // ran longer or shorter than that ratio the pill came out visibly
+    // squeezed ("the label that shows the dimensions is distorted"). The
+    // canvas is now sized to the measured text and the sprite's scale
+    // follows the canvas's own aspect, so every label is pill-shaped at
+    // any length.
     const cv = document.createElement('canvas');
-    cv.width = 512; cv.height = 64;
+    const probe = cv.getContext('2d');
+    const FONT = '600 26px "JetBrains Mono", monospace';
+    probe.font = FONT;
+    const tw = Math.ceil(probe.measureText(text).width);
+    const W = Math.min(512, Math.max(120, tw + 28));
+    const H = 48;
+    cv.width = W; cv.height = H;
     const ctx = cv.getContext('2d');
-    ctx.font = '600 26px "JetBrains Mono", monospace';
+    ctx.font = FONT;
     ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-    const tw = ctx.measureText(text).width;
-    const w = Math.min(500, tw + 28);
-    ctx.clearRect(0, 0, 512, 64);
     ctx.fillStyle = 'rgba(9,10,13,0.82)';
     ctx.beginPath();
-    if (ctx.roundRect) ctx.roundRect(256 - w / 2, 8, w, 48, 12);
-    else ctx.rect(256 - w / 2, 8, w, 48);
+    if (ctx.roundRect) ctx.roundRect(1, 1, W - 2, H - 2, 12);
+    else ctx.rect(1, 1, W - 2, H - 2);
     ctx.fill();
     ctx.strokeStyle = color; ctx.lineWidth = 2;
     ctx.stroke();
     ctx.fillStyle = '#e4e4e7';
-    ctx.fillText(text, 256, 33);
+    ctx.fillText(text, W / 2, H / 2 + 1);
     const tex = new THREE.CanvasTexture(cv);
     tex.minFilter = THREE.LinearFilter;
     const spr = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, transparent: true, depthTest: false }));
     spr.userData.helper = true;
+    // The sprite's world size follows the canvas aspect: height is the
+    // unit, width is height * (canvasWidth / canvasHeight). Callers may
+    // still set .scale — they set BOTH axes, so the aspect is kept by
+    // the caller reading spr.userData.aspect (see buildDimensions).
+    spr.userData.aspect = W / H;
     return spr;
   }
 
@@ -312,9 +354,15 @@
     lh.position.set(xH - out * 0.6, sy + out * 0.9, zH - out * 0.6);
     dimsGroup.add(lh);
 
-    // Labels stay readable at any zoom.
+    // Labels stay readable at any zoom — AND keep their own aspect: the
+    // sprite's width is its height times the pill's real aspect, so the
+    // label can never read as squeezed.
     const s = Math.max(0.6, Math.min(3.2, m / 26));
-    dimsGroup.children.forEach(c => { if (c.isSprite) c.scale.set(9 * s, 2.25 * s, 1); });
+    dimsGroup.children.forEach(c => {
+      if (!c.isSprite) return;
+      const hgt = 2.25 * s;
+      c.scale.set(hgt * (c.userData.aspect || 4), hgt, 1);
+    });
     scene.add(dimsGroup);
   }
 
@@ -755,8 +803,13 @@
   function updateScrubberUI() {
     const pct = animDuration ? (animTime / animDuration) * 100 : 0;
     document.getElementById('scrubber-fill').style.width = `${pct.toFixed(1)}%`;
-    document.getElementById('scrubber-time').textContent = `${animTime.toFixed(2)}s`;
-    document.getElementById('scrubber-total').textContent = `${animDuration.toFixed(2)}s`;
+    // (2026.12.6-3) THE RACK READOUT: seconds with milliseconds — the
+    // video-player detail the operator asked back ("the track in which
+    // the current second/millisecond"). Three decimals, always.
+    document.getElementById('scrubber-time').textContent = `${animTime.toFixed(3)}s`;
+    document.getElementById('scrubber-total').textContent = `${animDuration.toFixed(3)}s`;
+    // The key-tick row under the track repaints with the clip.
+    if (window.__paintRackKeys) { try { window.__paintRackKeys(); } catch {} }
   }
   scrubber.addEventListener('pointerdown', e => { scrubbing = true; isPlaying = false; updatePlayIcon(); scrubFrom(e); });
   window.addEventListener('pointermove', e => { if (scrubbing) scrubFrom(e); });

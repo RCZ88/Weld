@@ -473,6 +473,47 @@ class ExportMixin:
                  "bank": base, "cues": manifest}, indent=2))
         return buf.getvalue(), f"{base}_sfx_bank.zip"
 
+    def build_vfx_zip(self, project_id: str, commit_id: str) -> tuple[bytes, str]:
+        """The authored VFX bank, GENERATED: every `fx` effect of the
+        revision resolved through the same defaults the viewport renders
+        from (designbridge.fx_resolved), shipped as engine-readable JSON -
+        one file per effect plus a vfx.json manifest. An engine loads the
+        definitions and renders them with its own particle system; the
+        numbers are the same ones the studio previews from, so what the
+        operator saw is what the engine builds."""
+        from studio.vfxbank import safe_fx_name
+
+        commit = self._commit_row(project_id, commit_id)
+        result = compile_source(commit["dsl"])
+        if getattr(result, "errors", None):
+            raise ValueError("This revision does not compile, so it has no bank.")
+        defs = (getattr(result, "doc", None) and getattr(result.doc, "fx", None)) or {}
+        if not defs:
+            raise ValueError(
+                "This revision has no effects yet - no `fx` statements to "
+                "generate from. Add one first, e.g. "
+                "`fx slam_shock ring count=30 color=#7dd3fc`.")
+        base = self._slug_for(project_id, commit)
+        buf = io.BytesIO()
+        manifest = {}
+        with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
+            for name in sorted(defs):
+                resolved = db_core.fx_resolved(defs[name])
+                fname = safe_fx_name(name) + ".json"
+                zf.writestr(f"{base}_vfx/{fname}", json.dumps(
+                    {"name": name, "kind": resolved.get("kind"),
+                     "def": resolved}, indent=2))
+                manifest[name] = {
+                    "file": fname,
+                    "kind": resolved.get("kind"),
+                    "seconds": round(float(resolved.get("life") or 0.4), 3),
+                    "def": resolved,
+                }
+            zf.writestr(f"{base}_vfx/vfx.json", json.dumps(
+                {"units": "seconds", "space": "stage-units (16 = one metre)",
+                 "bank": base, "effects": manifest}, indent=2))
+        return buf.getvalue(), f"{base}_vfx_bank.zip"
+
     def build_export_bytes(self, project_id: str, commit_id: str, fmt: str) -> tuple[bytes, str, str]:
         commit = self._commit_row(project_id, commit_id)
         fmt = (fmt or "").lower()
@@ -497,6 +538,14 @@ class ExportMixin:
         # Early, and additive: no existing export path changes at all.
         if fmt in ("sfx", "wav"):
             data, fname = self.build_sfx_zip(project_id, commit_id)
+            return data, "application/zip", fname
+
+        # VFX GENERATION (2026.12.6-2): fmt "vfx" (or its alias "fx") ships
+        # the visual effects bank - every authored effect resolved and
+        # exported as engine-readable JSON, one file per effect plus the
+        # vfx.json manifest. Same additive shape as the sound bank door.
+        if fmt in ("vfx", "fx"):
+            data, fname = self.build_vfx_zip(project_id, commit_id)
             return data, "application/zip", fname
 
         # JPG: the export mapping can point a texture (or any rendered
@@ -602,6 +651,23 @@ class ExportMixin:
             cues.sort(key=lambda c: c["name"])
             return {"ok": True, "kind": "sfx", "triangles": 0,
                     "cues": cues,
+                    "notes": list(getattr(result.doc, "notes", []) or []),
+                    "bank": getattr(result.doc, "name", "") or ""}
+        if result.kind == "vfx":
+            # A VFX bank is SEEN, not heard: the effects ride the mesh
+            # payload and the viewport door renders them - on the card as a
+            # looping mini preview, on the stage with one click (84-vfx-
+            # bank-card.js, same VFX.spawnFx the events fire through).
+            from designbridge import fx_resolved
+            effects = []
+            for nm, d in (getattr(result.doc, "fx", None) or {}).items():
+                r = fx_resolved(d)
+                effects.append({"name": nm, "shape": r.get("kind"),
+                                "def": r,
+                                "seconds": round(float(r.get("life") or 0.4), 3)})
+            effects.sort(key=lambda e: e["name"])
+            return {"ok": True, "kind": "vfx", "triangles": 0,
+                    "effects": effects,
                     "notes": list(getattr(result.doc, "notes", []) or []),
                     "bank": getattr(result.doc, "name", "") or ""}
         out = mesh_payload(result)

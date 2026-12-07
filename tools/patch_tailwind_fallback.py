@@ -213,7 +213,14 @@ CURSORS = {
     "default": "cursor:default", "pointer": "cursor:pointer",
     "not-allowed": "cursor:not-allowed", "move": "cursor:move",
     "grab": "cursor:grab", "grabbing": "cursor:grabbing", "none": "cursor:none",
+    # (2026.12.6-1) the header's editable asset name says so with its
+    # own cursor. Keys are the FULL class token (the older bare keys
+    # below never matched a token; kept for reference, harmless).
+    "cursor-text": "cursor:text",
 }
+# (2026.12.6-1) outline-none: the class Tailwind's forms plugin emits for
+# focus rings the studio opts out of (the inline rename input).
+OUTLINE_NONE = {"outline-none": "outline:2px solid transparent;outline-offset:2px"}
 UNIT = r"(px|rem|em|%|vh|vw|ch|dvh|svh|vmin|vmax|ex)"
 
 MEDIA = {
@@ -345,11 +352,18 @@ def css_of(token):
                      r"-(\d+(?:\.\d+)?)", t)
     if m and m.group(2) in SPACING:
         return _multi(PROPS[m.group(1)], SPACING[m.group(2)])
+    # (2026.12.6-3) The `px` suffix forms (py-px etc.): 1px steps.
+    m = re.fullmatch(r"(p|px|py|pt|pb|pl|pr|m|mx|my|mt|mb|ml|mr)-px", t)
+    if m:
+        return _multi(PROPS[m.group(1)], "1px")
 
     # --- typography ------------------------------------------------------
     m = re.fullmatch(r"text-\[([0-9.]+)px\]", t)
     if m:
         return f"font-size:{m.group(1)}px;line-height:1.35"
+    # (2026.12.6-3) tabular-nums: the rack's time readout lines up.
+    if t == "tabular-nums":
+        return "font-variant-numeric:tabular-nums"
     m = re.fullmatch(r"text-(\[#[0-9a-fA-F]{3,8}\])", t)
     if m:
         return f"color:{m.group(1)[1:-1]}"
@@ -450,6 +464,8 @@ def css_of(token):
         return f"transition-delay:{m.group(1)}ms"
     if t in CURSORS:
         return CURSORS[t]
+    if t in OUTLINE_NONE:
+        return OUTLINE_NONE[t]
     m = re.fullmatch(r"(scale|rotate)-\[([0-9.]+)(deg)?\]", t)
     if m:
         if m.group(1) == "scale":

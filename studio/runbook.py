@@ -86,7 +86,15 @@ RUNBOOK_OPS = {
     },
     "scope": {
         "fields": "level (global/project/folder), path?, key, value",
-        "does": "set a scoped default: slot_bindings, blockshape, target_size, style, anim_lock, export_formats (the per-track export mapping)",
+        "does": "set a scoped default: slot_bindings, blockshape, target_size, style, anim_lock, export_formats (the per-track export mapping), model_geometry (boxes = the STRATA box-only rule, any = a non-STRATA scope where shaped primitives compile)",
+    },
+    "customize": {
+        "fields": "target (folder or assets), customize (the sections), why?",
+        "does": "full customization batch in one step: the strata.customize.v1 JSON"
+                 " - animation requirements, art style + palette, texture bindings,"
+                 " blockshape, target size, export formats on a folder scope; the"
+                 " per-model animation requirement, track, folder, rename on the"
+                 " assets you name. Previewed section by section, refused parts named",
     },
     "folder": {
         "fields": "path",
@@ -94,7 +102,7 @@ RUNBOOK_OPS = {
     },
     "create": {
         "fields": "name, track, folder?, brief?",
-        "does": "make a new, empty asset of that track (model / prop / texture / structure / flora / sfx - a sound bank - or auto)",
+        "does": "make a new, empty asset of that track (model / prop / texture / structure / flora / sfx - a sound bank - vfx - a visual effects bank - or auto)",
     },
     "compile": {
         "fields": "asset, source, note?",
@@ -139,6 +147,11 @@ RUNBOOK_OPS = {
     "blockshape": {
         "fields": "assets, on",
         "does": "turn one-block-shape mode on or off per asset",
+    },
+    "context": {
+        "fields": "goal, stage? (entry|task|asset), folder? or project?, assets?, track?",
+        "does": "the studio builds its strata.context.v1 package from the LIVE library - build/protocol, the geometry policy, the classification table, the scope's matching assets/folders/textures, every resolved lock and setting with its provenance (stage 'asset' adds the exact sources, bounds, clips and slots). The whole package rides the report. Read-only",
+        "read": True,
     },
     "find": {
         "fields": "assets (or name/folder filter), detail?",
@@ -421,7 +434,7 @@ def plan_runbook(storage, payload: dict, text: str, apply: bool = False,
         # Their FULL data rides the report rows - a count with the names
         # dropped is the bug this whole round exists to kill.
         if op in ("find", "query", "inspect", "validate", "snapshot", "errors",
-                  "size", "lint", "world.validate"):
+                  "size", "lint", "world.validate", "context"):
             try:
                 if op == "find":
                     chk = _check_find(storage, sim, step, title)
@@ -439,6 +452,8 @@ def plan_runbook(storage, payload: dict, text: str, apply: bool = False,
                     chk = _check_lint(step, title)
                 elif op == "world.validate":
                     chk = _check_world_validate(storage, step, title)
+                elif op == "context":
+                    chk = _check_context(storage, sim, step, title)
                 else:
                     chk = _check_snapshot(storage, sim, step, title)
                 rows.append(chk)
@@ -1324,6 +1339,40 @@ def _check_snapshot(storage, sim, step, title):
                   data=metrics, snapshot=True)
 
 
+def _check_context(storage, sim, step, title):
+    """The context package as a plan op - the studio assembles its own
+    strata.context.v1 answer for the task, from the live library. Read-only,
+    identical in preview and apply, the whole package rides the report."""
+    from studio.context import build_context_package
+    payload = dict(step)
+    payload.pop("op", None)
+    # resolve asset names the plan already touched (create steps) so the
+    # package can describe them too
+    names = payload.get("assets") or []
+    if isinstance(names, str):
+        names = [names]
+    resolved = []
+    for nm in names:
+        nm = str(nm).strip()
+        if not nm:
+            continue
+        e = sim.resolve(nm)
+        resolved.append(e["name"] if e else nm)
+    if resolved:
+        payload["assets"] = resolved
+    pkg = build_context_package(storage, payload)
+    scope = (pkg.get("task") or {}).get("scope") or {}
+    bits = [f"stage {pkg.get('stage')}"]
+    lib = pkg.get("library") or {}
+    if lib:
+        bits.append(f"{lib.get('matchingTotal', 0)} matching asset(s)")
+    deep = pkg.get("assets") or []
+    if deep:
+        bits.append(f"{len(deep)} source(s) included")
+    return _mkrow("context", title, True, "the live context package: "
+                  + ", ".join(bits), data=pkg)
+
+
 def _check_find(storage, sim, step, title):
     """The read-only lookup op: "is it there?" answered from real state.
 
@@ -1573,6 +1622,34 @@ def _check_step(storage, sim, step, op, title, notes):
         return _mkrow(op, title, True,
                       f"set {key} as the default for {label}", scope=scope, key=key)
 
+    if op == "customize":
+        # The full-customization step: previewed by the same validator the
+        # customize door uses, so a plan and a hand round can never
+        # disagree about what a section does.
+        from studio.customize import preview_customize
+        obj = {"format": "strata.customize.v1",
+               "target": step.get("target") or {},
+               "customize": step.get("customize") or {},
+               "why": str(step.get("why") or "")}
+        try:
+            pre = preview_customize(storage, obj)
+        except ValueError as exc:
+            return _mkrow(op, title, False, str(exc))
+        n = len(pre["changes"])
+        refused = pre["refusals"]
+        if not n:
+            return _mkrow(op, title, False,
+                          "every section was refused: "
+                          + "; ".join(f"{r['section']}: {r['why']}"
+                                       for r in refused[:3]))
+        detail = (f"{n} change(s): "
+                  + "; ".join(c["what"] for c in pre["changes"][:4])
+                  + ("…" if n > 4 else ""))
+        if refused:
+            detail += f" | REFUSED {len(refused)}: " + "; ".join(
+                f"{r['section']}: {r['why']}" for r in refused[:3])
+        return _mkrow(op, title, True, detail)
+
     if op == "folder":
         path = normalize_folder(step.get("path"))
         if not path:
@@ -1617,6 +1694,25 @@ def _check_step(storage, sim, step, op, title, notes):
         dsl = storage.extract_dsl(source)
         if not dsl:
             return _mkrow(op, title, False, "that source has no design document in it")
+        # THE GEOMETRY PREFLIGHT, in the preview too - a preview may never
+        # promise what an apply refuses (rule strata.geometry.v1). The
+        # policy is resolved for the TARGET'S folder, so an asset a create
+        # step filed into an opened scope compiles under that scope.
+        try:
+            from designbridge import (strata_geometry_lint,
+                                      strata_geometry_refusal)
+            from studio.dsl import detect_kind_from_source
+            if detect_kind_from_source(dsl) == "model":
+                pol = storage.model_geometry_for_folder(
+                    entry.get("folder") or "")
+                violations = strata_geometry_lint(dsl)
+                if violations and pol.get("mode") != "any":
+                    return _mkrow(op, title, False,
+                                  strata_geometry_refusal(violations,
+                                      "set model_geometry to any on that scope"
+                                      " (a scope or customize step)"))
+        except Exception:
+            pass
         res = compile_source(dsl)
         # Key the colours on the id as resolved right now, so a slotmap step
         # later in this same runbook can validate against them whether the
@@ -2164,6 +2260,26 @@ def _exec_step(storage, sim, step, op, row, title, notes):
         storage.set_scope_setting(scope, key, value)
         row(op, title, True, f"{key} default set for {label}")
 
+    elif op == "customize":
+        # The full-customization step, executed: the same apply the
+        # customize door runs, one row per written surface.
+        from studio.customize import apply_customize
+        obj = {"format": "strata.customize.v1",
+               "target": step.get("target") or {},
+               "customize": step.get("customize") or {},
+               "why": str(step.get("why") or "")}
+        try:
+            out = apply_customize(storage, obj)
+        except ValueError as exc:
+            row(op, title, False, str(exc))
+            return
+        for a in (out.get("applied") or []):
+            row(op, title, True, a)
+        sim.touched.update(
+            e["id"] for e in (storage.get_bootstrap_state().get("projects") or {}).values()
+            if any(a.endswith(f"({e['name']}") or f"({e['name']}" in a
+                             for a in (out.get("applied") or [])))
+
     elif op == "resize":
         # The batch resize, in the plan: same storage path the selection
         # door uses, so a plan and a hand round can never disagree.
@@ -2551,6 +2667,17 @@ def _plan_sections(storage, payload: dict):
             "  of guessing, and instead of ask_human stops that only wanted to know",
             "  these answers in the first place.",
             "",
+            "  context   {'op':'context','goal':'reorganise the mobs folder',",
+            "            'folder':'mobs'} - THE CONTEXT PACKAGE: the studio",
+            "            assembles its own strata.context.v1 answer from the LIVE",
+            "            library - build/protocol, the geometry policy, the asset",
+            "            classification table, the scope's matching assets, folders,",
+            "            textures, every resolved lock and setting with its",
+            "            provenance. stage 'entry' is the identity layer, 'task'",
+            "            (default) adds the scope's live state, 'asset' adds the",
+            "            named assets' exact sources, bounds, clips and slots.",
+            "            Begin a fresh session with it, and end every plan with",
+            "            the reads the NEXT decision needs.",
             "  find      {'op':'find','assets':['mob_a','boss']} - tests whether each",
             "            named asset EXISTS; the report says where each lives, its",
             "            track, and names the missing ones.",
@@ -2607,6 +2734,42 @@ def _plan_sections(storage, payload: dict):
             "              {'op':'resize','assets':[...],'factor':0.75} or the compile",
             "              that uses the measured bounds. Never hardcode a size you",
             "              did not read: read it, quote it, then scale it.",
+            "",
+            "  THE SAFE PLANNING PATTERN - how a plan earns its apply",
+            "    1. READ FIRST. Every library task begins with read steps - query",
+            "       for the tree/catalog, find/inspect for the named assets, size",
+            "       before any fit, errors/validate before any repair. Ask for a",
+            "       context package when the session starts; end the plan with",
+            "       the reads the NEXT decision needs, so the following plan",
+            "       starts from data instead of questions.",
+            "    2. ONE KIND OF CHANGE PER PLAN. A reorganisation is a MOVE-ONLY",
+            "       proposal first: query the full tree, inspect the candidates,",
+            "       then move/rename steps with the exact per-asset mapping -",
+            "       never classification + rename + delete + compile mixed into",
+            "       one broad operation. Small batches, with a look between them.",
+            "    3. NEVER DELETE ON SPEC. cleanup and delete need an ask_human",
+            "       with the inventory listed first; legacy folders stay until",
+            "       references and history are understood.",
+            "    4. TASK CONTINUITY. Every plan of one effort carries the SAME",
+            "       taskGroupId + taskTitle, so the automation history reads as",
+            "       one thread and each round finds the previous rounds.",
+            "    5. THE ANSWER IS THE REPORT. If a read would answer it, do not",
+            "       ask_human it; if a report needs a name, quote it from the",
+            "       read data - never infer what you did not read.",
+            "",
+            "  WHICH TRACK - the classification that picks the grammar",
+            "    mobs, elites, bosses, wildlife, NPCs        -> model  (boxmodel rig)",
+            "    machines, weapons, armor, sub-rigs          -> model  (boxmodel rig)",
+            "    3D game/camp props                         -> model  (boxmodel rig)",
+            "    an actual 2D block-face image               -> texture (PNG)",
+            "    large worldgen/geological/anomaly stamps    -> structure (blocks)",
+            "    connected plant/tree geometry              -> flora",
+            "    A brief's label is not its representation: if the brief calls it a",
+            "    'prop' but the runtime thing is a rigged entity, it is a MODEL -",
+            "    report the mismatch in the plan, never silently compile the",
+            "    wrong type. STRATA models are BOXES ONLY (rule strata.geometry.v1):",
+            "    cyl/sphere/dome/cone/pyramid/wedge/hexagon/ngon/prism are refused",
+            "    by every authoring door - curves are stepped box profiles.",
         ]
 
     def library_ops():
@@ -2626,14 +2789,20 @@ def _plan_sections(storage, payload: dict):
             '  create   {"op":"create","name":"guard_drone","track":"model","folder":"mobs/guards",',
             '            "brief":"a hovering prison drone"} - an empty asset. The',
             "             name becomes its id; track is model, prop, texture,",
-            "             structure, sfx (a sound bank) or auto.",
+            "             structure, sfx (a sound bank), vfx (a visual effects",
+            "             bank) or auto.",
             '  compile  {"op":"compile","asset":"guard_drone","source":"<full document>",',
             '            "note":"wider arms"} - the source is a complete design',
             "             document (model/texture/design/structure), exactly as the",
             "             asset prompts teach. It is compiled for real and filed as",
             "             the next revision, PASS or FAIL. Compile the same asset",
             "             several times to iterate; the failing revision keeps its",
-            "             report so the next compile can fix it.",
+            "             report so the next compile can fix it. GEOMETRY POLICY:",
+            "             a MODEL document is BOXES ONLY (strata.geometry.v1) - the",
+            "             preflight refuses cyl/sphere/dome/cone/pyramid/wedge/",
+            "             hexagon/ngon/prism and names the lines; round masses are",
+            "             stepped box profiles. Only a scope whose model_geometry",
+            "             is 'any' (an explicitly non-STRATA workflow) accepts them.",
             "             SELF-CHECK every document before you plan it: say \"run",
             "             checks/self_check_source.py on my reply and paste the",
             "             report back\" - it dry-runs each document through the real",

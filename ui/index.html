@@ -3,12 +3,15 @@
 <head>
 <meta charset="utf-8"/>
 <meta content="width=device-width, initial-scale=1.0" name="viewport"/>
-<!-- THE STUDIO MARK (2026.12.5-2): a real logo in the browser tab - the
-     voxel bridge, served by the studio server itself (no internet needed).
-     SVG for modern Chrome/Firefox, PNG-in-ICO as the fallback. -->
-<link href="/favicon.svg" rel="icon" type="image/svg+xml"/>
-<link href="/favicon.ico" rel="alternate icon"/>
-<link href="/favicon.svg" rel="apple-touch-icon"/>
+<!-- THE STUDIO MARK (2026.12.5-2, rebuilt 2026.12.6-3): a real logo in
+     the browser tab - the voxel bridge, served by the studio server
+     itself (no internet needed). The 2026.12.6-3 rebuild fixes the two
+     things that kept it from showing: the multi-size .ico (16/32/48)
+     replaces the single 48px one some browsers refused, and
+     apple-touch-icon now points at a real PNG. SVG first, ICO fallback. -->
+<link href="/favicon.svg" rel="icon" type="image/svg+xml" sizes="any"/>
+<link href="/favicon.ico" rel="alternate icon" sizes="16x16 32x32 48x48"/>
+<link href="/apple-touch-icon.png" rel="apple-touch-icon"/>
 <meta content="#0d0e12" name="theme-color"/>
 <title>DesignBridge Studio — Spatial CAD IDE</title>
 <link href="https://fonts.googleapis.com" rel="preconnect"/>
@@ -51,8 +54,8 @@
     }
   };
 </script>
-<link rel="stylesheet" href="ui/css/studio.css?v=2026.12.5-4">
-<script>window.DB_BUILD = '2026.12.5-4';</script>
+<link rel="stylesheet" href="ui/css/studio.css?v=2026.12.6-4">
+<script>window.DB_BUILD = '2026.12.6-4';</script>
 </head>
 <body class="h-screen w-screen relative overflow-hidden bg-[#08090c] cad-technical-workbench font-sans antialiased">
 
@@ -175,52 +178,84 @@
     </button>
   </div>
 
-  <!-- Status + THE SEARCH BAR + AUTOMATE — the flexible cluster. The
-       search is no longer a fixed-width door that vanished when the
-       pinned clusters filled the bar: it is a real bar with min-w and
-       flex-1, so spare width flows into it and it can never be crushed.
-       The middle strip left-anchors and clips at its own edge, so
-       AUTOMATE can never be pushed off screen either. -->
-  <div class="pointer-events-auto flex items-center gap-3 glass-pod-panel px-4 py-1.5 rounded-full min-w-0 flex-1 justify-start overflow-hidden">
-    <!-- (2026.12.5-4) Capped at 200px: the header's spare width belongs
-         to THE SEARCH BAR first - a long project name truncates, the
-         full name lives in the project chip and the stage HUD anyway. -->
-    <div class="flex items-center gap-2 pl-1 pr-3 border-r border-white/10 min-w-0 max-w-[200px]">
+  <!-- (2026.12.6-3) THE MIDDLE CONSOLE, RE-BUILT WITH NO DEAD SPACE.
+       The old strip left-anchored everything and capped the search at
+       480px, so on any normal window a third of the console sat EMPTY
+       on the right — a gap with the studio's own readouts missing from
+       it. The rule now:
+
+         [ WHAT'S OPEN ]  [ THE SEARCH — grows into all spare width ]
+         [ THE STAGE — live mode · measured FPS · engine · build ]
+
+       The left cluster is the open asset; the RIGHT cluster is the
+       machine truth, right-anchored, with the search flexing between
+       them — the console is full at every width, and each chip degrades
+       off-screen in a ladder (mode → fps → engine → build) before the
+       search ever gives up its minimum. Nothing overlaps, nothing gaps. -->
+  <div class="pointer-events-auto flex items-center gap-3 glass-pod-panel px-4 py-1.5 rounded-full min-w-0 flex-1 justify-between overflow-hidden">
+    <!-- LEFT: what is open. Capped at 240px — the full name lives in the
+         project chip and the stage HUD anyway. -->
+    <div class="flex items-center gap-2 pl-1 pr-3 border-r border-white/10 min-w-0 max-w-[240px] shrink">
       <span class="relative flex h-2 w-2 shrink-0">
         <span class="absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-0 transition-opacity duration-300" id="header-led-ping" title="flashes once per compile result, otherwise still"></span>
         <span class="relative inline-flex rounded-full h-2 w-2 bg-emerald-400 shadow-[0_0_8px_rgba(16,185,129,0.7)]" id="header-led-dot"></span>
       </span>
-      <span class="font-mono text-xs font-semibold text-white truncate min-w-0" id="header-project-name">—</span>
+      <span class="font-mono text-xs font-semibold text-white truncate min-w-0 cursor-text" id="header-project-name" title="Double-click to rename this asset">—</span>
       <span class="font-mono text-[10.5px] font-semibold px-2 py-0.5 rounded-full bg-white/[0.08] text-zinc-300 border border-white/15 uppercase hidden min-[1800px]:inline-flex" id="header-track-pill">MODEL</span>
-      <span class="font-mono text-[10.5px] font-semibold px-2 py-0.5 rounded-full bg-emerald-950/70 text-emerald-300 border border-emerald-500/30 hidden min-[1800px]:flex items-center gap-1 shadow-glow-emerald" id="header-status-pill">
-        <span class="w-1 h-1 rounded-full bg-emerald-400"></span><span id="header-status-text">WATERTIGHT</span>
+      <!-- (2026.12.6-1) THE VERIFIED TAG IS THE DOT. "VERIFIED" said what
+           the green LED beside the name already says, so when the compile
+           is clean the pill collapses to that dot alone - and only speaks
+           up, red with the count, when something is actually wrong. -->
+      <span class="font-mono text-[10.5px] font-semibold px-2 py-0.5 rounded-full bg-emerald-950/70 text-emerald-300 border border-emerald-500/30 hidden min-[1500px]:inline-flex items-center gap-1 shadow-glow-emerald" id="header-status-pill" title="Compiles clean — verified">
+        <span class="w-1 h-1 rounded-full bg-emerald-400"></span><span id="header-status-text"></span>
       </span>
     </div>
 
-    <!-- THE ERRORS BADGE LIVES HERE (2026.12.5-1): a status, standing
-         with the status cluster, right before the search bar.
+    <!-- THE ERRORS BADGE LIVES HERE: a status, standing with the open
+         asset, right before the search bar.
          71-errors-badge.js inserts it right here. -->
 
-    <!-- (2026.12.5-3) The engine pill and the build stamp are STATUS,
-         so they sit with the status cluster - compact chips, never in
-         the action clusters' way. -->
-    <span class="font-mono text-[10px] font-semibold px-2 py-0.5 rounded-full bg-white/[0.06] text-zinc-400 border border-white/10 cursor-pointer hover:text-white transition-colors hidden min-[1600px]:inline" id="engine-status-pill" title="Storage engine status — click for Studio settings">CONNECTING…</span>
-    <span class="font-mono text-[10px] font-semibold px-2 py-0.5 rounded-full bg-white/[0.06] text-zinc-400 border border-white/10 cursor-pointer hover:text-white transition-colors hidden min-[1700px]:inline" id="build-stamp" title="UI build: 2026.12.5-4. If this is older than the bundle you just unzipped, the page is stale — hard-refresh with Ctrl+Shift+R (Cmd+Shift+R on Mac). Click for the changelog.">BUILD 12.5-4</span>
-
-    <button class="flex items-center gap-2 flex-1 min-w-[130px] max-w-[480px] px-3 py-1 rounded-full bg-black/30 hover:bg-black/45 border border-white/10 hover:border-white/20 font-mono text-[11px] text-zinc-400 hover:text-zinc-200 tactile-btn justify-start" id="cmd-k-btn" title="Search everything — actions, assets, folders, source (Ctrl+K)">
+    <!-- MIDDLE: THE SEARCH — THE CONSOLE'S COMMAND BAR. It is the
+         flexible element and it takes ALL the spare width (the way a
+         real console's command line does), so the bar can never grow a
+         gap at any window: min 130px so it can never be crushed, and no
+         low cap — a wide search bar reads as a console, an empty band
+         reads as broken layout. -->
+    <button class="flex items-center gap-2 flex-1 min-w-[130px] max-w-[1100px] px-3 py-1 rounded-full bg-black/30 hover:bg-black/45 border border-white/10 hover:border-white/20 font-mono text-[11px] text-zinc-400 hover:text-zinc-200 tactile-btn justify-start" id="cmd-k-btn" title="Search everything — actions, assets, folders, source (Ctrl+K)">
       <span class="material-symbols-outlined text-[14px] shrink-0">search</span>
       <span class="truncate flex-1 text-left opacity-80">Search assets, actions, folders…</span>
       <kbd class="px-1.5 py-0.5 rounded bg-white/10 text-[10.5px] text-zinc-300 border border-white/10 font-mono shrink-0 hidden min-[1500px]:inline">⌘K</kbd>
     </button>
 
-    <!-- THE AUTOMATE DOOR (2026.12.4-10): the Plan Studio opens from
-         anywhere, always visible. -->
-    <button class="flex items-center gap-1.5 px-3 py-1 rounded-full bg-amber-400/[0.14] hover:bg-amber-400/25 border border-amber-400/30 text-amber-200 hover:text-amber-100 font-mono text-[11px] font-semibold tactile-btn shrink-0" id="top-automate-btn" title="PLAN STUDIO / AUTOMATION — the AI's scope & prompt, the paste box and RUN, all on one screen">
-      <span class="material-symbols-outlined text-[14px]">auto_awesome</span>
-      <span class="hidden min-[1300px]:inline">AUTOMATE</span>
-    </button>
+    <!-- (2026.12.6-3) RIGHT: THE STAGE — right-anchored, always filling
+         the console's right end. The MODE chip is the live surface (and
+         a real switch: it opens the mode menu); the FPS chip is measured
+         by the render loop and opens THE PROFILER; the engine pill and
+         the build stamp say where the truth lives. -->
+    <div class="flex items-center gap-2 pr-1 min-w-0 shrink-0">
+      <button class="flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-white/[0.06] hover:bg-white/[0.14] border border-white/10 font-mono text-[10px] font-semibold text-zinc-300 hover:text-white transition-colors tactile-btn hidden min-[1280px]:inline-flex" id="header-mode-chip" title="The live surface — click to switch (the bottom dock's rail does the same)">
+        <span class="material-symbols-outlined text-[13px] text-zinc-400">view_in_ar</span>
+        <span id="header-mode-label">BUILD</span>
+        <span class="material-symbols-outlined text-[13px] text-zinc-500">expand_more</span>
+      </button>
+      <button class="flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-white/[0.06] hover:bg-white/[0.14] border border-white/10 font-mono text-[10px] font-semibold text-emerald-300/90 hover:text-emerald-200 transition-colors tactile-btn hidden min-[1366px]:inline-flex" id="header-fps-chip" title="Frames per second, measured in the render loop — click for THE PROFILER">
+        <span class="w-1.5 h-1.5 rounded-full bg-emerald-400"></span>
+        <span id="header-fps-value">—</span>
+      </button>
+      <span class="font-mono text-[10px] font-semibold px-2 py-0.5 rounded-full bg-white/[0.06] text-zinc-400 border border-white/10 cursor-pointer hover:text-white transition-colors hidden min-[1500px]:inline" id="engine-status-pill" title="Storage engine status — click for Studio settings">CONNECTING…</span>
+      <span class="font-mono text-[10px] font-semibold px-2 py-0.5 rounded-full bg-white/[0.06] text-zinc-400 border border-white/10 cursor-pointer hover:text-white transition-colors hidden min-[1600px]:inline" id="build-stamp" title="UI build: 2026.12.6-4. If this is older than the bundle you just unzipped, the page is stale — hard-refresh with Ctrl+Shift+R (Cmd+Shift+R on Mac). Click for the changelog.">BUILD 12.6-4</span>
+    </div>
 
-    <!-- THE CTX BAR IS GONE (2026.12.5-1) — it explained nothing. -->
+    <!-- (2026.12.6-1) THE AUTOMATE DOOR IS GONE FROM THE HEADER. It was
+         the third copy of the same switch: the right slab's CAD / AUTO /
+         SCENE / WORLD toggle and the bottom dock's mode rail both open the
+         AI round trip, so the header copy was pure duplication eating the
+         bar's width. The Plan Studio stays reachable from the AUTO
+         surface and the command palette (Ctrl+K). -->
+    <!-- (2026.12.6-1) THE PROMPTS KEY LIVES IN THE RIGHT SLAB'S PROMPTS TAB
+         ONLY - one home per feature, no duplicate buttons on the bar. The
+         popup palette is still Ctrl+P, and the tab carries the PASTE ANY
+         REPLY door that used to justify the header copy. -->
   </div>
 
   <!-- Viewport mode & blueprint toggle -->
@@ -231,11 +266,11 @@
          the three buttons into #hist-cluster. Ctrl+Z / Ctrl+Y remain. -->
     <div class="flex items-center gap-0.5 glass-pod-panel p-1 rounded-full shrink-0" id="hist-cluster" title="The undo journal — Ctrl+Z / Ctrl+Y do the same"></div>
 
-    <button class="flex items-center gap-2 px-3.5 py-1.5 rounded-full glass-pod-panel text-zinc-300 hover:text-white border border-white/15 tactile-btn shrink-0" id="toggle-2d-ortho-btn" title="Toggle 2D orthographic blueprints">
-      <span class="material-symbols-outlined text-[15px] text-zinc-300">square_foot</span>
-      <span class="font-mono text-[11px] font-semibold tracking-wide hidden min-[1600px]:inline">2D_ORTHO_VIEWS</span>
-      <span class="w-1.5 h-1.5 rounded-full bg-emerald-400 shadow-[0_0_6px_#10b981]" id="ortho-status-dot"></span>
-    </button>
+    <!-- (2026.12.6-1) THE 2D ORTHO BUTTON LEFT THE HEADER: the blueprint
+         strip carries its own MINIMIZE and its own collapsed pill right
+         above the bottom dock - where the operator's eyes already are -
+         so the header copy was a duplicate home. The strip's pill and
+         the command palette (Ctrl+K, "ortho") keep working. -->
 
     <!-- (2026.12.5-3) The BRANCHES pill moved out of the header: the
          branch map is the VERSIONS domain, so the button now lives in
@@ -466,18 +501,40 @@
          WEBGL_debug_renderer_info extension, and the heap from
          performance.memory where the browser exposes it. Each of the three
          sections folds on its own, and the whole engine folds to its
-         title bar. -->
+         title bar.
+         (2026.12.6-1) TWO NEW KEYS ON THE TITLE ROW:
+           PROFILER - the RAM/CPU window: heap history, long tasks,
+                      event-loop lag, render quality, idle throttle.
+           DETACH   - pops the card out as a floating, draggable window, so
+                      the left pod gets its vertical space back and the
+                      numbers live wherever the operator wants them. DOCK
+                      BACK returns it home. -->
+    <!-- The card's home slot: when the hardware buffer is DETACHED, this
+         sentinel remembers where it came from so DOCK BACK can put it
+         back. -->
+    <div data-hw-home hidden></div>
     <div class="mt-3 p-3 rounded-2xl bg-black/60 border border-white/[0.1] shadow-glass-well flex flex-col gap-2 relative overflow-hidden shrink-0" id="hw-buffer-card">
       <div class="absolute top-0 left-0 right-0 h-[1.5px] bg-white/[0.06] overflow-hidden">
         <div class="w-20 h-full bg-gradient-to-r from-transparent via-emerald-400 to-transparent animate-bus"></div>
       </div>
-      <div class="flex items-center justify-between font-mono text-[10.5px]">
-        <div class="flex items-center gap-1.5 cursor-pointer select-none tactile-btn" id="hw-toggle" title="Fold the hardware buffer to its title bar (H)">
+      <div class="flex items-center justify-between font-mono text-[10.5px] gap-1.5">
+        <div class="flex items-center gap-1.5 cursor-pointer select-none tactile-btn min-w-0" id="hw-toggle" title="Fold the hardware buffer to its title bar (H)">
           <span class="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-tech-pulse text-emerald-400"></span>
           <span class="text-zinc-300 uppercase font-semibold">HARDWARE BUFFER</span>
           <span class="material-symbols-outlined text-[13px] text-zinc-500" id="hw-chevron">expand_less</span>
         </div>
-        <span class="text-zinc-400 font-mono text-[9.5px] bg-white/[0.05] px-1.5 py-0.5 rounded border border-white/10" id="hw-fps-chip" title="Frames per second, measured in the render loop">— FPS</span>
+        <div class="flex items-center gap-1 shrink-0">
+          <button class="w-6 h-6 rounded-full bg-white/[0.06] hover:bg-white/[0.16] border border-white/10 flex items-center justify-center text-zinc-400 hover:text-white tactile-btn" id="hw-profiler-btn" title="THE PROFILER — RAM history, long tasks, event-loop lag, render quality. Where the memory goes and what to do about it">
+            <span class="material-symbols-outlined text-[13px]">monitoring</span>
+          </button>
+          <button class="w-6 h-6 rounded-full bg-white/[0.06] hover:bg-white/[0.16] border border-white/10 flex items-center justify-center text-zinc-400 hover:text-white tactile-btn hidden" id="hw-dock-back-btn" title="Return the hardware buffer to the left pod">
+            <span class="material-symbols-outlined text-[13px]">undo</span>
+          </button>
+          <button class="w-6 h-6 rounded-full bg-white/[0.06] hover:bg-white/[0.16] border border-white/10 flex items-center justify-center text-zinc-400 hover:text-white tactile-btn" id="hw-detach-btn" title="Pop the hardware buffer out — a floating window you can drag anywhere, and the left pod gets its space back">
+            <span class="material-symbols-outlined text-[13px]">open_in_new</span>
+          </button>
+          <span class="text-zinc-400 font-mono text-[9.5px] bg-white/[0.05] px-1.5 py-0.5 rounded border border-white/10 ml-1" id="hw-fps-chip" title="Frames per second, measured in the render loop">— FPS</span>
+        </div>
       </div>
       <div class="flex flex-col gap-1.5 font-mono" id="hw-body">
         <!-- Section 1: the render loop -->
@@ -958,7 +1015,15 @@
 
       <!-- Direct prompt injection bar -->
       <div class="pt-2 border-t border-white/[0.08] flex flex-col gap-2">
-        <div class="flex items-center gap-1.5 overflow-x-auto pb-0.5" id="quick-chips-row"></div>
+        <!-- (2026.12.6-3) THE CHIPS STAY ON ONE LINE, and the row SCROLLS
+             — with the plain mouse wheel. The 12.6-1 fix wrapped the row,
+             but the second wrapped line landed ON the bulk bar below it
+             (the peek well's rows are a fixed stack, so the wrap had no
+             reserved space) — an overlap, which is worse than a scroll.
+             The row never grows, and the wheel handler (17-wiring.js)
+             turns vertical wheel motion into horizontal scrolling, the
+             same law as the tabs strip. -->
+        <div class="flex items-center gap-1.5 pb-0.5 overflow-x-auto" id="quick-chips-row" style="scrollbar-width:thin"></div>
         <div class="flex items-center gap-2">
           <input class="flex-1 px-3.5 py-1.5 rounded-full recessed-well font-mono text-xs transition-colors" id="prompt-input" placeholder="Quick add to your request…" type="text"/>
           <button class="px-3.5 py-1.5 rounded-full bg-white/15 hover:bg-white/25 border border-white/20 text-white font-mono text-xs font-semibold tactile-btn" id="build-prompt-btn" title="Append this line to your request above">ADD</button>
@@ -1254,12 +1319,18 @@
             </div>
             <span class="font-mono text-[9.5px] text-zinc-500 shrink-0">switch any time</span>
           </div>
-          <div class="grid grid-cols-6 gap-1 p-1 rounded-2xl recessed-well">
+          <div class="grid grid-cols-4 gap-1 p-1 rounded-2xl recessed-well">
             <button class="track-btn py-1.5 rounded-xl font-mono text-[9.5px] font-semibold tactile-btn" data-track="auto">AUTO</button>
             <button class="track-btn py-1.5 rounded-xl font-mono text-[9.5px] font-semibold tactile-btn" data-track="model">MODEL</button>
             <button class="track-btn py-1.5 rounded-xl font-mono text-[9.5px] font-semibold tactile-btn" data-track="prop">PROP</button>
             <button class="track-btn py-1.5 rounded-xl font-mono text-[9.5px] font-semibold tactile-btn" data-track="texture">TEX</button>
             <button class="track-btn py-1.5 rounded-xl font-mono text-[9.5px] font-semibold tactile-btn" data-track="structure">BUILD</button>
+            <!-- (2026.12.6-2) VFX AND SFX ARE TWO OPTIONS. "it should be VFX
+                 for SFX... it should be visual not sound effect... just split
+                 the ui options into two so like select them." The visuals sit
+                 first because they are the important part; the sound bank
+                 stays beside it for later. -->
+            <button class="track-btn py-1.5 rounded-xl font-mono text-[9.5px] font-semibold tactile-btn" data-track="vfx" title="A visual effects bank: named particle effects by recipe, previewed live on the stage, exported as engine-readable JSON">VFX</button>
             <button class="track-btn py-1.5 rounded-xl font-mono text-[9.5px] font-semibold tactile-btn" data-track="sfx" title="A sound bank: named cues by synthesis, previewed in the studio, exported as real WAV files">SFX</button>
           </div>
           <p class="font-mono text-[10px] text-zinc-400 leading-snug" id="track-note">&mdash;</p>
@@ -1769,10 +1840,18 @@
       <button class="w-8 h-8 rounded-full bg-white/15 hover:bg-white/25 active:bg-white/30 border border-white/20 flex items-center justify-center text-white shadow-sm tactile-btn shrink-0" id="play-pause-btn" title="Play / pause (Space)">
         <span class="material-symbols-outlined text-[17px]">pause</span>
       </button>
-      <div class="flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-black/50 border border-white/[0.08] font-mono text-[11px] font-medium text-zinc-300 shadow-glass-well shrink-0">
+      <!-- (2026.12.6-1) THE CLIP CHIP IS A DOOR. The bare <select> hid the
+           clips behind a browser dropdown with no details, no preview and
+           no edit - "where do I even see the animations?" Clicking the chip
+           opens the real clip picker instead: every clip with its duration,
+           keys, bones and events, hover-to-preview on the stage, and the
+           pencil that edits the clip's own lines. 82-clip-picker.js wires
+           it; the select stays for keyboard and compactness. -->
+      <div class="flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-black/50 border border-white/[0.08] font-mono text-[11px] font-medium text-zinc-300 shadow-glass-well shrink-0 cursor-pointer hover:border-white/25 transition-colors tactile-btn" id="anim-chip-btn" title="The animation clips on this asset — click to browse, hover to preview, pencil to edit">
         <span class="w-1.5 h-1.5 rounded-full bg-emerald-400" id="anim-dot"></span>
         <span id="anim-name-label">static</span>
         <select class="hidden bg-transparent font-mono text-[11px] text-zinc-200 focus:outline-none cursor-pointer" id="anim-clip-select" title="Which clip to play"></select>
+        <span class="material-symbols-outlined text-[13px] text-zinc-500">expand_more</span>
       </div>
       <div class="flex items-center gap-1 px-1.5 py-0.5 rounded-full bg-black/50 border border-white/[0.08] font-mono text-[10.5px] text-zinc-400 shadow-glass-well shrink-0" title="Playback speed — events, fx and hit-stop scale with it, so an attack-speed upgrade is a setting, not a re-author">
         <span class="material-symbols-outlined text-[13px] text-zinc-500">speed</span>
@@ -1790,37 +1869,39 @@
       <button class="w-7 h-7 rounded-full bg-white/[0.08] hover:bg-white/[0.16] border border-white/15 flex items-center justify-center text-zinc-400 hover:text-white tactile-btn" id="vfx-sfx-btn" title="Toggle synthesized cue blips (timing preview, not the real sound)">
         <span class="material-symbols-outlined text-[14px]">graphic_eq</span>
       </button>
-      <div class="flex-1 flex items-center gap-2">
-        <span class="font-mono text-[11px] font-medium text-zinc-300 shrink-0 w-10" id="scrubber-time">0.00s</span>
-        <div class="flex-1 h-2 rounded-full bg-black/60 border border-white/[0.08] shadow-glass-well relative flex items-center cursor-pointer group" id="timeline-scrubber">
-          <div class="h-full bg-gradient-to-r from-zinc-300 to-white rounded-full shadow-[0_0_8px_rgba(255,255,255,0.4)]" id="scrubber-fill" style="width:0%"></div>
-          <div class="w-3.5 h-3.5 rounded-full bg-white border border-zinc-400 shadow-md -ml-1.5 transition-transform group-hover:scale-125" id="scrubber-knob"></div>
+      <!-- (2026.12.6-3) THE ANIMATION RACK — a video-player rack, not a
+           bare progress bar. The scrubber keeps its place, but over it
+           and under it the clip tells the truth: the event diamonds the
+           engine already drew, a KEY TICK row (one thin mark per bone
+           key, grouped where they land), and a readout in whole seconds
+           and milliseconds (0.000 s / 0.500 s). Hover anywhere on the
+           track for the exact time under the pointer. 89-anim-rack.js
+           builds the layers; the base track stays right here. -->
+      <div class="flex-1 flex items-center gap-2" id="anim-rack-cluster">
+        <span class="font-mono text-[11px] font-medium text-zinc-300 shrink-0 tabular-nums" id="scrubber-time">0.000s</span>
+        <div class="flex-1 flex flex-col justify-center min-w-0" id="anim-rack-track">
+          <div class="flex-1 h-2 rounded-full bg-black/60 border border-white/[0.08] shadow-glass-well relative flex items-center cursor-pointer group" id="timeline-scrubber">
+            <div class="h-full bg-gradient-to-r from-zinc-300 to-white rounded-full shadow-[0_0_8px_rgba(255,255,255,0.4)]" id="scrubber-fill" style="width:0%"></div>
+            <div class="w-3.5 h-3.5 rounded-full bg-white border border-zinc-400 shadow-md -ml-1.5 transition-transform group-hover:scale-125" id="scrubber-knob"></div>
+          </div>
+          <div class="relative h-[5px] mt-[3px] rounded-full overflow-hidden" id="rack-keys-row" title="One tick per bone key on the clip"></div>
         </div>
-        <span class="font-mono text-[11px] text-zinc-500 shrink-0" id="scrubber-total">0.50s</span>
+        <span class="font-mono text-[11px] text-zinc-500 shrink-0 tabular-nums" id="scrubber-total">0.500s</span>
       </div>
     </div>
 
-    <!-- Machined export keys -->
+    <!-- (2026.12.6-3) THE ONE EXPORT KEY. Six export keys used to line
+         the dock's right end (GLB · OBJ · JSON · CUES · ZIP · repo) — a
+         wall of buttons where most of them were wrong for whatever was
+         on stage at the time. One key now: EXPORT opens THE EXPORT MENU
+         (88-export-menu.js) — the settings-driven mapping first, every
+         format with a plain-words row of what it is, the bundles, and
+         the whole-repository zip. The formats themselves did not
+         change, only the door into them. -->
     <div class="flex items-center gap-2">
-      <div class="flex items-center gap-1 bg-black/50 p-1 rounded-full border border-white/[0.08] shadow-glass-well" id="export-key-row">
-        <button class="export-btn flex items-center gap-1.5 px-3 py-1 rounded-full bg-white/[0.06] hover:bg-white/[0.14] border border-white/10 text-zinc-300 hover:text-white font-mono text-[11px] font-medium tactile-btn" data-format="glb" title="Export binary glTF">
-          <span class="w-1.5 h-1.5 rounded-full bg-emerald-400"></span><span>GLB</span>
-        </button>
-        <button class="export-btn flex items-center gap-1.5 px-3 py-1 rounded-full bg-white/[0.06] hover:bg-white/[0.14] border border-white/10 text-zinc-300 hover:text-white font-mono text-[11px] font-medium tactile-btn" data-format="obj" title="Export Wavefront OBJ">
-          <span class="w-1.5 h-1.5 rounded-full bg-zinc-300"></span><span>OBJ</span>
-        </button>
-        <button class="export-btn flex items-center gap-1.5 px-3 py-1 rounded-full bg-white/[0.06] hover:bg-white/[0.14] border border-white/10 text-zinc-300 hover:text-white font-mono text-[11px] font-medium tactile-btn" data-format="json" title="Export engine-native JSON">
-          <span class="w-1.5 h-1.5 rounded-full bg-zinc-400"></span><span>JSON</span>
-        </button>
-        <button class="export-btn flex items-center gap-1.5 px-3 py-1 rounded-full bg-white/[0.06] hover:bg-white/[0.14] border border-white/10 text-zinc-300 hover:text-white font-mono text-[11px] font-medium tactile-btn" data-format="cues" title="Export the event cue sheet (what fires, when — for audio and gameplay)">
-          <span class="w-1.5 h-1.5 rounded-full bg-amber-300"></span><span>CUES</span>
-        </button>
-      </div>
-      <button class="export-btn flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-white hover:bg-zinc-100 text-zinc-950 font-mono text-xs font-semibold shadow-glow-white tactile-btn" data-format="zip" title="Download the full revision bundle">
-        <span class="material-symbols-outlined text-[15px]">archive</span><span>ZIP</span>
-      </button>
-      <button class="export-btn w-7 h-7 rounded-full bg-white/[0.08] hover:bg-white/[0.16] border border-white/15 flex items-center justify-center text-zinc-400 hover:text-white tactile-btn" data-format="repo" title="Download the whole project repository">
-        <span class="material-symbols-outlined text-[14px]">folder_zip</span>
+      <button class="flex items-center gap-1.5 px-4 py-1.5 rounded-full bg-white hover:bg-zinc-100 text-zinc-950 font-mono text-xs font-semibold shadow-glow-white tactile-btn" id="dock-export-btn" title="The export menu — every format this asset can become, the settings-driven mapping first">
+        <span class="material-symbols-outlined text-[15px]">download</span><span class="hidden min-[1500px]:inline">EXPORT</span>
+        <span class="material-symbols-outlined text-[13px] text-zinc-500">expand_more</span>
       </button>
       <button class="w-7 h-7 rounded-full bg-white/[0.08] hover:bg-white/[0.16] border border-white/15 flex items-center justify-center text-zinc-400 hover:text-white tactile-btn" id="min-bottom-dock" title="Collapse dock">
         <span class="material-symbols-outlined text-[14px]">expand_more</span>
@@ -1981,6 +2062,25 @@
         <span class="font-mono text-[10.5px] text-zinc-400 leading-snug">
           Rooms, colonnades, stairs and collapse, written as volumes rather than cells.
           Compiles to the engine's Core 12 forms and its 64-bit cell record.
+        </span>
+      </div>
+    </button>
+    <!-- (2026.12.6-2) THE VFX CARD. "it should be VFX for SFX. it should
+         be visual not sound effect... the important part is the visuals.
+         the sound can be addressed later." So the door a new asset comes
+         through offers TWO sibling banks now: the VFX bank first - named
+         particle effects by recipe, previewed live, exported as JSON -
+         and the sound bank beside it, unchanged, for when audio matters. -->
+    <button class="new-track-card p-3 rounded-2xl glass-card-item text-left flex items-center gap-3" data-track="vfx" title="A visual effects bank: named particle effects by recipe, previewed live on the stage, exported as engine-readable JSON">
+      <div class="w-8 h-8 rounded-lg bg-amber-400/10 border border-amber-400/25 flex items-center justify-center text-amber-300 shrink-0">
+        <span class="material-symbols-outlined text-[17px]">flare</span>
+      </div>
+      <div class="flex flex-col gap-0.5 min-w-0">
+        <span class="font-mono text-[11px] font-bold text-white">VFX BANK &mdash; VISUAL EFFECTS BY RECIPE</span>
+        <span class="font-mono text-[10.5px] text-zinc-400 leading-snug">
+          Named effects (sparks, shockwaves, explosions, smoke, auras...) tuned by numbers,
+          previewed live - looping on the card and full-size on the stage - exported as
+          engine-readable JSON. No particle assets to source.
         </span>
       </div>
     </button>
@@ -2601,6 +2701,8 @@
           <option value="prop">CAD PROP</option>
           <option value="texture">TEXTURE</option>
           <option value="structure">STRUCTURE</option>
+          <option value="vfx">VFX BANK &mdash; visual effects</option>
+          <option value="sfx">SOUND BANK &mdash; audio</option>
         </select>
       </div>
       <div>
@@ -2926,90 +3028,127 @@
 
 <!-- The Studio app: ordered classic scripts sharing one scope.
      01-api.js loads first, 45-boot.js last. See ui/js/ headers. -->
-<script src="ui/js/01-api.js?v=2026.12.5-4"></script>
-<script src="ui/js/02-state.js?v=2026.12.5-4"></script>
-<script src="ui/js/03-ui-kit.js?v=2026.12.5-4"></script>
-<script src="ui/js/03b-combo.js?v=2026.12.5-4"></script>
-<script src="ui/js/04-pods.js?v=2026.12.5-4"></script>
-<script src="ui/js/05-stage-core.js?v=2026.12.5-4"></script>
-<script src="ui/js/06-lit-mode.js?v=2026.12.5-4"></script>
-<script src="ui/js/07-slot-textures.js?v=2026.12.5-4"></script>
-<script src="ui/js/08-build-inspector.js?v=2026.12.5-4"></script>
-<script src="ui/js/09-stage-bar.js?v=2026.12.5-4"></script>
-<script src="ui/js/10-blueprints.js?v=2026.12.5-4"></script>
-<script src="ui/js/11-components.js?v=2026.12.5-4"></script>
-<script src="ui/js/12-prompt-engine.js?v=2026.12.5-4"></script>
-<script src="ui/js/13-dsl-well.js?v=2026.12.5-4"></script>
-<script src="ui/js/14-style-controls.js?v=2026.12.5-4"></script>
-<script src="ui/js/15-render.js?v=2026.12.5-4"></script>
-<script src="ui/js/16-crud.js?v=2026.12.5-4"></script>
-<script src="ui/js/17-wiring.js?v=2026.12.5-4"></script>
-<script src="ui/js/18-tracks.js?v=2026.12.5-4"></script>
-<script src="ui/js/19-forms.js?v=2026.12.5-4"></script>
-<script src="ui/js/20-reuse.js?v=2026.12.5-4"></script>
-<script src="ui/js/21-selection.js?v=2026.12.5-4"></script>
-<script src="ui/js/21b-filing.js?v=2026.12.5-4"></script>
-<script src="ui/js/22-bulk-create.js?v=2026.12.5-4"></script>
-<script src="ui/js/23-batch-prompts.js?v=2026.12.5-4"></script>
-<script src="ui/js/24-hover-preview.js?v=2026.12.5-4"></script>
-<script src="ui/js/25-intake.js?v=2026.12.5-4"></script>
-<script src="ui/js/26-rename.js?v=2026.12.5-4"></script>
-<script src="ui/js/27-ctx-menu.js?v=2026.12.5-4"></script>
-<script src="ui/js/28-versions.js?v=2026.12.5-4"></script>
-<script src="ui/js/29-split.js?v=2026.12.5-4"></script>
-<script src="ui/js/30-selbar.js?v=2026.12.5-4"></script>
-<script src="ui/js/31-find.js?v=2026.12.5-4"></script>
-<script src="ui/js/32-ask-dialogs.js?v=2026.12.5-4"></script>
-<script src="ui/js/33-dragdrop.js?v=2026.12.5-4"></script>
-<script src="ui/js/34-jsonpick.js?v=2026.12.5-4"></script>
-<script src="ui/js/35-animate.js?v=2026.12.5-4"></script>
-<script src="ui/js/36-setup-groups.js?v=2026.12.5-4"></script>
-<script src="ui/js/37-palettes.js?v=2026.12.5-4"></script>
-<script src="ui/js/38-prompt-shelf.js?v=2026.12.5-4"></script>
-<script src="ui/js/39-textures-slots.js?v=2026.12.5-4"></script>
-<script src="ui/js/40-texture-library.js?v=2026.12.5-4"></script>
-<script src="ui/js/41-blockplan.js?v=2026.12.5-4"></script>
-<script src="ui/js/42-workspaces.js?v=2026.12.5-4"></script>
-<script src="ui/js/43-blockshape-mode.js?v=2026.12.5-4"></script>
-<script src="ui/js/44-slotmap-doors.js?v=2026.12.5-4"></script>
-<script src="ui/js/46-runbook.js?v=2026.12.5-4"></script>
-<script src="ui/js/47-scoped-defaults.js?v=2026.12.5-4"></script>
-<script src="ui/js/48-plan-runner.js?v=2026.12.5-4"></script>
-<script src="ui/js/50-scene-mode.js?v=2026.12.5-4"></script>
-<script src="ui/js/51-automate-panel.js?v=2026.12.5-4"></script>
-<script src="ui/js/52-vfx.js?v=2026.12.5-4"></script>
-<script src="ui/js/53-prompt-palette.js?v=2026.12.5-4"></script>
-<script src="ui/js/54-batch-mapping.js?v=2026.12.5-4"></script>
-<script src="ui/js/56-clipboard-keys.js?v=2026.12.5-4"></script>
-<script src="ui/js/57-light-controls.js?v=2026.12.5-4"></script>
-<script src="ui/js/58-automate-extras.js?v=2026.12.5-4"></script>
-<script src="ui/js/59-style-locks-page.js?v=2026.12.5-4"></script>
-<script src="ui/js/60-bulk-bar.js?v=2026.12.5-4"></script>
-<script src="ui/js/61-feature-matrix.js?v=2026.12.5-4"></script>
-<script src="ui/js/62-hw-stats.js?v=2026.12.5-4"></script>
-<script src="ui/js/63-world-builder.js?v=2026.12.5-4"></script>
-<script src="ui/js/64-dates-stats.js?v=2026.12.5-4"></script>
-<script src="ui/js/65-texture-shapes.js?v=2026.12.5-4"></script>
-<script src="ui/js/66-identity-card.js?v=2026.12.5-4"></script>
-<script src="ui/js/67-plan-steps.js?v=2026.12.5-4"></script>
-<script src="ui/js/68-setup-applied.js?v=2026.12.5-4"></script>
-<script src="ui/js/69-batch-fix.js?v=2026.12.5-4"></script>
-<script src="ui/js/70-selbatch.js?v=2026.12.5-4"></script>
-<script src="ui/js/71-errors-badge.js?v=2026.12.5-4"></script>
-<script src="ui/js/72-texgroups.js?v=2026.12.5-4"></script>
-<script src="ui/js/73-windows.js?v=2026.12.5-4"></script>
-<script src="ui/js/74-project-vcs.js?v=2026.12.5-4"></script>
-<script src="ui/js/75-world-light.js?v=2026.12.5-4"></script>
-<script src="ui/js/76-parts-batch.js?v=2026.12.5-4"></script>
-<script src="ui/js/77-sfx-track.js?v=2026.12.5-4"></script>
-<script src="ui/js/78-scene-timeline.js?v=2026.12.5-4"></script>
-<script src="ui/js/79-settings-page.js?v=2026.12.5-4"></script>
-<script src="ui/js/80-export-jobs.js?v=2026.12.5-4"></script>
-<script src="ui/js/81-history-ui.js?v=2026.12.5-4"></script>
+<script src="ui/js/01-api.js?v=2026.12.6-4"></script>
+<script src="ui/js/02-state.js?v=2026.12.6-4"></script>
+<script src="ui/js/03-ui-kit.js?v=2026.12.6-4"></script>
+<script src="ui/js/03b-combo.js?v=2026.12.6-4"></script>
+<script src="ui/js/04-pods.js?v=2026.12.6-4"></script>
+<script src="ui/js/05-stage-core.js?v=2026.12.6-4"></script>
+<script src="ui/js/06-lit-mode.js?v=2026.12.6-4"></script>
+<script src="ui/js/07-slot-textures.js?v=2026.12.6-4"></script>
+<script src="ui/js/08-build-inspector.js?v=2026.12.6-4"></script>
+<script src="ui/js/09-stage-bar.js?v=2026.12.6-4"></script>
+<script src="ui/js/10-blueprints.js?v=2026.12.6-4"></script>
+<script src="ui/js/11-components.js?v=2026.12.6-4"></script>
+<script src="ui/js/12-prompt-engine.js?v=2026.12.6-4"></script>
+<script src="ui/js/13-dsl-well.js?v=2026.12.6-4"></script>
+<script src="ui/js/14-style-controls.js?v=2026.12.6-4"></script>
+<script src="ui/js/15-render.js?v=2026.12.6-4"></script>
+<script src="ui/js/16-crud.js?v=2026.12.6-4"></script>
+<script src="ui/js/17-wiring.js?v=2026.12.6-4"></script>
+<script src="ui/js/18-tracks.js?v=2026.12.6-4"></script>
+<script src="ui/js/19-forms.js?v=2026.12.6-4"></script>
+<script src="ui/js/20-reuse.js?v=2026.12.6-4"></script>
+<script src="ui/js/21-selection.js?v=2026.12.6-4"></script>
+<script src="ui/js/21b-filing.js?v=2026.12.6-4"></script>
+<script src="ui/js/22-bulk-create.js?v=2026.12.6-4"></script>
+<script src="ui/js/23-batch-prompts.js?v=2026.12.6-4"></script>
+<script src="ui/js/24-hover-preview.js?v=2026.12.6-4"></script>
+<script src="ui/js/25-intake.js?v=2026.12.6-4"></script>
+<script src="ui/js/26-rename.js?v=2026.12.6-4"></script>
+<script src="ui/js/27-ctx-menu.js?v=2026.12.6-4"></script>
+<script src="ui/js/28-versions.js?v=2026.12.6-4"></script>
+<script src="ui/js/29-split.js?v=2026.12.6-4"></script>
+<script src="ui/js/30-selbar.js?v=2026.12.6-4"></script>
+<script src="ui/js/31-find.js?v=2026.12.6-4"></script>
+<script src="ui/js/32-ask-dialogs.js?v=2026.12.6-4"></script>
+<script src="ui/js/33-dragdrop.js?v=2026.12.6-4"></script>
+<script src="ui/js/34-jsonpick.js?v=2026.12.6-4"></script>
+<script src="ui/js/35-animate.js?v=2026.12.6-4"></script>
+<script src="ui/js/36-setup-groups.js?v=2026.12.6-4"></script>
+<script src="ui/js/37-palettes.js?v=2026.12.6-4"></script>
+<script src="ui/js/38-prompt-shelf.js?v=2026.12.6-4"></script>
+<script src="ui/js/39-textures-slots.js?v=2026.12.6-4"></script>
+<script src="ui/js/40-texture-library.js?v=2026.12.6-4"></script>
+<script src="ui/js/41-blockplan.js?v=2026.12.6-4"></script>
+<script src="ui/js/42-workspaces.js?v=2026.12.6-4"></script>
+<script src="ui/js/43-blockshape-mode.js?v=2026.12.6-4"></script>
+<script src="ui/js/44-slotmap-doors.js?v=2026.12.6-4"></script>
+<script src="ui/js/46-runbook.js?v=2026.12.6-4"></script>
+<script src="ui/js/47-scoped-defaults.js?v=2026.12.6-4"></script>
+<script src="ui/js/48-plan-runner.js?v=2026.12.6-4"></script>
+<script src="ui/js/50-scene-mode.js?v=2026.12.6-4"></script>
+<script src="ui/js/51-automate-panel.js?v=2026.12.6-4"></script>
+<script src="ui/js/52-vfx.js?v=2026.12.6-4"></script>
+<script src="ui/js/53-prompt-palette.js?v=2026.12.6-4"></script>
+<script src="ui/js/54-batch-mapping.js?v=2026.12.6-4"></script>
+<script src="ui/js/56-clipboard-keys.js?v=2026.12.6-4"></script>
+<script src="ui/js/57-light-controls.js?v=2026.12.6-4"></script>
+<script src="ui/js/58-automate-extras.js?v=2026.12.6-4"></script>
+<script src="ui/js/59-style-locks-page.js?v=2026.12.6-4"></script>
+<script src="ui/js/60-bulk-bar.js?v=2026.12.6-4"></script>
+<script src="ui/js/61-feature-matrix.js?v=2026.12.6-4"></script>
+<script src="ui/js/62-hw-stats.js?v=2026.12.6-4"></script>
+<script src="ui/js/63-world-builder.js?v=2026.12.6-4"></script>
+<script src="ui/js/64-dates-stats.js?v=2026.12.6-4"></script>
+<script src="ui/js/65-texture-shapes.js?v=2026.12.6-4"></script>
+<script src="ui/js/66-identity-card.js?v=2026.12.6-4"></script>
+<script src="ui/js/67-plan-steps.js?v=2026.12.6-4"></script>
+<script src="ui/js/68-setup-applied.js?v=2026.12.6-4"></script>
+<script src="ui/js/69-batch-fix.js?v=2026.12.6-4"></script>
+<script src="ui/js/70-selbatch.js?v=2026.12.6-4"></script>
+<script src="ui/js/71-errors-badge.js?v=2026.12.6-4"></script>
+<script src="ui/js/72-texgroups.js?v=2026.12.6-4"></script>
+<script src="ui/js/73-windows.js?v=2026.12.6-4"></script>
+<script src="ui/js/74-project-vcs.js?v=2026.12.6-4"></script>
+<script src="ui/js/75-world-light.js?v=2026.12.6-4"></script>
+<script src="ui/js/76-parts-batch.js?v=2026.12.6-4"></script>
+<script src="ui/js/77-sfx-track.js?v=2026.12.6-4"></script>
+<!-- (2026.12.6-2) THE VFX BANK CARD - the visual effects bank as a
+     first-class track: every effect listed with a live looping mini
+     preview, one-click full-size stage previews, PLAY ALL, and the JSON
+     export. The visual sibling of 77-sfx-track.js. -->
+<script src="ui/js/84-vfx-bank-card.js?v=2026.12.6-4"></script>
+<!-- (2026.12.6-2) BATCH CUSTOMIZE - one AI-authored JSON for every
+     configuration surface (animation requirements, art style, palettes,
+     texture bindings, blockshape, sizes, export formats, track, folder,
+     rename) applied to a FOLDER or to the individually selected models.
+     Copy the ask, paste the answer, preview, apply. -->
+<script src="ui/js/85-customize.js?v=2026.12.6-4"></script>
+<script src="ui/js/78-scene-timeline.js?v=2026.12.6-4"></script>
+<script src="ui/js/79-settings-page.js?v=2026.12.6-4"></script>
+<script src="ui/js/80-export-jobs.js?v=2026.12.6-4"></script>
+<script src="ui/js/81-history-ui.js?v=2026.12.6-4"></script>
 <!-- (2026.12.5-3) THE CLIP PICKER - the custom popup every animation
      selection uses: clip details, hover-to-preview, and the pencil that
      edits the clip's own lines as a new revision. -->
-<script src="ui/js/82-clip-picker.js?v=2026.12.5-4"></script>
-<script src="ui/js/45-boot.js?v=2026.12.5-4"></script>
+<script src="ui/js/82-clip-picker.js?v=2026.12.6-4"></script>
+<!-- (2026.12.6-1) THE PROFILER - RAM history, long tasks, loop lag,
+     render quality, and the detachable hardware buffer. -->
+<script src="ui/js/83-profiler.js?v=2026.12.6-4"></script>
+<!-- (2026.12.6-3) PROJECTS - the missing layer the 12.6-2 build shipped
+     call sites for but never implemented: the active project (a top-level
+     folder treated as one repo), the header chip's menu, the projects
+     manager and the project history. This file is also why renderAll
+     works again - activeWorkspaceRoot() was called by it and never
+     defined, so the library painted nothing. -->
+<script src="ui/js/86-projects.js?v=2026.12.6-4"></script>
+<!-- (2026.12.6-3) THE ACTION MATRIX - every action surface on one screen:
+     which door to use for which combination, which prompt to copy, which
+     settings change where. No guessing games. -->
+<script src="ui/js/87-action-matrix.js?v=2026.12.6-4"></script>
+<!-- (2026.12.6-3) THE EXPORT MENU - one export button on the dock that
+     opens the real menu (settings-driven mapping first, every format
+     with its description, the bundles) instead of six keys. -->
+<script src="ui/js/88-export-menu.js?v=2026.12.6-4"></script>
+<!-- (2026.12.6-3) THE ANIMATION RACK - the video-player layer over the
+     scrubber: key/event/fx/sfx markers on the track, a second.millisecond
+     readout, and hover previews on clip names. -->
+<script src="ui/js/89-anim-rack.js?v=2026.12.6-4"></script>
+
+  <!-- (2026.12.6-4) THE AI LOOP - the relay as four numbered moves,
+       with THE CONTEXT BUILDER (strata.context.v1) inside it. -->
+  <script src="ui/js/90-ai-loop.js?v=2026.12.6-4"></script>
+<script src="ui/js/45-boot.js?v=2026.12.6-4"></script>
 </body>
 </html>

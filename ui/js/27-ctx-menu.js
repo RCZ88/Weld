@@ -113,6 +113,10 @@
     // (bank zip + sfx.json manifest). Assets without sfx statements get an
     // honest error from the server, same as any other missing export.
     { fmt: 'sfx', label: 'Sound bank (.wav zip)' },
+    // VFX GENERATION (2026.12.6-2): the authored visual effects resolved
+    // as engine-readable JSON (bank zip + vfx.json manifest, one file per
+    // effect). Same shape as the sound bank door.
+    { fmt: 'vfx', label: 'VFX bank (.json zip)' },
   ];
 
   function assetMenuItems(pid) {
@@ -142,7 +146,7 @@
           run: () => openFolderPicker('__selection__') },
         {
           label: `Set track on ${n}`, icon: 'category',
-          children: ['auto', 'model', 'prop', 'texture', 'structure', 'sfx'].map(tk => ({
+          children: ['auto', 'model', 'prop', 'texture', 'structure', 'sfx', 'vfx'].map(tk => ({
             label: TRACK_LABELS[tk], icon: TRACK_ICONS[tk],
             run: () => selectionAction('track', { track: tk }, 'TRACK CHANGED'),
           })),
@@ -191,7 +195,7 @@
       { label: 'Move to folder…', icon: 'drive_file_move', run: () => openFolderPicker(pid) },
       { label: 'Duplicate', icon: 'content_copy', run: () => duplicateProject(pid) },
       {
-        label: 'Set track', icon: 'category', children: ['auto', 'model', 'prop', 'texture', 'structure', 'sfx'].map(tk => ({
+        label: 'Set track', icon: 'category', children: ['auto', 'model', 'prop', 'texture', 'structure', 'sfx', 'vfx'].map(tk => ({
           label: TRACK_LABELS[tk], icon: TRACK_ICONS[tk], hint: p.track === tk ? 'current' : '',
           disabled: p.track === tk,
           run: async () => {
@@ -271,6 +275,14 @@
         hint: 'catch the rigs up to the folder\'s required clips',
         disabled: !ids.length,
         run: () => selBatchMissingAnims(ids, ids) },
+      // (2026.12.6-2) FULL CUSTOMIZATION BATCH for the folder: one
+      // AI-authored JSON for every configuration surface - the folder's
+      // animation requirement, art direction + palette, texture
+      // bindings, blockshape, sizes, export formats - previewed, then
+      // applied (85-customize.js).
+      { label: 'Customize this folder (JSON)…', icon: 'tune',
+        hint: 'one AI JSON · every setting · previewed',
+        run: () => openBatchCustomize(null, path) },
       { label: `Select all ${n} inside`, icon: 'checklist', disabled: !n,
         run: () => { state.selectMode = true; state.selection = ids; renderAll(); } },
       { label: 'Folder card', icon: 'badge',

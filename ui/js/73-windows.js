@@ -573,6 +573,7 @@
     'bulk-modal':           'openBulk',
     'branch-map-modal':     'openBranchMap',
     'batch-map-modal':      'openBatchMapping',
+    'batch-customize-modal': 'openBatchCustomize',
     'prompt-palette':       'openPromptPalette',
     'locks-page':           'openLocksPage',
     'feature-matrix-modal': 'openFeatureMatrix',
@@ -639,9 +640,12 @@
     'bulk-modal':           'NEW ASSETS',
     'branch-map-modal':     'BRANCH MAP',
     'batch-map-modal':      'BATCH TEXTURES',
+    'batch-customize-modal': 'BATCH CUSTOMIZE',
     'prompt-palette':       'PROMPT PALETTE',
     'locks-page':           'LOCKS',
     'feature-matrix-modal': 'FEATURES',
+    'vcs-modal':            'VERSIONS',
+    'action-matrix-modal':  'ACTION MATRIX',
     'plan-steps-modal':     'PLAN STEPS',
     'stats-modal':          'STATISTICS',
     'cleanup-modal':        'CLEANUP',
@@ -841,33 +845,29 @@
     dbTabSave();
   }
   /* ===================================================================
-   * THE TABS BAR'S HOME (2026.12.5-4). The dock spans the whole bottom
-   * edge (min(1320px, 100vw - 56px)), so there is no free bottom corner
-   * anymore - the old fixed bottom-right bar sat ON TOP of the export
-   * and collapse buttons. The bar now lives INSIDE the dock, as a
-   * scrollable chips cluster between the anim cluster and the export
-   * keys. When the operator collapses the dock, the bar falls back to
-   * the fixed corner (the collapsed dock is a small centre pill, both
-   * corners are free again). 17-wiring.js re-places it on every dock
-   * collapse/expand through window.dbTabPlace().
+   * THE TABS BAR'S HOME (2026.12.6-3): THE DOCK'S TOP EDGE — a strip,
+   * not a floating pill. The corner-window experiment read as "placed
+   * randomly without design intention": a lone pill hovering under the
+   * right slab, disconnected from anything. The bar now rides as a
+   * full-width strip directly attached to the BOTTOM DOCK's top edge
+   * (the dock's own container grows a column: the tabs strip, then the
+   * dock pill), the way a browser's tab strip belongs to its window.
+   * It is part of the console, never buried among its buttons, and the
+   * chips still scroll with the plain mouse wheel.
    * =================================================================== */
   function dbTabPlace() {
     const bar = document.getElementById('db-taskbar');
     if (!bar) return;
-    const dock = document.getElementById('bottom-dock-content');
-    if (dock && !dock.classList.contains('hidden')) {
-      // In-dock: a cluster of the dock itself, right before the export
-      // keys (the dock's last cluster). The flexible anim cluster
-      // absorbs the width; the chips row scrolls when it runs long.
-      if (bar.parentElement !== dock) {
-        const last = dock.querySelector(':scope > div:last-child');
-        if (last && last !== bar) dock.insertBefore(bar, last);
-        else dock.appendChild(bar);
-      }
+    const dock = document.getElementById('bottom-dock-container');
+    if (!dock) {
+      if (bar.parentElement !== document.body) document.body.appendChild(bar);
       return;
     }
-    // Corner fallback (dock collapsed): the old fixed bar on body.
-    if (bar.parentElement !== document.body) document.body.appendChild(bar);
+    // The strip is the container's FIRST child, so it sits directly above
+    // the dock pill (or the collapsed pill) at every dock state.
+    if (bar.parentElement !== dock || dock.firstElementChild !== bar) {
+      dock.insertBefore(bar, dock.firstChild);
+    }
   }
   window.dbTabPlace = dbTabPlace;
   function dbTabRender() {
@@ -890,15 +890,27 @@
       });
       // The chip's restore and close are real buttons, so keyboard users
       // get Enter/Space for free through the delegated click handler.
+      // (2026.12.6-1) THE PLAIN WHEEL SCROLLS THE ROW: a horizontal bar
+      // that demands Shift+wheel is a bar nobody can use, so every wheel
+      // tick over the chips becomes horizontal motion here. The row is
+      // the only scroll target under the pointer (overscroll contained).
+      bar.addEventListener('wheel', ev => {
+        if (bar.scrollWidth <= bar.clientWidth) return;
+        ev.preventDefault();
+        bar.scrollLeft += (ev.deltaY || 0) + (ev.deltaX || 0);
+      }, { passive: false });
       document.body.appendChild(bar);
     }
     dbTabPlace();
     const entries = Object.values(dbTabs)
       .filter(t => t && (t.open || t.minimized))
       .sort((a, b) => (a.ts || 0) - (b.ts || 0));
-    // The tabs bar lives INSIDE the bottom dock (see dbTabPlace), so no
-    // modal needs a reservation to keep clear of it - the dock already
-    // owns that band of the screen.
+    // The strip lives in the dock container: when any tab is open the
+    // container grows a COLUMN so the strip rides the dock's top edge
+    // (see studio.css - #bottom-dock-container.has-tabs). No corner
+    // switch anymore: one home, by design.
+    const dockC = document.getElementById('bottom-dock-container');
+    if (dockC) dockC.classList.toggle('has-tabs', entries.length > 0);
     document.body.classList.toggle('db-tabs-visible', entries.length > 0);
     const sig = entries.map(t => t.key + '|' + t.title + '|' + (t.minimized ? 1 : 0) + '|' + (t.ts || 0)).join('~');
     if (bar.dataset.tabSig === sig) return;
@@ -909,11 +921,6 @@
       return;
     }
     bar.classList.remove('hidden');
-    // The corner: bottom-right by default (the bottom centre belongs to the
-    // dock), flip to bottom-left with the switch on the bar itself, and
-    // remember the choice.
-    const corner = dbWinLoad('taskbar.corner') || 'right';
-    bar.classList.toggle('db-corner-left', corner === 'left');
     bar.innerHTML =
       '<span class="db-taskbar-label"><span class="material-symbols-outlined">tab</span>'
       + '<span>TABS</span><b>' + entries.length + '</b></span>'
@@ -928,21 +935,7 @@
           + '</button>'
           + '<button type="button" class="db-task-close" data-tab-close="' + dbTabEsc(t.key) + '"'
           + ' title="Close ' + dbTabEsc(t.title) + '" aria-label="Close ' + dbTabEsc(t.title) + '">&times;</button>'
-          + '</div>').join('')
-      + '<button type="button" id="db-task-corner" title="Dock the tabs in the other bottom corner"'
-      + ' aria-label="Switch the tab dock corner">'
-      + '<span class="material-symbols-outlined">' + (corner === 'left' ? 'east' : 'west') + '</span></button>';
-    const flip = bar.querySelector('#db-task-corner');
-    if (flip) flip.addEventListener('click', e => {
-      e.stopPropagation();
-      const next = (dbWinLoad('taskbar.corner') || 'right') === 'left' ? 'right' : 'left';
-      dbWinSave('taskbar.corner', next);
-      // Apply in place: the entries did not change, so the sig early-return
-      // above would skip the repaint.
-      bar.classList.toggle('db-corner-left', next === 'left');
-      const ic = bar.querySelector('#db-task-corner .material-symbols-outlined');
-      if (ic) ic.textContent = next === 'left' ? 'east' : 'west';
-    });
+          + '</div>').join('');
   }
 
   /* ===================================================================
@@ -1023,6 +1016,7 @@
     ['cmd-palette-modal',    ':scope > div', null],
     ['prompt-palette',       '#prompt-palette-card', null],
     ['batch-map-modal',      '#batch-map-card', null],
+    ['batch-customize-modal', '#batch-customize-card', null],
     ['scene-pick-modal',     '#scene-pick-card', null],
     ['branch-map-modal',     ':scope > div', null],
     ['new-design-modal',     ':scope > div', null],
@@ -1035,6 +1029,13 @@
     ['plan-steps-modal',     ':scope > div', null],
     ['locks-page',           ':scope > div', null],
     ['feature-matrix-modal', ':scope > div', null],
+    ['profiler-modal',       ':scope > .relative', null],
+    // (2026.12.6-3) THE VERSIONS WINDOW + THE ACTION MATRIX, built at
+    // runtime: they get the fixed minimize + close pair like every
+    // other popup (the versions window had its own CLOSE but no
+    // minimize, so it never docked into the tabs strip).
+    ['vcs-modal',            '#vcs-card', null],
+    ['action-matrix-modal',  ':scope > div:first-child', null],
   ];
 
   function dbWinWirePopups() {

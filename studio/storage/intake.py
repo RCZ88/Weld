@@ -440,7 +440,7 @@ class IntakeMixin:
 
 
 
-    def intake_documents(self, payload: dict) -> dict:
+    def intake_documents(self, payload: dict, progress=None) -> dict:
         """Take a pasted blob of AI output and file every document in it.
 
         This is the other half of the round trip. The prompt goes out in one
@@ -448,6 +448,11 @@ class IntakeMixin:
         one, and until now each had to be pasted separately. Every document is
         compiled for real, and a document that fails is still filed with its
         diagnostics rather than dropped - a failed revision is information.
+
+        `progress(done, total, label)` (2026.12.6-1) is optional: the intake
+        JOB thread passes one so the UI can say WHICH document is compiling
+        and how many are left - a batch import is one-by-one work and now
+        shows it. Direct callers pass nothing and nothing changes.
 
         Routing, by `mode`:
           auto     - a document whose name matches an existing asset needs a
@@ -627,6 +632,13 @@ class IntakeMixin:
         self._journal_suppress = True
         for i, doc in enumerate(docs, 1):
             name = document_name(doc)
+            # The job's heartbeat: which document, how far in. The UI shows
+            # this as "3 / 12 · tower_keep" while the batch compiles.
+            if progress:
+                try:
+                    progress(i - 1, len(docs), name or f"document {i}")
+                except Exception:
+                    pass
             kind = detect_kind_from_source(doc) or "model"
             # The model's own one-liner for THIS asset beats every generic
             # label: it is what the revision history should say. The key is
@@ -792,6 +804,11 @@ class IntakeMixin:
         boot["cleanedLines"] = cleaned_lines
         if ai_sig:
             boot["signature"] = ai_sig
+        if progress:
+            try:
+                progress(len(docs), len(docs), "done")
+            except Exception:
+                pass
         return boot
 
 

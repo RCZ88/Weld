@@ -244,7 +244,7 @@ pid = pm_id
 doc = (f'model "{PM}"\n'
        'bone arm_l\n  box from=(-6,8,-1) to=(-2,16,1) color=#8a5a3a\n'
        'bone arm_r\n  box from=(2,8,-1) to=(6,16,1) color=#8a5a3a\n'
-       '  cyl at=(4,10,0) r=1 h=6 color=#7a4a2a\n'
+       '  box from=(2,16,-2) to=(6,20,2) color=#7a4a2a\n'
        'bone torso\n  box from=(-3,0,-2) to=(3,8,2) color=#6a5a4a')
 r = call("/api/compile", {"projectId": pid, "rawAiResponse": doc,
                           "userPrompt": "v28", "mode": "new", "note": "v28 base"})
@@ -258,7 +258,7 @@ check("parts recolor files a revision", r.get("ok") is not False and
       any("parts: recolor" in str(c.get("note", "")) for c in
           get("/api/asset/" + pid)["project"]["commits"]), r.get("error"))
 src1 = source_of(pid)
-# arm_l carries 1 colour line, arm_r carries 2 (box + cyl): the whole
+# arm_l carries 1 colour line, arm_r carries 2 (box + box): the whole
 # SECTION recolours - that is what "edit this part" means.
 check("both parts recolored", src1.count("#123456") == 3, src1.count("#123456"))
 r = call("/api/parts/action", {"projectId": pid, "parts": ["arm_l"], "action": "move",

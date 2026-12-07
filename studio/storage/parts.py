@@ -236,6 +236,8 @@ class PartsMixin:
         boot = self.compile_and_save({
             "projectId": pid,
             "rawAiResponse": new_dsl,
+            # a parts edit reshapes an EXISTING document - not authoring
+            "geometryGate": False,
             "userPrompt": note,
             "mode": "edit",
             "note": note,

@@ -176,6 +176,11 @@
   function renderShelfRoles() {
     const host = document.getElementById('prompt-shelf-roles');
     if (!host) return;
+    // (2026.12.6-1) The PASTE ANY REPLY door (53-prompt-palette.js) lives at
+    // the end of this row; it is not a role chip, so a repaint must not
+    // eat it.
+    const door = host.querySelector('#prompt-palette-door');
+    if (door) door.remove();
     host.innerHTML = SHELF_ROLES.map(r => `
       <button class="px-2.5 py-1 rounded-full font-mono text-[9.5px] font-semibold border flex items-center gap-1 tactile-btn ${
         r.id === promptShelfRole
@@ -184,6 +189,7 @@
       }" data-shelf-role="${r.id}">
         <span class="material-symbols-outlined text-[12px]">${r.icon}</span>${r.label}
       </button>`).join('');
+    if (door) host.appendChild(door);
     host.querySelectorAll('[data-shelf-role]').forEach(b =>
       b.addEventListener('click', () => {
         promptShelfRole = b.dataset.shelfRole;

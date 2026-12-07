@@ -245,6 +245,33 @@
          </div>`;
       const bitsOf = a => [a.folder ? a.folder + '/' : '(unfiled)', a.track, a.head, a.status]
         .filter(x => x).join(' · ');
+      /* (2026.12.6-3) THE LINE-LEVEL VIEW. Every changed asset row now
+       * opens into a git-style line diff of its source: red minus rows,
+       * green plus rows, monospace, capped at 60 lines per asset — the
+       * commit reads like a code review of the whole project, because
+       * that is what it is. */
+      const diffBlock = (a, kind) => {
+        const d = a.diff || {};
+        if (!(d.plus || []).length && !(d.minus || []).length) return '';
+        const shown = 60;
+        const rows = [
+          ...(d.minus || []).slice(0, shown).map(l =>
+            `<div class="diff-row diff-minus"><span class="diff-mark">−</span><span>${escapeHtml(String(l).slice(0, 160))}</span></div>`),
+          ...(d.plus || []).slice(0, shown).map(l =>
+            `<div class="diff-row diff-plus"><span class="diff-mark">+</span><span>${escapeHtml(String(l).slice(0, 160))}</span></div>`),
+        ].join('');
+        const hidden = Math.max(0, (d.plusCount || 0) - shown) + Math.max(0, (d.minusCount || 0) - shown);
+        const more = hidden > 0
+          ? `<div class="font-mono text-[8.5px] text-zinc-600 px-3 py-1">… ${hidden} more changed line(s) not shown</div>` : '';
+        return `<div class="ml-4 mt-1 mb-1 rounded-xl bg-black/50 border border-white/[0.06] overflow-hidden">
+          <div class="px-2.5 py-1 font-mono text-[8.5px] text-zinc-500 border-b border-white/[0.05] flex items-center gap-2">
+            <span class="text-emerald-300 font-semibold">+${d.plusCount || 0}</span>
+            <span class="text-red-300 font-semibold">−${d.minusCount || 0}</span>
+            <span>line(s) of ${escapeHtml(a.name)}'s source — ${kind === 'new' ? 'the whole document is new' : 'the revision that changed'}</span>
+          </div>
+          ${rows}${more}
+        </div>`;
+      };
       host.innerHTML = `
         <div class="p-3 rounded-2xl bg-white/[0.04] border border-white/[0.08] flex flex-col gap-2">
           <div class="flex items-center gap-1.5">
@@ -253,12 +280,12 @@
             <div class="flex-1"></div>
             <button id="vcs-detail-close" class="px-2 py-0.5 rounded-full bg-white/[0.06] hover:bg-white/[0.15] border border-white/10 font-mono text-[9px] font-semibold text-zinc-400 tactile-btn">CLOSE</button>
           </div>
-          ${(r.added || []).map(a => line('+', 'text-emerald-300', a.name, bitsOf(a))).join('')}
+          ${(r.added || []).map(a => line('+', 'text-emerald-300', a.name, bitsOf(a)) + diffBlock(a, 'new')).join('')}
           ${(r.changed || []).map(a => line('~', 'text-amber-300', a.name,
               [`${(a.was || {}).head || '?'} → ${(a.now || {}).head || '?'}`,
                ((a.was || {}).folder !== (a.now || {}).folder)
                  ? `${(a.was || {}).folder || '(root)'} → ${(a.now || {}).folder || '(root)'}` : '']
-              .filter(Boolean).join(' · '))).join('')}
+              .filter(Boolean).join(' · ')) + diffBlock(a, 'revised')).join('')}
           ${(r.removed || []).map(a => line('−', 'text-red-300', a.name, bitsOf(a))).join('')}
           ${!((r.added || []).length + (r.changed || []).length + (r.removed || []).length)
             ? '<div class="font-mono text-[10px] text-zinc-500">nothing changed in this commit - it was a checkpoint of an unchanged library.</div>' : ''}

@@ -209,6 +209,9 @@ class ResizeMixin:
                     "userPrompt": note or "batch resize",
                     "mode": "edit",
                     "note": note or f"resized x{round(f, 3)} (batch resize)",
+                    # re-files EXISTING geometry scaled - not an authoring
+                    # door, so the strata geometry gate stays open
+                    "geometryGate": False,
                 })
                 # compile_and_save answers with the full bootstrap; the new
                 # head is the last commit of this asset's row.

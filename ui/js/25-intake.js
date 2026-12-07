@@ -269,18 +269,60 @@
   }
 
   /** File an intake, asking about duplicate names on the way.
-   *  Resolves to {boot} when filed, or null when cancelled. */
+   *  Resolves to {boot} when filed, or null when cancelled.
+   *  (2026.12.6-1) A REAL BATCH GOES THROUGH THE JOB ROUTE: a paste of
+   *  three or more documents is one-by-one work, so it runs on the
+   *  server with a progress heartbeat and the busy bar shows WHICH
+   *  document is compiling and how many are left ("4 / 12 · tower_keep")
+   *  instead of a bare "COMPILING…". One or two documents keep the
+   *  direct one-request round - the job machinery would cost more than
+   *  the compile it measures. */
+  const INTAKE_JOB_MIN_DOCS = 3;
+
+  /** The watched round: start the job, poll its status, resolve the boot
+   *  payload (needsDecision included - the duplicate dialog works on the
+   *  job route exactly as it does on the direct one). */
+  function fileIntakeViaJob(payload) {
+    return new Promise(async (resolve, reject) => {
+      let jid = '';
+      try {
+        const start = await apiCall('/api/intake/job', {
+          method: 'POST', body: JSON.stringify(payload) });
+        jid = start.job;
+      } catch (err) { reject(err); return; }
+      busyOn('FILING THE BATCH…', 'starting…');
+      let dead = 0;
+      const timer = setInterval(async () => {
+        let st;
+        try {
+          st = await apiCall(`/api/intake/job/status?job=${encodeURIComponent(jid)}`, { method: 'GET' }, true);
+          dead = 0;
+        } catch (err) {
+          // A dead poll is not a dead job until it repeats: the server may
+          // simply be busy compiling. Give it three honest tries.
+          if (++dead < 3) return;
+          clearInterval(timer); busyOff(); reject(err); return;
+        }
+        busyProgress(st.done_n, Math.max(st.total, 1),
+          st.total ? `${st.done_n} / ${st.total} · ${st.current}` : 'reading the documents…');
+        if (st.failed) { clearInterval(timer); busyOff(); reject(new Error(st.error || 'the intake failed')); return; }
+        if (st.done && st.result != null) { clearInterval(timer); busyOff(); resolve(st.result); }
+      }, 300);
+    });
+  }
+
   async function fileIntake(payload) {
-    let boot = await apiCall('/api/intake', { method: 'POST', body: JSON.stringify(payload) });
+    const docCount = intakeSplit(payload.text || '').length;
+    const send = docCount >= INTAKE_JOB_MIN_DOCS
+      ? fileIntakeViaJob
+      : (p => apiCall('/api/intake', { method: 'POST', body: JSON.stringify(p) }));
+    let boot = await send(payload);
     let guard = 0;
     while (boot && boot.needsDecision && guard++ < 4) {
       const decisions = await askIntakeDuplicates(
         boot.collisions || [], boot.message, boot.destination || payload.folder || '');
       if (!decisions) return null;
-      boot = await apiCall('/api/intake', {
-        method: 'POST',
-        body: JSON.stringify(Object.assign({}, payload, { decisions })),
-      });
+      boot = await send(Object.assign({}, payload, { decisions }));
     }
     return boot;
   }

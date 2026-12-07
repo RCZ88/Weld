@@ -2349,6 +2349,65 @@ PRIMS = ("circle", "rect", "poly", "path", "hole", "ellipse", "ngon", "slot")
 OPS = ("extrude", "revolve", "loft")
 KEYWORDS = ("design", "profile", "solid", "assembly", "part", "note")
 
+# ---------------------------------------------------------------------
+# THE STRATA MODEL GEOMETRY POLICY (2026.12.6-4)
+#
+# The operator's explicit requirement: "Every STRATA model must be built
+# exclusively from cuboid `box` geometry." It overrides the general shaped-
+# primitive capability for STRATA model assets, and it is CENTRAL - one
+# rule, one lint, every door reads it (the model prompt, the engineered
+# prompt, the batch/AUTO/restyle/fix prompts, the compile preflight, the
+# self-check and the regression suite). Bones, pivots, sockets and
+# animations do not relax it.
+#
+# The compiler keeps its shaped-primitive capability: a scope that is
+# genuinely NOT STRATA (or an operator who says so) flips the scoped
+# setting "model geometry" to "any" and the door stops refusing. Old
+# revisions compiled before the policy are never re-judged - restore,
+# resize and undo re-file existing geometry and are not authoring doors.
+STRATA_GEOMETRY_RULE = "strata.geometry.v1"
+STRATA_GEOMETRY_SINCE = "2026.12.6-4"
+STRATA_MODEL_SHAPES = ("cyl", "tube", "sphere", "cone", "pyramid", "wedge",
+                       "hexagon", "ngon", "prism", "dome")
+
+
+def strata_geometry_lint(source):
+    """Find every non-box geometry declaration in a MODEL document.
+
+    Returns a list of {no, shape, text} - one per offending line, in
+    document order. Purely textual: no compile needed, so the same
+    function serves the paste-door preflight, the plan preview, the
+    self-check and the regression suite. Callers that are NOT about a
+    model document simply never call it.
+    """
+    hits = []
+    for no, raw in enumerate(str(source or "").splitlines(), 1):
+        ln = raw.strip()
+        if not ln or ln.startswith("#"):
+            continue
+        head = ln.split()[0].lower() if ln.split() else ""
+        if head in STRATA_MODEL_SHAPES:
+            hits.append({"no": no, "shape": head,
+                         "text": ln[:100]})
+    return hits
+
+
+def strata_geometry_refusal(violations, override_hint=""):
+    """The one refusal message every door shows. Names the rule, the
+    lines, the fix (stepped box profiles) and the escape hatch."""
+    lines = ", ".join(str(v["no"]) for v in violations[:8]) or "-"
+    shapes = ", ".join(sorted({v["shape"] for v in violations})) or "-"
+    fix = ("STRATA MODELS ARE BOXES ONLY (rule " + STRATA_GEOMETRY_RULE
+           + ", since build " + STRATA_GEOMETRY_SINCE + "). "
+           + f"Line(s) {lines} use {shapes} - a non-box primitive. "
+           "Build the mass as a stepped box profile instead: 2-4 boxes of "
+           "decreasing size stacked to fake the taper, plates for bevels, "
+           "a box-built joint where things hinge. Bones, pivots, sockets "
+           "and animations do not relax this rule.")
+    if override_hint:
+        fix += " (Genuinely not a STRATA model? " + override_hint + ".)"
+    return fix
+
 
 # ---------------------------------------------------------------- utils
 def lev(a, b):
@@ -4365,11 +4424,15 @@ def prompt_model(brief, runnable=False):
   3. BONES and PIVOTS. Each movable part is a bone. Its pivot is the joint it
      rotates about - a shoulder pivot sits at the top of the arm, not its centre.
      Parent limbs to the body so moving the body moves everything.
-  4. PLACEMENT. A box is two opposite corners (from and to). A shaped primitive
-     (cyl, sphere, hexagon, ...) is placed by its centre at= and sized by r= h=
-     w= d=. Feet near y=0, build upward, centre on x=0. Boxes for chunky limbs;
-     prims for round and tapered masses: shoulders, domes, pipes, horns, gems.
-  5. ANIMATION. A keyframe rotates or moves one bone at a time t (seconds). Two
+  4. PLACEMENT. A box is two opposite corners (from and to). Feet near
+     y=0, build upward, centre on x=0.
+  5. ROUND THINGS ARE STEPPED, NOT SMOOTH. STRATA models are BOXES ONLY
+     (rule strata.geometry.v1): a barrel is 3 boxes of decreasing width, a
+     dome is a 2-3 step pyramid cap, a slope is 2-3 stacked shelves, a
+     crystal is a box turned 45deg by its bone. 2-4 steps read as round at
+     Minecraft scale; the model door REFUSES cyl/sphere/cone/dome/wedge
+     and every other shaped primitive.
+  6. ANIMATION. A keyframe rotates or moves one bone at a time t (seconds). Two
      or three keys make a swing: rest -> extreme -> rest.""")
     P.append("")
     P.append("""THE LANGUAGE (two-space indent puts geometry inside the bone above it)
@@ -4377,26 +4440,17 @@ def prompt_model(brief, runnable=False):
   bone <name> [parent=<bone>] [pivot=(x,y,z)]
     box from=(x,y,z) to=(x,y,z) color=#rrggbb
     box ...                                      # a bone can hold several boxes
-    SHAPED PRIMITIVES - round geometry in the same bones, Y is up:
-    cyl at=(x,y,z) r=<rad> h=<h> [r2=<top rad>] [hole=<inner rad>] [seg=6..48]
-        color=#rrggbb        # r2 smaller = taper; hole makes a pipe/tube
-    sphere at=(x,y,z) r=<rad> [seg=6..32] color=#rrggbb   # centred on at
-    dome at=(x,y,z) r=<rad> h=<h> color=#rrggbb           # rounded cap, base at
-    cone at=(x,y,z) r=<rad> h=<h> color=#rrggbb           # apex straight up
-    pyramid at=(x,y,z) w=<w> d=<d> h=<h> color=#rrggbb    # square base, apex up
-    wedge at=(x,y,z) w=<w> h=<h> d=<d> [dir=north|south|east|west]
-        color=#rrggbb        # a ramp: full height at the back, slopes down to dir
-    hexagon at=(x,y,z) r=<rad> h=<h> [spin=deg] color=#rrggbb   # 6-sided prism
-    prism at=(x,y,z) r=<rad> h=<h> n=<3..64> [spin=deg] color=#rrggbb
-        color=#rrggbb        # any n-gon prism; ngon defaults n=8
-    Every primitive also takes [spin=<deg>] (yaw), [tilt=<deg>] (pitch) and
-    [array count=<n> dx=.. dy=.. dz=..] (stamp n copies stepping by the
-    offset - ribs, spikes, teeth, fence posts in ONE line). Boxes accept
-    array too. seg= is smoothness (cyl 14, sphere 12 by default).
-    CHOICE: barrel = cyl; helmet = dome; trunk = cyl with r2 smaller; crystal =
-    hexagon or prism n=6; spikes = cone array; ramp/roof slope = wedge. Mix
-    boxes and prims freely in one bone.
   socket <name> bone=<bone> offset=(x,y,z)       # a named tip point: fist, muzzle
+  GEOMETRY POLICY - strata.geometry.v1: BOXES ONLY. cyl, tube, sphere,
+  cone, pyramid, wedge, hexagon, ngon, prism and dome are REFUSED by the
+  model door (they compile only when an operator explicitly opens a
+  non-STRATA scope). Curves are stepped box profiles:
+    barrel   3 nested boxes shrinking 12 -> 9 -> 6 in width
+    dome     a 2-3 step cap: 12x2, then 8x2, then 4x1
+    slope    2-3 shelves stepping down
+    limb     one box, or two boxes offset for a bent elbow
+  Boxes accept [array count=<n> dx=.. dy=.. dz=..] (stamp n copies stepping
+  by the offset - ribs, spikes, teeth, fence posts in ONE line).
   animation "<name>" [loop=true|false] [dur=<s>] [mirror=true] [close=true] [fps=12]
     key <bone> t=<seconds> rot=(rx,ry,rz)        # degrees, XYZ, about the pivot
     key <bone> t=<seconds> pos=(dx,dy,dz)        # offset in pixels
@@ -4501,6 +4555,8 @@ def prompt_for(kind, brief, runnable=False):
         return prompt_model(brief, runnable)
     if kind == "sfx":
         return prompt_sfx(brief, runnable)
+    if kind == "vfx":
+        return prompt_vfx(brief, runnable)
     return prompt(brief, runnable=runnable)
 
 
@@ -4569,6 +4625,82 @@ def prompt_sfx(brief, runnable=False):
     P.append("  sfx press_slam   thump  dur=0.4 gain=0.9")
     P.append("  sfx steam_hiss   whoosh dur=0.8 noise=1.0 freq=400 freq2=900")
     P.append("  sfx alarm_chime  chime  freq=880 tune=2.0")
+    P.append("```")
+    if runnable:
+        P.append("")
+        P.append("SELF-CHECK: checks/self_check_source.py dry-runs this document "
+                 "through the real\ncompiler - say so, and ask for its report.")
+    return "\n".join(P)
+
+
+def prompt_vfx(brief, runnable=False):
+    """THE VFX TRACK'S OWN GRAMMAR - a visual effects bank as the asset itself.
+
+    The AI authors EFFECTS, not assets or particle systems: every kind is a
+    motion recipe the studio previews live (card and stage) and ships as
+    engine-readable JSON, so what was seen is what ships. Same statement
+    shape as the model track's fx lines - one grammar, two homes. The
+    visual sibling of prompt_sfx.
+    """
+    P = []
+    P.append("You are designing a VFX BANK. You will not write meshes, textures "
+             "or particle\nsystems - you write named effects by recipe, and the "
+             "studio renders each one\nlive in the viewport and exports the same "
+             "numbers as engine-readable JSON.")
+    P.append("")
+    P.append("THE BRIEF\n  " + brief.strip())
+    P.append("")
+    P.append("THE DOCUMENT")
+    P.append("  vfxbank <name>_fx")
+    P.append("    fx <effect_name> <kind> [params]")
+    P.append("    note \"what this bank is for\"       # optional, one line")
+    P.append("  # comments with #, blank lines, nothing else.")
+    P.append("")
+    P.append("THE KINDS - each is a motion recipe; you tune the numbers")
+    for k, desc in FX_KINDS.items():
+        d = FX_DEFAULTS.get(k, {})
+        bits = " ".join(f"{kk}={vv}" for kk, vv in d.items())
+        P.append(f"  {k:<11} {desc}")
+        P.append(f"              defaults: {bits}")
+    P.append("")
+    P.append("THE PARAMS (all optional; each kind's defaults fill the gaps)")
+    P.append("  color, color2 = #rrggbb        the start and end of the gradient")
+    P.append("  count = 1..64                 how many particles spawn")
+    P.append("  life = 0.02..6 s              how long each particle lives")
+    P.append("  speed = units/s               how fast they move (stage units)")
+    P.append("  spread = 0..90 deg            the cone a spark/muzzle throws into")
+    P.append("  gravity = units/s2             pulls particles down each frame")
+    P.append("  up = units/s                  the rise a smoke/ring is given")
+    P.append("  size = units                  particle size")
+    P.append("  dir = (x,y,z)                 the base direction (beam, projectile)")
+    P.append("  fade = true|false             fade out instead of shrink")
+    P.append("")
+    P.append("NAMING - the convention that lets any game pick the right effect")
+    P.append("  impact_* (hits), slam_* (aoe rings), cast_*/charge_* (spellwork),")
+    P.append("  loop_* (ambient drips, steam, embers - long life), step_* (dust),")
+    P.append("  death_* (debris + burst), muzzle_* (weapon fire), trail_* (swings).")
+    P.append("  An effect name is forever: it is what models reference in events")
+    P.append("  (fx=<name>) and what world ops fire.")
+    P.append("")
+    P.append("CRAFT")
+    P.append("  - A bank is a SET, not a pile: one per machine/zone/character,")
+    P.append("    every effect named for its trigger.")
+    P.append("  - Palette pairs tell the story: warm core + cool edge reads as")
+    P.append("    heat; two cools read as magic; one colour reads as smoke/dust.")
+    P.append("  - Speed is the read: impacts snap (fast, short), ambient loops")
+    P.append("    drift (slow, long), slams land and LINGER (a trailing ring).")
+    P.append("  - 3..10 effects per bank. More belongs in a second bank with")
+    P.append("    its own theme.")
+    P.append("")
+    P.append("OUTPUT CONTRACT")
+    P.append("One fenced block, one complete document, the bank's own name on "
+             "the first line.")
+    P.append("```")
+    P.append("vfxbank foundry_fx")
+    P.append("  fx press_slam    ring    count=30 speed=38 color=#7dd3fc color2=#e0f2fe life=0.55")
+    P.append("  fx anvil_sparks  spark   count=24 speed=70 spread=25 gravity=60 color=#ffd34d color2=#ff7a1a")
+    P.append("  fx steam_vent    smoke   count=12 up=10 life=1.1 color=#cfd8dc")
+    P.append("  note \"the press line - slam, sparks, and the steam it sits in\"")
     P.append("```")
     if runnable:
         P.append("")

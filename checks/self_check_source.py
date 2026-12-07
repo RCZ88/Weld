@@ -477,6 +477,22 @@ def main() -> int:
     results = []
     for name, track_hint, src in docs:
         row = {"name": name, "chars": len(src)}
+        # (2026.12.6-4) THE GEOMETRY POLICY, in the self-check too: a model
+        # document with shaped primitives will be REFUSED by the paste door,
+        # so the AI's own verifier fails it BEFORE the round is wasted.
+        try:
+            from designbridge import strata_geometry_lint
+            from studio.dsl import detect_kind_from_source
+            if detect_kind_from_source(src) == "model":
+                viol = strata_geometry_lint(src)
+                if viol:
+                    row["geometryPolicy"] = {
+                        "rule": "strata.geometry.v1",
+                        "violations": viol[:20],
+                        "count": len(viol),
+                    }
+        except Exception:
+            pass
         try:
             res = compile_source(src)
             row.update({
@@ -505,7 +521,8 @@ def main() -> int:
                         "slots": [], "clips": []})
         results.append(row)
 
-    failed = sum(1 for r in results if r["status"] != "PASS")
+    failed = sum(1 for r in results
+                 if r["status"] != "PASS" or r.get("geometryPolicy"))
     passed = len(results) - failed
 
     if args.json:
@@ -541,6 +558,14 @@ def main() -> int:
             print(f"       {d['sev'].upper():5} {d['msg']}")
         if len(r.get("diags") or []) > MAX_DIAG_LINES:
             print(f"       ... and {len(r['diags']) - MAX_DIAG_LINES} more diagnostics")
+        gp = r.get("geometryPolicy")
+        if gp:
+            print(f"       POLICY {gp['rule']}: {gp['count']} non-box primitive(s) -"
+                  " the model door REFUSES this document")
+            for v in gp["violations"][:6]:
+                print(f"         line {v['no']}: {v['text'][:60]}")
+            print("         round masses are STEPPED BOX PROFILES (2-4 boxes of")
+            print("         decreasing size) - rewrite and re-check")
         lint = r.get("lint") or []
         if lint:
             print(f"       boxmodel lint R1-R10: "

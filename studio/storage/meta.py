@@ -730,4 +730,7 @@ class MetaMixin:
         out["rawAiResponse"] = merged
         out["note"] = (payload.get("note") or "").strip() or (
             "Animation: " + ", ".join(names))
+        # the ANIMATE round merges clips into the HEAD's own geometry -
+        # not an authoring door, the gate stays open
+        out["geometryGate"] = False
         return self.compile_and_save(out)

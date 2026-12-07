@@ -115,6 +115,23 @@
             <span>OPEN BATCH MAPPING</span>
           </button>
         </div>
+        <!-- (2026.12.6-2) BATCH CUSTOMIZE: one AI-authored JSON for every
+             configuration surface - animation requirements, art style,
+             palettes, texture bindings, blockshape, sizes, export formats,
+             track, folder, rename - on a folder or the selected models. -->
+        <div class="p-3 rounded-2xl bg-white/[0.04] border border-white/[0.08] flex flex-col gap-2">
+          <div class="font-mono text-[10px] font-bold text-zinc-300 uppercase tracking-wide">BATCH CUSTOMIZE</div>
+          <p class="font-mono text-[9.5px] text-zinc-500 leading-snug">
+            One AI JSON for every configuration surface — animation
+            requirements, art style &amp; palettes, texture bindings,
+            blockshape, sizes, export formats, track, folder, rename — on a
+            folder or the models you selected. Previewed, then applied.
+          </p>
+          <button class="w-full flex items-center justify-center gap-1.5 py-2 rounded-full bg-amber-400/90 hover:bg-amber-300 font-mono text-[10.5px] font-bold text-black tactile-btn" id="automate-batch-customize">
+            <span class="material-symbols-outlined text-[13px]">tune</span>
+            <span>OPEN BATCH CUSTOMIZE</span>
+          </button>
+        </div>
         <!-- WHAT HAS BEEN DONE: the automation history. Every plan page
              that ran, newest first, with how much of it actually executed
              and who signed it. The question "what did the automation do
@@ -191,6 +208,8 @@
       }
     });
     root.querySelector('#automate-batch-map').addEventListener('click', () => openBatchMapping());
+    root.querySelector('#automate-batch-customize').addEventListener('click', () => openBatchCustomize(
+      (state.selection || []).length ? state.selection.slice() : null, null));
     root.querySelector('#automate-history').addEventListener('click', () => openAutomationHistory());
     root.querySelector('#automate-sources').addEventListener('click', () => openSourcesView());
     root.querySelector('#automate-imports').addEventListener('click', () => openImportsLedger());
@@ -334,8 +353,12 @@
     // The header stays put in both surfaces; only its words say which
     // one is live.
     // Last word: the four-surface painter, so the segmented control and
-    // the header can never disagree with the stage modes.
+    // the header can never disagree with the stage modes. The rail and
+    // the header's mode chip paint with it (2026.12.6-3) — toggling AUTO
+    // left both one state behind, because nothing called the rail's own
+    // painter from this path.
     if (window._paintSlabModeButtons) window._paintSlabModeButtons();
+    if (window._paintModeRail) window._paintModeRail();
   }
 
   /* ------------------------------------------------------------------ *
@@ -395,11 +418,63 @@
       set(scene, sceneModeOn);
       set(wbtn, worldOn);
       set(abtn, automateOpen);
+      // (2026.12.6-3) THE HEADER'S MODE CHIP says which surface is live —
+      // the console readout on the middle bar's right end. It paints with
+      // the same truth the rail paints, so the two can never disagree.
+      const chip = document.getElementById('header-mode-label');
+      const chipIcon = document.querySelector('#header-mode-chip .material-symbols-outlined');
+      if (chip) {
+        if (worldOn) chip.textContent = 'WORLD';
+        else if (sceneModeOn) chip.textContent = 'SCENE';
+        else if (automateOpen) chip.textContent = 'AI';
+        else chip.textContent = 'BUILD';
+      }
+      if (chipIcon) {
+        chipIcon.textContent = worldOn ? 'deployed_code'
+          : sceneModeOn ? 'theater_comedy'
+          : automateOpen ? 'smart_toy' : 'view_in_ar';
+      }
     };
     window._paintModeRail();
     host.querySelector('#rail-build').addEventListener('click', () => { setSceneMode(false); if (window.__worldModeOn) setWorldMode(false); setAutomateOpen(false); });
     host.querySelector('#rail-scene').addEventListener('click', () => { setSceneMode(true); setAutomateOpen(false); });
     host.querySelector('#rail-world').addEventListener('click', () => { setWorldMode(!window.__worldModeOn); setAutomateOpen(false); });
+
+    // (2026.12.6-3) THE HEADER'S MODE CHIP is a real switch, not a dead
+    // readout: it opens the mode menu (the same four surfaces the dock's
+    // rail carries). The FPS chip beside it opens THE PROFILER.
+    const modeChip = document.getElementById('header-mode-chip');
+    if (modeChip && !modeChip.dataset.wired) {
+      modeChip.dataset.wired = '1';
+      modeChip.addEventListener('click', e => {
+        const r = modeChip.getBoundingClientRect();
+        const go = {
+          BUILD: () => { setSceneMode(false); if (window.__worldModeOn) setWorldMode(false); setAutomateOpen(false); },
+          SCENE: () => { setSceneMode(true); setAutomateOpen(false); },
+          WORLD: () => { setWorldMode(true); setAutomateOpen(false); },
+          AI: () => setAutomateOpen(true),
+        };
+        const worldOn = window.__worldModeOn === true;
+        openCtxMenu(r.left, r.bottom + 8, [
+          { label: (automateOpen || sceneModeOn || worldOn ? '' : '● ') + 'BUILD — one asset, the workbench',
+            icon: 'view_in_ar', run: go.BUILD },
+          { label: (sceneModeOn ? '● ' : '') + 'SCENE — several assets on one stage',
+            icon: 'theater_comedy', run: go.SCENE },
+          { label: (worldOn ? '● ' : '') + 'WORLD — the block canvas',
+            icon: 'deployed_code', run: go.WORLD },
+          { label: (automateOpen ? '● ' : '') + 'AI — the round trip surface',
+            icon: 'smart_toy', run: go.AI },
+        ]);
+        e.stopPropagation();
+      });
+    }
+    const fpsChip = document.getElementById('header-fps-chip');
+    if (fpsChip && !fpsChip.dataset.wired) {
+      fpsChip.dataset.wired = '1';
+      fpsChip.addEventListener('click', () => {
+        if (window.PROF) PROF.open();
+      });
+    }
     host.querySelector('#automate-btn').addEventListener('click', () => setAutomateOpen(!automateOpen));
     window.addEventListener('keydown', e => {
       if (e.key.toLowerCase() === 'a' && !e.metaKey && !e.ctrlKey && !e.altKey

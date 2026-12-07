@@ -17,6 +17,72 @@
   document.getElementById('min-right-slab').addEventListener('click', () => pods.toggle('right'));
   document.getElementById('right-slab-collapsed').addEventListener('click', () => pods.toggle('right'));
 
+  /* =====================================================================
+   * (2026.12.6-1) THE NAME IN THE TOP CONSOLE, EDITED IN PLACE.
+   * "can we make so that the name on the top console, when I double
+   *  click it, I'm able to edit it directly from the top console" -
+   * no opening the full rename JSON round for a one-word fix. The name
+   * swaps to an input in place: Enter saves (the same PATCH the rename
+   * dialog uses), Escape cancels, blur saves. An empty edit cancels.
+   * ===================================================================== */
+  (function wireHeaderInlineRename() {
+    const nameEl = document.getElementById('header-project-name');
+    if (!nameEl) return;
+    let editing = false;
+    async function saveRename(projectId, nextName, nameEl, prev) {
+      const nm = String(nextName || '').trim();
+      if (!nm) { nameEl.textContent = prev; return; }
+      if (nm === prev) { nameEl.textContent = prev; return; }
+      busyOn('RENAMING…', nm);
+      try {
+        const boot = await apiCall(`/api/projects/${encodeURIComponent(projectId)}`, {
+          method: 'PATCH',
+          body: JSON.stringify({ name: nm }),
+        });
+        await afterMutation(boot, 'ASSET RENAMED', `${prev} → ${nm}`, 'ok');
+      } catch (err) {
+        nameEl.textContent = prev;
+        toast('RENAME FAILED', err.message, 'err');
+      } finally { busyOff(); }
+    }
+    function beginEdit() {
+      if (editing) return;
+      const p = getActiveProject();
+      if (!p) return;
+      editing = true;
+      const prev = nameEl.textContent;
+      const input = document.createElement('input');
+      input.type = 'text';
+      input.value = prev;
+      input.spellcheck = false;
+      input.className = 'bg-black/60 border border-emerald-400/40 rounded-full px-2.5 py-0.5 font-mono text-xs font-semibold text-white outline-none min-w-0 max-w-[240px] w-[180px]';
+      input.title = 'Enter to save · Escape to cancel';
+      nameEl.textContent = '';
+      nameEl.appendChild(input);
+      input.focus();
+      input.select();
+      let done = false;
+      const finish = (commit) => {
+        if (done) return;
+        done = true;
+        editing = false;
+        const v = input.value;
+        input.remove();
+        if (commit) saveRename(p.id, v, nameEl, prev);
+        else nameEl.textContent = prev;
+      };
+      input.addEventListener('keydown', e => {
+        e.stopPropagation();
+        if (e.key === 'Enter') { e.preventDefault(); finish(true); }
+        else if (e.key === 'Escape') { e.preventDefault(); finish(false); }
+      });
+      input.addEventListener('blur', () => finish(true));
+    }
+    nameEl.addEventListener('dblclick', beginEdit);
+    // The whole pill is the target: the name truncates, the hit area
+    // should not.
+  })();
+
   /* HARDWARE BUFFER — folds to its title bar, and remembers folding.
      The numbers matter exactly when something feels wrong; the rest of
      the time they are three rows of furniture. */
@@ -45,6 +111,15 @@
     let saved = null;
     try { saved = localStorage.getItem('designbridge.hw.fold'); } catch {}
     if (saved === '1') setHwCollapsed(true, true);
+    // (2026.12.6-1) A SHORT WINDOW, NEVER FOLDED BEFORE: the left pod's
+    // stack (cartridges + revisions + view + the card) outgrew the pod
+    // and the card rendered clipped in half at the bottom - "the
+    // hardware buffer is taking too much space". Until this user has
+    // expressed a preference, a short window starts the card folded to
+    // its title bar: one row, everything above it fits, and the fold,
+    // PROFILER and DETACH keys are all still right there. The first
+    // manual fold/unfold writes the preference and this never runs again.
+    else if (saved === null && window.innerHeight < 980) setHwCollapsed(true, true);
   })();
 
   /* =====================================================================
@@ -124,9 +199,14 @@
     const col = document.getElementById('ortho-blueprint-collapsed');
     col.classList.toggle('hidden', !hidden);
     col.classList.toggle('flex', hidden);
+    // (2026.12.6-1) The status dot lived inside the header button, which
+    // is gone - the strip's own visibility is its own status now, so the
+    // dot update is guarded rather than trusted.
     const dot = document.getElementById('ortho-status-dot');
-    dot.classList.toggle('bg-emerald-400', !hidden);
-    dot.classList.toggle('bg-zinc-500', hidden);
+    if (dot) {
+      dot.classList.toggle('bg-emerald-400', !hidden);
+      dot.classList.toggle('bg-zinc-500', hidden);
+    }
     if (!silent) syncSettings({ orthoCollapsed: hidden });
   }
   const toggleOrtho = () => {
@@ -137,15 +217,27 @@
   };
   document.getElementById('min-ortho-btn').addEventListener('click', toggleOrtho);
   document.getElementById('ortho-blueprint-collapsed').addEventListener('click', toggleOrtho);
-  document.getElementById('toggle-2d-ortho-btn').addEventListener('click', toggleOrtho);
+  // (2026.12.6-1) The header's 2D_ORTHO button is gone (one home per
+  // feature - the strip's own pill above the dock). The same round stays
+  // on the keyboard (O) for anyone who looked for the button first.
+  window.addEventListener('keydown', e => {
+    if (e.key.toLowerCase() !== 'o' || e.ctrlKey || e.metaKey || e.altKey) return;
+    const typing = document.activeElement
+      && ['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement.tagName);
+    if (typing) return;
+    toggleOrtho();
+  });
 
   function setDockCollapsed(hidden, silent = false) {
     document.getElementById('bottom-dock-content').classList.toggle('hidden', hidden);
     const col = document.getElementById('bottom-dock-collapsed');
     col.classList.toggle('hidden', !hidden);
     col.classList.toggle('flex', hidden);
-    // The tabs bar rides the dock when it is expanded and falls back to
-    // the fixed corner when it is collapsed (73-windows.js).
+    // (2026.12.6-1) The open dock owns the true bottom corners, so the
+    // corner tabs bar rides ABOVE it; the collapsed dock frees them again.
+    // The body class is the one truth both sides read (CSS placement +
+    // 73-windows.js).
+    document.body.classList.toggle('db-dock-open', !hidden);
     if (window.dbTabPlace) window.dbTabPlace();
     if (!silent) syncSettings({ dockCollapsed: hidden });
   }
@@ -985,6 +1077,12 @@
       { label: 'Map textures across many assets', kbd: '', icon: 'texture', run: openBatchMapping },
       { label: 'The errors panel — per folder, per asset, fixable from here', kbd: '', icon: 'error', run: openErrorsPanel },
       { label: 'What each build type can do — the feature matrix', kbd: '', icon: 'fact_check', run: () => openFeatureMatrix('') },
+      { label: 'THE ACTION MATRIX — every action, scope & door: which prompt to copy for what', kbd: '', icon: 'grid_on', run: () => openActionMatrix('doors') },
+      { label: 'THE ACTION MATRIX — which setting changes at which scope', kbd: '', icon: 'tune', run: () => openActionMatrix('config') },
+      { label: 'Projects — switch, create, manage (a top folder as one repo)', kbd: '', icon: 'folder_special', run: () => projectMenu({ }) },
+      { label: 'THE PROFILER — RAM history, freezes, loop lag, render quality', kbd: '', icon: 'monitoring', run: () => { if (window.PROF) PROF.open(); } },
+      { label: 'The export menu — every format in one place, mapping first', kbd: '', icon: 'download', run: () => openExportMenu() },
+      { label: 'BATCH CUSTOMIZE — one AI JSON for every configuration surface', kbd: '', icon: 'checklist', run: () => openBatchCustomize() },
       { label: 'The LOCKS page — every style, animation lock & scoped default', kbd: '', icon: 'lock', run: () => openLocksPage() },
       { label: 'Plan Studio — configure, paste & execute', kbd: '', icon: 'auto_awesome', run: () => openPlanStudio('execute') },
       { label: 'The plan prompt, in steps — scope, fields, task', kbd: '', icon: 'linear_scale', run: openPlanSteps },
@@ -1002,8 +1100,10 @@
       { label: 'Project versions — the studio\u2019s own git (status · commit · log · restore)', kbd: '', icon: 'commit', run: () => openProjectVersions() },
       { label: 'Statistics — blocks, colours, lines, the day series', kbd: '', icon: 'query_stats', run: () => openStatsScreen() },
       { label: 'Cleanup — the blank assets and empty folders', kbd: '', icon: 'cleaning_services', run: () => openCleanup() },
+      { label: 'THE AI LOOP — the relay, as four numbered moves (context · door · plan · report)', kbd: '', icon: 'all_inclusive',
+        run: () => { openAiLoop(); } },
       { label: 'AUTOMATE panel — the batch workshop, history, sources', kbd: '', icon: 'smart_toy',
-        run: () => { const b = document.getElementById('slab-mode-automate'); if (b) b.click(); } },
+        run: () => { const b = document.getElementById('slab-mode-auto'); if (b) b.click(); } },
       { label: 'Back to build mode (one asset)', kbd: '', icon: 'view_in_ar', run: () => { setSceneMode(false); if (worldModeOn) setWorldMode(false); } },
       { label: 'Resume the plan in progress', kbd: '', icon: 'resume', run: () => {
           const saved = planLoadSaved();

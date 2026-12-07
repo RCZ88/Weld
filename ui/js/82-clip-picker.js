@@ -251,3 +251,72 @@
   window.openClipPicker = openClipPicker;
   window.clipPickerClose = clipPickerClose;
   window.__extractClipDsl = extractClipDsl;
+
+  /* ------------------------------------------------------------------
+   * (2026.12.6-1) THE MAIN STAGE'S CLIP DOOR.
+   * "the bottom bar that's supposed to show the animations, I can't
+   *  find it anywhere." The dock's clip chip was a bare <select> - clip
+   *  names in a browser dropdown, no details, no preview, no edit. It
+   *  is a door now: clicking the chip opens this picker anchored to it.
+   *  Hovering a row plays that clip on the stage; clicking picks it;
+   *  STAND STILL pauses; the pencil edits the clip's own lines as a new
+   *  revision. The <select> itself still works for the keyboard crowd.
+   * ------------------------------------------------------------------ */
+  (function wireStageClipChip() {
+    const chip = document.getElementById('anim-chip-btn');
+    if (!chip) return;
+    chip.addEventListener('click', e => {
+      // The native <select> still lives inside the chip: let clicks that
+      // land on it open the dropdown, everything else opens the picker.
+      if (e.target.closest('#anim-clip-select')) return;
+      const p = getActiveProject();
+      const clips = clipsOf();
+      const was = activeClip;
+      openClipPicker({
+        anchor: chip,
+        clips,
+        current: activeClip,
+        projectName: (p && p.name) || '',
+        projectId: (p && p.id) || '',
+        onPick: v => {
+          if (!v) {                       // STAND STILL
+            isPlaying = false;
+            updatePlayIcon();
+            poseBones();
+            return;
+          }
+          activeClip = v;
+          animTime = 0;
+          const c = clipsOf()[v];
+          animDuration = Math.max(0.01, (c && c.duration) || 0);
+          isPlaying = true;
+          updatePlayIcon();
+          updateScrubberUI();
+          poseBones();
+          renderEventMarkers();
+          syncClipPicker();
+        },
+        onHover: v => {
+          // The preview IS the point: hover a row and the stage plays that
+          // clip; leave and the clip you had comes back.
+          if (v && clipsOf()[v]) {
+            activeClip = v;
+            animTime = 0;
+            animDuration = Math.max(0.01, clipsOf()[v].duration || 0);
+            isPlaying = true;
+            updatePlayIcon();
+            poseBones();
+            renderEventMarkers();
+          } else if (was && clipsOf()[was]) {
+            activeClip = was;
+            animTime = 0;
+            animDuration = Math.max(0.01, clipsOf()[was].duration || 0);
+            poseBones();
+            renderEventMarkers();
+          }
+          updateScrubberUI();
+          syncClipPicker();
+        },
+      });
+    });
+  })();

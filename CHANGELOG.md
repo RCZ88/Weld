@@ -4,6 +4,594 @@ Versions are `YYYY.MM.DD-N` (N = subversion within the day). The same
 stamp shows in the UI header, `/api/health`, and `/api/changelog`, so
 "which build is running?" always has one answer.
 
+## 2026.12.6-4 — the context contract, the box-only rule, and THE AI LOOP
+
+### The problem this version is about
+
+1. **"Plan how you're going to have the UI for this — not just a working
+   architecture but THE PROPER COMPLEMENTING UI, so it's usable and it's
+   clear what things there are to do to use the feature properly."**
+   The architecture v3 handoff described a context contract — each task
+   receiving correct, current context from the studio — but no surface
+   taught or drove it. The relay loop's four moves were tribal knowledge.
+2. **"Every STRATA model must be built exclusively from cuboid `box`
+   geometry"** — the operator's explicit, newer requirement, overriding
+   the 2026.12.6-2 shaped-primitive unification for STRATA models. It had
+   to be CENTRAL: one rule, one lint, every door, or the next round
+   would reintroduce the exact door-dependent inconsistency 12.6-2
+   killed — in reverse.
+3. The handoff's asset-type classification (mobs/machines/props of the
+   game kind → model track; block-face images → texture; worldgen stamps
+   → structure; connected plants → flora) lived in a document, not in the
+   prompts or the doors.
+4. A Ctrl+K entry pointed at `#slab-mode-automate` — an id that does not
+   exist (the real one is `slab-mode-auto`), so "AUTOMATE panel" did
+   nothing when picked.
+
+### THE CONTEXT PACKAGE — `strata.context.v1` (studio/context.py)
+
+The studio now assembles its own answer for a task from the LIVE
+library, so the relay's first message is never hand-gathered or stale:
+- **Staged retrieval**: `stage "entry"` carries identity only (build,
+  protocol, workspace counts, the geometry policy, the classification
+  table, every plan op); `stage "task"` (default) adds the scope's
+  matching assets, folders, textures and every resolved lock with its
+  provenance; `stage "asset"` adds the named assets' exact head sources,
+  measured bounds, clips and colour slots. Caps are said out loud (40
+  assets / 120 textures / 8 deep sources) — more pages through `query`.
+- **Three doors, one builder**: the plan op `{"op":"context","goal":...}`
+  (a READ op — identical in preview and apply, the whole package rides
+  the report), the API `POST /api/context`, and the `audit:true` flag
+  that returns the READ-ONLY AUDIT PLAN (query tree/catalog/unfiled/
+  textures → errors → validate — nothing changes; the report grounds the
+  next plan).
+- The package carries the STRATA classification table + the geometry
+  policy (rule id, resolved mode, where it came from) + the safe-planning
+  rules (read before write, move-only proposals first, task continuity),
+  so an AI that never read the handoff still gets the rules.
+
+### THE BOX-ONLY RULE — `strata.geometry.v1` (designbridge.py)
+
+- **One lint, every door**: `designbridge.strata_geometry_lint()` finds
+  every non-box geometry line in a MODEL document; every authoring door
+  runs it and REFUSES with the rule, the offending line numbers and the
+  stepped-box-profile fix: the paste door (`/api/compile`,
+  `/api/checkout`), the plan `compile` step (preview AND apply — a
+  preview never promises what an apply refuses), intake (all routes),
+  and the batch/AUTO paths that funnel through them.
+- **The prompts teach it, not just enforce it**: `prompt_model` now
+  teaches stepped profiles ("a barrel is 3 boxes of decreasing width;
+  a dome is a 2-3 step cap"), the engineered prompt's grammar block
+  states the policy in the same breath as the vocabulary, and the role
+  briefing + the plan prompt carry the rule. No door still teaches
+  "a barrel is a cyl" — the 12.6-2 sentence is gone everywhere.
+- **The override is a scoped setting, not a hack**: `model_geometry`
+  (boxes | any) at studio/folder/project scope — the settings page's
+  SCOPED DEFAULTS row (BOXES ONLY ⇄ ANY PRIMITIVE), the plan `scope` op,
+  and the `modelGeometry` section of the customize JSON. `any` is the
+  explicit opening for a genuinely non-STRATA workflow; the resolver
+  reports where the answer came from.
+- **Re-filing doors are never gated** (restore, resize, undo/redo
+  replay, part edits, animation merges re-file EXISTING geometry; each
+  call site says so with `geometryGate: False`), so legacy prim
+  revisions keep compiling, restoring and resizing. The compiler keeps
+  its primitive capability — `checks/test_model_prims.py` still passes
+  untouched.
+- **The self-check enforces it before a round is wasted**:
+  `checks/self_check_source.py` prints a POLICY block and FAILS (exit 1)
+  for a model document with prims; the plan prompt tells the AI to run
+  it before sending.
+
+### THE AI LOOP — the relay, as four numbered moves (ui/js/90-ai-loop.js)
+
+The AUTOMATE surface now opens with THE AI LOOP card — the workflow
+itself, usable without a manual:
+- **Four numbered buttons, each doing its move**: 1 GET CONTEXT (focuses
+  the goal field), 2 COPY A DOOR (opens THE ACTION MATRIX's doors), 3
+  RUN THE PLAN (opens the Plan Studio's paste box), 4 SEND THE REPORT
+  (copies the plan's report for the AI — or says to run one first).
+- **THE CONTEXT BUILDER lives inside the card** (not behind a dialog):
+  a goal field, a scope picker (the whole studio / any folder / the open
+  asset / the selection) and a stage picker; COPY THE CONTEXT PACKAGE
+  builds it via `/api/context` and copies a plain-language header + the
+  JSON + how to answer. COPY THE AUDIT PLAN is one click below.
+- **Ctrl+K → THE AI LOOP** opens the surface and flashes the card; the
+  dead AUTOMATE entry was fixed (it now finds `#slab-mode-auto`).
+
+### THE ACTION MATRIX — the doors panel gains the workflow's front doors
+
+- THE DOORS now leads with THE CONTEXT PACKAGE (BUILD → opens THE AI
+  LOOP) and THE AUDIT PLAN (COPY → the read-only first plan, verbatim),
+  ahead of the plan/settings/customize doors.
+- GENERATION gains the WHICH TRACK classification table (what the
+  brief's English means in track terms, with the "report the mismatch,
+  never silently compile the wrong type" rule) and the boxes-only rule.
+- CONFIGURATION gains the MODEL GEOMETRY row (studio/folder/project,
+  customize section `modelGeometry`); THE PLAN OPS now lists every real
+  read op (context, inspect, validate, errors, snapshot, world.validate)
+  instead of a stale subset.
+
+### The rest of the round
+
+- **The plan prompt teaches the safe-planning pattern**: read first; one
+  kind of change per plan (a reorganisation is a MOVE-ONLY proposal with
+  the exact per-asset mapping, never classify+rename+delete+compile in
+  one broad operation); never delete on spec; the same taskGroupId +
+  taskTitle across every plan of one effort; the answer is the report.
+- **`context` renders in the Plan Studio** like the other reads: a
+  summary block (format, build, stage, scope label, the policy, the
+  matching assets by name/track/folder) with COPY THIS DATA.
+- **The settings page**: MODEL GEOMETRY joins the SCOPED DEFAULTS card
+  with the BOXES ONLY / ANY PRIMITIVE toggle pair + INHERIT, writing
+  `model_geometry` through `/api/scopes/set`.
+- Two old suite fixtures that used prim models incidentally (e2e
+  2026.12.5-2's intake paste, verify_v28's parts document) were updated
+  to box-only documents — their intent (intake mechanics, part recolor
+  counts) is unchanged.
+
+### Verified by driving it
+
+`verify_all.py` 40/40 · e2e 2026.12.5-2 41/41 · 2026.12.5-3 32/32 ·
+2026.12.5-4 16/16 · geometry 35/35 · model prims (compiler capability
+kept) · **the new `test_geometry_policy.py` — 31 checks: every forbidden
+primitive flagged; prose and fences do not hide it; the paste door and
+the plan preview/apply refuse a prim model with the rule named; a box
+model and a prop document pass untouched; `model_geometry: any` opens
+the scope and the resolver says where from; a legacy prim revision still
+resizes; every prompt door teaches the rule; the self-check fails a prim
+document before the round; the context package carries the policy + the
+classification** · prompt ops · filing · tailwind `--check` · `--audit`
+green. In the browser: boot with zero page errors, THE AI LOOP card with
+all four moves, the context copy (toast + package with 3 matching
+assets), the audit-plan copy, the action matrix's 8 doors with CONTEXT
+and AUDIT first, the MODEL GEOMETRY toggle writing the scope both ways,
+the plan runner's context page rendering `strata.context.v1 · build
+2026.12.6-4`, the SCENE toggle surviving 11+ seconds and returning
+clean, zero real overlaps at 1280/1366/1920/2560 (clipping-aware scan),
+and Ctrl+K carrying THE AI LOOP.
+
+## 2026.12.6-3 — the boot the 12.6-2 build never had, the freeze killed, and the console filled
+
+### The problem this version is about
+
+1. **The studio booted into a broken page.** The 12.6-2 build shipped
+   call sites for a PROJECTS feature that was never implemented:
+   `renderAll` called `activeWorkspaceRoot()` — a function that did not
+   exist — and threw on every boot. The library painted nothing, the
+   project chip never filled, the top-project button threw on click,
+   and eight prompt builders called a missing `activeWorkspace()`. Every
+   "everything is broken / ugly" report traces to this one ReferenceError.
+2. **"Switching to the scene mode and the other mode just makes the
+   website freeze."** A MutationObserver in the scene-timeline card
+   watched the panel it also painted — its own `innerHTML` re-fired the
+   observer, which repainted, which re-fired: an endless microtask loop
+   that wedged the whole tab (verified: the tab died to about:blank
+   within seconds of the SCENE toggle).
+3. **"The top bar now has the right side of the center top console bar
+   empty. Why did you not use the space properly?"** The middle strip
+   left-anchored everything and capped the search at 480px, so on any
+   normal window a third of the console sat empty.
+4. **"Why did you put the tabs there? It's placed so randomly without
+   design intention."** The tabs bar floated as a corner pill.
+5. **"Where's the feature for the action matrix... making it clear what
+   we're copying from the prompt. What settings are we changing? There
+   shouldn't be any guessing games."** ACTION_MATRIX.md was a document
+   for AIs; the operator had no screen for it.
+6. **"The collapsed hardware buffer isn't closing fully."** A folded card
+   still reserved its 148px livable floor. And the DOCK BACK button
+   carried `return_anchor` — not a glyph in Material Symbols — so the
+   font drew the raw words ("loads the HUGE TEXT").
+7. **"Where's the animation display — hover on the animation name to
+   see it... the rack showing the duration and the current
+   second/millisecond, like the video-player thing we previously had?"**
+8. **"The export buttons — grouped into one button that opens the
+   export menu. Create the custom export menu."**
+9. **"Only the folders that have configuration should show. When we add
+   a settings configuration, we select which folder path or project
+   first."**
+10. **"Make sure the label that shows the dimensions isn't distorted."**
+    The label sprite was scaled to a fixed 9:2.25 box regardless of the
+    text drawn.
+11. **"The commit should show the line changes difference."** The
+    VERSIONS window listed which assets changed; now it diffs the lines.
+12. **"Where's the icon that I requested for the website?"** plus
+    "Ctrl+K not updated with the new features."
+
+### The projects layer — built, not just called (ui/js/86-projects.js)
+- **`activeWorkspace()` / `activeWorkspaceRoot()` / `setActiveWorkspace(id)`**
+  — a project is a top-level folder treated as one repo (server API was
+  already there: `/api/workspaces` list/save/delete/history). Entering
+  one scopes the library to its root, the way an IDE shows one
+  project's files; ALL PROJECTS shows the whole workspace. The choice
+  is remembered with the settings.
+- **The header chip's real menu** (`projectMenu`): ALL PROJECTS, every
+  project with its root + asset count, NEW PROJECT (a name + a top
+  folder — the folder is created even when empty), MANAGE (rename,
+  re-root, forget), and the project's HISTORY.
+- **THE PROJECT HISTORY** (`openProjectHistory`): every revision under
+  the project's root across every asset, one feed — ADDED / REVISED,
+  tag, status, note, click-to-open. The prjhist modal finally has a
+  feeder.
+- **The prompt builders' `THIS PROJECT` scopes work again** — the eight
+  call sites (runbook, roles, blockshapes, batch mapping, scoped
+  defaults, prompt palette, plan steps, bulk bar) get the active
+  project's id instead of the old crash.
+
+### The freeze, killed at the root
+- **78-scene-timeline.js**: the observer now watches ONLY `#scene-items`
+  (childList, no subtree) — the card paints as its SIBLING, so its own
+  DOM work is invisible to the observer BY CONSTRUCTION; a
+  re-entrancy guard and a one-per-frame rAF debounce back it up.
+  Verified: SCENE on, 11+ seconds alive, back to BUILD clean.
+- **50-scene-mode.js**: a drag no longer rebuilds the whole items panel
+  per pointermove — the drag updates the selected item's readouts in
+  place; the full rebuild happens once, on pointerup.
+
+### The middle console — full at every width
+- `[ WHAT'S OPEN ] [ THE SEARCH — grows into all spare width ]
+  [ THE STAGE — mode · measured FPS · engine · build ]`, right-anchored,
+  `justify-between`: the search is the console's command line (min
+  130px, no low cap) and the right cluster carries real readouts — the
+  MODE chip (a real switch: the mode menu) and the FPS chip (measured
+  by the render loop, opens THE PROFILER), with the engine pill and
+  build stamp behind them in the degrade ladder. Measured at
+  1280/1366/1920/2560: no dead band, 12px flex gaps only.
+- Toggling AUTO left the rail + chip one state behind —
+  `setAutomateOpen` now paints them too.
+
+### The tabs strip — the dock's own top edge
+- `#db-taskbar` rides INSIDE `#bottom-dock-container` as a full-width
+  strip attached to the dock's top edge (the container grows a column
+  while any tab is open): part of the console, never a floating pill,
+  never buried among buttons. The corner-switch is gone — one home.
+  The ortho strip and the toast stack lift clear of the strip's band
+  while tabs are open (`body.db-tabs-visible` rules); measured: no
+  overlap at any width. The VERSIONS window and the ACTION MATRIX are
+  now registered popups too — they finally minimize into the strip.
+
+### THE ACTION MATRIX — the operator's screen (ui/js/87-action-matrix.js)
+- Four panels: GENERATION (7 tracks × one/selection/folder), the
+  CONFIGURATION matrix (10 settings × 5 scopes + the customize JSON
+  section that writes each), THE PLAN OPS (read/write/flow by name),
+  and THE DOORS — which prompt to copy for which round, with real COPY
+  buttons where the server builds the prompt (the plan prompt, the
+  settings prompt) and door-opening buttons for the UI-built rounds
+  (BATCH CUSTOMIZE, the animate round, batch mapping, the palette).
+  Ctrl+K carries both doors.
+
+### The hardware card — closed means closed
+- `.hw-folded` drops the 148px livable floor: a folded card is its
+  title bar (verified 271px → 50px).
+- The DOCK BACK icon is `undo` — a glyph that actually exists.
+- The heap meter works in EVERY browser: where `performance.memory` is
+  hidden, it shows the MEASURED scene buffers (mesh bytes, a real
+  segment meter) instead of a dead "n/a in this browser".
+
+### THE ANIMATION RACK (ui/js/89-anim-rack.js)
+- The scrubber is a rack: the KEY TICK ROW (one thin mark per bone
+  key, in its own row under the track), the event diamonds the engine
+  already drew, a hover readout with the exact second under the
+  pointer (milliseconds) plus the nearest event within 120ms, and the
+  time readout in `0.000s / 0.500s` form.
+- Hovering the clip chip plays the clip from its start (leave restores
+  the rack's state); the settings page's CLIP LAB previews required
+  clips on a dummy three-bone figure — and when the asset on stage
+  carries the named clip, the stage plays the REAL one.
+
+### The export menu (ui/js/88-export-menu.js)
+- One EXPORT key on the dock opens a designed panel: the
+  settings-driven MAPPING first, every format this track exports with
+  plain-words rows, the bundles, the repository zip — closed by pick,
+  Esc, or outside click. `triggerExport` unchanged: one write path.
+
+### The settings rail — configured by default
+- GLOBAL + the scopes that CARRY a setting; everything else waits
+  behind + ADD A SCOPE (a picker of every folder/project). A "show all"
+  toggle keeps the old wall reachable. The scope being edited stays
+  listed even before it saves.
+- THE STYLE PREVIEW: every colour the lock text names, as swatches and
+  as a live voxel slab; THE CLIP LAB beside the animation defaults.
+
+### The rest of the round
+- **Dimensions labels**: the canvas is sized to the measured text and
+  the sprite's scale follows the pill's own aspect (verified: scale ratio
+  == aspect ratio, exactly).
+- **THE COMMIT LINE DIFF**: `/api/vcs/diff` computes a unified line diff
+  per changed asset (capped at 60 rows per side); the WHAT CHANGED panel
+  renders git-style red/green rows with +N/−M counts per asset.
+- **The favicon**: a true multi-size .ico (16/32/48) + a real PNG
+  apple-touch-icon, both served (the old single-48px ICO is why some
+  machines showed nothing).
+- **Ctrl+K**: THE ACTION MATRIX (doors + config), PROJECTS, THE
+  PROFILER, THE EXPORT MENU, BATCH CUSTOMIZE.
+- **The quick-chips row** stays on one line and scrolls with the plain
+  wheel — the 12.6-1 wrap landed its second line ON the bulk bar (an
+  overlap, which is worse than a scroll).
+- **The e2e suite `e2e_test_2026.12.5-2.py` had a hardcoded absolute
+  path from another machine** — now bundle-relative, and 41/41 green
+  again.
+
+### Verified by driving it
+`verify_all.py` 40/40 · `e2e_test_2026.12.5-2.py` 41/41 ·
+`e2e_test_2026.12.5-3.py` 32/32 · `e2e_test_2026.12.5-4.py` 16/16 ·
+geometry 35/35 · prims · prompt ops · filing options — all green on a
+fresh workspace; `--audit` 16/16 revisions agree (backward compat
+holds). In the browser: boot with zero page errors, the library
+rendering, the scene toggle surviving (11s+ in scene mode and a clean
+return — the old build died in 2s), every mode chip tracking, the
+tabs strip docked with no overlap at 4 widths (clipping-aware scan),
+the export menu opening with 10 rows, the rack painting 9 key ticks
+with the 0.000s readout, the measure overlay's three labels at their
+own exact aspects, the VCS line diff rendering for a real commit, and
+the clip lab playing on hover.
+
+## 2026.12.6-2 — the VFX track, BATCH CUSTOMIZE, one grammar everywhere, and the action matrix
+
+### The problem this version is about
+
+1. **"I think I described the wrong thing — it should be VFX for SFX.
+   Visual, not sound. Split the UI options into two so I can select
+   them. The important part is the visuals; the sound can be addressed
+   later."** The sound bank stays; VISUAL EFFECTS become their own
+   first-class track beside it.
+2. **"The batch animation — applying the animation requirement for an
+   individual model — should be implemented too. The prompt for the AI
+   to generate the JSON: applied to the folder AND the model they
+   selected. Not exclusive to the animation but also the art style,
+   colour palettes and much more. Full customization batch on those."**
+3. **"Why is it that suddenly, in the universal automatic mode, the AI
+   can generate non-blocky shapes? Why not in the rest? Make sure the
+   prompt is CONSISTENT no matter how you access it."**
+4. **"Plan out what other possible actions the AI might need — not just
+   the ones I mentioned — so I don't need to mention each and every
+   possible combination."**
+
+### The VFX track — a visual effects bank, first-class everywhere
+- **The grammar** (studio/vfxbank.py): a `vfxbank <name>` document is
+  `fx <name> <kind> [params]` lines — the SAME statement the model track
+  knows, standing alone. Eleven kinds (spark, burst, ring, flash, smoke,
+  trail, muzzle, beam, projectile, aura, debris) with the same parameter
+  vocabulary the model track's fx lines use.
+- **The doors**: a VFX button in the TRACK card and the START NEW ASSET
+  dialog (listed before SFX — the visuals are the important part), the
+  bulk-create track list, both SET TRACK menus, and the export mapping
+  settings. The SFX option stays beside it unchanged — two selectable
+  siblings, not one conflated thing.
+- **The card** (ui/js/84-vfx-bank-card.js): every effect listed with a
+  LIVE LOOPING MINI PREVIEW — a tiny 2D particle sim mirroring the
+  effect's own recipe — plus a STAGE button that fires the real effect
+  through the viewport FX engine at the camera's look point, PLAY ALL,
+  and the JSON export one click away. One shared rAF loop, 16 particles
+  a preview, pauses when hidden: the previews cost nothing when nobody
+  looks at them.
+- **The export** (fmt `vfx`): one JSON file per effect plus the
+  `vfx.json` manifest, resolved through the same defaults the stage
+  renders from. The default mapping says vfx → json.
+- **The teaching** (designbridge.py `prompt_vfx`): the VFX grammar gets
+  its own prompt — kinds, params, naming conventions, craft, a worked
+  example — so an AI that learned the model track's fx lines already
+  knows the bank.
+- **The starter**: a new VFX asset opens on three real, previewable
+  effects, not a coloured torso.
+
+### BATCH CUSTOMIZE — one AI JSON for every configuration surface
+- **The protocol** (`strata.customize.v1`, studio/customize.py):
+  sections for animation requirements, art-direction lock + palette +
+  shape budget, texture bindings, blockshape, target size, export
+  formats — and, on the SELECTED MODELS target, each model's OWN
+  animation requirement, its track, its folder, its rename.
+- **The flow**: COPY THE ASK (a prompt built from the REAL library —
+  the target's assets, their colour slots, the texture names, the
+  folder tree, what is already in force and from where), paste the
+  AI's one JSON back, PREVIEW (every change, every refusal, per
+  target — nothing written), APPLY through the same doors the
+  individual settings use.
+- **The doors**: the AUTOMATE panel (BATCH CUSTOMIZE), the selection's
+  batch menu (CUSTOMIZE (JSON)…), the folder right-click (Customize
+  this folder), and the plan protocol (`{"op":"customize",...}`).
+- **Per-model animation requirements** are enforced: resolved as the
+  innermost scope (the asset beats its folder), shown as "this asset"
+  in the settings ladder, and carried on every generation prompt for
+  that model — "these five rigs need exactly these clips" is now one
+  JSON, not a folder-wide lock.
+
+### One grammar, every door
+- The single-asset prompt carried a stale "WHAT THIS GRAMMAR CANNOT DO"
+  block forbidding wedges, cylinders and sockets — written before shaped
+  primitives existed. The batch and AUTO doors never said it, so an
+  AUTO round happily generated cylinders while a pinned MODEL round
+  refused them: the exact inconsistency the operator noticed. The block
+  now teaches what the grammar HAS (boxes + every primitive + arrays +
+  sockets) and what genuinely does not exist (rotated boxes, material
+  ids, glow channels) — and designbridge's own prompt is the one source
+  every door reads.
+- **The extraction layer learned every declaration**: a fenceless paste
+  of a structure, flora, sound bank or VFX bank used to fall through the
+  carver and arrive wrapped in the model's prose, reading as syntax
+  errors. TOP_KEYWORDS / BODY_KEYWORDS / the doc-start splitter now
+  know all five tracks; `document_name` reads every bank's name.
+- The role briefing's track table lists all seven tracks, with the
+  model's shaped primitives named.
+
+### The action matrix (ACTION_MATRIX.md)
+- Every action surface, planned as a matrix: generation (7 tracks ×
+  one/selection/folder), configuration (10 settings ×
+  studio/folder/project/asset/selection), library ops (the plan
+  protocol), the combinations the matrix answers by construction, and
+  what is deliberately unavailable. So "which combination do I need to
+  ask for next?" has an answer: check the matrix.
+
+### Housekeeping
+- The scoped-settings ladder shows a per-asset animation requirement as
+  "this asset"; runbook prompts teach the customize op; the export
+  format lists everywhere (context menu, settings page, roles, runbook)
+  know fmt vfx.
+
+## 2026.12.6-1 — the corner tabs bar back, the deduplicated header, the PROFILER, and imports that count out loud
+
+### The problem this version is about
+The operator's reports, each answered at the root:
+
+1. **"The minimized tabs should be on the right bottom side — the
+   previous place was already really good. Revert it there."** The
+   2026.12.5-4 move into the bottom dock read as "buried in the main
+   console where I can't find them".
+2. **"I need Shift+scroll to scroll the horizontal tab row — a normal
+   scroll wheel should do it."**
+3. **"Remove the AUTOMATE button from the top — we already have CAD /
+   AUTO / SCENE / WORLD on the right and BUILD / SCENE / WORLD / AUTO
+   in the dock. We're trying to avoid duplication of buttons."**
+4. **"The VERIFIED tag on the top console — the green is already
+   enough. Remove it."**
+5. **"Double-clicking the name on the top console should edit it right
+   there."**
+6. **"It's using so much RAM and CPU that it lags really badly, it
+   keeps freezing. A profiler for the website's RAM usage, please."**
+7. **"Loading a bunch of assets / exporting — it does it one by one,
+   so show which model we're at right now, how many are done, how many
+   are left."** (The initial boot veil is fine as it is.)
+8. **"The hardware buffer shows everything at zero."** And: "make it
+   adjustable so it's not taking too much space."
+9. **"The pop-up stuff should be displayable — I can't find where to
+   view the animations at all."**
+10. **"Remove the 2D ortho views button from the top right — the strip
+    above the bottom console is enough."**
+
+### What changed
+
+**THE TABS BAR, HOME AGAIN (73-windows.js, studio.css)**
+- The bar is a fixed corner window once more. With the dock OPEN its
+  right tip owns the true corner, so the bar rides just above the
+  dock, tucked under the side slab's bottom edge; the side panel on
+  that side gains matching bottom padding while tabs are docked, so
+  the band the bar overlaps is empty padding, never content. With the
+  dock COLLAPSED (a small centre pill) both corners are free and the
+  bar takes the true corner (`db-dock-open` body class, set by
+  `setDockCollapsed`).
+- **The plain mouse wheel scrolls the chips**: a `wheel` listener turns
+  vertical wheel motion into `scrollLeft` (passive: false,
+  overscroll contained). Shift is nobody's job anymore.
+- The bar dropped below the modals (z-40): an open dialog covers the
+  bar like it covers the stage, instead of the bar sitting on top of
+  a modal's CLOSE button.
+- The 2026.12.5-4 `db-tabs-visible` rules that hid the dock's anim
+  chip and speed selector are GONE — the bar never rides the dock, so
+  the anim cluster keeps everything at every width.
+
+**THE HEADER, DEDUPLICATED (index.html, 53, 67, 15-render.js)**
+- The AUTOMATE door is gone from the header (the slab's CAD/AUTO/
+  SCENE/WORLD toggle and the dock's mode rail are the same switch —
+  the header copy was the third). The Plan Studio stays reachable
+  from the AUTO surface and Ctrl+K.
+- The header PROMPTS button is gone too — the right slab's PROMPTS tab
+  is the one home. The palette's PASTE ANY REPLY recognizer (the part
+  the tab never had) now lives as a sky chip at the end of the tab's
+  role row, and Ctrl+P still opens the palette. `renderShelfRoles`
+  preserves the door across repaints.
+- The 2D_ORTHO button left the header: the strip above the dock owns
+  its own MINIMIZE and collapsed pill, and the round stays on the
+  keyboard (O — B belongs to the branch map).
+- The VERIFIED/WATERTIGHT words are gone: a clean compile collapses
+  the status pill to the green dot alone (tooltip says what it means);
+  only a failure speaks, red, with the count.
+- **Double-click the asset name in the top console to rename it in
+  place** — an input swaps in (Enter saves via the same PATCH the
+  rename dialog uses, Escape cancels, blur commits), and renderAll
+  refuses to overwrite the name while the editor is open.
+
+**THE PROFILER (83-profiler.js, new) + THE HARDWARE BUFFER, FIXED**
+- **The bug that zeroed the whole card**: `const HW = ...` at a
+  script's top level never became a `window` property, so the render
+  loop's `if (window.HW)` guard was never true — FPS stayed "—", draw
+  calls 0, the heap meter never drew. `window.HW = HW` fixes the card
+  in one line.
+- **THE PROFILER window**: heap history as a live sparkline (sampled
+  every second, 2-minute window, with min/max/trend), event-loop lag
+  (median + worst, a 250ms timer's drift — the honest CPU proxy),
+  the FREEZE log (every main-thread stall over 50ms via
+  PerformanceObserver), a render-quality dial (pixel-ratio cap 1x /
+  1.25x / 1.5x / FULL, applied immediately and remembered), and the
+  idle-throttle badge. While it is open the loop pins full rate.
+- **THE IDLE THROTTLE (09-stage-bar.js)**: a still stage — nothing
+  playing, rotating, posing or emitting, no pointer for 1.8s — renders
+  at ~10fps instead of 60+, and the FPS chip says `FPS · idle` so a
+  low number never reads as a dying machine. The first sign of life
+  snaps back to full rate on the next frame. `preserveDrawingBuffer`
+  is OFF (the thumbnail path re-renders before it reads pixels), which
+  ends a standing per-frame backbuffer copy nobody needed.
+- **DETACH**: the hardware card pops out as a floating, draggable
+  window (the same grip/snap/memory as every HUD), DOCK BACK returns
+  it, and the choice survives a reload. In the pod the card now has
+  `max-height: min(340px, 42vh)`, an internal scrollbar, a 148px
+  floor, and MAY SHRINK (a two-ID rule beats the pod's own
+  `#left-pod-content > *` pin) — it can never render clipped in half
+  again. On a short window, a first-run card starts folded to its
+  title bar; the first manual fold/unfold writes the preference and
+  the default never applies again.
+
+**IMPORTS AND EXPORTS THAT COUNT OUT LOUD**
+- **INTAKE JOBS (studio/storage/intake.py, studio/http_api.py,
+  25-intake.js)**: `intake_documents` takes an optional
+  `progress(done, total, label)` callback; `/api/intake/job` +
+  `/api/intake/job/status` run it on a worker thread; the UI picks the
+  job route for pastes of 3+ documents and the busy bar shows
+  `FILING THE BATCH… 4 / 12 · tower_keep` with a filling track —
+  WHICH document, HOW far in, live. One or two documents keep the
+  direct route (the job machinery would cost more than the compile
+  it measures). `needsDecision` (duplicate names) works identically on
+  both routes.
+- **EXPORTS**: the job HUD threshold dropped from 8 assets to 3 — the
+  first export that takes real time is the first one that shows
+  counts, current asset, ETA and CANCEL.
+
+**THE ANIMATION DOOR (82-clip-picker.js, index.html)**
+- The dock's clip chip is a door now, not a bare `<select>`: clicking
+  it opens the clip picker anchored right there — every clip with its
+  duration, key count, bones and events, hover-to-preview on the
+  stage (hover a row, the rig plays it; leave, the previous clip comes
+  back), STAND STILL to pause, and the pencil that edits the clip's
+  own lines as a new revision.
+
+**AND THE FROZEN STYLESHEET KEPT HONEST**
+- `tools/patch_tailwind_fallback.py` learned `cursor-text` and
+  `outline-none`; the sheet was regenerated (114 utilities appended)
+  and the handful of utilities this build introduced are also written
+  as plain CSS in studio.css (which loads after the frozen sheet), so
+  the offline build cannot silently unstyle them.
+
+### Verified by actually driving it (port 8811, real browser)
+- The corner bar: on BODY, above the dock when open (0 covered dock
+  buttons, measured against every button's rect), in the true corner
+  when the dock is collapsed; wheel over injected overflow chips moved
+  `scrollLeft` 0 -> 240.
+- The deduplicated header: no `top-automate-btn`, no header prompts
+  button, no `toggle-2d-ortho-btn` in the DOM; the status pill is dot
+  with an empty text node on a PASS commit ("Verified — this revision
+  compiles clean" tooltip) and red `2 ERRORS` on a failing one.
+- Inline rename: dblclick -> input focused -> typed `job_tower_renamed`
+  -> Enter -> `header-project-name` reads the new name; a background
+  renderAll did not eat the editor.
+- The profiler: heap 6.7-8.3 MB live, lag median/worst counting, 8-13
+  freezes logged, sparkline drawn, 1.5x quality click re-rendered and
+  persisted; the window itself is windowized (drag, fold, minimize to
+  the corner bar).
+- The hardware card: auto-folded on a 900px window (50px, inside the
+  pod, revisions got 231px back), expanded to its 340px cap with an
+  internal scrollbar, detached to a floating window with grip + dock
+  back, choice persisted.
+- Intake job: a 3-document paste filed `0/3 -> 3/3` with the current
+  document name at each poll, all PASS; export of 4 assets through the
+  job HUD: "EXPORTING 4 ASSETS", count and ETA moving, ZIP downloaded.
+- The clip door: chip click opens the picker (2 rows: `lunge` with
+  0.5s / 9 keys / 3 bones, and STAND STILL), hover preview set the
+  stage to the clip, STAND STILL paused.
+- Two harsh vision-model passes over full screenshots: the final one
+  is a PASS — search roomy, all export buttons unobstructed, the card
+  fully inside its panel, no clipped or overlapping elements. The two
+  real defects it caught on the first pass (the corner bar covering
+  the dock's ZIP button; the clipped hardware card) are the two fixes
+  above, both re-verified by rect measurement after the fix.
+
 ## 2026.12.5-4 — the frozen stylesheet that broke the header, found and fixed at the root
 
 ### The problem this version is about

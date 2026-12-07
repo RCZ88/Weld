@@ -203,8 +203,43 @@ strata.plan.v2 (the op names, for the plan linter)
   stage ask_human relay prompt role restyle note open | scope folder create
   compile slotmap texture_intent animate move_folder anim_lock rename move
   copy track blockshape find query inspect validate snapshot errors size lint
-  resize world cleanup delete settings style_lock
+  resize world world.validate cleanup delete settings style_lock context
 ```
+
+## 8b. The context package (ADOPTED 2026.12.6-4)
+
+`strata.context.v1` — the studio assembles its own answer for a task from
+the LIVE library, so the relay's first message is never hand-gathered or
+stale. One builder, three doors: a plan op (`{"op":"context",...}`), a
+POST endpoint (`/api/context`, the AI LOOP screen's COPY button) and the
+`audit:true` flag (the read-only audit plan). Read-only everywhere:
+
+```json
+{
+  "format": "strata.context.v1",
+  "stage": "entry | task | asset",
+  "studio":  {"build": "…", "protocol": "strata.plan.v2",
+               "workspace": {"assets": 9, "folders": 5, "textures": 1}},
+  "task":    {"goal": "reorganise the mobs folder", "scope": {"kind": "folder", …}},
+  "rules":   {"geometryPolicy": {"rule": "strata.geometry.v1", "mode": "boxes", …},
+               "classification": [ {"content": "…", "track": "model", …} ],
+               "safety": ["read before write", "move-only proposals first", …]},
+  "library": {"matchingAssets": […], "matchingTotal": 9, "folders": […],
+               "textures": […]},
+  "scope":   {"styleLock": {…}, "animLock": {…}, "modelGeometry": {…},
+               "exportFormats": {…}},
+  "assets":  [ {"name": "…", "source": "<head revision, verbatim>",
+                 "bounds": "…", "clips": […], "status": "PASS"} ],
+  "howToUse": ["…"]
+}
+```
+
+Staged retrieval: `entry` carries identity + policy + every op only;
+`task` (default) adds the scope's matching assets, folders, textures and
+resolved locks with provenance; `asset` adds the named assets' exact
+sources, bounds, clips and slots. Capped honestly (40 assets, 120
+textures, 8 deep sources) with the cap said out loud — more is paged
+through the `query` op.
 
 ## 9. The world ops compile report (ADOPTED 2026.12.4-9)
 

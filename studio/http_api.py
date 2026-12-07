@@ -50,7 +50,7 @@ SCRIPT_DIR = Path(__file__).resolve().parent.parent
 # shows it in the header (#build-stamp) and /api/health reports it, so
 # "which build is running?" always has a one-glance answer. Keep it in
 # sync with the stamp in ui/index.html when you bump it.
-BUILD_ID = "2026.12.5-4"
+BUILD_ID = "2026.12.6-4"
 
 
 
@@ -436,6 +436,66 @@ def make_handler(storage: StudioStorage, html_path: Path):
         threading.Thread(target=_run, name=f"export-{jid}", daemon=True).start()
         return jid
 
+    # ===================================================================
+    # INTAKE JOBS (2026.12.6-1) — an import that shows its work.
+    # "batch importing models and stuff... it renders them one by one, it
+    #  should show what the progress is - which model are we at right now?"
+    # A 12-document paste compiles for real seconds with the busy bar
+    # saying nothing but "COMPILING…". The same job shape as the exports:
+    # a worker thread runs storage.intake_documents with a progress
+    # callback, the status route reports done_n / total / the current
+    # document's name, and the finished job carries the same boot payload
+    # the direct route returns (intake rows, needsDecision included - the
+    # duplicate-name dialog works exactly as before). Direct intakes
+    # keep the one-request route; only real batches go through the job.
+    # ===================================================================
+    _intake_jobs = {}
+    _intake_lock = threading.Lock()
+    _INTAKE_TTL = 600
+
+    def _prune_intake_jobs():
+        now = _time.time()
+        with _intake_lock:
+            for jid in [k for k, j in _intake_jobs.items()
+                        if j["done"] and now - j["finished_at"] > _INTAKE_TTL]:
+                del _intake_jobs[jid]
+
+    def _start_intake_job(payload):
+        _prune_intake_jobs()
+        with _intake_lock:
+            running = sum(1 for j in _intake_jobs.values()
+                          if not j["done"] and not j["failed"])
+            if running >= 2:
+                raise ValueError("an intake is already running - let it "
+                                 "finish before pasting another")
+            jid = "ij" + uuid.uuid4().hex[:8]
+            job = {"done": False, "failed": False, "error": "",
+                   "total": 0, "done_n": 0, "current": "",
+                   "result": None, "finished_at": 0.0,
+                   "started_at": _time.time()}
+            _intake_jobs[jid] = job
+
+        def _progress(done_n, total, label):
+            job["done_n"], job["total"], job["current"] = done_n, total, label
+
+        def _run():
+            try:
+                result = storage.intake_documents(payload, progress=_progress)
+                with _intake_lock:
+                    job["result"] = result
+                    job["done"] = True
+                    job["finished_at"] = _time.time()
+            except Exception as exc:
+                with _intake_lock:
+                    job["failed"] = True
+                    job["error"] = str(exc)
+                    job["done"] = True
+                    job["finished_at"] = _time.time()
+
+        threading.Thread(target=_run, name=f"intake-{jid}", daemon=True).start()
+        return jid
+
+
     class StudioHandler(BaseHTTPRequestHandler):
         # Content types that are worth gzipping. Mesh payloads, bootstrap
         # JSON and the UI files are all text; on a localhost link the win is
@@ -683,15 +743,23 @@ def make_handler(storage: StudioStorage, html_path: Path):
                     # and which folders are the operator's to re-point.
                     return self._send_json(storage.paths_overview())
 
-                if path in ("/favicon.svg", "/logo.svg", "/favicon.ico"):
-                    # THE STUDIO MARK (2026.12.5-2): a real logo, in the
-                    # browser tab, not just the page header.
-                    fname = "favicon.svg" if path == "/favicon.svg" else (
-                        "logo.svg" if path == "/logo.svg" else "favicon.ico")
+                if path in ("/favicon.svg", "/logo.svg", "/favicon.ico",
+                            "/apple-touch-icon.png"):
+                    # THE STUDIO MARK (2026.12.5-2, rebuilt 2026.12.6-3): a
+                    # real logo, in the browser tab, not just the page header.
+                    # The 2026.12.6-3 rebuild ships a true multi-size .ico
+                    # (16/32/48) and a real PNG apple-touch-icon — the two
+                    # things that kept the tab icon from showing on some
+                    # machines.
+                    fname = ("favicon.svg" if path == "/favicon.svg" else
+                             "logo.svg" if path == "/logo.svg" else
+                             "apple-touch-icon.png" if path == "/apple-touch-icon.png"
+                             else "favicon.ico")
                     for root in (html_path.parent.parent, Path.cwd(), SCRIPT_DIR):
                         f = root / "ui" / "assets" / fname
                         if f.is_file():
                             ctype = ("image/svg+xml" if fname.endswith(".svg")
+                                     else "image/png" if fname.endswith(".png")
                                      else "image/x-icon")
                             return self._send_bytes(f.read_bytes(), ctype, 200,
                                                     {"Cache-Control": "max-age=86400"})
@@ -913,6 +981,26 @@ def make_handler(storage: StudioStorage, html_path: Path):
                     return self._send_bytes(data, "application/zip", 200,
                                             {"Content-Disposition": f'attachment; filename="{fname}"'})
 
+                # ---- INTAKE JOBS, the watch half (GET) (2026.12.6-1).
+                # Same shape as the export watch: done_n / total / which
+                # document is compiling right now, and the full result
+                # payload once the round lands (needsDecision included).
+                if path == "/api/intake/job/status":
+                    from urllib.parse import parse_qs as _pq
+                    q = _pq(parsed.query)
+                    jid = (q.get("job", [""])[0] or "")
+                    job = _intake_jobs.get(jid)
+                    if not job:
+                        return self._send_json({"ok": False,
+                                                "error": "no such intake job (it may have expired after 10 minutes)"}, 404)
+                    out = {"ok": True, "done": job["done"], "failed": job["failed"],
+                           "error": job["error"], "done_n": job["done_n"],
+                           "total": job["total"], "current": job["current"],
+                           "job": jid}
+                    if job["done"] and not job["failed"]:
+                        out["result"] = job["result"]
+                    return self._send_json(out)
+
                 if path.startswith("/api/export/"):
                     parts = [unquote(x) for x in path.split("/") if x]
                     # /api/export/<project_id>/repo.zip
@@ -1068,6 +1156,16 @@ def make_handler(storage: StudioStorage, html_path: Path):
 
                 if path == "/api/intake":
                     return self._send_json(storage.intake_documents(body))
+
+                # ---- INTAKE JOBS, the start half (2026.12.6-1). The UI
+                # picks this route when the paste carries a real batch
+                # (3+ documents) so the round can be watched document by
+                # document; one or two documents stay on the direct route
+                # above, where the job machinery would cost more than the
+                # compile it measures.
+                if path == "/api/intake/job":
+                    jid = _start_intake_job(body)
+                    return self._send_json({"ok": True, "job": jid})
 
                 if path == "/api/projects/bulk":
                     return self._send_json(storage.create_projects_bulk(body))
@@ -1453,6 +1551,39 @@ def make_handler(storage: StudioStorage, html_path: Path):
                     return self._send_json(storage.set_scope_setting(
                         body.get("scope") or "", body.get("key") or "",
                         body.get("value")))
+                # BATCH CUSTOMIZE (2026.12.6-2): one AI-authored JSON for
+                # every configuration surface - animation requirements,
+                # art direction, palettes, texture bindings, blockshape,
+                # target size, export formats, track, folder, rename -
+                # applied to a FOLDER scope or to individually SELECTED
+                # models. Prompt - preview - apply, all three doors here.
+                if path == "/api/context":
+                    # (2026.12.6-4) THE CONTEXT DOOR - the studio assembles
+                    # its own strata.context.v1 package from the live
+                    # library for the task at hand. Read-only, the same
+                    # builder the {"op":"context"} plan step uses; the
+                    # AI LOOP screen's COPY CONTEXT button lands here.
+                    from studio.context import (build_context_package,
+                                                audit_plan)
+                    if body.get("audit"):
+                        return self._send_json({
+                            "ok": True, "build": BUILD_ID,
+                            "auditPlan": audit_plan()})
+                    pkg = build_context_package(storage, body)
+                    return self._send_json({"ok": True,
+                                            "build": BUILD_ID,
+                                            "context": pkg})
+                if path == "/api/customize/prompt":
+                    from studio.customize import build_customize_prompt
+                    return self._send_json(
+                        build_customize_prompt(storage, body))
+                if path == "/api/customize/preview":
+                    from studio.customize import preview_customize
+                    return self._send_json(preview_customize(storage, body))
+                if path == "/api/customize/apply":
+                    from studio.customize import apply_customize
+                    out = apply_customize(storage, body)
+                    return self._send_json(out)
                 if path == "/api/scopes/clear":
                     return self._send_json(storage.clear_scope_setting(
                         body.get("scope") or "", body.get("key") or ""))

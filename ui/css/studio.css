@@ -205,6 +205,62 @@
   #hw-buffer-card.hw-folded .animate-tech-pulse { animation: none; opacity: 0.5; }
   #hw-buffer-card.hw-folded { box-shadow: none; }
 
+  /* (2026.12.6-1) THE CARD SCROLLS BEFORE IT EVER CLIPS. On a short
+     window the left pod's fixed furniture (cartridge list + revisions +
+     the card) outgrew the pod, and the card's last row rendered cut in
+     half - "the hardware buffer is taking too much space". The card now
+     caps its own height and scrolls its sections internally, and the
+     DETACH key (title row) still pops it out entirely. */
+  #hw-buffer-card {
+    max-height: min(340px, 42vh);
+    /* It may SHRINK (its HTML class says shrink-0): in a full left pod the
+     * card now gives ground to the cartridge list instead of overflowing
+     * the pod's clipped bottom, and its own sections scroll inside. */
+    overflow-y: auto;
+    overflow-x: hidden;
+    scrollbar-width: thin;
+    scrollbar-color: rgba(255, 255, 255, 0.2) transparent;
+  }
+  /* Two IDs on purpose: the pod's own `#left-pod-content > *` rule pins
+   * every child at flex-shrink: 0 with the same single-ID specificity,
+   * so this must outrank it, not tie with it. */
+  #left-pod-content > #hw-buffer-card {
+    flex-shrink: 1;
+    /* A livable floor: the card gives ground in a full pod, but never
+     * collapses below its title bar + the render section - at the floor
+     * it scrolls instead. */
+    min-height: 148px;
+  }
+  /* (2026.12.6-3) FOLDED MEANS FOLDED — ALL THE WAY. The 148px livable
+   * floor is for the OPEN card; a folded card that still reserved
+   * ~100px of empty glass under its title row read as "the collapsed
+   * hardware buffer isn't closing fully". Folded, the card's floor is
+   * its own title bar and nothing else. */
+  #left-pod-content > #hw-buffer-card.hw-folded { min-height: 0; }
+  #hw-buffer-card.hw-folded { max-height: none; }
+  #hw-buffer-card::-webkit-scrollbar { width: 5px; }
+  #hw-buffer-card::-webkit-scrollbar-thumb {
+    background: rgba(255,255,255,0.2); border-radius: 9999px;
+  }
+
+  /* (2026.12.6-1) THE DETACHED HARDWARE BUFFER. Pop the card off the left
+     pod and it becomes a floating window over the stage: its own width,
+     its own shadow, its own z-layer, draggable by the grip the window
+     system adds - and the left pod gets all that vertical space back
+     for the library itself. DOCK BACK returns it to its home slot. */
+  body > #hw-buffer-card {
+    position: fixed;
+    left: 24px; bottom: 96px;
+    width: 300px;
+    z-index: 90;
+    background: rgba(11, 13, 17, 0.92);
+    backdrop-filter: blur(10px);
+    -webkit-backdrop-filter: blur(10px);
+    box-shadow: 0 24px 60px -18px rgba(0, 0, 0, 0.9),
+                0 0 0 1px rgba(255, 255, 255, 0.06);
+    cursor: default;
+  }
+
   /* The guide rail and the elbow that say an asset sits inside a folder.
      A 10px margin was not a signal anyone could see. */
   /* The stage bar's position is the point of it, so it does not ride on
@@ -418,6 +474,7 @@
    * this the batch-mapping dialog ignored its CLOSE button and sat on the
    * studio forever. */
   #batch-map-modal.hidden,
+  #batch-customize-modal.hidden,
   #plan-runner.hidden,
   #prjhist-modal.hidden,
   #palsheet-modal.hidden { display: none !important; }
@@ -472,6 +529,28 @@
     -webkit-backdrop-filter: blur(6px);
   }
   #batch-map-card {
+    width: min(860px, 100%);
+    max-height: min(84vh, 860px);
+    display: flex; flex-direction: column; min-height: 0;
+    background: rgba(18, 20, 26, 0.94);
+    border: 1px solid rgba(255, 255, 255, 0.16);
+    border-radius: 22px;
+    box-shadow: 0 32px 80px -12px rgba(0, 0, 0, 0.85),
+                inset 0 1px 0 rgba(255, 255, 255, 0.16);
+    overflow: hidden;
+  }
+
+  /* (2026.12.6-2) BATCH CUSTOMIZE — the same centred, viewport-capped
+   * shape, for the one-JSON-every-surface door. */
+  #batch-customize-modal {
+    position: fixed; inset: 0; z-index: 250;
+    display: flex; align-items: center; justify-content: center;
+    padding: clamp(12px, 5vh, 64px) clamp(12px, 6vw, 80px);
+    background: rgba(4, 5, 8, 0.62);
+    backdrop-filter: blur(6px);
+    -webkit-backdrop-filter: blur(6px);
+  }
+  #batch-customize-card {
     width: min(860px, 100%);
     max-height: min(84vh, 860px);
     display: flex; flex-direction: column; min-height: 0;
@@ -590,6 +669,84 @@
     transition: transform .1s ease;
   }
   .vfx-marker:hover { transform: rotate(45deg) scale(1.45); }
+
+  /* (2026.12.6-3) THE ANIMATION RACK — the key tick row under the
+   * scrubber (89-anim-rack.js) and the hover readout chip. */
+  .rack-key-tick {
+    position: absolute; top: 0; bottom: 0;
+    border-radius: 2px;
+    background: linear-gradient(to bottom,
+      rgba(228, 228, 231, 0.75), rgba(161, 161, 170, 0.35));
+    pointer-events: none;
+  }
+  .rack-hover-tip {
+    position: absolute;
+    bottom: calc(100% + 6px);
+    transform: translateX(-50%);
+    padding: 2px 7px;
+    border-radius: 9999px;
+    background: rgba(10, 12, 16, 0.95);
+    border: 1px solid rgba(255, 255, 255, 0.18);
+    box-shadow: 0 10px 28px -10px rgba(0, 0, 0, 0.9);
+    font-family: ui-monospace, monospace;
+    font-size: 9.5px; font-weight: 600;
+    color: #e4e4e7;
+    white-space: nowrap;
+    pointer-events: none;
+    z-index: 60;
+  }
+
+  /* (2026.12.6-3) THE EXPORT MENU (88-export-menu.js) — the one panel
+   * the dock's EXPORT key opens. */
+  #export-menu-panel {
+    position: fixed;
+    z-index: 95;
+    width: 300px;
+    max-width: 92vw;
+  }
+  #export-menu-panel.hidden { display: none !important; }
+  .export-menu-card {
+    display: flex; flex-direction: column;
+    border-radius: 22px;
+    background: rgba(10, 12, 16, 0.96);
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    box-shadow: 0 28px 70px -18px rgba(0, 0, 0, 0.95);
+    backdrop-filter: blur(14px);
+    -webkit-backdrop-filter: blur(14px);
+    padding-bottom: 4px;
+    overflow: hidden;
+  }
+  .export-menu-row {
+    display: flex; align-items: center; gap: 9px;
+    width: 100%;
+    padding: 7px 8px;
+    border-radius: 14px;
+    text-align: left;
+    background: rgba(255, 255, 255, 0.03);
+    border: 1px solid rgba(255, 255, 255, 0.07);
+    cursor: pointer;
+    transition: background .13s ease, border-color .13s ease;
+  }
+  .export-menu-row:hover { background: rgba(255, 255, 255, 0.09); border-color: rgba(255, 255, 255, 0.18); }
+  .export-menu-row .material-symbols-outlined { font-size: 16px; color: #a1a1aa; flex: 0 0 auto; }
+  .export-menu-row.is-map { background: rgba(16, 185, 129, 0.07); border-color: rgba(16, 185, 129, 0.25); }
+  .export-menu-row.is-map:hover { background: rgba(16, 185, 129, 0.14); }
+  .export-menu-row.is-dim .material-symbols-outlined:first-child { color: #52525b; }
+
+  /* (2026.12.6-3) THE COMMIT LINE DIFF (74-project-vcs.js) — git-style
+   * red/green rows under each changed asset. */
+  .diff-row {
+    display: flex; align-items: flex-start; gap: 8px;
+    padding: 1px 10px 1px 8px;
+    font-family: ui-monospace, monospace;
+    font-size: 9px; line-height: 1.55;
+    white-space: pre-wrap; word-break: break-word;
+  }
+  .diff-row .diff-mark { font-weight: 700; width: 8px; flex: 0 0 auto; }
+  .diff-minus { background: rgba(248, 113, 113, 0.07); color: #fda4af; }
+  .diff-minus .diff-mark { color: #f87171; }
+  .diff-plus { background: rgba(52, 211, 153, 0.07); color: #bbf7d0; }
+  .diff-plus .diff-mark { color: #34d399; }
 
   /* Grid view folder sections. Every folder — at any depth — gets one
      full-width header row and its own 2-column grid of cards directly
@@ -768,14 +925,10 @@
    * holding the floor at its content width. */
   #dock-anim-cluster { min-width: 0; }
   #dock-anim-cluster .flex-1 { min-width: 0; }
-  /* (2026.12.5-4) When the tabs bar rides the dock (db-tabs-visible),
-   * the anim cluster sheds its optional read-outs FIRST — the clip name
-   * chip and the speed selector — so the fx/sfx keys and the scrubber
-   * never overflow under the tab chips. Play, scrub and fx/sfx stay.
-   * This is the same shed-bulk-in-steps philosophy as the media
-   * queries below, triggered by dock occupancy instead of width. */
-  body.db-tabs-visible #dock-anim-cluster > div:nth-of-type(1),
-  body.db-tabs-visible #dock-anim-cluster > div:nth-of-type(2) { display: none; }
+  /* (2026.12.6-1) The db-tabs-visible shed rules are GONE along with the
+   * in-dock tabs bar: the corner bar never rides the dock, so the anim
+   * cluster keeps its clip chip and its speed selector at every width.
+   * The media queries below still shed bulk on narrow windows. */
   /* Last-resort guard: whatever happens to the dock's width, the anim
    * cluster can never bleed under a neighbouring cluster again. */
   #dock-anim-cluster { overflow: hidden; }
@@ -1181,16 +1334,11 @@
 
   /* THE TASKBAR: a minimized popup docks here instead of folding into a
    * floating header nobody can find again. One chip per minimized popup:
-   * click restores, x closes properly. The bar's HOME is inside the
-   * bottom dock (the comment below); the corner is only the fallback. */
-  /* THE TABS BAR (2026.12.5-4). The dock spans the whole bottom edge
-   * (min(1320px, 100vw - 56px), see the dock section above), so there
-   * is no free bottom corner left: the old fixed bottom-right bar sat
-   * ON TOP of the export and collapse buttons. The bar now lives INSIDE
-   * the dock as a scrollable chips cluster (73-windows.js dbTabPlace
-   * re-parents it); it only takes the old fixed corner when the dock is
-   * collapsed, because the collapsed dock is a small centre pill and
-   * the corners are free again. */
+   * click restores, x closes properly. */
+  /* (2026.12.6-3) The tabs strip. The history: a bottom-centre row
+   * over the dock (2026.12.5-3), then a dock-hugging corner pill
+   * (2026.12.5-4 / 2026.12.6-1) that read as randomly placed. Now it
+   * is the dock's own tab strip — see the placement rules below. */
   #db-taskbar {
     display: flex; align-items: center; gap: 6px;
     padding: 4px 6px;
@@ -1198,33 +1346,53 @@
     min-width: 0;
   }
   #db-taskbar.hidden { display: none !important; }
-  /* In-dock mode: a sub-pill in the dock's own language, horizontally
-   * scrollable when the tab chips run long - nothing ever gets
-   * covered, the row just scrolls. */
-  #bottom-dock-content > #db-taskbar {
-    background: rgba(0, 0, 0, 0.5);
-    border: 1px solid rgba(255, 255, 255, 0.08);
-    box-shadow: none;
-    backdrop-filter: none; -webkit-backdrop-filter: none;
-    max-width: 260px;
+  /* (2026.12.6-3) NOTHING SITS ON THE TABS STRIP. The strip's band (the
+   * ~102px above the dock when tabs are open) was the ortho strip's and
+   * the toast stack's old airspace — the nothing-overlaps law (2026.12
+   * .5-4 rule 15) applies the moment the strip exists: both lift by the
+   * same band while any tab is docked, and settle back when the last one
+   * closes. */
+  body.db-tabs-visible #ortho-blueprint-container { bottom: 150px; }
+  body.db-tabs-visible #toast-stack { bottom: 150px; }
+  /* (2026.12.6-3) THE STRIP ON THE DOCK'S TOP EDGE — the bar's one and
+   * only home, by design. #bottom-dock-container grows a column while
+   * any tab is open (`.has-tabs`), and the bar rides its top as a
+   * full-width strip: the same glass as the dock, the same max width,
+   * the tabs visually PART of the console the way a browser's tab
+   * strip belongs to its window. The chips scroll inside it when they
+   * run long; the wheel handler in 73-windows.js feeds the row plain
+   * vertical wheel motion, so nobody needs Shift to read a horizontal
+   * row. */
+  #bottom-dock-container.has-tabs {
+    flex-direction: column;
+    align-items: center;
+    gap: 8px;
+  }
+  #bottom-dock-container > #db-taskbar {
+    position: relative;
+    width: 100%;
+    max-width: 1024px;          /* the dock pill's own max-w-5xl */
+    padding: 5px 7px;
+    background: rgba(10, 12, 16, 0.88);
+    border: 1px solid rgba(255,255,255,0.14);
+    box-shadow: 0 18px 44px -12px rgba(0,0,0,0.85);
+    backdrop-filter: blur(10px);
+    -webkit-backdrop-filter: blur(10px);
     overflow-x: auto; overflow-y: hidden;
     scrollbar-width: thin;
-    scrollbar-color: rgba(255, 255, 255, 0.25) transparent;
-    flex-shrink: 1;
+    scrollbar-color: rgba(255,255,255,0.25) transparent;
+    overscroll-behavior-x: contain;
+    pointer-events: auto;
   }
-  #bottom-dock-content > #db-taskbar::-webkit-scrollbar { height: 5px; }
-  #bottom-dock-content > #db-taskbar::-webkit-scrollbar-thumb {
-    background: rgba(255, 255, 255, 0.22); border-radius: 9999px;
+  #bottom-dock-container > #db-taskbar::-webkit-scrollbar { height: 5px; }
+  #bottom-dock-container > #db-taskbar::-webkit-scrollbar-thumb {
+    background: rgba(255,255,255,0.22); border-radius: 9999px;
   }
-  /* In the dock the bar is one cluster among peers: the TABS label and
-   * the corner-flip switch are corner-mode furniture and stay hidden. */
-  #bottom-dock-content > #db-taskbar .db-taskbar-label { display: none; }
-  #bottom-dock-content > #db-taskbar #db-task-corner { display: none; }
-  #bottom-dock-content > #db-taskbar .db-task-chip { flex: 0 0 auto; }
-  #bottom-dock-content > #db-taskbar .db-task-chip .db-task-title { max-width: 130px; }
-  /* Corner fallback mode (dock collapsed): the old fixed bar. */
+  /* Legacy fallback only: a bar that somehow never reached the dock
+   * still renders as a harmless corner pill instead of losing tabs. */
   body > #db-taskbar {
-    position: fixed; right: 12px; bottom: 10px; z-index: 400;
+    position: fixed; right: 12px; bottom: 10px;
+    z-index: 40;
     max-width: min(46vw, 640px);
     padding: 5px 7px;
     background: rgba(10, 12, 16, 0.88);
@@ -1232,8 +1400,11 @@
     box-shadow: 0 18px 44px -12px rgba(0,0,0,0.85);
     backdrop-filter: blur(10px);
     -webkit-backdrop-filter: blur(10px);
+    overflow-x: auto; overflow-y: hidden;
+    scrollbar-width: thin;
+    scrollbar-color: rgba(255,255,255,0.25) transparent;
+    overscroll-behavior-x: contain;
   }
-  body > #db-taskbar.db-corner-left { right: auto; left: 12px; }
   .db-taskbar-label {
     display: flex; align-items: center; gap: 4px;
     padding: 0 7px 0 4px; margin-right: 1px;
@@ -1461,3 +1632,34 @@
   cursor: pointer; user-select: none;
 }
 .wcompile-confirm input { accent-color: #fbbf24; }
+
+  /* ===================================================================
+   * (2026.12.6-1) THE MISSING UTILITIES.
+   * The offline build serves a prebuilt Tailwind stylesheet
+   * (studio.tailwind.css, injected where the CDN <script> tag was).
+   * That stylesheet was generated from the DOM as it stood - so classes
+   * this build introduced (the profiler window, the dot-only status
+   * pill, the inline rename input, the clip chip's hover rim) are not
+   * in it, and an unknown utility silently styles nothing. They are
+   * written here as plain CSS instead: studio.css loads after the
+   * prebuilt sheet, so each rule lands with the same specificity and
+   * the later cascade. Escaped selectors are avoided on purpose.
+   * =================================================================== */
+  .max-w-\[240px\] { max-width: 240px; }
+  .w-\[180px\] { width: 180px; }
+  .text-\[8\.5px\] { font-size: 8.5px; }
+  .max-h-\[110px\] { max-height: 110px; }
+  .max-h-\[86vh\] { max-height: 86vh; }
+  .w-\[460px\] { width: 460px; }
+  .h-\[54px\] { height: 54px; }
+  .py-\[3px\] { padding-top: 3px; padding-bottom: 3px; }
+  .cursor-default { cursor: default; }
+  .hover\:border-white\/25:hover { border-color: rgba(255, 255, 255, 0.25); }
+  .bg-sky-400\/\[0\.14\] { background-color: rgba(56, 189, 248, 0.14); }
+  /* The status pill's responsive show: hidden under 1500px, a dot (or a
+   * red error count) from 1500px up. Plain CSS because the variant was
+   * never in the prebuilt sheet. */
+  #header-status-pill.hidden { display: none; }
+  @media (min-width: 1500px) {
+    #header-status-pill.hidden { display: inline-flex; }
+  }

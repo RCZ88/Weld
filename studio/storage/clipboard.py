@@ -301,10 +301,16 @@ class ClipboardMixin:
         if what == "reapply_take":
             # Legacy redo of a new take, kept for journals written by older
             # builds. Compiles again (a fresh id); the entry's undo follows.
-            boot = self.compile_and_save(op.get("payload") or {})
+            boot = self.compile_and_save(
+                {**(op.get("payload") or {}),
+                 # replaying a paste that already ran - not authoring
+                 "geometryGate": False})
             return "revision re-applied"
         if what == "replace_head_again":
-            self.replace_head_commit(op.get("payload") or {})
+            self.replace_head_commit(
+                {**(op.get("payload") or {}),
+                 # replaying a replace that already ran - not authoring
+                 "geometryGate": False})
             return "head replaced again"
         if what == "reapply_resize":
             boot = self.resize_documents(op.get("body") or {})

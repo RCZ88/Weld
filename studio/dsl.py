@@ -47,21 +47,33 @@ MARKER_RE = re.compile(r"(?:^|\n)[ \t]*(?:BEGIN[_ ]DESIGN|DESIGN[_ ]START)[ \t]*
 
 
 # A document always opens with one of these, so the body can be recovered
-# from a reply that has no delimiters at all.
-TOP_KEYWORDS = ("model", "texture", "design")
+# from a reply that has no delimiters at all. (2026.12.6-2) The list now
+# knows EVERY track's declaration - a fenceless paste of a structure, a
+# flora, a sound bank or a vfx bank used to fall through the carver and
+# arrive at the compiler wrapped in the model's closing prose, which
+# read as syntax errors. One extraction grammar, all tracks, no
+# door-dependent behaviour.
+TOP_KEYWORDS = ("model", "texture", "design", "structure", "flora",
+                "soundbank", "vfxbank")
 
 
-# Every statement the three grammars allow. Used to decide where the source
+# Every statement the five grammars allow. Used to decide where the source
 # stops and the model's closing prose begins.
 BODY_KEYWORDS = (
     "model", "texture", "design", "bone", "box", "animation", "key", "event",
-    "fx", "note",
+    "fx", "sfx", "note", "soundbank", "vfxbank", "vfx",
     "cyl", "tube", "sphere", "cone", "pyramid", "wedge", "hexagon", "ngon",
     "prism", "dome", "socket", "spin", "shake",
     "profile", "solid", "assembly", "part", "fill", "noise", "gradient",
     "brick", "planks", "checker", "stripes", "scatter", "veins", "dither",
     "bevel", "outline", "path", "slot", "hole", "circle", "ellipse", "rect",
     "ngon", "poly",
+    # the structure grammar's statements (same list CLEAN_STATEMENTS has)
+    "structure", "zone", "material", "place", "room", "door", "window",
+    "colonnade", "stairs", "collapse", "rubble", "damage", "clear",
+    # the flora grammar's statements
+    "flora", "trunk", "root", "branch", "canopy", "moss", "vine",
+    "float", "lobe",
 )
 
 
@@ -165,10 +177,12 @@ def strip_sentinels(text: str) -> str:
 
 
 
-_DOC_START_RE = re.compile(r"^(model|texture|design|structure)\s+[\"\w]")
+_DOC_START_RE = re.compile(
+    r"^(model|texture|design|structure|flora|soundbank|sfx|vfxbank|vfx)\s+[\"\w]")
 
 
-_DOC_NAME_RE = re.compile(r"^(?:model|texture|design|structure)\s+\"?([A-Za-z0-9_\-]+)\"?")
+_DOC_NAME_RE = re.compile(
+    r"^(?:model|texture|design|structure|flora|soundbank|sfx|vfxbank|vfx)\s+\"?([A-Za-z0-9_\-]+)\"?")
 
 
 
@@ -200,6 +214,8 @@ CLEAN_STATEMENTS = frozenset(BODY_KEYWORDS) | {
     "colonnade", "stairs", "collapse", "rubble", "damage", "clear",
     # model extras
     "sfx", "light",
+    # the banks' own statements ride along in BODY_KEYWORDS now
+    "soundbank", "vfxbank", "vfx", "fx", "note",
 }
 
 
@@ -275,7 +291,7 @@ def split_documents(text: str) -> list:
 
 
 
-TRACK_KINDS = ("model", "prop", "texture", "structure", "flora", "sfx")
+TRACK_KINDS = ("model", "prop", "texture", "structure", "flora", "sfx", "vfx")
 
 
 
@@ -285,6 +301,8 @@ TRACK_ICONS = {
     "texture": "texture",
     "structure": "domain",
     "flora": "park",
+    "sfx": "graphic_eq",
+    "vfx": "flare",
     "auto": "auto_awesome",
 }
 
@@ -293,12 +311,13 @@ TRACK_ICONS = {
 # The grammar names its track with the first keyword of the document, and the
 # prop grammar spells that keyword `design`, not `prop` - so the map is not
 # the identity it looks like it should be.
-_KIND_DECL_RE = re.compile(r"^(model|prop|texture|design|structure|flora|soundbank|sfx)\b")
+_KIND_DECL_RE = re.compile(r"^(model|prop|texture|design|structure|flora|soundbank|sfx|vfxbank|vfx)\b")
 
 
 _DECL_TO_KIND = {"model": "model", "prop": "prop", "texture": "texture",
                  "design": "prop", "structure": "structure", "flora": "flora",
-                 "soundbank": "sfx", "sfx": "sfx"}
+                 "soundbank": "sfx", "sfx": "sfx",
+                 "vfxbank": "vfx", "vfx": "vfx"}
 
 
 
@@ -311,6 +330,9 @@ _KIND_HINTS = {
     "model": ("character", "creature", "rig", "rigged", "bone", "skeleton",
               "animation", "walk cycle", "vehicle", "robot", "mech", "humanoid",
               "voxel", "blockout", "weapon", "turret", "drone"),
+    "vfx": ("vfx", "effect", "effects", "particle", "particles", "explosion",
+            "shockwave", "spark", "sparks", "smoke", "flash", "muzzle flash",
+            "aura", "beam", "debris", "trail", "burst"),
     "structure": ("building", "structure", "ruin", "ruins", "hall", "tower",
                   "bunker", "bridge", "room", "architecture", "wall section",
                   "foundry hall", "shrine", "outpost", "station", "aqueduct",

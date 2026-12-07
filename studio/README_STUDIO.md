@@ -24,6 +24,8 @@ studio/
   prompts.py              the master asset-build prompt + folders/jsonpick
   prompts_batch.py        batch JSON round trips: slotmap, block shapes
   runbook.py              the runbook: one AI plan, executed step by step
+  context.py              strata.context.v1: the studio's own live context
+                         package for a task (the relay's first message)
   storage/                StudioStorage, one mixin per concern
     base.py               SQLite schema, settings, bootstrap state
     compile.py            compile + commit pipeline, artifacts, selfcheck

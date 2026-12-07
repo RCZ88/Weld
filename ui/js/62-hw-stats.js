@@ -68,7 +68,14 @@
       }
       const set = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = v; };
       set('hw-fps', String(fps));
-      set('hw-fps-chip', `${fps} FPS`);
+      // When the loop throttles on purpose, SAY so: a green "12 FPS · idle"
+      // is honest, a bare "12 FPS" reads as a machine about to die.
+      set('hw-fps-chip', window.__stageIdle ? `${fps} FPS · idle` : `${fps} FPS`);
+      // (2026.12.6-3) THE HEADER'S FPS CHIP: the middle console's right
+      // end carries the measured frame rate — the console readout that
+      // fills the bar's dead space with the machine's own truth.
+      const hfc = document.getElementById('header-fps-value');
+      if (hfc) hfc.textContent = window.__stageIdle ? `${fps} FPS · IDLE` : `${fps} FPS`;
       set('hw-latency', frameMs.toFixed(2) + ' ms');
       set('hw-worst', (worstMs > 0 ? worstMs : frameMs).toFixed(1) + ' ms');
       // The worst-frame peak decays, so one stall at boot does not read
@@ -97,7 +104,13 @@
           : 'this browser hides the GPU string (privacy setting); everything else here is measured';
       }
 
-      // The heap meter, Chrome-family only, and honest about that.
+      // (2026.12.6-3) THE HEAP METER WORKS IN EVERY BROWSER NOW. The JS
+      // heap is a Chrome-family extension (performance.memory); in
+      // browsers that hide it, the old card said "n/a in this browser"
+      // and drew nothing — a meter that gives up. The honest stand-in is
+      // the STAGE'S OWN MEASURED MEMORY: the mesh buffer bytes the card
+      // already reads, plus one segment lit per 12 MB of scene buffers —
+      // real numbers everywhere, labelled for exactly what they are.
       if (performance.memory) {
         const mem = performance.memory;
         heapCap = mem.jsHeapSizeLimit || 0;
@@ -111,9 +124,23 @@
           ).join('');
         }
       } else {
-        set('hw-heap', 'n/a in this browser');
+        // The measured scene buffers instead of a dead "n/a": the same
+        // numbers the DRAW section reports, presented as the meter.
+        let sceneBytes = 0;
+        if (state.mesh && state.mesh.positions) {
+          sceneBytes = state.mesh.positions.length * 4 * 2;   // positions + normals
+          if (state.mesh.indices) sceneBytes += state.mesh.indices.length * 4;
+        }
+        set('hw-heap', sceneBytes ? `${fmtBytes(sceneBytes)} scene` : 'js heap not exposed');
+        const note = document.getElementById('hw-heap-note');
+        if (note) note.textContent = 'this browser hides the JS heap — the meter shows the measured scene buffers instead';
         const segs = document.getElementById('hw-segments');
-        if (segs) segs.innerHTML = '';
+        if (segs) {
+          const lit = Math.min(12, Math.round(sceneBytes / (12 * 1024 * 1024)));
+          segs.innerHTML = Array.from({ length: 12 }, (_, i) =>
+            `<div class="h-2 rounded-sm ${i < lit ? 'bg-emerald-400 shadow-[0_0_6px_#10b981]' : 'bg-white/10'}"></div>`
+          ).join('');
+        }
       }
 
       const p = getActiveProject();
@@ -152,7 +179,19 @@
 
     return { tick, paint, paintFolds };
   })();
+  /* (2026.12.6-1) THE BUG THAT ZEROED THE WHOLE CARD: `const HW = ...` at a
+   * script's top level does NOT become a window property, so the render
+   * loop's `if (window.HW) HW.tick(...)` guard was never true - FPS stayed
+   * at "—", draw calls at 0, the heap meter never drew, and the card read
+   * as decoration. Exposed explicitly, the loop feeds it every frame. */
+  window.HW = HW;
 
   /* The real readout replaces the old fake panel outright: any caller of
    * updateHardwarePanel now paints the truth. */
   function updateHardwarePanel() { try { HW.paint(performance.now()); } catch {} }
+
+  /* THE STAGE'S OWN IDLE FLAG (2026.12.6-1): the render loop sets this true
+   * when it is throttling (nothing is playing, rotating or ticking), so the
+   * FPS chip can say WHY the number is low instead of reading as a fault.
+   * Written by 09-stage-bar.js; read here. */
+  window.__stageIdle = false;

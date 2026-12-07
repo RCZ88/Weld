@@ -34,6 +34,7 @@
 
   let _setSel = SET_ENGINE;          // the selected rail entry
   let _setData = { locks: [], scopes: [] };
+  let _setShowAll = false;           // (2026.12.6-3) configured-only rail default
 
   /* ------------------------------------------------------------------ *
    * Vocabulary shared with the locks page this page replaces.
@@ -76,13 +77,13 @@
   }
 
   /* ------------------------------------------------------------------ *
-   * The export format mapping vocabulary - the same six tracks and the
+   * The export format mapping vocabulary - the same seven tracks and the
    * same per-track allowlist the server's _clean_export_formats uses,
    * so a mapping saved here can never be refused there (or vice versa).
    * ------------------------------------------------------------------ */
   const SETTING_EXPORT_DEFAULTS = {
     model: 'json', prop: 'glb', texture: 'png',
-    structure: 'json', flora: 'json', sfx: 'wav',
+    structure: 'json', flora: 'json', sfx: 'wav', vfx: 'json',
   };
   const SETTING_EXPORT_TRACKS = [
     { k: 'model', label: 'MODEL' },
@@ -90,6 +91,7 @@
     { k: 'texture', label: 'TEXTURE' },
     { k: 'structure', label: 'STRUCTURE' },
     { k: 'flora', label: 'FLORA' },
+    { k: 'vfx', label: 'VFX BANK' },
     { k: 'sfx', label: 'SFX BANK' },
   ];
   const SETTING_EXPORT_FORMATS = {
@@ -98,6 +100,7 @@
     texture: ['png', 'jpg', 'dsl', 'zip', 'report'],
     structure: ['json', 'glb', 'obj', 'stl', 'png', 'dsl', 'zip', 'report'],
     flora: ['json', 'glb', 'obj', 'stl', 'png', 'dsl', 'zip', 'report'],
+    vfx: ['json', 'zip', 'dsl', 'report'],
     sfx: ['wav', 'zip', 'dsl', 'report'],
   };
 
@@ -152,14 +155,33 @@
     if (!rail) return;
     await setFetchData();
 
-    const scopes = [''];
-    (state.workspaces || []).forEach(w => scopes.push('prj:' + w.id));
+    /* (2026.12.6-3) ONLY THE CONFIGURED SCOPES, BY DEFAULT. The rail
+     * used to list EVERY folder and project in the studio — a wall of
+     * lock_open rows that buried the handful of scopes that carry
+     * anything. "The default state should be that the folders that
+     * don't have configuration are hidden. When we want to add a
+     * settings configuration, we need to select which folder path or
+     * project first." So: the rail shows GLOBAL + the scopes that
+     * carry a setting; every other folder/project waits behind the
+     * + ADD A SCOPE picker (a searchable select of every scope in the
+     * studio). A "show all" toggle keeps the full list reachable for
+     * the ones who want the old wall. */
+    const allScopes = [''];
+    (state.workspaces || []).forEach(w => allScopes.push('prj:' + w.id));
     (state.folders || []).forEach(f => {
       const p = (typeof f === 'string' ? f : f.path) || '';
-      if (p) scopes.push('dir:' + p);
+      if (p) allScopes.push('dir:' + p);
     });
-    _setData.scopes.forEach(s => { if (s.scope && !scopes.includes(s.scope)) scopes.push(s.scope); });
-    _setData.locks.forEach(l => { if (l.scope && !scopes.includes(l.scope)) scopes.push(l.scope); });
+    _setData.scopes.forEach(s => { if (s.scope && !allScopes.includes(s.scope)) allScopes.push(s.scope); });
+    _setData.locks.forEach(l => { if (l.scope && !allScopes.includes(l.scope)) allScopes.push(l.scope); });
+
+    const configured = allScopes.filter(sc => sc === '' || setCarries(sc));
+    const unconfigured = allScopes.filter(sc => sc !== '' && !setCarries(sc));
+    const showAll = _setShowAll;
+    const scopes = showAll ? allScopes : configured;
+    // A scope the operator is editing stays listed even before it saves
+    // (nothing "disappears" mid-edit).
+    if (_setSel && _setSel !== SET_ENGINE && !scopes.includes(_setSel)) scopes.push(_setSel);
 
     const dot = (sc) => setCarries(sc) ? 'text-emerald-300' : 'text-zinc-600';
     const icon = (sc) => setCarries(sc) ? 'lock' : 'lock_open';
@@ -184,6 +206,18 @@
           <span class="material-symbols-outlined text-[13px] ${dot(sc)}">${icon(sc)}</span>
           <span class="font-mono text-[9.5px] ${sc === _setSel ? 'text-white' : 'text-zinc-300'} truncate">${escapeHtml(setScopeLabel(sc))}</span>
         </button>`).join('')}
+      <div class="p-2 rounded-xl bg-white/[0.03] border border-dashed border-white/[0.12] flex flex-col gap-1.5">
+        <div class="font-mono text-[9px] text-zinc-500 uppercase tracking-wider">+ ADD A SCOPE${unconfigured.length ? ' — ' + unconfigured.length + ' unconfigured' : ''}</div>
+        <select id="set-add-scope" class="bg-black/60 border border-white/[0.1] rounded-lg px-1.5 py-1 font-mono text-[9.5px] text-zinc-200 w-full">
+          <option value="">pick a folder or project to configure…</option>
+          ${unconfigured.map(sc => `<option value="${escapeHtml(sc)}">${escapeHtml(setScopeLabel(sc))}</option>`).join('')}
+        </select>
+        <div class="font-mono text-[8.5px] text-zinc-600 leading-snug">Only scopes with a setting are listed above. Pick a folder or a project here to start configuring it.</div>
+      </div>
+      <button class="w-full text-left px-2 py-1 rounded-xl flex items-center gap-1.5 tactile-btn hover:bg-white/[0.05]" id="set-show-all">
+        <span class="material-symbols-outlined text-[12px] text-zinc-500">${showAll ? 'visibility_off' : 'visibility'}</span>
+        <span class="font-mono text-[8.5px] text-zinc-500">${showAll ? 'hide the unconfigured scopes' : 'show every scope (' + unconfigured.length + ' with nothing set)'}</span>
+      </button>
       <div class="font-mono text-[8.5px] text-zinc-600 leading-snug pt-1">
         A more specific scope layers ON TOP of a broader one — folder
         beats project beats global. Editing a scope only sets ITS values;
@@ -192,6 +226,19 @@
     rail.querySelectorAll('[data-set-sel]').forEach(b =>
       b.addEventListener('click', () => selectSettingsScope(b.dataset.setSel)));
     rail.querySelector('#set-resolve-pick').addEventListener('change', e => setResolveFor(e.target.value));
+    const addSel = rail.querySelector('#set-add-scope');
+    if (addSel) addSel.addEventListener('change', e => {
+      const sc = e.target.value;
+      if (!sc) return;
+      selectSettingsScope(sc);
+      toast('CONFIGURING ' + setScopeLabel(sc).toUpperCase(),
+        'Nothing is set here yet — set what you want, then SAVE.', 'ok');
+    });
+    const showBtn = rail.querySelector('#set-show-all');
+    if (showBtn) showBtn.addEventListener('click', async () => {
+      _setShowAll = !_setShowAll;
+      await paintSettingsRail();
+    });
 
     const sub = document.getElementById('settings-page-sub');
     if (sub) sub.textContent =
@@ -290,6 +337,7 @@
     const bindRow = _setRow(scope, 'slot_bindings');
     const binds = bindRow ? Object.entries(bindRow.value || {}) : [];
     const blockRow = _setRow(scope, 'blockshape');
+    const geoRow = _setRow(scope, 'model_geometry');
     const sizeRow = _setRow(scope, 'target_size');
     const styleRow = _setRow(scope, 'style');
     const styleVal = (styleRow && styleRow.value) || null;
@@ -341,6 +389,13 @@
         <textarea id="sp-style-text" rows="4" spellcheck="false"
           class="w-full p-2.5 rounded-xl recessed-well font-mono text-[10.5px] leading-relaxed resize-y"
           placeholder="Palette: #2d323f base, #ef4444 accent only. All mobs 16 wide max, flat-topped shoulders.">${escapeHtml((styleLock && styleLock.body) || '')}</textarea>
+        <!-- (2026.12.6-3) THE STYLE PREVIEW — the colours the lock text
+             names, as swatches and as a small voxel slab drawn live in
+             them. An art direction you can SEE, not just read. -->
+        <div class="flex items-center gap-2 min-w-0">
+          <canvas id="sp-style-canvas" width="132" height="44" class="rounded-lg border border-white/[0.08] bg-black/40 shrink-0"></canvas>
+          <div class="flex flex-wrap gap-1 min-w-0" id="sp-style-swatches"></div>
+        </div>
       </div>
 
       <!-- ANIMATION DEFAULTS ------------------------------------------- -->
@@ -354,6 +409,17 @@
           <button class="px-2.5 py-1 rounded-full bg-white/[0.05] hover:bg-white/[0.12] border border-white/10 font-mono text-[9.5px] font-semibold text-zinc-400 hover:text-red-300 tactile-btn" id="sp-anim-clear" ${anim ? '' : 'disabled style="opacity:.4"'}>CLEAR</button>
         </div>
         <p class="font-mono text-[9px] text-sky-100/50 leading-snug">Every model in this scope must arrive with these clips. Each clip's description is part of the lock - the AI reads it as the spec for that clip.</p>
+        <!-- (2026.12.6-3) THE CLIP LAB — a live dummy preview of each
+             required clip's pattern on a three-bone figure (hover or PLAY
+             a row). When the asset on stage carries the named clip, the
+             preview plays THE REAL CLIP on the stage instead. -->
+        <div class="flex items-center gap-2 min-w-0">
+          <canvas id="sp-anim-canvas" width="132" height="56" class="rounded-lg border border-sky-400/20 bg-black/40 shrink-0"></canvas>
+          <div class="flex flex-col gap-0.5 min-w-0" id="sp-anim-lab-note">
+            <span class="font-mono text-[8.5px] text-sky-100/50 leading-snug">THE CLIP LAB — hover a clip row (or press PLAY) to see its pattern on a dummy figure.</span>
+            <span class="font-mono text-[8.5px] text-zinc-600 leading-snug" id="sp-anim-lab-status">nothing playing</span>
+          </div>
+        </div>
         <div class="flex flex-col gap-1" id="sp-anim-rows"></div>
         <button class="self-start px-2.5 py-1 rounded-full bg-sky-400/10 hover:bg-sky-400/20 border border-sky-400/25 font-mono text-[9.5px] font-semibold text-sky-200 tactile-btn" id="sp-anim-add">+ ADD A REQUIRED CLIP</button>
         <textarea id="sp-anim-notes" rows="2" spellcheck="false"
@@ -383,6 +449,17 @@
               blockRow && !!blockRow.value.on === v ? 'bg-white text-zinc-950 border-white' : 'bg-white/[0.05] text-zinc-300 border-white/[0.1] hover:bg-white/[0.12]'
             }" data-sp-bs="${v}">${v ? 'ON' : 'OFF'}</button>`).join('')}
             ${blockRow ? '<button type="button" class="font-mono text-[9px] text-zinc-600 hover:text-red-300 underline tactile-btn" id="sp-bs-clear">INHERIT</button>' : '<span class="font-mono text-[9px] text-zinc-600">not set</span>'}
+          </div>
+          <!-- (2026.12.6-4) MODEL GEOMETRY - the strata.geometry.v1 policy
+               as a scoped setting: BOXES (the STRATA default) or ANY (an
+               explicitly non-STRATA scope where shaped primitives compile
+               again). Same toggle pair as block shape, same scope ladder. -->
+          <div class="flex items-center gap-1.5">
+            <span class="font-mono text-[9.5px] text-zinc-400 uppercase tracking-wider">model geometry</span>
+            ${['boxes', 'any'].map(v => `<button type="button" class="px-2 py-0.5 rounded-full font-mono text-[9.5px] font-semibold border tactile-btn ${
+              (geoRow ? String(geoRow.value) : 'boxes') === v ? (v === 'boxes' ? 'bg-emerald-400/90 text-zinc-950 border-emerald-400' : 'bg-amber-400/90 text-zinc-950 border-amber-400') : 'bg-white/[0.05] text-zinc-300 border-white/[0.1] hover:bg-white/[0.12]'
+            }" data-sp-mg="${v}" title="${v === 'boxes' ? 'STRATA models in this scope are BOXES ONLY (rule strata.geometry.v1) - the default' : 'a non-STRATA scope: cyl/sphere/dome and the other shaped primitives compile again'}">${v === 'boxes' ? 'BOXES ONLY' : 'ANY PRIMITIVE'}</button>`).join('')}
+            ${geoRow ? '<button type="button" class="font-mono text-[9px] text-zinc-600 hover:text-red-300 underline tactile-btn" id="sp-mg-clear">INHERIT</button>' : `<span class="font-mono text-[9px] ${geoRow ? 'text-emerald-300' : 'text-zinc-600'}">${geoRow ? '' : 'boxes (studio default)'}</span>`}
           </div>
           <div class="flex items-center gap-1.5">
             <span class="font-mono text-[9.5px] text-zinc-400 uppercase tracking-wider">target size</span>
@@ -487,6 +564,14 @@
       </div>` : ''}`;
 
     /* --- palette / style lock wiring --- */
+    // (2026.12.6-3) THE STYLE PREVIEW paints with the section and on
+    // every keystroke — the colours the lock names, as a slab + swatches.
+    const styleText = host.querySelector('#sp-style-text');
+    if (styleText) {
+      const repaint = () => setAiStylePreview(styleText.value, host);
+      styleText.addEventListener('input', repaint);
+      repaint();
+    }
     host.querySelector('#sp-style-save').addEventListener('click', async () => {
       try {
         await apiCall('/api/locks/set', { method: 'POST',
@@ -511,9 +596,12 @@
     const paintAnimRows = () => {
       const rowsHost = host.querySelector('#sp-anim-rows');
       rowsHost.innerHTML = clips.map((c, i) => `
-        <div class="flex items-center gap-1.5">
+        <div class="flex items-center gap-1.5 group/clip" data-sp-clip-row="${i}">
           <input class="w-32 shrink-0 bg-black/60 border border-white/[0.1] rounded-lg px-2 py-1 font-mono text-[10px] text-zinc-100" value="${escapeHtml(c.name || '')}" placeholder="clip name" data-sp-clip-name="${i}"/>
           <input class="flex-1 min-w-0 bg-black/60 border border-white/[0.1] rounded-lg px-2 py-1 font-mono text-[10px] text-zinc-300" value="${escapeHtml(c.desc || '')}" placeholder="what it must read like — the AI obeys this line" data-sp-clip-desc="${i}"/>
+          <button class="w-5 h-5 shrink-0 rounded-md bg-sky-400/15 hover:bg-sky-400/35 text-sky-200 flex items-center justify-center tactile-btn" data-sp-clip-play="${i}" title="Play this clip's pattern in the clip lab">
+            <span class="material-symbols-outlined text-[11px]">play_arrow</span>
+          </button>
           <button class="w-5 h-5 shrink-0 rounded-md bg-red-500/15 hover:bg-red-500/35 text-red-300 flex items-center justify-center tactile-btn" data-sp-clip-del="${i}" title="Remove">
             <span class="material-symbols-outlined text-[11px]">close</span>
           </button>
@@ -524,6 +612,16 @@
         el.addEventListener('input', () => { clips[+el.dataset.spClipDesc].desc = el.value; }));
       rowsHost.querySelectorAll('[data-sp-clip-del]').forEach(el =>
         el.addEventListener('click', () => { clips.splice(+el.dataset.spClipDel, 1); paintAnimRows(); }));
+      // (2026.12.6-3) THE CLIP LAB'S TRIGGERS: hovering a clip row (or
+      // pressing its PLAY) plays that clip's pattern in the dummy
+      // preview — and when the asset on stage carries the named clip,
+      // the STAGE plays the real one.
+      rowsHost.querySelectorAll('[data-sp-clip-row]').forEach(row => {
+        const i = +row.dataset.spClipRow;
+        row.addEventListener('pointerenter', () => { if (clips[i] && (clips[i].name || '').trim()) setAiClipLab(clips[i]); });
+      });
+      rowsHost.querySelectorAll('[data-sp-clip-play]').forEach(b =>
+        b.addEventListener('click', () => { const i = +b.dataset.spClipPlay; if (clips[i]) setAiClipLab(clips[i]); }));
     };
     paintAnimRows();
     host.querySelector('#sp-anim-add').addEventListener('click', () => {
@@ -601,6 +699,30 @@
         body: JSON.stringify({ scope, key: 'blockshape' }) });
       await paintSettingsRail(); await paintSettingsScope(scope);
       toast('DEFAULT CLEARED', `block shape for ${setScopeLabel(scope)} inherits again`, 'ok');
+    });
+    // (2026.12.6-4) MODEL GEOMETRY - the strata.geometry.v1 policy per
+    // scope. boxes = the strict default (stepped box profiles, prims
+    // refused at every authoring door); any = the explicit opening for a
+    // genuinely non-STRATA scope.
+    host.querySelectorAll('[data-sp-mg]').forEach(b =>
+      b.addEventListener('click', async () => {
+        try {
+          await apiCall('/api/scopes/set', { method: 'POST',
+            body: JSON.stringify({ scope, key: 'model_geometry',
+                                    value: b.dataset.spMg }) });
+          await paintSettingsRail(); await paintSettingsScope(scope);
+          toast(b.dataset.spMg === 'any' ? 'SCOPE OPENED' : 'POLICY SET',
+                b.dataset.spMg === 'any'
+                  ? `model geometry ANY for ${setScopeLabel(scope)} - shaped primitives compile again (a non-STRATA scope)`
+                  : `model geometry BOXES ONLY for ${setScopeLabel(scope)} (rule strata.geometry.v1)`, 'ok');
+        } catch (err) { toast('SAVE FAILED', err.message, 'err'); }
+      }));
+    const mgClear = host.querySelector('#sp-mg-clear');
+    if (mgClear) mgClear.addEventListener('click', async () => {
+      await apiCall('/api/scopes/clear', { method: 'POST',
+        body: JSON.stringify({ scope, key: 'model_geometry' }) });
+      await paintSettingsRail(); await paintSettingsScope(scope);
+      toast('DEFAULT CLEARED', `model geometry for ${setScopeLabel(scope)} inherits again`, 'ok');
     });
     const saveSize = host.querySelector('#sp-size-save');
     if (saveSize) saveSize.addEventListener('click', async () => {
@@ -904,3 +1026,194 @@
     if (wholeCopy) wholeCopy.addEventListener('click', () => setAiCopyPrompt([], ''));
     if (wholePaste) wholePaste.addEventListener('click', () => setAiPasteApply([]));
   })();
+
+  /* ==================================================================
+   * (2026.12.6-3) THE PREVIEW ENGINES for the settings page.
+   *
+   * "the display for the style config ... where we're able to have a
+   *  dummy preview of the animations" — both halves live here:
+   *
+   *   THE STYLE PREVIEW — every colour the lock text names, as swatches
+   *   and as a small voxel slab drawn in them (shaded faces, the way
+   *   the stage lights a stack). An art direction you can SEE.
+   *
+   *   THE CLIP LAB — a dummy three-bone figure that plays the named
+   *   pattern (idle sways, walk steps, attack lunges...). When the asset
+   *   on stage actually carries a clip with that name, the lab plays
+   *   THE REAL CLIP on the stage instead — the dummy is the sketch, the
+   *   stage is the truth. This pairs with the AI round: the prompt
+   *   teaches db.settings.v1, the apply writes the lock, the lab shows
+   *   what was asked for.
+   * ================================================================== */
+
+  /* ---- THE STYLE PREVIEW: colours named in the lock, drawn. ------- */
+  function setAiStylePreview(text, host) {
+    const cv = (host || document).querySelector('#sp-style-canvas');
+    const swHost = (host || document).querySelector('#sp-style-swatches');
+    if (!cv) return;
+    const hexes = [];
+    String(text || '').replace(/#[0-9a-fA-F]{3}\b|#([0-9a-fA-F]{6})\b/g, (m, six) => {
+      if (six) hexes.push('#' + six.toLowerCase());
+      else {
+        // Expand #abc to #aabbcc.
+        hexes.push('#' + m.slice(1).split('').map(c => c + c).join('').toLowerCase());
+      }
+      return m;
+    });
+    const uniq = [...new Set(hexes)];
+    const ctx = cv.getContext('2d');
+    ctx.clearRect(0, 0, cv.width, cv.height);
+    if (swHost) {
+      swHost.innerHTML = uniq.length
+        ? uniq.map(h => `<span class="flex items-center gap-1 px-1.5 py-0.5 rounded-full bg-white/[0.05] border border-white/[0.1] font-mono text-[8px] text-zinc-300" title="${h}">
+            <span class="w-2.5 h-2.5 rounded-sm border border-white/20" style="background:${h}"></span>${h}</span>`).join('')
+        : '<span class="font-mono text-[8.5px] text-zinc-600 leading-snug">name a colour in the lock (#2d323f base, #ef4444 accent) and it shows here</span>';
+    }
+    if (!uniq.length) {
+      ctx.fillStyle = 'rgba(113,113,122,0.5)';
+      ctx.font = '9px ui-monospace, monospace';
+      ctx.fillText('no colours named yet', 8, 24);
+      return;
+    }
+    // A voxel slab: three cubes + a ground line, painted in the named
+    // colours with simple face shading (the way the stage reads them).
+    const shade = (hex, k) => {
+      const n = parseInt(hex.slice(1), 16);
+      const r = Math.min(255, Math.round(((n >> 16) & 255) * k));
+      const g = Math.min(255, Math.round(((n >> 8) & 255) * k));
+      const b = Math.min(255, Math.round((n & 255) * k));
+      return `rgb(${r},${g},${b})`;
+    };
+    const cube = (x, y, s, col) => {
+      const w = s, h = s * 0.58;
+      ctx.fillStyle = shade(col, 1.18);                 // top
+      ctx.beginPath();
+      ctx.moveTo(x + w / 2, y - h / 2); ctx.lineTo(x + w, y);
+      ctx.lineTo(x + w / 2, y + h / 2); ctx.lineTo(x, y); ctx.closePath(); ctx.fill();
+      ctx.fillStyle = shade(col, 0.72);                 // left
+      ctx.beginPath();
+      ctx.moveTo(x, y); ctx.lineTo(x + w / 2, y + h / 2);
+      ctx.lineTo(x + w / 2, y + h / 2 + s * 0.62); ctx.lineTo(x, y + s * 0.62);
+      ctx.closePath(); ctx.fill();
+      ctx.fillStyle = shade(col, 0.95);                 // right
+      ctx.beginPath();
+      ctx.moveTo(x + w / 2, y + h / 2); ctx.lineTo(x + w, y);
+      ctx.lineTo(x + w, y + s * 0.62); ctx.lineTo(x + w / 2, y + h / 2 + s * 0.62);
+      ctx.closePath(); ctx.fill();
+      ctx.strokeStyle = 'rgba(255,255,255,0.10)';
+      ctx.strokeRect(x + 0.5, y - h / 2 + 0.5, w - 1, h - 1);
+    };
+    const cols = [uniq[0], uniq[1] || uniq[0], uniq[2] || uniq[1] || uniq[0]];
+    cube(18, 24, 26, cols[0]);
+    cube(42, 20, 26, cols[1]);
+    cube(66, 26, 26, cols[2]);
+    ctx.fillStyle = 'rgba(255,255,255,0.12)';
+    ctx.fillRect(10, 44, 90, 1);
+    ctx.fillStyle = 'rgba(228,228,231,0.8)';
+    ctx.font = '8px ui-monospace, monospace';
+    ctx.fillText(`${uniq.length} colour(s)`, 88, 40);
+  }
+  window.setAiStylePreview = setAiStylePreview;
+
+  /* ---- THE CLIP LAB: a dummy figure playing the named pattern. ---- */
+  const SP_LAB = { clip: null, t0: 0, raf: 0 };
+
+  function spLabPattern(name) {
+    const n = String(name || '').toLowerCase();
+    if (/idle|breath|stand/.test(n)) return 'idle';
+    if (/walk|run|move|patrol/.test(n)) return 'walk';
+    if (/attack|slash|swing|hit_2|smash|stab|shoot/.test(n)) return 'attack';
+    if (/cast|spell|summon|charge/.test(n)) return 'cast';
+    if (/hit|react|hurt|flinch|stagger|block/.test(n)) return 'hurt';
+    if (/death|die|despawn|collapse/.test(n)) return 'death';
+    if (/spawn|emerge|intro/.test(n)) return 'spawn';
+    if (/jump|leap|land/.test(n)) return 'jump';
+    return 'idle';
+  }
+
+  function spLabDraw(ctx, t, pattern) {
+    // A three-bone figure: hips (root), chest, head + two limbs. The
+    // pattern moves the joints — this is a SKETCH of the ask, not the
+    // real rig; the stage plays the real clip when it has one.
+    const W = 132, H = 56;
+    ctx.clearRect(0, 0, W, H);
+    const cx = W / 2, ground = H - 8;
+    let lean = 0, crouch = 0, armR = 0, armL = 0, headBob = 0, lift = 0;
+    const sw = Math.sin, p = t / 1000;
+    switch (pattern) {
+      case 'idle': lean = sw(p * 1.4) * 3; crouch = 1 + sw(p * 1.4) * 1.2; headBob = sw(p * 1.4) * 1; break;
+      case 'walk': { const ph = p * 6; lean = 3; crouch = 1.5 + Math.abs(sw(ph)) * 2;
+        armR = sw(ph) * 0.9; armL = -sw(ph) * 0.9; headBob = Math.abs(sw(ph)) * -1.2; break; }
+      case 'attack': { const ph = (p % 1.1) / 1.1;
+        const wind = ph < 0.35 ? -ph / 0.35 * 0.9 : ph < 0.6 ? (ph - 0.35) / 0.25 * 1.6 - 0.9 : 1.6 - (ph - 0.6) / 0.5 * 1.6;
+        armR = wind; lean = wind * 6; lift = ph > 0.35 && ph < 0.6 ? 2 : 0; break; }
+      case 'cast': { const ph = (p % 1.6) / 1.6; armR = -1.1 - sw(ph * Math.PI) * 0.5; armL = -1.1 - sw(ph * Math.PI) * 0.5; lean = -2; lift = Math.abs(sw(p * 2)) * 2; break; }
+      case 'hurt': { const ph = (p % 0.8) / 0.8; lean = -6 * (1 - ph); crouch = 3 + (1 - ph) * 3; break; }
+      case 'death': { const ph = (p % 2) / 2; const k = ph < 0.3 ? ph / 0.3 : 1;
+        lean = -14 * k; crouch = 8 * k; armR = k * 0.8; armL = k * 0.6; break; }
+      case 'spawn': { const ph = (p % 1.4) / 1.4; lift = (1 - ph) * -10; crouch = (1 - ph) * 6; break; }
+      case 'jump': { const ph = (p % 1) / 1; lift = -Math.sin(ph * Math.PI) * 12; armR = -Math.sin(ph * Math.PI) * 1.2; armL = armR; break; }
+    }
+    const hipY = ground - 22 + crouch + headBob * 0 - lift;
+    const chestY = hipY - 12 + headBob;
+    const headY = chestY - 7;
+    const skin = '#a3e635', bone = '#e4e4e7';
+    ctx.strokeStyle = bone; ctx.lineWidth = 2.4; ctx.lineCap = 'round';
+    // legs
+    ctx.beginPath(); ctx.moveTo(cx + lean * 0.4, hipY); ctx.lineTo(cx - 4 + lean * 0.2, ground); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(cx + lean * 0.4, hipY); ctx.lineTo(cx + 4 + lean * 0.2, ground); ctx.stroke();
+    // spine
+    ctx.beginPath(); ctx.moveTo(cx + lean * 0.4, hipY); ctx.lineTo(cx + lean, chestY); ctx.stroke();
+    // arms
+    ctx.beginPath(); ctx.moveTo(cx + lean, chestY + 2);
+    ctx.lineTo(cx + lean + Math.sin(armR) * 9, chestY + 2 + Math.cos(armR) * 9); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(cx + lean, chestY + 2);
+    ctx.lineTo(cx + lean + Math.sin(armL) * 9, chestY + 2 + Math.cos(armL) * 9); ctx.stroke();
+    // head
+    ctx.fillStyle = skin;
+    ctx.beginPath(); ctx.arc(cx + lean * 1.25, headY, 4.6, 0, Math.PI * 2); ctx.fill();
+    // ground line
+    ctx.strokeStyle = 'rgba(255,255,255,0.14)'; ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.moveTo(10, ground); ctx.lineTo(W - 10, ground); ctx.stroke();
+  }
+
+  function setAiClipLab(clip) {
+    SP_LAB.clip = clip || null;
+    SP_LAB.t0 = performance.now();
+    if (!SP_LAB.raf) SP_LAB.raf = requestAnimationFrame(spLabTick);
+    const name = (clip && clip.name || '').trim().toLowerCase();
+    const status = document.getElementById('sp-anim-lab-status');
+    // The stage is the truth: if the asset on stage carries this clip,
+    // play the REAL one there and say so.
+    const clips = (state.mesh && state.mesh.ok && state.mesh.animations) || {};
+    if (name && clips[name]) {
+      try {
+        activeClip = name;
+        animTime = 0;
+        const c = clips[name];
+        animDuration = Math.max(0.01, (c && c.duration) || 0);
+        isPlaying = true;
+        if (typeof updateScrubberUI === 'function') updateScrubberUI();
+        if (typeof poseBones === 'function') poseBones();
+        if (typeof updatePlayIcon === 'function') updatePlayIcon();
+        if (status) status.textContent = `"${clip.name}" — playing the REAL clip on the stage`;
+        return;
+      } catch {}
+    }
+    if (status) {
+      if (!clip || !name) status.textContent = 'nothing playing';
+      else status.textContent = `"${clip.name}" — pattern sketch${clip.desc ? ' of: ' + clip.desc.slice(0, 60) : ''}`;
+    }
+  }
+
+  function spLabTick(now) {
+    const cv = document.getElementById('sp-anim-canvas');
+    const modal = document.getElementById('settings-modal');
+    const visible = cv && modal && !modal.classList.contains('hidden');
+    if (visible && SP_LAB.clip) {
+      const ctx = cv.getContext('2d');
+      spLabDraw(ctx, now - SP_LAB.t0, spLabPattern(SP_LAB.clip.name));
+    }
+    SP_LAB.raf = requestAnimationFrame(spLabTick);
+  }
+  window.setAiClipLab = setAiClipLab;

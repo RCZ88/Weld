@@ -24,6 +24,17 @@ catches runaway loops before the studio does, lists unknown assets,
 out-of-bounds cells and undeclared materials, and prints a top-down ASCII
 footprint of the build.
 
+THE GEOMETRY POLICY (2026.12.6-4) - one rule, every door:
+
+  python3 checks/test_geometry_policy.py   # 31 checks, no server needed
+
+strata.geometry.v1: every STRATA model is BOXES ONLY. The suite proves the
+lint (every forbidden primitive flagged, prose and fences do not hide it),
+the door refusals (paste door, plan preview AND apply), the scope override
+(model_geometry: any), the open re-filing doors for legacy revisions, every
+prompt door teaching the rule, the self-check failing a prim document, and
+the context package carrying the policy + the classification table.
+
 self_check_source dry-runs every design document (a raw file, fenced
 blocks, a {"sources":[...]} file, or a plan's compile steps) through the
 REAL compiler: PASS/FAIL per document, the diagnostics, bounds and part

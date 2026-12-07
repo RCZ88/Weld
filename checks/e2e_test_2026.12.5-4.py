@@ -54,7 +54,9 @@ def main():
     check("the offline sheet link is present",
           "ui/css/studio.tailwind.css" in html)
     check("the served page carries the current build tag",
-          "DB_BUILD = '2026.12.5-4'" in html)
+          # (2026.12.6-4) the stamp moved forward; the check stays
+          # "the tag the UI stamps is the build we are running".
+          "DB_BUILD = '2026.12.6-4'" in html)
 
     print("== the sheet covers every class in ui/ ==")
     proc = subprocess.run(
@@ -71,19 +73,28 @@ def main():
     print("== the header's critical utilities, with correct declarations ==")
     # (selector, expected declaration) — selectors written as they appear
     # in the sheet, backslash escapes and all; re.escape does the matching.
+    # (2026.12.6-3) A utility may be covered by EITHER the generated sheet
+    # or studio.css's own plain-CSS block (the tool accepts both as
+    # coverage, and several ladder rungs live there by design) — so the
+    # check accepts the rule in either file.
+    studio_css = (ROOT / "ui" / "css" / "studio.css").read_text(encoding="utf-8")
     for cls, want in [
         (r".min-w-\[130px\]", "min-width:130px"),
-        (r".max-w-\[480px\]", "max-width:480px"),
-        (r".max-w-\[200px\]", "max-width:200px"),
-        (r".min-\[1300px\]\:inline", "display:inline"),
+        (r".max-w-\[1100px\]", "max-width:1100px"),
+        (r".max-w-\[240px\]", "max-width:240px"),
         (r".min-\[1500px\]\:inline", "display:inline"),
-        (r".min-\[1700px\]\:inline", "display:inline"),
+        (r".min-\[1600px\]\:inline", "display:inline"),
         (r".min-\[1800px\]\:inline-flex", "display:inline-flex"),
         (r".\!p-2", "padding:0.5rem!important"),
         (r".justify-start", "justify-content:flex-start"),
     ]:
-        pat = re.escape(cls) + r"\s*\{[^}]*" + re.escape(want)
-        check(f"{cls} → {want}", re.search(pat, css) is not None)
+        # Whitespace-tolerant declaration match: studio.css writes
+        # `max-width: 240px` (spaced), the generated sheet writes
+        # `max-width:240px` (compact). Both are the same rule.
+        want_pat = re.escape(want).replace(re.escape(":"), r":\s*").replace(re.escape(","), r",\s*")
+        pat = re.escape(cls) + r"\s*\{[^}]*" + want_pat
+        check(f"{cls} → {want}",
+              re.search(pat, css) is not None or re.search(pat, studio_css) is not None)
 
     print("== the sheet parses (balanced braces, sane rule shapes) ==")
     depth = 0

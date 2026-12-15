@@ -294,19 +294,28 @@ def export_artifacts(result: CompileResult, outdir: Path, slug: str) -> list:
 
 
 def fix_glb_child_pivots(data: bytes) -> bytes:
-    """Make child bone translations parent-relative in an exported .glb.
+    """LEGACY (round 4): no longer applied anywhere - rollback asset only.
 
-    designbridge writes each bone's pivot verbatim as its glTF node
-    translation, but glTF composes a child's transform on top of its parent's,
-    so every nested bone comes out displaced by its parent's pivot. The
-    engine-native .boxmodel.json is absolute throughout and is correct; only
-    the .glb is affected, and only for rigs more than one bone deep - which is
-    every rig worth having.
+    History: designbridge's export_glb used to write each bone's pivot
+    verbatim as its glTF node translation while vertices were pivot-relative,
+    so every nested bone came out displaced by its parent's pivot in any glTF
+    consumer that composes transforms per spec. Rather than edit the
+    exporter, this fixer rewrote child translations to
+    translation - parent_translation on the studio download doors only
+    (studio/storage/exports.py). That created the round-2 D1 divergence: the
+    same source bytes exported to two different GLBs depending on the door.
 
-    Rather than edit designbridge, the fix is applied to the bytes on the way
-    out: walk the node tree and replace each child's translation with
-    translation - parent_translation. Vertex data is untouched, because the
-    exporter already writes verts relative to their own bone's pivot.
+    Round 4 fixed the single producer instead: export_glb now writes child
+    translations as pivot - parent_pivot directly, and this function is
+    intentionally NOT called anymore. It must stay retired, because it cannot
+    tell absolute from relative translations from the bytes alone (the GLB
+    carries no pivots) and running it on today's producer output would
+    DOUBLE-correct any bone whose parent pivot is non-zero - e.g. Fixture B's
+    head would go [0,20,0] -> [0,18,0].
+
+    Kept verbatim so a rollback to pre-round-4 behavior is a one-line revert;
+    if it is ever re-enabled, re-enable the exports.py call with it (and only
+    for bytes produced by the old exporter).
     """
     try:
         if data[:4] != b"glTF":

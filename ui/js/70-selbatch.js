@@ -31,6 +31,7 @@
       const p = state.projects[id] || {};
       return resolvedTrack(p) === 'model';
     });
+    const pal = (state.palettes || []).find(x => x.active) || null;
     return [
       { id: 'fix', icon: 'healing', label: 'FIX THE ERRORS',
         title: `One repair prompt for every broken asset in the selection, one reply, filed as their next revisions`,
@@ -51,6 +52,21 @@
         badge: `${models.length} asset(s)`,
         disabled: !models.length,
         run: () => selBatchRestyle(ids) },
+      // (2026.12.15-2) THE ACTIVE PALETTE, ONE CLICK: the restyle round
+      // with the region's own body as the style lock - "apply the
+      // palette to these" without retyping a word of it.
+      ...(pal ? [{ id: 'palrestyle', icon: 'format_color_fill', label: `RESTYLE WITH ${pal.name.toUpperCase()}`,
+        title: `The active region's palette becomes the style lock for every selected asset - one prompt, one reply, filed as their next revisions`,
+        badge: `${(pal.colors || []).length} colours · ${models.length} asset(s)`,
+        disabled: !models.length,
+        run: async () => {
+          await selBatchRestyle(ids);
+          const lock = document.getElementById('bw-lock');
+          if (lock) {
+            lock.value = `REGION / VARIANT: ${pal.name}\n${pal.body || ''}`;
+            lock.dispatchEvent(new Event('input', { bubbles: true }));
+          }
+        } }] : []),
       { id: 'map', icon: 'texture', label: 'MAP TEXTURES',
         title: 'Bind library textures onto many assets at once, by picture',
         badge: `${models.length} model(s)/prop(s)`,
@@ -172,8 +188,11 @@
     root.classList.remove('hidden');
     root.classList.add('flex');
     const names = list.map(id => (state.projects[id] || {}).name || id);
+    // (2026.12.15-2) THE TITLE SAYS WHAT IT IS: multi-select then edit/
+    // fix/change is MULTI-EDIT - the operator's own words, not a menu
+    // name nobody could find.
     document.getElementById('selbatch-title').textContent =
-      `BATCH PROCESSES — ${list.length} ASSET${list.length === 1 ? '' : 'S'}`;
+      `MULTI-EDIT — ${list.length} ASSET${list.length === 1 ? '' : 'S'}`;
     document.getElementById('selbatch-sub').textContent =
       names.slice(0, 6).join(', ') + (names.length > 6 ? `, +${names.length - 6} more` : '');
     const host = document.getElementById('selbatch-list');

@@ -156,6 +156,7 @@
               <option value="prop">CAD PROP</option>
               <option value="texture">TEXTURE</option>
               <option value="structure">STRUCTURE</option>
+              <option value="flora">FLORA</option>
             </select>
           </div>` : ''}
         </div>

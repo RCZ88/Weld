@@ -18,7 +18,7 @@
    * the asset whose name it carries.
    * ===================================================================== */
   const intakeModal = document.getElementById('intake-modal');
-  const INTAKE_DECL = /^(model|texture|design|structure)\s+["\w]/;
+  const INTAKE_DECL = /^(model|texture|design|structure|flora|soundbank|sfx|vfxbank|vfx)\s+["\w]/;
 
   /** The same split the server performs, run locally so the count is live. */
   function intakeSplit(text) {
@@ -41,7 +41,7 @@
     for (const raw of doc.split('\n')) {
       const line = raw.trim();
       if (!line || line.startsWith('#') || line.startsWith('//')) continue;
-      const m = /^(?:model|texture|design|structure)\s+"?([A-Za-z0-9_-]+)"?/.exec(line);
+      const m = /^(?:model|texture|design|structure|flora|soundbank|sfx|vfxbank|vfx)\s+"?([A-Za-z0-9_-]+)"?/.exec(line);
       return m ? m[1] : '';
     }
     return '';

@@ -73,13 +73,19 @@
   function planSave() {
     if (!planState) return;
     try {
-      const { text, pages, cursor, results, answers, taskGroupId, taskTitle } = planState;
-      let payload = JSON.stringify({ text, pages, cursor, results, answers, taskGroupId, taskTitle });
+      const { text, pages, cursor, results, answers, taskGroupId, taskTitle,
+              sessionId, roundNumber, sessionDirective, sessionDirectiveSummary,
+              _roundRecorded, _inheritedGroup, _sessionViewOnly } = planState;
+      let payload = JSON.stringify({ text, pages, cursor, results, answers, taskGroupId, taskTitle,
+              sessionId, roundNumber, sessionDirective, sessionDirectiveSummary,
+              _roundRecorded, _inheritedGroup, _sessionViewOnly });
       // Read ops can carry big data (inspected sources, query pages); a
       // plan too big for localStorage would save NOTHING, so the data is
       // the first thing to go - re-running a read page brings it back.
       if (payload.length > 1200000) {
         payload = JSON.stringify({ text, pages, cursor, answers,
+          sessionId, roundNumber, sessionDirective, sessionDirectiveSummary,
+          _roundRecorded, _inheritedGroup, _sessionViewOnly,
           results: results.map(r => ({ ...r, data: undefined })) });
       }
       localStorage.setItem(PLAN_STORE_KEY, payload);
@@ -286,6 +292,12 @@
     planSave();
     planHistoryPush(raw, pages, planState.results, planState.cursor);
     renderPlanRunner();
+    // (2026.12.15-1) THE SESSION LAYER: the plan was opened - resolve it
+    // against the sessions (same taskGroupId joins, absent inherits,
+    // different never silently switches), start its round, and keep the
+    // session's live status honest. The runner itself is unchanged: it
+    // still walks pages exactly as before.
+    if (typeof sessionsPlanOpened === 'function') sessionsPlanOpened(planState, opts);
   }
 
   /* ------------------------------------------------------------------ *
@@ -326,6 +338,15 @@
         const i = Number(b.dataset.planPage);
         planState.cursor = i; planSave(); renderPlanRunner();
       }));
+    // (2026.12.15-1) the session header rides above the pages, and the
+    // session's live status follows the page kind (a stop is a stop).
+    if (typeof sessionsRenderRail === 'function') sessionsRenderRail();
+    if (typeof sessionsNotePage === 'function') {
+      const p0 = pages[cursor];
+      if (p0) sessionsNotePage(p0.kind === 'ask'
+        ? ((p0.row || {}).relay || ['relay', 'prompt', 'role', 'restyle'].includes((p0.row || {}).op)
+            ? 'relay' : 'ask') : 'auto');
+    }
 
     const p = pages[cursor];
     if (!p) return renderPlanDone();
@@ -753,6 +774,12 @@
   }
 
   function renderPlanDone() {
+    // (2026.12.15-1) THE SESSION LAYER OWNS THIS SCREEN when the plan
+    // belongs to a session: the round is recorded with its full report,
+    // the session moves to waiting_for_ai, and the dead end becomes the
+    // CONTINUATION COMPOSER (timeline + paste-the-next-plan + the
+    // session-aware copy). A session-less plan keeps the classic screen.
+    if (typeof sessionsRoundDone === 'function' && sessionsRoundDone()) return;
     document.getElementById('plan-page-icon').textContent = 'task_alt';
     document.getElementById('plan-page-title').textContent = 'Plan walked';
     document.getElementById('plan-page-sub').textContent = 'every page ran or was answered';
@@ -812,7 +839,7 @@
     }
   }
 
-  function absorbPlanResult(r, opts = {}) {
+  async function absorbPlanResult(r, opts = {}) {
     // write each row's FULL outcome back into the plan's step results -
     // the detail, and the DATA of every read op (findings, query pages,
     // inspected sources, validation issues), so the report carries it.
@@ -832,12 +859,25 @@
       }
     });
     // refreshed library state from the apply response
+    // (2026.12.15-2) THE REFRESH IS UNCONDITIONAL NOW. A response that
+    // carries no `projects` used to leave the tree silently stale - the
+    // plan's new assets existed on the server, Ctrl+F found them, and
+    // the folder view never showed them until reload. Missing payload =
+    // fetch the fresh bootstrap, then paint.
+    const beforeIds = Object.keys(state.projects);
     if (r.projects) {
       applyBootstrapState(r);
-      renderAll();
-      loadPalettes(); loadAssetMeta();
-      rebuildStage();
+    } else {
+      try {
+        const boot = await apiCall('/api/bootstrap', { method: 'GET' });
+        if (boot && boot.projects) applyBootstrapState(boot);
+      } catch { /* offline: keep the state we have */ }
     }
+    renderAll();
+    loadPalettes(); loadAssetMeta();
+    rebuildStage();
+    // Direct the tree to the first asset this page created.
+    if (typeof afterMutationReveal === 'function') { try { afterMutationReveal(beforeIds); } catch {} }
     // open steps put their assets on the stage for the operator to look at
     const openNames = (r.steps || []).filter(s => s.op === 'open' && s.ok)
       .flatMap(s => s.assets || []);

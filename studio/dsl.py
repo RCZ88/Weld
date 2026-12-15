@@ -431,20 +431,81 @@ def normalize_folder(folder) -> str:
 
 
 
+# (2026.12.6-6) THE SIGNATURE FALLBACK. The declaration on the first real
+# line is still the law; but an AI reply that puts prose, a fence marker or
+# an output-contract header before the document left AUTO resolving to the
+# model grammar for a structure that compiled fine - the worst kind of
+# mismatch, because everything worked and only the prompt was wrong. When no
+# declaration is found, the document's own statement shapes decide. Only
+# line-initial statements count, so prose mentioning "a trunk" never routes
+# a model to flora.
+_KIND_SIGNATURES = (
+    ("structure", re.compile(r"^(?:fill|place|room|zone|structure|ground_extend)\b")),
+    ("flora", re.compile(r"^(?:trunk|root|branch|canopy|moss|vine|shelf|needles|frond|float)\b")),
+    ("model", re.compile(r"^(?:box|bone|pivot|clip|attach|group)\b")),
+    ("prop", re.compile(r"^(?:solid|profile|extrude|revolve|loft|hole)\b")),
+    ("texture", re.compile(r"^(?:layer|texture|tile)\b")),
+    ("sfx", re.compile(r"^(?:sfx|cue)\b")),
+    ("vfx", re.compile(r"^(?:vfx|effect)\b")),
+)
+
+
+
 def detect_kind_from_source(dsl: str) -> str:
     """Read the kind straight off the document's own declaration.
 
     The grammar names its own track on the first real line - `model stalker {`
     - so an AUTO asset never has to be told what it is; the source already
-    says. Comments and blank lines are skipped, nothing else is guessed.
+    says. Comments and blank lines are skipped. When the document carries no
+    declaration at all, the statement signature decides (see
+    _KIND_SIGNATURES) - still from the document, never from guesswork about
+    the brief.
     """
-    for raw in (dsl or "").splitlines():
+    kind, _rule = explain_kind_detection(dsl)
+    return kind
+
+
+
+def explain_kind_detection(dsl: str) -> tuple:
+    """(kind, rule) where rule is 'declaration' | 'signature' | ''.
+
+    'declaration' means the first real line named its track; 'signature'
+    means no declaration existed and the statement shapes decided; '' means
+    the document says nothing recognizable. Callers surface the rule so an
+    operator can see WHY a type was picked and override it if the system
+    got it wrong - the warning is always preferable to the silent guess.
+    """
+    body = (dsl or "").replace("\r\n", "\n")
+    # The declaration pass: the first line that is not blank or a comment.
+    for raw in body.split("\n"):
         line = raw.strip()
         if not line or line.startswith("#") or line.startswith("//"):
             continue
         m = _KIND_DECL_RE.match(line)
-        return _DECL_TO_KIND.get(m.group(1), "") if m else ""
-    return ""
+        if m:
+            return _DECL_TO_KIND.get(m.group(1), ""), "declaration"
+        break                     # a real first line with no declaration
+    # The signature pass: count line-initial statements, most specific
+    # grammar first (a structure's `zone`/`fill` vocabulary is unique; a
+    # model's `box`/`bone` is second). Two hits of one signature beats one
+    # of another, so a mostly-structure document with one stray word stays
+    # a structure.
+    scores = {}
+    for raw in body.split("\n"):
+        line = raw.strip()
+        if not line or line.startswith("#") or line.startswith("//"):
+            continue
+        for kind, rx in _KIND_SIGNATURES:
+            if rx.match(line):
+                scores[kind] = scores.get(kind, 0) + 1
+    if scores:
+        best = max(scores.items(), key=lambda kv: (kv[1], -_SIGNATURE_ORDER.index(kv[0])))
+        if best[1] >= 1:
+            return best[0], "signature"
+    return "", ""
+
+
+_SIGNATURE_ORDER = [k for k, _rx in _KIND_SIGNATURES]
 
 
 

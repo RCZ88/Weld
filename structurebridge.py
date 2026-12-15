@@ -660,6 +660,25 @@ class Doc:
         self.materials = {}          # alias -> {"id", "texture", "color"}
         self.cells = {}              # (x,y,z) -> Cell
         self.diags = []
+        # (2026.12.6-6) CELL PROVENANCE - the source line that first wrote
+        # each cell, so the connectivity report can name the line a floating
+        # component came from ("Line 24" was the audit's own ask), and a
+        # rewrite of an occupied cell can name BOTH lines.
+        self.cell_lines = {}         # (x,y,z) -> first source line
+        self.overlaps = []           # {at, first_line, new_line, first, new}
+        # The world-generation placement contract: how many cells the anchor
+        # extends into the terrain below y=0. Documented, validated and
+        # echoed in the report, so no author has to invent an attribute the
+        # game spec demanded ("GROUND_EXTEND: 3") but the grammar never had.
+        self.ground_extend = 0
+        # (2026.12.15-1) ENVIRONMENT - the physics contract. `waterline=N`
+        # declares the water surface at y=N (cells below it are submerged;
+        # Archimedes buoyancy runs when set). `current=(dx,dz) strength=S`
+        # declares a prevailing current in that direction with force S
+        # (0-3, beaufort-ish) - the drag and tipping analysis runs when set.
+        # Both optional; a structure without them is analysed in air only.
+        self.waterline = None          # None or int >= 0
+        self.current = None            # None or ((dx, dz), strength)
         # Placements that fell outside the declared volume. Recorded, not
         # discarded: the report names every one so nothing disappears
         # silently (a tree losing its crown used to compile clean).
@@ -784,7 +803,24 @@ def parse(text):
                                         and 0 <= form < len(FORMS) else str(form),
                                 "line": ln})
                 return False
-            doc.cells[(x, y, z)] = Cell(mat, form, ori, clad, cladmask, crack)
+            key = (x, y, z)
+            if key in doc.cells:
+                old = doc.cells[key]
+                # A rewrite with DIFFERENT content is a conflict worth a
+                # diagnostic: the later write wins (unchanged behaviour), but
+                # the author now hears about the fight instead of losing the
+                # first placement silently. An identical rewrite is free.
+                if (old.mat, old.form, old.ori) != (mat, form, ori):
+                    doc.overlaps.append({
+                        "at": [int(x), int(y), int(z)],
+                        "first_line": doc.cell_lines.get(key, 0),
+                        "new_line": ln,
+                        "first": f"{FORMS[old.form][0]}/mat{old.mat}" if 0 <= old.form < len(FORMS) else "?",
+                        "new": f"{FORMS[form][0]}/mat{mat}" if 0 <= form < len(FORMS) else "?",
+                    })
+            else:
+                doc.cell_lines[key] = ln
+            doc.cells[key] = Cell(mat, form, ori, clad, cladmask, crack)
             return True
 
         if head == "structure":
@@ -796,6 +832,56 @@ def parse(text):
                 else:
                     doc.err(ln, "size needs three numbers", "size=(24,12,24)")
             doc.seed = int(kw.get("seed", 1))
+            # ground_extend=N - the placement contract the tree specs kept
+            # demanding. Validated here so an invented value is caught at
+            # parse time, echoed in the report so the world-gen side can
+            # read it without re-parsing the source.
+            if "ground_extend" in kw:
+                try:
+                    ge = int(float(kw["ground_extend"]))
+                except ValueError:
+                    ge = -1
+                if 0 <= ge <= 8:
+                    doc.ground_extend = ge
+                else:
+                    doc.err(ln, f"ground_extend={kw['ground_extend']} is outside 0-8",
+                            "ground_extend=3 means the anchor reaches 3 cells "
+                            "into the terrain below y=0")
+            # (2026.12.15-1) waterline=N - the water surface at y=N. The
+            # buoyancy analysis (Archimedes: the buoyant force equals the
+            # weight of the displaced water) runs against every cell below
+            # it. Validated, echoed in the report, consumed by physics.
+            if "waterline" in kw:
+                try:
+                    wl = int(float(kw["waterline"]))
+                except ValueError:
+                    wl = -1
+                if 0 <= wl <= 4096:
+                    doc.waterline = wl
+                else:
+                    doc.err(ln, f"waterline={kw['waterline']} is not a height",
+                            "waterline=3 means the water surface sits at y=3;"
+                            " cells below it are submerged")
+            # current=(dx,dz) strength=S - a prevailing current. The drag
+            # analysis (the standard drag equation, F = 0.5*rho*Cd*A*v^2)
+            # runs against the projected face when set.
+            if "current" in kw:
+                ct = _tup(kw["current"])
+                if not ct or len(ct) != 2 or (ct[0] == 0 and ct[1] == 0):
+                    doc.err(ln, "current needs a direction and a strength",
+                            "current=(1,0) strength=1.2 - a tide sweeping "
+                            "towards +x")
+                else:
+                    try:
+                        st = float(kw.get("current_strength", kw.get("strength", 1)))
+                    except ValueError:
+                        st = -1.0
+                    if 0 < st <= 3:
+                        doc.current = ((ct[0], ct[1]), st)
+                    else:
+                        doc.err(ln, f"current strength {st} is outside 0-3",
+                                "strength=1.0 is a real current; 3.0 is a "
+                                "raging torrent")
             continue
 
         if head == "note":
@@ -867,6 +953,24 @@ def parse(text):
                 "color": kw.get("color", "#9AA0A8"),
                 "light": lvl,
             }
+            # (2026.12.15-1) PHYSICS OVERRIDES - density (relative to
+            # water = 1.0) and strength (the mass one cell of it can carry
+            # before crushing). Both optional: the defaults come from the
+            # texture's keyword table (see MAT_PHYSICS), so a plain
+            # `material hull dark_wood color=#3A2F26` already gets wood
+            # numbers. Declared values always win.
+            for key, lo, hi in (("density", 0.05, 20.0), ("strength", 0.5, 64.0)):
+                if key in kw:
+                    try:
+                        val = float(kw[key])
+                    except ValueError:
+                        val = -1.0
+                    if lo <= val <= hi:
+                        doc.materials[alias][key] = val
+                    else:
+                        doc.err(ln, f"{key}={kw[key]} is outside {lo}-{hi}",
+                                f"{key}=1.2" if key == "density"
+                                else f"{key}=12")
             next_mat += 1
             continue
 
@@ -1269,8 +1373,14 @@ def geometry_verdict(doc):
         if sev != "error" and sev != "warn":
             continue
         low = msg.lower()
+        # (2026.12.6-6) The census renamed the floating error ("floating
+        # component N... no face-connected path to the ground"), so the
+        # filter matches the connectivity idea, not one frozen sentence.
         geometry_related = ("outside" in low or "surface contact" in low
-                            or "not their geometry" in low or "empty" in low)
+                            or "not their geometry" in low or "empty" in low
+                            or "floating component" in low
+                            or "connected to ground" in low
+                            or "face-connected" in low)
         if not geometry_related:
             continue
         if sev == "error":
@@ -1280,6 +1390,565 @@ def geometry_verdict(doc):
             verdict = "warn"
             reasons.append(msg)
     return verdict, reasons
+
+
+# ------------------------------------------------------------------ checks
+# (2026.12.6-6) The topology census helpers: components over the
+# geometry-aware neighbour graph, and the nearest grounded cell for a
+# floating one, so a diagnostic can say WHERE to reconnect instead of
+# only THAT something floats.
+def _components(doc, geo_neighbours):
+    """Every face-connected (real surface contact) component of the build."""
+    seen = set()
+    comps = []
+    for start in doc.cells:
+        if start in seen:
+            continue
+        comp = {start}
+        stack = [start]
+        seen.add(start)
+        while stack:
+            for n in geo_neighbours(stack.pop()):
+                if n not in seen:
+                    seen.add(n)
+                    comp.add(n)
+                    stack.append(n)
+        comps.append(comp)
+    return comps
+
+
+def _nearest_grounded(cell, grounded):
+    """The grounded cell closest to `cell` by Manhattan distance."""
+    best, bd = None, None
+    for g in grounded:
+        d = (abs(g[0] - cell[0]) + abs(g[1] - cell[1]) + abs(g[2] - cell[2]))
+        if bd is None or d < bd:
+            best, bd = g, d
+    return best
+
+
+# (2026.12.6-6) GAMEPLAY-AWARE CHECKS - the audit's P1: a tree is not just
+# decoration, and "can a player swim through the root cage" deserves a
+# measured answer, not a design opinion. All numbers are computed from the
+# cell grid; the caller prints them under a GAMEPLAY heading.
+def gameplay_checks(doc):
+    """(passage_count, passage_example, largest_clear_w, largest_clear_d)
+    A passage is a free 1x2 column at ground level that sits BESIDE a
+    filled cell - an opening into or through the structure, not the empty
+    air around it. The largest clear rectangle at y=0..1 estimates what
+    creature can pass (a leviathan needs more than a diver).
+    """
+    sx, sy, sz = doc.size
+    if not doc.cells:
+        return 0, None, 0, 0
+    filled0 = {(x, z) for (x, y, z) in doc.cells if y <= 1}
+    passages, example = 0, None
+    for x in range(sx):
+        for z in range(sz):
+            if (x, z) in filled0:
+                continue
+            beside = any((x + dx, z + dz) in filled0
+                         for dx, dz in ((1, 0), (-1, 0), (0, 1), (0, -1)))
+            if beside:
+                passages += 1
+                if example is None:
+                    example = (x, z)
+    # Largest all-free rectangle in the y=0..1 footprint (max rectangle in
+    # a binary matrix, heights method - honest and cheap at structure sizes).
+    free = [[0] * sz for _ in range(sx)]
+    for x in range(sx):
+        for z in range(sz):
+            free[x][z] = 0 if (x, z) in filled0 else 1
+    best_w = best_d = 0
+    heights = [0] * sz
+    for x in range(sx):
+        for z in range(sz):
+            heights[z] = heights[z] + 1 if free[x][z] else 0
+        stack = []
+        for z in range(sz + 1):
+            h = heights[z] if z < sz else 0
+            start = z
+            while stack and stack[-1][1] >= h:
+                sz0, sh = stack.pop()
+                area = sh * (z - sz0)
+                if area > best_w * best_d:
+                    best_w, best_d = (z - sz0), sh
+                start = sz0
+            stack.append((start, h))
+    return passages, example, best_w, best_d
+
+
+# (2026.12.6-6) LOD ESTIMATES - the authoring half of the P2 profiler
+# request. The engine decides the real cost; these are honest per-level
+# estimates from the cell grid so an author can see the shape of the cost
+# curve before anything runs.
+def lod_estimates(doc):
+    cells = len(doc.cells)
+    if not cells:
+        return None
+    columns = len({(x, z) for (x, _y, z) in doc.cells})
+    footprint = 0
+    xs = [x for (x, _y, z) in doc.cells]
+    zs = [z for (x, _y, z) in doc.cells]
+    if xs and zs:
+        footprint = (max(xs) - min(xs) + 1) * (max(zs) - min(zs) + 1)
+    return {
+        "lod0_cells": cells,
+        "lod1_columns": columns,
+        "lod2_footprint": footprint,
+    }
+
+
+# =====================================================================
+# (2026.12.15-1) THE PHYSICS LAYER - static structural analysis on the
+# cell grid, so "will it stand" stops being a vibe.
+#
+# The model is deliberately the one the voxel-game world converged on
+# (Medieval Engineers and Teardown both run per-voxel integrity:
+# stress propagates from cell to cell, and a cell that carries more
+# than its material can hold fails - see PHYSICS_REFERENCE.md):
+#   * every cell has MASS = its form's volume fraction x its
+#     material's density;
+#   * a structure TIPS when the centre-of-mass projection leaves the
+#     support polygon (the classical rigid-body rule - the same
+#     "support polygon" every physics textbook and every tipping
+#     sandbox uses);
+#   * a cell is CRUSHED when the mass stacked above it exceeds its
+#     material's strength (the per-voxel stress check);
+#   * a CANTILEVER is a horizontal run with nothing under it; the
+#     reach is capped per support class (real deck codes cap an
+#     overhang at a quarter of the back-span - the same idea, tuned
+#     to block sizes);
+#   * buoyancy is Archimedes: the buoyant force equals the weight of
+#     the displaced water, volume = submerged volume fractions;
+#   * current drag is the standard drag equation,
+#     F = 1/2 . rho . Cd . A . v^2, tipped against the restoring
+#     moment W . (lever arm) - exactly how a tide-swept mangrove
+#     should be checked before anyone renders it.
+# It is an authoring model, honest and cheap; the engine's runtime
+# solver remains the truth for what actually explodes in-game.
+# =====================================================================
+
+# Texture keyword -> (density relative to water = 1.0, strength = the
+# mass one cell of it carries before crushing). Looked up by substring
+# on the texture name; a declared density=/strength= always wins.
+MAT_PHYSICS = {
+    "iron": (7.8, 32), "steel": (7.8, 36), "brass": (8.4, 30),
+    "copper": (8.9, 28), "gold": (19.3, 20),
+    "stone": (2.6, 24), "granite": (2.7, 26), "basalt": (2.9, 26),
+    "marble": (2.7, 22), "cobble": (2.4, 20), "concrete": (2.4, 22),
+    "slate": (2.7, 20), "obsidian": (2.6, 28), "flint": (2.6, 24),
+    "brick": (1.9, 18), "clay": (1.8, 14), "chitin": (1.2, 12),
+    "tile": (2.0, 16),
+    "wood": (0.62, 12), "plank": (0.60, 11), "timber": (0.62, 12),
+    "oak": (0.65, 13), "pine": (0.50, 10), "driftwood": (0.55, 9),
+    "bamboo": (0.40, 10), "bark": (0.6, 10),
+    "glass": (0.30, 4), "ice": (0.92, 6), "crystal": (0.45, 8),
+    "kelp": (0.12, 2), "leaf": (0.10, 2), "moss": (0.15, 2),
+    "vine": (0.08, 1.5), "grass": (0.10, 1.5), "flower": (0.06, 1),
+    "glow": (0.35, 5), "lamp": (0.40, 6), "lantern": (0.40, 6),
+    "torch": (0.30, 4), "cloth": (0.20, 2), "canvas": (0.25, 3),
+    "thatch": (0.30, 4), "bone": (1.0, 8), "shell": (1.4, 10),
+}
+DEFAULT_MAT_PHYSICS = (1.2, 10)
+
+WATER_DENSITY = 1.0     # cell of water weighs 1.0 mass unit
+DRAG_COEFF = 1.2        # a bluff body in the standard drag equation
+
+# How far a horizontal run may reach with nothing under it, by the
+# form's support class (FORMS column 4). Girder-class beams span
+# furthest; brackets exist to hold something up; plates and trim hold
+# nothing up at all.
+CANTILEVER_LIMIT = {"STD": 2, "SPAN": 4, "BRACKET": 1,
+                    "COLUMN": 1, "NON_LOAD": 1}
+
+
+def _mat_props(doc):
+    """mat id -> (density, strength), overrides > texture keywords."""
+    out = {}
+    for alias, m in doc.materials.items():
+        tex = (m.get("texture") or "").lower()
+        dens, stren = DEFAULT_MAT_PHYSICS
+        for key, (d, s) in MAT_PHYSICS.items():
+            if key in tex:
+                dens, stren = d, s
+                break
+        if "density" in m:
+            dens = float(m["density"])
+        if "strength" in m:
+            stren = float(m["strength"])
+        out[m["id"]] = (dens, stren)
+    out.setdefault(0, DEFAULT_MAT_PHYSICS)   # unmaterialised cells
+    return out
+
+
+def _cell_mass(doc, props):
+    """(x,y,z) -> mass. The FORMS mass column is the volume fraction."""
+    out = {}
+    for (x, y, z), c in doc.cells.items():
+        vol = FORMS[c.form][-1] if 0 <= c.form < len(FORMS) else 1.0
+        out[(x, y, z)] = vol * props.get(c.mat, DEFAULT_MAT_PHYSICS)[0]
+    return out
+
+
+def _convex_hull(points):
+    """Monotone chain hull of 2-D points - the support polygon."""
+    pts = sorted(set(points))
+    if len(pts) < 3:
+        return pts
+    def cross(o, a, b):
+        return ((a[0] - o[0]) * (b[1] - o[1])
+                - (a[1] - o[1]) * (b[0] - o[0]))
+    lower = []
+    for p in pts:
+        while len(lower) >= 2 and cross(lower[-2], lower[-1], p) <= 0:
+            lower.pop()
+        lower.append(p)
+    upper = []
+    for p in reversed(pts):
+        while len(upper) >= 2 and cross(upper[-2], upper[-1], p) <= 0:
+            upper.pop()
+        upper.append(p)
+    return lower[:-1] + upper[:-1]
+
+
+def _point_poly_margin(px, pz, hull):
+    """Distance from a point to a convex polygon's boundary.
+    Positive inside, negative outside (nearest edge, sign by winding).
+    """
+    if len(hull) < 2:
+        return 0.0
+    if len(hull) == 2:
+        (x1, z1), (x2, z2) = hull
+        dx, dz = x2 - x1, z2 - z1
+        L = max(1e-9, (dx * dx + dz * dz) ** 0.5)
+        t = max(0.0, min(1.0, ((px - x1) * dx + (pz - z1) * dz) / (L * L)))
+        ex, ez = x1 + t * dx, z1 + t * dz
+        d = ((px - ex) ** 2 + (pz - ez) ** 2) ** 0.5
+        inside = -1e-12 < t < 1.0 + 1e-12
+        return d if inside else -d
+    inside = True
+    best = None
+    n = len(hull)
+    for i in range(n):
+        x1, z1 = hull[i]
+        x2, z2 = hull[(i + 1) % n]
+        # winding: CCW polygons keep the point on the left
+        cross = ((x2 - x1) * (pz - z1) - (z2 - z1) * (px - x1))
+        if cross < 0:
+            inside = False
+        # distance to the segment
+        dx, dz = x2 - x1, z2 - z1
+        L2 = max(1e-12, dx * dx + dz * dz)
+        t = max(0.0, min(1.0, ((px - x1) * dx + (pz - z1) * dz) / L2))
+        ex, ez = x1 + t * dx, z1 + t * dz
+        d = ((px - ex) ** 2 + (pz - ez) ** 2) ** 0.5
+        if best is None or d < best:
+            best = d
+    return best if inside else -best
+
+
+def _cantilevers(doc):
+    """Horizontal runs of cells with nothing under them.
+    Returns a list of {cells, reach, limit, form, at} - one per cluster
+    that has at least one anchored neighbour (a cluster with none is a
+    floating component; the topology check owns that report)."""
+    unsupported = set()
+    for (x, y, z) in doc.cells:
+        if y > 0 and (x, y - 1, z) not in doc.cells:
+            unsupported.add((x, y, z))
+    clusters = []
+    seen = set()
+    for start in unsupported:
+        if start in seen:
+            continue
+        comp, stack = set(), [start]
+        seen.add(start)
+        while stack:
+            x, y, z = stack.pop()
+            comp.add((x, y, z))
+            for dx, dz in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+                n = (x + dx, y, z + dz)
+                if n in unsupported and n not in seen:
+                    seen.add(n)
+                    stack.append(n)
+        clusters.append(comp)
+    out = []
+    for comp in clusters:
+        # anchors: the SUPPORTED NEIGHBOUR CELLS of the cluster (the
+        # things holding it up). Reach is measured from the support
+        # itself, not from the first cluster cell - a beam hanging one
+        # cell off its column reaches 1, not 0.
+        anchors = set()
+        for (x, y, z) in comp:
+            for dx, dz in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+                n = (x + dx, y, z + dz)
+                if n in doc.cells and n not in comp:
+                    if n[1] == 0 or (n[0], n[1] - 1, n[2]) in doc.cells:
+                        anchors.add(n)
+        if not anchors:
+            continue   # floating: the topology check reports it
+        reach, at, limit = 0, min(comp), 0
+        for (x, y, z) in comp:
+            d = min(abs(x - a[0]) + abs(z - a[2]) for a in anchors)
+            if d > reach:
+                reach, at = d, (x, y, z)
+        for (x, y, z) in comp:
+            f = doc.cells[(x, y, z)].form
+            cls = FORMS[f][3] if 0 <= f < len(FORMS) else "STD"
+            limit = max(limit, CANTILEVER_LIMIT.get(cls, 1))
+        out.append({"cells": len(comp), "reach": reach, "limit": limit,
+                    "at": at})
+    return out
+
+
+def _ray_hull_exit(px, pz, ux, uz, hull):
+    """How far a ray from (px, pz) along (ux, uz) travels before leaving
+    the convex hull - the restoring lever in the direction of the push.
+    Segment/ray intersection, nearest hit wins; a point inside a closed
+    hull always exits once."""
+    best = None
+    n = len(hull)
+    for i in range(n):
+        x1, z1 = hull[i]
+        x2, z2 = hull[(i + 1) % n]
+        ex, ez = x2 - x1, z2 - z1
+        den = ux * ez - uz * ex
+        if abs(den) < 1e-12:
+            continue
+        # solve px + t*ux = x1 + s*ex ; pz + t*uz = z1 + s*ez
+        t = ((x1 - px) * ez - (z1 - pz) * ex) / den
+        s = ((x1 - px) * uz - (z1 - pz) * ux) / den
+        if t >= -1e-9 and -1e-9 <= s <= 1 + 1e-9:
+            if best is None or t < best:
+                best = t
+    return max(0.0, best if best is not None else 0.0)
+
+
+def physics_analysis(doc):
+    """The whole static analysis, as numbers. Every check the report
+    prints and validate() enforces comes from HERE, so the report and
+    the verdicts can never disagree."""
+    props = _mat_props(doc)
+    masses = _cell_mass(doc, props)
+    total = sum(masses.values())
+    out = {"materials": [], "total_mass": total, "cells": len(doc.cells)}
+    # per-material census
+    for alias, m in sorted(doc.materials.items(), key=lambda kv: kv[1]["id"]):
+        cells = [c for c in doc.cells.values() if c.mat == m["id"]]
+        mass = sum(masses[k] for k, c in doc.cells.items() if c.mat == m["id"])
+        d, s = props.get(m["id"], DEFAULT_MAT_PHYSICS)
+        out["materials"].append({
+            "alias": alias, "texture": m.get("texture") or "",
+            "density": d, "strength": s, "cells": len(cells), "mass": mass,
+            "declared": ("density" in m or "strength" in m),
+        })
+    if not doc.cells or total <= 0:
+        return out
+    # ---- centre of mass ------------------------------------------
+    cx = sum(masses[k] * (k[0] + .5) for k in doc.cells) / total
+    cy = sum(masses[k] * (k[1] + .5) for k in doc.cells) / total
+    cz = sum(masses[k] * (k[2] + .5) for k in doc.cells) / total
+    out["com"] = (round(cx, 2), round(cy, 2), round(cz, 2))
+    # ---- support polygon + tipping -------------------------------
+    ground = [(x, z) for (x, y, z) in doc.cells if y == 0]
+    if ground:
+        corners = []
+        for x, z in ground:
+            corners += [(x, z), (x + 1, z), (x, z + 1), (x + 1, z + 1)]
+        hull = _convex_hull(corners)
+        margin = _point_poly_margin(cx, cz, hull)
+        # stability ratio: lever arm over centre-of-mass height (the
+        # classic tipping metric - push-angle = atan(margin / height))
+        import math
+        ratio = margin / max(0.5, cy)
+        out["footprint"] = {
+            "ground_cells": len(ground),
+            "hull_vertices": len(hull),
+            "hull": [tuple(p) for p in hull],
+            "margin": round(margin, 2),
+            "inside": margin >= 0,
+            "stability": round(ratio, 2),
+            "tip_angle": round(math.degrees(math.atan(max(0.0, margin)
+                                                      / max(0.5, cy))), 1),
+        }
+    else:
+        out["footprint"] = None
+    # ---- cantilevers ---------------------------------------------
+    out["cantilevers"] = sorted(_cantilevers(doc),
+                                key=lambda c: -(c["reach"] - c["limit"]))
+    # ---- column crush --------------------------------------------
+    # walk every (x,z) column top-down; the load on a cell is the mass
+    # stacked above it. The worst utilisation names the cell.
+    cols = {}
+    for (x, y, z) in doc.cells:
+        cols.setdefault((x, z), []).append(y)
+    worst = None
+    for (x, z), ys in cols.items():
+        load = 0.0
+        for y in sorted(ys, reverse=True):
+            c = doc.cells[(x, y, z)]
+            stren = props.get(c.mat, DEFAULT_MAT_PHYSICS)[1]
+            util = load / max(0.1, stren)
+            if worst is None or util > worst["util"]:
+                worst = {"at": (x, y, z), "util": round(util, 2),
+                         "load": round(load, 2), "strength": stren}
+            load += masses[(x, y, z)]
+    out["crush"] = worst
+    # ---- buoyancy (Archimedes) -----------------------------------
+    if doc.waterline is not None:
+        wl = doc.waterline
+        sub = [(k, c) for k, c in doc.cells.items() if k[1] < wl]
+        vol = sum(FORMS[c.form][-1] if 0 <= c.form < len(FORMS) else 1.0
+                  for _, c in sub)
+        buoy = WATER_DENSITY * vol
+        out["buoyancy"] = {
+            "waterline": wl,
+            "submerged_cells": len(sub),
+            "displaced": round(vol, 2),
+            "buoyant": round(buoy, 2),
+            "weight": round(total, 2),
+            "ratio": round(buoy / max(1e-6, total), 2),
+            "anchored": doc.ground_extend > 0,
+        }
+    # ---- current drag --------------------------------------------
+    if doc.current:
+        (dx, dz), v = doc.current
+        L = max(1e-9, (dx * dx + dz * dz) ** 0.5)
+        ux, uz = dx / L, dz / L
+        # Projected face area towards the current, POROSITY-AWARE: a
+        # (y,z) line blocked only by a plate_quarter shell (a quarter
+        # solid) is not a wall - each line's exposed solidity is the
+        # volume fraction of its most solid cell (kelp canopies read
+        # ~0.25-0.5 per line, a cube wall reads 1.0). Diagonal currents
+        # blend the two axis projections by direction. First-order
+        # estimate, labelled as such in the report.
+        lines_x, lines_z = {}, {}
+        for (x, y, z), c in doc.cells.items():
+            vol = FORMS[c.form][-1] if 0 <= c.form < len(FORMS) else 1.0
+            if vol > lines_x.get((y, z), 0.0):
+                lines_x[(y, z)] = vol
+            if vol > lines_z.get((x, y), 0.0):
+                lines_z[(x, y)] = vol
+        area = (sum(lines_x.values()) * abs(ux)
+                + sum(lines_z.values()) * abs(uz))
+        force = 0.5 * WATER_DENSITY * DRAG_COEFF * area * v * v
+        # the current pushes on the windward face; its centroid height
+        # is the moment arm
+        if ux:
+            xt = max(k[0] for k in doc.cells) if ux > 0 else min(k[0] for k in doc.cells)
+            face = [k for k in doc.cells if k[0] == xt]
+        else:
+            zt = max(k[2] for k in doc.cells) if uz > 0 else min(k[2] for k in doc.cells)
+            face = [k for k in doc.cells if k[2] == zt]
+        h = (sum(k[1] + .5 for k in face) / max(1, len(face)))
+        drag_m = force * h
+        fp = out.get("footprint") or {}
+        # The restoring lever is measured ALONG THE CURRENT: the distance
+        # from the centre-of-mass projection to the footprint edge in the
+        # direction the current pushes (a downstream anchor root buys
+        # exactly this lever). Min-margin was too pessimistic for any
+        # footing that is wide against the flow.
+        lever = 0.0
+        hull = fp.get("hull") if isinstance(fp.get("hull"), list) else None
+        if hull and fp.get("inside"):
+            lever = _ray_hull_exit(cx, cz, ux, uz, hull)
+        elif fp.get("inside"):
+            lever = max(0.0, fp.get("margin", 0.0))
+        rest_m = total * lever
+        out["drag"] = {
+            "direction": (dx, dz), "strength": v,
+            "area": round(area, 2), "force": round(force, 2),
+            "arm": round(h, 2),
+            "lever": round(lever, 2),
+            "drag_moment": round(drag_m, 2),
+            "restoring_moment": round(rest_m, 2),
+            "safety": round(rest_m / max(1e-6, drag_m), 1),
+        }
+    return out
+
+
+def physics_issues(doc, an=None):
+    """validate()'s physics verdicts, from the same analysis the report
+    prints. Errors are things that make the build fall over as authored;
+    warnings are the ones that make it fragile."""
+    an = an or physics_analysis(doc)
+    out = []
+    fp = an.get("footprint")
+    if fp is not None:
+        if not fp["inside"]:
+            out.append(("error",
+                        "the centre of mass projects OUTSIDE the support "
+                        f"polygon (margin {fp['margin']} cells) - the "
+                        "structure tips over as built",
+                        "shift mass over the footprint: widen the base, "
+                        "lighten the overhang, or add ground cells under "
+                        "the heavy side"))
+        elif fp["stability"] < 0.15:
+            out.append(("warn",
+                        f"stability ratio {fp['stability']} is slender "
+                        f"(tip angle {fp['tip_angle']} deg) - top-heavy for "
+                        "its footprint",
+                        "lower the centre of mass or widen the base; "
+                        "tall-and-narrow needs buttress roots or a heavier "
+                        "base material"))
+    for c in (an.get("cantilevers") or []):
+        if c["reach"] > c["limit"]:
+            out.append(("warn",
+                        f"a {c['cells']}-cell cantilever reaches {c['reach']} "
+                        f"cell(s) from support at {c['at']} - past the "
+                        f"{c['limit']}-cell limit for its forms",
+                        "put a column or a bracket under the far end, or "
+                        "restate the run as girders (form=girder spans 4)"))
+    cr = an.get("crush")
+    if cr and cr["util"] > 1.0:
+        out.append(("error",
+                    f"the column at {cr['at']} carries {cr['load']} mass "
+                    f"units on a strength-{cr['strength']} material "
+                    f"({cr['util']}x over) - it crushes",
+                    "use a stronger material there (strength=N on the "
+                    "material line), lighten what sits above, or split "
+                    "the load across more columns"))
+    elif cr and cr["util"] > 0.8:
+        out.append(("warn",
+                    f"the column at {cr['at']} is at {cr['util']}x of its "
+                    "material's strength - near the crush line",
+                    "a stronger base material or less stacked mass buys "
+                    "headroom"))
+    bu = an.get("buoyancy")
+    if bu:
+        if bu["ratio"] > 1.15 and not bu["anchored"]:
+            out.append(("warn",
+                        f"specific gravity {bu['ratio']:.2f} - lighter than "
+                        "the water it displaces, and ground_extend=0: it "
+                        "floats free of the seabed",
+                        "declare ground_extend=N to anchor into the "
+                        "terrain, or heavier materials"))
+        elif bu["ratio"] > 1.15:
+            out.append(("warn",
+                        f"specific gravity {bu['ratio']:.2f} - it wants to "
+                        f"float, held only by ground_extend="
+                        f"{doc.ground_extend}",
+                        "keep the anchor declared, or add mass so it "
+                        "sits"))
+    dr = an.get("drag")
+    if dr:
+        if dr["safety"] < 1.0:
+            out.append(("error",
+                        f"current drag moment {dr['drag_moment']} beats the "
+                        f"restoring moment {dr['restoring_moment']} "
+                        f"(safety {dr['safety']}x) - the current tips it "
+                        "over",
+                        "streamline the windward face, drop the exposed "
+                        "height, widen the footing against the current, or "
+                        "declare a weaker current"))
+        elif dr["safety"] < 1.5:
+            out.append(("warn",
+                        f"current safety factor {dr['safety']}x is thin for "
+                        "a tide-swept build",
+                        "more footing on the upstream side or less sail "
+                        "area up top"))
+    return out
 
 
 def validate(doc, allowed_forms=None):
@@ -1360,16 +2029,39 @@ def validate(doc, allowed_forms=None):
                 seen.add(n)
                 stack.append(n)
     floating = set(doc.cells) - seen
-    if floating:
-        ex = sorted(floating)[0]
+    # (2026.12.6-6) COMPONENT CENSUS - the audit asked for the report in
+    # exactly this shape: components detected / connected to ground /
+    # floating, and per floating component the line, the cell, the problem
+    # and the suggested correction, so the compiler becomes an engineering
+    # feedback system rather than a pass/fail stamp.
+    comps = _components(doc, geo_neighbours)
+    grounded_comps = [c for c in comps if any(k[1] == 0 for k in c)]
+    float_comps = [c for c in comps if not any(k[1] == 0 for k in c)]
+    if float_comps:
+        for ci, comp in enumerate(sorted(float_comps, key=len, reverse=True), 1):
+            ex = min(comp, key=lambda k: (k[1], k[0], k[2]))
+            line = doc.cell_lines.get(ex, 0)
+            near = _nearest_grounded(ex, seen)
+            msg = (f"floating component {ci} of {len(float_comps)}: {len(comp)} cell(s) with no "
+                   f"face-connected path to the ground, e.g. ({ex[0]},{ex[1]},{ex[2]})"
+                   + (f" from line {line}" if line else ""))
+            if near:
+                nx, ny, nz = near
+                fix = (f"connect to an adjacent occupied cell - nearest grounded "
+                       f"cell is ({nx},{ny},{nz}); fill the gap between it and "
+                       f"({ex[0]},{ex[1]},{ex[2]}) with a touching form (cube, column)")
+            else:
+                fix = "nothing is grounded yet - start the structure at y=0"
+            out.append(("error", msg, fix))
         out.append(("error",
-                    f"{len(floating)} cell(s) do not share real surface contact with the ground, "
-                    f"e.g. {ex}",
-                    "stack shapes that actually touch: a slab_half under a slab_half leaves a "
-                    "half-cell gap; use cube, or flip the upper slab's orientation"))
+                    f"STRUCTURE CONNECTIVITY: {len(comps)} component(s) detected, "
+                    f"{len(grounded_comps)} connected to ground, {len(float_comps)} floating",
+                    "every component needs a continuous face-connected path to y=0"))
     else:
         out.append(("ok", f"every one of the {len(doc.cells)} cells reaches the ground "
-                          "by real geometric contact", ""))
+                          "by real geometric contact"
+                          + (f" ({len(comps)} grounded component(s))" if len(comps) > 1 else ""),
+                          ""))
     # Neighbours that share a grid wall but NO geometry: the accidental-gap
     # detector. Reported per pair kind so the author can see the pattern.
     # Counted per unordered pair (each pair is visited from both sides).
@@ -1399,6 +2091,10 @@ def validate(doc, allowed_forms=None):
     if 0 in used:
         out.append(("error", "some cells have no material",
                     "give every place/fill/room a material="))
+    # (2026.12.15-1) THE PHYSICS VERDICTS - tipping, cantilever, crush,
+    # buoyancy, current drag. From the same physics_analysis() the report
+    # prints, so the checks and the numbers can never disagree.
+    out.extend(physics_issues(doc))
     return out
 
 
@@ -1497,6 +2193,106 @@ def report(doc, allowed_forms=None):
         for n in doc.notes:
             L.append(f"  - {n}")
         L.append("")
+    # (2026.12.6-6) THE PLACEMENT CONTRACT - ground_extend is echoed so the
+    # world-generation side reads it from the report without re-parsing the
+    # source, and the author sees the contract they signed.
+    L.append("PLACEMENT")
+    if doc.ground_extend:
+        L.append(f"  ground_extend={doc.ground_extend} - the anchor reaches "
+                 f"{doc.ground_extend} cell(s) into the terrain below y=0")
+    else:
+        L.append("  ground_extend=0 - sits on the terrain surface (declare "
+                 "ground_extend=N on the structure line to anchor deeper)")
+    L.append("")
+    # (2026.12.6-6) CONFLICTING CELL ASSIGNMENTS - the audit's "no
+    # conflicting assignments to the same cell". The later write wins; the
+    # report now says so instead of losing the first placement silently.
+    if doc.overlaps:
+        L.append("CELL CONFLICTS (later write wins)")
+        for ov in doc.overlaps[:12]:
+            at = ov["at"]
+            L.append(f"  ({at[0]},{at[1]},{at[2]}) written as {ov['first']} "
+                     f"on line {ov['first_line']}, then as {ov['new']} on line {ov['new_line']}")
+        if len(doc.overlaps) > 12:
+            L.append(f"  ... and {len(doc.overlaps) - 12} more")
+        L.append("")
+    # (2026.12.6-6) GAMEPLAY - measured, not assumed: passages a player can
+    # swim through, and the largest clear rectangle at ground level, so
+    # "can a leviathan pass" has a number next to it.
+    gp = gameplay_checks(doc)
+    L.append("GAMEPLAY (measured at ground level, y=0..1)")
+    if gp[1] is None and gp[0] == 0:
+        L.append("  no free passage beside the structure at ground level")
+    else:
+        ex = gp[1]
+        L.append(f"  {gp[0]} free 1x2 passage column(s) beside filled cells "
+                 f"(e.g. ({ex[0]},*,{ex[1]}))")
+        L.append(f"  largest clear rectangle at ground level: {gp[2]}x{gp[3]} "
+                 f"cells - a creature needing more than that cannot pass")
+    L.append("")
+    # (2026.12.15-1) PHYSICS - the static analysis, as measured numbers:
+    # mass, centre of mass, the support polygon, cantilevers, column
+    # loads, buoyancy and current drag. The model is the voxel-game
+    # standard (per-cell stress + rigid-body tipping); the reference with
+    # the research grounding is PHYSICS_REFERENCE.md.
+    pa = physics_analysis(doc)
+    L.append("PHYSICS (static analysis - the authoring model, not the engine's solver)")
+    if pa.get("materials"):
+        for mrow in pa["materials"]:
+            srcnote = "declared" if mrow["declared"] else "from texture"
+            L.append(f"  {mrow['alias']:10s} {mrow['texture'] or '?':20s}"
+                     f" density {mrow['density']:.2f}  strength {mrow['strength']:g}"
+                     f"  ({mrow['cells']} cell(s), {mrow['mass']:.1f} mass, {srcnote})")
+        L.append(f"  total mass {pa['total_mass']:.1f} over {pa['cells']} cell(s)"
+                 f" ({pa['total_mass'] / max(1, pa['cells']):.2f} avg)")
+    if pa.get("com"):
+        cx, cy, cz = pa["com"]
+        L.append(f"  centre of mass ({cx}, {cy}, {cz})")
+        fp = pa.get("footprint")
+        if fp:
+            if fp["inside"]:
+                L.append(f"  support polygon: {fp['ground_cells']} ground cell(s),"
+                         f" {fp['hull_vertices']}-vertex hull")
+                L.append(f"  tipping margin {fp['margin']} cell(s) - stability ratio"
+                         f" {fp['stability']} (tips at ~{fp['tip_angle']} deg)")
+            else:
+                L.append(f"  centre of mass projects OUTSIDE the support polygon"
+                         f" (margin {fp['margin']}) - it tips as built")
+    for cv in (pa.get("cantilevers") or [])[:4]:
+        state = "OK" if cv["reach"] <= cv["limit"] else "OVER"
+        L.append(f"  cantilever: {cv['cells']} cell(s) reaching {cv['reach']}"
+                 f" from support at {tuple(cv['at'])} - limit {cv['limit']} [{state}]")
+    cr = pa.get("crush")
+    if cr:
+        L.append(f"  worst column load: {cr['load']:.1f} on strength"
+                 f" {cr['strength']:g} at {tuple(cr['at'])} ({cr['util']:.2f} used)")
+    bu = pa.get("buoyancy")
+    if bu:
+        L.append(f"  buoyancy (waterline={bu['waterline']}): displaces"
+                 f" {bu['displaced']:.1f} water vs {bu['weight']:.1f} weight"
+                 f" - specific gravity {bu['ratio']:.2f}")
+        if bu["ratio"] > 1.15:
+            L.append(f"    it wants to float"
+                     + ("; anchored by ground_extend" if bu["anchored"]
+                        else "; NOT anchored - it tears free of the seabed"))
+    dr = pa.get("drag")
+    if dr:
+        L.append(f"  current drag (direction {tuple(dr['direction'])}"
+                 f" strength {dr['strength']}): face {dr['area']:.0f} cell(s),"
+                 f" force {dr['force']:.1f} at height {dr['arm']:.1f}")
+        L.append(f"    drag moment {dr['drag_moment']:.1f} vs restoring"
+                 f" {dr['restoring_moment']:.1f} - safety {dr['safety']}x"
+                 + ("" if dr["safety"] >= 1.5 else "  (thin - see the checks)"))
+    L.append("")
+    # (2026.12.6-6) LOD ESTIMATES - the authoring half of the runtime
+    # profiler: honest estimates per level, the engine decides the real cost.
+    lod = lod_estimates(doc)
+    if lod:
+        L.append("LOD ESTIMATES (authoring-side, not the engine's numbers)")
+        L.append(f"  LOD 0  full detail:      {lod['lod0_cells']} cells")
+        L.append(f"  LOD 1  merged clusters:  {lod['lod1_columns']} vertical columns")
+        L.append(f"  LOD 2  silhouette:       {lod['lod2_footprint']} footprint cells")
+    L.append("")
     L.append("CHECKS")
     for sev, msg, fix in issues:
         L.append(f"  [{sev.upper():5s}] {msg}")

@@ -39,12 +39,20 @@ def check(name, ok, why=""):
     PASS, FAIL = PASS + (1 if ok else 0), FAIL + (0 if ok else 1)
 
 
+def _build_key(b):
+    """Parse 'YYYY.MM.DD-N' into a sortable tuple - a lexical compare says
+    '2026.12.15-2' < '2026.12.5-4' because '1' < '5', which is wrong the
+    moment a build lands on the 15th of a month."""
+    m = re.match(r"(\d{4})\.(\d{2})\.(\d{1,2})-(\d+)$", (b or "").strip())
+    return tuple(int(x) for x in m.groups()) if m else (0, 0, 0, 0)
+
+
 def main():
     print("== health ==")
     with urllib.request.urlopen(BASE + "/api/health", timeout=15) as r:
         h = __import__("json").loads(r.read().decode())
     check("health reports the current build (>= 2026.12.5-4)",
-          h.get("build", "") >= "2026.12.5-4", str(h.get("build")))
+          _build_key(h.get("build", "")) >= (2026, 12, 5, 4), str(h.get("build")))
 
     print("== the served page uses the offline sheet ==")
     with urllib.request.urlopen(BASE + "/", timeout=15) as r:
@@ -56,7 +64,7 @@ def main():
     check("the served page carries the current build tag",
           # (2026.12.6-4) the stamp moved forward; the check stays
           # "the tag the UI stamps is the build we are running".
-          "DB_BUILD = '2026.12.6-4'" in html)
+          "DB_BUILD = '2026.12.15-2'" in html)
 
     print("== the sheet covers every class in ui/ ==")
     proc = subprocess.run(

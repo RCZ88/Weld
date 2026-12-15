@@ -770,6 +770,10 @@
         ? 'cam-btn px-3 py-1 rounded-full font-mono text-[11px] font-semibold bg-white/20 text-white border border-white/25 shadow-sm tactile-btn'
         : 'cam-btn px-3 py-1 rounded-full font-mono text-[11px] font-medium text-zinc-400 hover:text-zinc-200 tactile-btn';
     });
+    // (2026.12.15-2) The dock's VIEW button names the live preset, so the
+    // collapsed cluster still says where the camera is.
+    const cur = document.getElementById('dock-view-current');
+    if (cur) cur.textContent = String(key || '').toUpperCase();
     if (!HAS3D) return;
     const v = CAM_VIEWS[key] || CAM_VIEWS.iso;
     orb.az = v.az; orb.el = v.el;
@@ -777,6 +781,31 @@
   }
   document.querySelectorAll('.cam-btn').forEach(b =>
     b.addEventListener('click', () => { state.settings.cameraPreset = b.dataset.cam; setCameraPreset(b.dataset.cam); }));
+
+  /* (2026.12.15-2) THE VIEW POPOVER - the camera cluster collapsed into
+   * one door. Same buttons, same ids, same wiring: they live in a
+   * popover above the dock's VIEW button now, and the dock's centre
+   * belongs to the playback rack. Outside pointerdown closes it. */
+  (function wireDockViewPopover() {
+    const btn = document.getElementById('dock-view-btn');
+    const pop = document.getElementById('dock-view-pop');
+    if (!btn || !pop) return;
+    const close = () => pop.classList.add('hidden');
+    btn.addEventListener('click', e => {
+      e.stopPropagation();
+      pop.classList.toggle('hidden');
+    });
+    pop.addEventListener('click', e => e.stopPropagation());
+    document.addEventListener('pointerdown', e => {
+      if (pop.classList.contains('hidden')) return;
+      if (!pop.contains(e.target) && !btn.contains(e.target)) close();
+    });
+    window.addEventListener('keydown', e => {
+      if (e.key === 'Escape' && !pop.classList.contains('hidden')) close();
+    });
+    // A preset click inside the popover keeps it open - operators flip
+    // through views; the toggles stay one hover away.
+  })();
 
   /** Frame the whole asset: centre the target on it and back off to fit. */
   function resetView(keepAngle = true) {
@@ -814,6 +843,25 @@
   scrubber.addEventListener('pointerdown', e => { scrubbing = true; isPlaying = false; updatePlayIcon(); scrubFrom(e); });
   window.addEventListener('pointermove', e => { if (scrubbing) scrubFrom(e); });
   window.addEventListener('pointerup', () => { scrubbing = false; });
+  // (2026.12.15-2) THE TIMELINE IS A REAL SLIDER: focus it (Tab) and the
+  // arrow keys nudge the playhead - the YouTube scrubber behaviour, not
+  // mouse-only. Shift widens the step for a long clip.
+  scrubber.addEventListener('keydown', e => {
+    const step = (e.shiftKey ? 0.25 : 0.05) * (animDuration || 0.5);
+    if (e.key === 'ArrowRight' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      animTime = Math.max(0, Math.min(animDuration, animTime + step));
+      isPlaying = false; updatePlayIcon(); poseBones(); updateScrubberUI();
+    } else if (e.key === 'ArrowLeft' || e.key === 'ArrowDown') {
+      e.preventDefault();
+      animTime = Math.max(0, Math.min(animDuration, animTime - step));
+      isPlaying = false; updatePlayIcon(); poseBones(); updateScrubberUI();
+    } else if (e.key === 'Home') {
+      e.preventDefault(); animTime = 0; poseBones(); updateScrubberUI();
+    } else if (e.key === 'End') {
+      e.preventDefault(); animTime = animDuration; poseBones(); updateScrubberUI();
+    }
+  });
   function updatePlayIcon() {
     document.querySelector('#play-pause-btn .material-symbols-outlined').textContent = isPlaying ? 'pause' : 'play_arrow';
   }
@@ -877,10 +925,17 @@
     const lab = document.getElementById('anim-name-label');
     const dot = document.getElementById('anim-dot');
     if (!sel || !lab) return;
+    // (2026.12.15-2) THE SELECT IS NEVER SHOWN. Un-hiding the native
+    // <select> put a browser dropdown across the middle of the chip, so
+    // clicking the chip "row" opened the DEFAULT dropdown instead of the
+    // real clip picker - "when you don't click on the icon it still opens
+    // the default popup". The label always names the live clip now; the
+    // select stays in the DOM (hidden) for programmatic compatibility,
+    // and the whole chip is the door to the custom picker.
+    sel.classList.add('hidden');
     if (!names.length) {
       activeClip = '';
       animDuration = 0;
-      sel.classList.add('hidden');
       lab.classList.remove('hidden');
       lab.textContent = 'static';
       if (dot) dot.className = 'w-1.5 h-1.5 rounded-full bg-zinc-600';
@@ -890,8 +945,8 @@
     if (!names.includes(activeClip)) activeClip = names[0];
     sel.innerHTML = names.map(n =>
       `<option value="${escapeHtml(n)}"${n === activeClip ? ' selected' : ''}>${escapeHtml(n)}${clips[n].loop ? ' ↻' : ''}</option>`).join('');
-    sel.classList.remove('hidden');
-    lab.classList.add('hidden');
+    lab.classList.remove('hidden');
+    lab.textContent = activeClip + (clips[activeClip].loop ? ' ↻' : '');
     if (dot) dot.className = 'w-1.5 h-1.5 rounded-full bg-emerald-400';
     animDuration = Math.max(0.01, clips[activeClip].duration || 0);
     if (animTime > animDuration) animTime = 0;

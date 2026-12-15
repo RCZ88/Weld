@@ -20,6 +20,10 @@
     return true;
   }
   async function afterMutation(boot, title, detail, tone = 'ok') {
+    // (2026.12.15-2) THE CREATION DIFF - captured BEFORE the state is
+    // applied, so the library navigator (93-library-nav.js) can direct
+    // the tree to whatever this round created.
+    const beforeIds = Object.keys(state.projects);
     applyBootstrapState(boot);
     // Mutations answer slim for everything except the touched asset; the
     // open asset's rail and chat must not go quiet because of that.
@@ -28,6 +32,10 @@
     state.selectedDagCommitId = getActiveProject()?.headCommitId || null;
     renderAll(); await rebuildStage(); await refreshPromptPreview();
     toast(title, detail, tone);
+    // The reveal happens after the paint, so the flash ring lands on a
+    // tree that already carries the new asset.
+    if (typeof afterMutationReveal === 'function') { try { afterMutationReveal(beforeIds); } catch {} }
+    if (typeof afterMutationMeta === 'function') { try { afterMutationMeta(); } catch {} }
   }
 
   async function renameProject(pid) {

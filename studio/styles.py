@@ -59,6 +59,10 @@ BUDGET = {
     # grammar is that ten lines make a building, so the limit that matters is
     # how many volumes it takes to describe, not how many cells come out.
     "structure": {1: (6, 2), 2: (12, 3), 3: (24, 5), 4: (40, 8), 5: (72, 12)},
+    # (2026.12.6-6) Flora in parts: a tree is one trunk, a few roots, a
+    # handful of branches and canopies - the count that matters is parts,
+    # never polygons (the swept surfaces cost nothing to describe).
+    "flora": {1: (4, 2), 2: (8, 3), 3: (16, 5), 4: (28, 8), 5: (48, 12)},
 }
 
 
@@ -307,6 +311,13 @@ def style_constraints_text(kind: str, style: dict, bones: int = 0, brief: str = 
         out.append("  Spend them on masses that read, not on filler.")
     elif kind == "prop":
         out.append(f"  Use at most {total} solids and at most {per} profiles beyond the first.")
+    elif kind == "flora":
+        out.append(f"  Use at most {total} parts (trunk(s), roots, branches, canopies and accents")
+        out.append(f"  together), and at most {per} canopy lobes per canopy - more lobes is how")
+        out.append("  an asymmetric crown is built, not more parts.")
+    elif kind == "structure":
+        out.append(f"  Describe the building in at most {total} statements (rooms, fills, stairs);")
+        out.append(f"  at most {per} of them may be free-form place runs of individual cells.")
     else:
         out.append(f"  Use at most {total} layers.")
 

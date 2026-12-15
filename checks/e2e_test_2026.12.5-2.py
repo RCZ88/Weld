@@ -13,6 +13,17 @@ import time
 import urllib.request
 from pathlib import Path
 
+
+import re
+
+def _build_key(b):
+    """Parse 'YYYY.MM.DD-N' into a sortable tuple - lexical compare says
+    '2026.12.15-2' < '2026.12.4-9' because '1' < '4'."""
+    m = re.match(r"(\d{4})\.(\d{2})\.(\d{1,2})-(\d+)$", (b or "").strip())
+    return tuple(int(x) for x in m.groups()) if m else (0, 0, 0, 0)
+
+
+
 BUNDLE = Path(__file__).resolve().parent.parent
 WS = Path("/tmp/db_e2e_ws")
 PORT = 8932
@@ -77,7 +88,7 @@ def main():
             raise RuntimeError("server never came up")
 
         code, h = req("GET", "/api/health")
-        check("health build bumped past 2026.12.4-9", [int(x) for x in h.get("build", "0").split(".")[-1].split("-")] >= [5, 4] if False else h.get("build", "") >= "2026.12.5-2", str(h))
+        check("health build bumped past 2026.12.4-9", _build_key(h.get("build", "")) >= (2026, 12, 5, 2), str(h))
 
         # ---- favicon / logo ------------------------------------------------
         code, raw = req("GET", "/favicon.svg", raw=True)

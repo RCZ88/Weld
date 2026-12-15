@@ -839,3 +839,36 @@ now BUILT and what is deliberately left:
 These stay in the engine's half of the contract: the event/fx data and
 sockets they need are all exported, so the game can build them without the
 studio's involvement.
+
+---
+
+## The nature pipeline, after 2026.12.6-6 (what shipped, what is next)
+
+The operator audit's P0/P1 landed this round (type control, copy-the-
+problems, track-specific prompts, the topology validator with the
+component census, the botanical mode, the tree family generator,
+environmental growth, gameplay clearance, LOD estimates). What remains,
+in the audit's own order:
+
+### P2 — Ecosystem and biome composer
+
+An environmental PATCH as one authorable thing, not N objects: a species
+mix (each entry a botanical profile from `studio/botany.py`), density,
+spacing, substrate conditions, biome boundary and one deterministic
+seed. Design shape: the composer expands to PLACEMENTS on the existing
+WORLD BUILDER canvas (which already places assets and blocks on a big
+grid), then runs the topology + gameplay checks per instance and a
+patch-wide report (canopy coverage, passage counts, species balance).
+Blocked on: world-builder placement semantics for generated structures
+(placement + rotation + ground_extend), which deserve their own round.
+
+### P2 — Runtime LOD and rendering profiler
+
+The authoring half shipped (LOD ESTIMATES in every structure report:
+cells / merged columns / silhouette). The runtime half - draw calls,
+triangles, memory, frame time, and DesignBridge-preview vs game-import
+parity (bounds, geometry, materials, placement) - is engine-side work
+the studio can only mirror. The honest studio-side piece that CAN come
+next: an import-parity differ that re-exports a committed revision and
+compares it against the compiled document cell by cell, so "the game
+shows something different" has a tool with one answer.

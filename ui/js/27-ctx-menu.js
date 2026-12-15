@@ -146,7 +146,7 @@
           run: () => openFolderPicker('__selection__') },
         {
           label: `Set track on ${n}`, icon: 'category',
-          children: ['auto', 'model', 'prop', 'texture', 'structure', 'sfx', 'vfx'].map(tk => ({
+          children: ['auto', 'model', 'prop', 'texture', 'structure', 'flora', 'sfx', 'vfx'].map(tk => ({
             label: TRACK_LABELS[tk], icon: TRACK_ICONS[tk],
             run: () => selectionAction('track', { track: tk }, 'TRACK CHANGED'),
           })),
@@ -195,7 +195,7 @@
       { label: 'Move to folder…', icon: 'drive_file_move', run: () => openFolderPicker(pid) },
       { label: 'Duplicate', icon: 'content_copy', run: () => duplicateProject(pid) },
       {
-        label: 'Set track', icon: 'category', children: ['auto', 'model', 'prop', 'texture', 'structure', 'sfx', 'vfx'].map(tk => ({
+        label: 'Set track', icon: 'category', children: ['auto', 'model', 'prop', 'texture', 'structure', 'flora', 'sfx', 'vfx'].map(tk => ({
           label: TRACK_LABELS[tk], icon: TRACK_ICONS[tk], hint: p.track === tk ? 'current' : '',
           disabled: p.track === tk,
           run: async () => {

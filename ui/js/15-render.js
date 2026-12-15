@@ -93,7 +93,24 @@
     // state change, which would eat the operator's input mid-typing.
     const nameEl = document.getElementById('header-project-name');
     if (nameEl && !nameEl.querySelector('input')) nameEl.textContent = p.name;
-    document.getElementById('header-track-pill').textContent = p.track.toUpperCase();
+    // (2026.12.6-6) The pill names the track IN FORCE - an AUTO asset says
+    // what it resolved to, not just "AUTO" - and it is a door: one click
+    // opens SETUP, expands THIS ASSET and lands on the TRACK card.
+    const trackPill = document.getElementById('header-track-pill');
+    const eff = resolvedTrack(p);
+    trackPill.textContent = p.track === 'auto' ? `AUTO → ${eff.toUpperCase()}` : (TRACK_LABELS[p.track] || p.track).toUpperCase();
+    trackPill.onclick = () => {
+      switchRightTab('setup');
+      const open = setupGroupsOpen();
+      if (!open.asset) {
+        open.asset = true;
+        state.settings.setupGroups = open;
+        syncSettings({ setupGroups: open });
+        renderSetupGroups();
+      }
+      const card = document.getElementById('track-card');
+      if (card) card.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    };
     // (2026.12.5-3) top-branch-label / top-commit-label went with the
     // removed BRANCHES header pill - the branch map lives in the VERSIONS
     // window now. hud-head-tag still carries branch@tag in the corner HUD.
@@ -178,7 +195,13 @@
     (state.folders || []).filter(inScope)
       .forEach(p => reach(String(p).split('/').map(x => x.trim()).filter(Boolean)));
     Object.values(state.projects).forEach(it => {
-      if (!inScope(it.folder || '')) return;
+      // (2026.12.15-2) AN UNFILED ASSET IS NEVER HIDDEN BY THE SCOPE.
+      // A freshly created asset lands unfiled, and a scoped tree used to
+      // drop it entirely - it existed (Ctrl+F found it) but never showed
+      // in the folder view. Unfiled assets always render at the tree's
+      // root, scoped or not, so a new thing is never invisible: file it
+      // into the project by dragging it under a folder.
+      if ((it.folder || '').trim() && !inScope(it.folder || '')) return;
       // The date filter (64-dates-stats.js) is asked here, once, so the
       // list view and the grid view can never disagree about what shows.
       if (typeof dateFilterOk === 'function' && !dateFilterOk(it)) return;
@@ -451,6 +474,7 @@
     renderSelectBar();
     renderVerBar();
     renderTrackCard();
+    renderBotanyCard();
     renderFormsCard();
     renderReuse();
     renderPalettes();
@@ -814,6 +838,11 @@
     populateDiffSelectors();
     renderChatHistory();
     updateHardwarePanel();
+    // (2026.12.15-2) THE LIBRARY SEARCH PAINTS AFTER EVERY RENDER. The
+    // inline navigate-search (93-library-nav.js) never filters the tree,
+    // so its highlight rings have to be re-applied every time the tree
+    // is rebuilt - same pattern as the date chip hooks above.
+    if (typeof libSearchAfterRender === 'function') { try { libSearchAfterRender(); } catch {} }
   }
 
   function renderChatHistory() {

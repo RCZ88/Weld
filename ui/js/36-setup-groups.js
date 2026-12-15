@@ -34,7 +34,7 @@
       cards: ['palette-card', 'lock-card', 'defaults-card', 'style-spec-card', 'shape-card'] },
     { id: 'asset', label: 'THIS ASSET', icon: 'category',
       hint: 'Switchable per asset.',
-      cards: ['track-card', 'blockshape-card', 'texintent-card', 'slots-card', 'forms-card'] },
+      cards: ['track-card', 'blockshape-card', 'texintent-card', 'slots-card', 'forms-card', 'botany-card', 'botany-card'] },
     { id: 'bulk', label: 'LIBRARY & BULK', icon: 'inventory_2',
       hint: 'Reusable parts, and picking a set by name.',
       cards: ['reuse-card'] },
@@ -117,7 +117,7 @@
    * =================================================================== */
   const CARD_MIN_KEYS = [
     'palette-card', 'lock-card', 'defaults-card', 'style-spec-card', 'shape-card',
-    'track-card', 'blockshape-card', 'texintent-card', 'slots-card', 'forms-card',
+    'track-card', 'blockshape-card', 'texintent-card', 'slots-card', 'forms-card', 'botany-card',
     'reuse-card',
   ];
 

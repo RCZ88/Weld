@@ -268,14 +268,29 @@ STYLE_KNOWN_KEYS = {"name", "palette", "complexity", "symmetry", "proportions",
 # not a second manual.
 STRUCTURE_GRAMMAR = """THE STRUCTURE GRAMMAR - write volumes, never cells
 
-  structure <name> size=(x,y,z) seed=<n>
+  structure <name> size=(x,y,z) seed=<n> [ground_extend=<n>]
+      [waterline=<n>] [current=(dx,dz) strength=<0-3>]
       One per document, first line. size is the bounding volume in cells.
       seed makes every collapse and rubble pass repeatable.
+      ground_extend=N (0-8) is the world-generation placement contract:
+      how many cells the anchor reaches into the terrain below y=0.
+      The tree specs' GROUND_EXTEND: 3 is ground_extend=3 here - never
+      invent an attribute the grammar does not name.
+      waterline=N declares the water surface at y=N: cells below it are
+      submerged and the Archimedes buoyancy analysis runs (the
+      tide-swept mangroves want this).
+      current=(dx,dz) strength=S declares a prevailing current (0-3);
+      the drag analysis checks the structure against it. Both optional.
 
   material <alias> <texture_name> color=#RRGGBB
+      [density=<0.05-20>] [strength=<0.5-64>]
       Bind a name you will use below to a texture asset in the workspace.
       color is for the preview only; the texture is what the game shows.
       Declare every material before you use it.
+      density/strength are the PHYSICS overrides (relative to water=1.0,
+      and the mass one cell carries before crushing). Optional: a
+      texture whose name carries a known keyword (stone, wood, iron,
+      brick, kelp, glass, ...) already gets that material's numbers.
 
   room (x0,y0,z0) (x1,y1,z1) walls=<alias> floor=<alias> [ceiling=<alias>|none]
        [wallform=<form>] [floorform=<form>]
@@ -348,6 +363,221 @@ WHAT MAKES A BUILDING READ
   collapse the roof before you scatter rubble.
   Keep collapse amount at or under 0.5 - beyond that, pieces float with
   nothing holding them up, and the report will say so.
+
+THE PHYSICS REPORT - the report checks your build's statics
+
+  Every structure is analysed, and the checks can FAIL the compile:
+  * TIPPING: the centre of mass (per-cell mass = form volume x material
+    density) must project inside the support polygon (the convex hull
+    of the ground-level cells). Top-heavy + narrow base = error.
+  * CRUSH: the mass stacked above any cell must not exceed that cell's
+    material strength. Heavy stone on balsa columns = error.
+  * CANTILEVER: a horizontal run with nothing under it may reach
+    2 cells (STD forms), 4 as girders, 1 for brackets/plates. Further
+    needs a column or corbel under it.
+  * BUOYANCY (when waterline=N): displaces water equal to the submerged
+    volume; if it is lighter than that AND ground_extend=0, it floats
+    free - declare ground_extend to anchor it.
+  * CURRENT DRAG (when current=...): drag force 0.5*rho*Cd*A*v^2 at the
+    windward face's centroid vs the restoring moment weight*margin;
+    safety under 1.0 = the current tips it over.
+  Design for them: wide footings under tall crowns, strong materials at
+  the base, girder platforms within their 4-cell span, anchored roots
+  for anything in water. The report prints every number it used.
+"""
+
+
+# (2026.12.15-1) SECTION-SCOPED STYLE PROMPTS - the paste should not be
+# for all of it. Each style-settings card owns one section of the spec;
+# its AI door teaches ONLY that section's schema, carries the section's
+# CURRENT values, and asks for just those fields back. The client merges
+# the answer into the spec it already holds and re-derives the lock, so
+# a palette round can never clobber the rules or the budget.
+STYLE_SPEC_SECTIONS = {
+    "palette": {
+        "fields": "palette",
+        "shape": '{ "palette": { "base": "#rrggbb", "shadow": "#rrggbb", '
+                 '"<any other role>": "#rrggbb" } }',
+        "what": 'palette - hex colours with a role name each. Roles are '
+                'free-form; include ONLY the roles this art direction '
+                'changes (missing roles keep their current colours).',
+    },
+    "budget": {
+        "fields": "complexity, symmetry, proportions, detail.level",
+        "shape": '{ "complexity": 3, "symmetry": "none | mirror-x | '
+                 'mirror-z | radial", "proportions": "cubic | mixed | '
+                 'elongated", "detail": { "level": "low | medium | high" } }',
+        "what": 'the shape budget - complexity 1-5 (1 bold silhouette, '
+                '3 normal, 5 boss), the symmetry axis, the proportion '
+                'cap, and the detail level. Include only the fields the '
+                'art direction changes.',
+    },
+    "prose": {
+        "fields": "name, surface, silhouette, materials, forbid, rules, notes",
+        "shape": '{ "name": "...", "surface": "...", "silhouette": "...", '
+                 '"materials": "...", "forbid": ["..."], "rules": ["..."], '
+                 '"notes": "..." }',
+        'what': None,   # filled below - the long one
+    },
+}
+
+_STYLE_SECTION_HEADER = """Turn the art direction below into the {label} part
+of a style specification for a game-asset pipeline. THIS ROUND IS ONLY THE
+{label} - do not answer with the whole spec, do not invent other fields.
+
+THE ART DIRECTION
+  {brief}
+
+WHAT THIS SECTION CARRIES RIGHT NOW (change only what the direction needs)
+  {current}
+"""
+
+
+def style_section_prompt(section: str, brief: str, current) -> dict:
+    """One section's AI round as text, or None if the section is unknown.
+    `current` is whatever the client says the section carries now (JSON
+    or text) - shown so the AI edits rather than reinvents."""
+    meta = STYLE_SPEC_SECTIONS.get(str(section or "").strip().lower())
+    if not meta:
+        return None
+    cur = (json.dumps(current, indent=1) if isinstance(current, (dict, list))
+           else str(current or "(nothing set yet)"))
+    L = [_STYLE_SECTION_HEADER.format(
+        label=section.upper(), brief=brief or "(none given - ask the "
+        "operator what this section should be, or propose a sensible "
+        "default and say so in notes)", current=cur)]
+    if section == "prose":
+        L.append("THIS SECTION'S FIELDS - the words half of the style:")
+        L.append("  name        short name for this style")
+        L.append("  surface     how surfaces are treated: flat blocks, "
+                 "panel seams, rivets, wear...")
+        L.append("  silhouette  what the outline must achieve at a distance")
+        L.append("  materials   what the thing reads as made of")
+        L.append("  forbid      hard bans - the most useful lines in a "
+                 "style lock, because drift shows up here first")
+        L.append("  rules       standing law, restated on every asset - "
+                 "concrete, checkable, real numbers where they matter")
+        L.append("  notes       anything that matters but fits no field")
+        L.append("  Include only the fields the art direction changes; "
+                 "missing fields keep their current text.")
+    else:
+        L.append("THIS SECTION'S FIELD: " + meta["what"])
+    L.append("")
+    L.append("Answer with ONE fenced JSON block and nothing else, exactly "
+             "this shape (partial is fine - only what you are changing):")
+    L.append("")
+    L.append("```json")
+    L.append(meta["shape"])
+    L.append("```")
+    L.append("")
+    L.append("Valid JSON only - double quotes, no trailing commas, no "
+             "comments.")
+    return {"ok": True, "prompt": "\n".join(L)}
+
+
+# (2026.12.6-6) THE FLORA GRAMMAR - the flora track compiled all along
+# (florabridge.py: trunks, roots, branches, canopy lobes as real triangle
+# meshes) but the prompt builder had no grammar for it, so a flora prompt
+# taught the wrong track. Condensed from FLORA_SYNTAX_REFERENCE.md; the
+# reference itself stays the source of truth.
+FLORA_GRAMMAR = """THE FLORA GRAMMAR - organic vegetation, not grid cells
+
+  flora <name> size=(W,H,D) seed=<n>
+      One per document, first line. Units are PIXELS: 16 px = 1 m.
+      +Y is up, ground is y=0, origin at the base centre.
+
+  material <alias> <texture_name> color=#RRGGBB
+      Declare every material before use; parts reference them by alias.
+
+  trunk <id>
+    path (x,y,z) (x,y,z) ...     2+ control points, in order
+    radius R taper F             end radius = R * F
+    lobes N                      cross-section lobes (organic silhouette)
+    wobble F                     centre drift, bark-like
+    bend smooth|straight         catmull-rom vs polyline
+    material=<alias>
+
+  root <id> count=N
+    on=<part id> at=F            fraction up the host's axis
+    reach R drop D embed E       spread, downward reach, terrain sink
+    style buttress|stilt|flare
+    radius R thickening F        F>0 widens toward the ground
+
+  branch <id>
+    on=<part id> at=F direction=(dx,dy,dz) length L
+    radius R taper F curve C     C lifts the tip upward
+    sub N                        N forks along this branch
+
+  canopy <id>
+    on=<part id> at2=F offset=(dx,dy,dz)
+    lobe r=(rx,ry,rz) at=(dx,dy,dz) density=F noise=F material=<alias>
+    ...                          one lobe line each; 3+ for an asymmetric crown
+
+  moss <id> / vine <id> / shelf <id> / needles <id> / frond <id>
+    on=<part id> at=F            coverage/r, length/sway, r/stack, every/r
+    material=<alias>
+
+  float <id> reason="why this separation is intentional"
+    at=(x,y,z)
+    lobe r=(...) at=(0,0,0) density=F
+
+  note "author intent - printed in the report"
+
+CONNECTIVITY IS SAMPLED GEOMETRY: two parts connect when their surfaces
+come within 1.4 px. A branch tip buried in foliage is a real overlap; a
+4 px gap is a junction miss the report names with the distance. Every
+component must reach y<=0.6 or be DECLARED as a float with a reason.
+
+TREES ARE FLORA AT ANY SIZE. Never route a tree to the structure track
+because it is big; and never write box/bone statements here - this is a
+different grammar from the model track, and the two do not mix.
+"""
+
+# (2026.12.6-6) THE BOTANY SPEC - the high-level authoring layer for the
+# STRUCTURE track's nature pipeline (the audit's P1). One species profile
+# in, one CONNECTED-BY-CONSTRUCTION structure document out: the generator
+# places every cell face-adjacent to an existing one, so the topology
+# validator passes by design. The spec is also the AI's authoring surface:
+# a prompt door asks a text model to write THIS, not raw cell fills.
+BOTANY_GRAMMAR = """THE BOTANY SPEC - a species profile, compiled to a structure
+
+  species <name> variant=S|M|L|XL seed=<n>
+      One per document, first line. The variant picks the size class;
+      scaling is NOT proportional - XL grows more roots, +1 branch level
+      and a different canopy architecture than M, not M doubled.
+
+  palette  <alias> <texture_name> color=#RRGGBB [light=0..15]
+      Declared once per species; every variant inherits the palette.
+
+  trunk    height=<cells> base=<cells> top=<cells> lean=(dx,dz) flare=<0..1>
+      base/top are radii in cells; flare widens the foot (root flare).
+
+  roots    count=<n> style=stilt|buttress|flare spread=<cells> depth=<cells>
+      Stilts raise the tree (water depth); buttresses widen it.
+
+  branches whorls=<n> levels=<n> length=<cells> taper=<0..1> lift=<0..1>
+      whorls are rings around the trunk; levels are forks per branch.
+
+  canopy   clusters=<n> radius=<cells> droop=<cells> density=<0..1>
+      Volumetric hanging foliage masses, distinct per cluster - never one
+      flat platform. density sets the shell thickness (slab/plate forms).
+
+  environment current=(dx,dz) strength=<0..1> water_depth=<cells>
+            substrate=rock|mud|sand light=0..15
+      Deterministic GROWTH DEFORMATION, applied once at generation time -
+      never runtime animation. current bends branches and drags the
+      canopy; water_depth raises stilt roots; substrate picks the root
+      style when the profile does not; light sets foliage emission.
+
+  ground_extend=<n>
+      The placement contract, passed through to the structure header.
+
+WHAT THE COMPILER DOES WITH IT: the studio expands the spec into a
+structure document (column trunks with taper, stilt/buttress root paths
+of face-connected cells, branch arms of girders/slopes that TOUCH their
+parent, distinct foliage shells of slab_half/plate_quarter) and compiles
+it with the real structure compiler, so the tree is native block geometry
+with a real connectivity report - never a silent change of representation.
 """
 
 
@@ -394,8 +624,29 @@ GOTCHAS = {
         "  deterministic: the same seed gives the same ruin every time.\n"
         "  Cells not connected to the ground are reported - a collapse amount much\n"
         "  over 0.5 leaves islands that would fall the moment it spawned.\n"
+        "  CONNECTIVITY IS FACE CONTACT, NOT GRID ADJACENCY: a slope_45 beside a\n"
+        "  column may share a grid wall yet not touch, a girder only touches\n"
+        "  vertically, and slab_half on slab_half leaves a half-cell air gap.\n"
+        "  The report names every floating component with its line and the\n"
+        "  nearest grounded cell - read it before adding decoration.\n"
         "  Declare every material before use, with a color= for the preview and the\n"
         "  name of the texture asset it binds to in the game."
+    ),
+    "flora": (
+        "KNOWN BEHAVIOUR - measured, not guessed\n"
+        "  Every tree and plant is flora at any size - size never routes a tree\n"
+        "  to the structure track. Units are pixels: 16 px = 1 m, +Y is up,\n"
+        "  ground is y=0, origin at the base centre.\n"
+        "  Parts attach by NAME: on=<part id> at=<fraction along its axis>. A\n"
+        "  branch whose start misses its host is a junction-miss error with the\n"
+        "  distance - bury the branch tip in the trunk or the canopy, do not\n"
+        "  leave a 4 px gap.\n"
+        "  Foliage is canopy LOBES (noise-displaced ellipsoids), never scattered\n"
+        "  cubes; negative space comes from where the lobes sit.\n"
+        "  Roots may go below y=0 only through embed= - that is terrain\n"
+        "  embedding, not a bounds violation.\n"
+        "  A part that floats without reaching y<=0.6 is an error unless it is\n"
+        "  declared:  float <id> reason=\"why this separation is intentional\"."
     ),
 }
 

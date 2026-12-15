@@ -73,6 +73,13 @@
           <span class="material-symbols-outlined text-[11px]">close</span>
         </button>
       </div>
+      ${!isVer ? `
+      <div class="flex items-center gap-1">
+        <button id="${pre}-edit" title="Every batch process, aimed at exactly what is ticked — fix, custom edit, restyle, palette, textures, animate, resize, rename, export" class="flex-1 flex items-center justify-center gap-1.5 px-2 py-1.5 rounded-lg bg-sky-400/20 hover:bg-sky-400/30 border border-sky-400/40 font-mono text-[10.5px] font-bold text-sky-100 tactile-btn">
+          <span class="material-symbols-outlined text-[13px]">edit_square</span>
+          MULTI-EDIT ${n}
+        </button>
+      </div>` : ''}
       <div class="flex items-center gap-1">
         ${selDrop(`${pre}-fmt`, SEL_FORMATS, o.fmt, 'Export format for this selection')}
         ${selDrop(`${pre}-scope`, SEL_SCOPES[kind], o.scope, 'Which revisions of each asset to export')}
@@ -106,6 +113,12 @@
       });
 
     } else {
+      // (2026.12.15-2) MULTI-EDIT, first-class: the whole batch menu on
+      // the bar itself, aimed at the ticked set (folders expand to their
+      // contents) - it used to hide behind the ⋯ menu.
+      on('edit', 'click', () => {
+        openSelBatch((nFolders ? selectionWithFolders() : ids.slice()).filter(id => state.projects[id]));
+      });
       on('all', 'click', () => { state.selection = Object.keys(state.projects); state.folderSelection = []; renderAll(); });
       on('latest', 'click', () => { state.selection = []; state.folderSelection = []; renderAll(); });
       on('clear', 'click', () => setSelectMode(false));

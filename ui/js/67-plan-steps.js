@@ -348,8 +348,13 @@
         <span class="font-mono text-[9px] font-bold text-amber-100 leading-tight">${p.label}</span>
       </button>`).join('');
 
-    const running = planState && planState.taskGroupId
-      ? { id: planState.taskGroupId, title: planState.taskTitle || 'automation task' } : null;
+    // (2026.12.15-1) The CONTINUES chip prefers the SESSION (the live
+    // thread) over the raw planState group - a pasted follow-up joins
+    // the same session even when the runner is closed.
+    const running = (typeof sessionsActiveSummary === 'function'
+                     && sessionsActiveSummary())
+      || (planState && planState.taskGroupId
+        ? { id: planState.taskGroupId, title: planState.taskTitle || 'automation task' } : null);
 
     body.innerHTML = `
       <div class="ps-grid">

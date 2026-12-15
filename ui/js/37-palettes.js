@@ -47,6 +47,10 @@
     if (!list) return;
     const rows = state.palettes || [];
     const act = rows.find(r => r.active);
+    // (2026.12.15-2) THE SELECTION BRIDGE: a palette row offers to restyle
+    // whatever is ticked, right where the palette lives - "applying the
+    // palette" used to look dead because it only rode FUTURE prompts.
+    const nSel = ((state.selection || []).length + (state.folderSelection || []).length);
     if (count) {
       count.textContent = rows.length
         ? (act ? `${act.name} active` : `${rows.length}, none active`)
@@ -69,6 +73,9 @@
           <button class="p-0.5 rounded hover:bg-white/10 tactile-btn shrink-0" data-pal-del="${escapeHtml(v.id)}" title="Delete"><span class="material-symbols-outlined text-[13px] text-zinc-500">delete</span></button>
         </div>
         <div class="flex items-center gap-1 flex-wrap">${chips}${more}</div>
+        ${nSel ? `<button class="flex items-center justify-center gap-1.5 w-full py-1 rounded-lg bg-sky-400/15 hover:bg-sky-400/25 border border-sky-400/30 font-mono text-[9.5px] font-bold text-sky-200 tactile-btn" data-pal-restyle="${escapeHtml(v.id)}" title="Open the batch restyle round for the ticked assets with this region's palette as the style lock">
+          <span class="material-symbols-outlined text-[12px]">palette</span>
+          RESTYLE THE ${nSel} SELECTED WITH THIS</button>` : ''}
       </div>`;
     }).join('');
 
@@ -78,6 +85,26 @@
       b.addEventListener('click', () => editPalette(b.dataset.palEdit)));
     list.querySelectorAll('[data-pal-del]').forEach(b =>
       b.addEventListener('click', () => removePalette(b.dataset.palDel)));
+    list.querySelectorAll('[data-pal-restyle]').forEach(b =>
+      b.addEventListener('click', () => paletteRestyleSelection(b.dataset.palRestyle)));
+  }
+
+  /** The palette's own door into the batch round: tick assets, click the
+   *  row's button, and the batch restyle opens with this region's body as
+   *  the style lock - the "apply the palette to these" the operator asked
+   *  for, on top of the prompt-level activation. */
+  async function paletteRestyleSelection(id) {
+    const v = (state.palettes || []).find(x => x.id === id);
+    const scopeIds = ((state.folderSelection || []).length ? selectionWithFolders() : (state.selection || []).slice())
+      .filter(pid => state.projects[pid]);
+    if (!v || !scopeIds.length) return;
+    await selBatchRestyle(scopeIds);
+    const lock = document.getElementById('bw-lock');
+    if (lock) {
+      lock.value = `REGION / VARIANT: ${v.name}\n${v.body || ''}`;
+      lock.dispatchEvent(new Event('input', { bubbles: true }));
+    }
+    toast('PALETTE IN THE ROUND', `${v.name} is the style lock for the restyle - COPY PROMPT, paste the reply, file it.`, 'ok');
   }
 
   async function activatePalette(id) {
@@ -89,7 +116,18 @@
       renderPalettes();
       await refreshPromptPreview();
       const v = state.palettes.find(x => x.active);
-      toast('REGION ACTIVE', v ? `${v.name} — ${(v.colors || []).length} named colours in the prompt` : 'Project lock only', 'ok');
+      // (2026.12.15-2) LOUD AND TRUE: activating a region rides every
+      // engineered prompt from now on - it does not recolor what already
+      // exists. That difference is the whole "applying the palette not
+      // working" report, so the toast SAYS it and names the door that
+      // does recolor things (the restyle round).
+      if (v) {
+        toast('REGION ACTIVE',
+          `${v.name} — ${(v.colors || []).length} named colours ride every prompt from now on. ` +
+          'It does not recolor existing revisions: tick assets and RESTYLE them with it, or run a prompt round.', 'ok');
+      } else {
+        toast('REGION OFF', 'Prompts fall back to the project Style Lock alone.', 'ok');
+      }
     } catch (err) { toast('COULD NOT SWITCH', err.message, 'err'); }
   }
 

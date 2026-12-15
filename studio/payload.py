@@ -23,7 +23,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import unquote, urlparse
 
-from studio.compile_bridge import CompileResult, db_core, sb_core
+from studio.compile_bridge import CompileResult, db_core, fb_core, sb_core
 
 
 
@@ -185,6 +185,33 @@ def mesh_payload(result: CompileResult) -> dict:
                 "cellCount": len(doc.cells),
                 "zones": [dict(z) for z in (getattr(doc, "zones", None) or [])],
                 **_light_payload(doc)}
+
+    # (2026.12.6-6) THE FLORA TRACK FINALLY RENDERS. The compiler has had
+    # florabridge all along (trunks, roots, branches, canopy lobes as real
+    # triangle meshes) but the mesh payload never carried it, so a flora
+    # document compiled, reported... and showed nothing on the stage. One
+    # group per plant, vertex colours from the compiler's own shading; the
+    # units are pixels (16 px = 1 m), which the stage scales like the prop
+    # track's millimetres.
+    if result.kind == "flora" and fb_core is not None:
+        doc = result.doc
+        ftris = fb_core.build(doc) or []
+        if getattr(doc, "notes", None):
+            extra["notes"] = [str(n)[:300] for n in doc.notes[:24]]
+        # Same (triangle, rgba) shape every other track feeds the shared
+        # flattening below - flora geometry is pixel-space (16 px = 1 m),
+        # which the stage scales through `scale`.
+        for (p1, p2, p3, rgba) in ftris:
+            tris.append(((p1, p2, p3), rgba))
+        groups.append({
+            "name": getattr(doc, "name", "plant"), "kind": "plant",
+            "start": 0, "count": len(ftris),
+            "parts": len(getattr(doc, "parts", []) or []),
+        })
+        sx, sy, sz = getattr(doc, "size", (0, 0, 0))
+        extra["size"] = (f"{sx}x{sy}x{sz}px = "
+                         f"{sx / 16:.2f}x{sy / 16:.2f}x{sz / 16:.2f} m")
+        extra["scale"] = 1 / 16.0
 
     if result.kind == "model":
         doc = result.doc

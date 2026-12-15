@@ -381,46 +381,25 @@
   })();
 
   /* ------------------------------------------------------------------ *
-   * The mode rail: BUILD | SCENE | WORLD | AUTOMATE.
-   * (2026.12.5-3) THE RAIL MOVED HOME. It used to inject itself into the
-   * header's right cluster - where it joined VERSIONS, undo/redo/history,
-   * PROMPTS, a second AUTOMATE pill, the ortho toggle, SETTINGS and
-   * NEW_ASSET, and the header crushed the search bar at every width the
-   * pile was not designed for. A mode switcher belongs where the work
-   * is: the BOTTOM DOCK, leading the camera cluster. The separate
-   * AUTOMATE pill it also added to the header is now the rail's fourth
-   * segment - one rail, four modes, zero header crowding.
+   * The mode switcher: ONE home per feature (2026.12.15-2).
+   * The dock's mode rail is GONE - it duplicated the header's mode chip,
+   * the right slab's CAD/AUTO control and the A key, while the dock
+   * needs its width for the playback rack. What survives here:
+   *   - _paintModeRail: the one painter of "which surface is live" for
+   *     the header chip and the slab segmented control;
+   *   - the header mode chip's menu (the canonical switcher);
+   *   - the A key.
    * ------------------------------------------------------------------ */
   (function buildModeRail() {
-    const host = document.getElementById('mode-rail-home');
-    if (!host) return;
-    host.innerHTML = `
-      <button id="rail-build" class="px-3 py-1 rounded-full font-mono text-[11px] font-semibold text-zinc-950 bg-white tactile-btn" title="One asset, the whole workbench (default)">BUILD</button>
-      <button id="rail-scene" class="px-3 py-1 rounded-full font-mono text-[11px] font-semibold text-zinc-300 hover:text-white tactile-btn" title="Several assets placed on one stage">SCENE</button>
-      <button id="rail-world" class="px-3 py-1 rounded-full font-mono text-[11px] font-semibold text-zinc-300 hover:text-white tactile-btn" title="The block canvas: place the twelve forms by hand, or with the AI's world JSON">WORLD</button>
-      <button id="automate-btn" class="px-3 py-1 rounded-full font-mono text-[11px] font-semibold text-zinc-300 hover:text-white tactile-btn" title="The AI round trip: roles, prompts, plans (A)">AUTO</button>`;
-
     window._paintModeRail = () => {
-      const build = host.querySelector('#rail-build');
-      const scene = host.querySelector('#rail-scene');
-      const wbtn = host.querySelector('#rail-world');
-      const abtn = host.querySelector('#automate-btn');
       // The world flag lives on window because 63-world-builder.js loads
       // after this file: its `let` binding does not exist yet when this
-      // IIFE first paints the rail.
+      // first paints.
       const worldOn = window.__worldModeOn === true;
-      const set = (el, on) => {
-        el.classList.toggle('bg-white', on);
-        el.classList.toggle('text-zinc-950', on);
-        el.classList.toggle('text-zinc-300', !on);
-      };
-      set(build, !sceneModeOn && !worldOn && !automateOpen);
-      set(scene, sceneModeOn);
-      set(wbtn, worldOn);
-      set(abtn, automateOpen);
       // (2026.12.6-3) THE HEADER'S MODE CHIP says which surface is live —
       // the console readout on the middle bar's right end. It paints with
-      // the same truth the rail paints, so the two can never disagree.
+      // the same truth the slab buttons paint, so the two can never
+      // disagree.
       const chip = document.getElementById('header-mode-label');
       const chipIcon = document.querySelector('#header-mode-chip .material-symbols-outlined');
       if (chip) {
@@ -436,9 +415,6 @@
       }
     };
     window._paintModeRail();
-    host.querySelector('#rail-build').addEventListener('click', () => { setSceneMode(false); if (window.__worldModeOn) setWorldMode(false); setAutomateOpen(false); });
-    host.querySelector('#rail-scene').addEventListener('click', () => { setSceneMode(true); setAutomateOpen(false); });
-    host.querySelector('#rail-world').addEventListener('click', () => { setWorldMode(!window.__worldModeOn); setAutomateOpen(false); });
 
     // (2026.12.6-3) THE HEADER'S MODE CHIP is a real switch, not a dead
     // readout: it opens the mode menu (the same four surfaces the dock's
@@ -475,7 +451,8 @@
         if (window.PROF) PROF.open();
       });
     }
-    host.querySelector('#automate-btn').addEventListener('click', () => setAutomateOpen(!automateOpen));
+    // The A key keeps the AI surface one keystroke away - the dock rail
+    // is gone, the shortcut is not.
     window.addEventListener('keydown', e => {
       if (e.key.toLowerCase() === 'a' && !e.metaKey && !e.ctrlKey && !e.altKey
           && document.activeElement && !['INPUT', 'TEXTAREA'].includes(document.activeElement.tagName)

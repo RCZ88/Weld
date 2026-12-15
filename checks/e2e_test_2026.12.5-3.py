@@ -16,6 +16,17 @@ import json
 import sys
 import urllib.request
 
+
+import re
+
+def _build_key(b):
+    """Parse 'YYYY.MM.DD-N' into a sortable tuple - lexical compare says
+    '2026.12.15-2' < '2026.12.4-9' because '1' < '4'."""
+    m = re.match(r"(\d{4})\.(\d{2})\.(\d{1,2})-(\d+)$", (b or "").strip())
+    return tuple(int(x) for x in m.groups()) if m else (0, 0, 0, 0)
+
+
+
 BASE = f"http://127.0.0.1:{sys.argv[1] if len(sys.argv) > 1 else 8765}"
 PASS = FAIL = 0
 
@@ -47,7 +58,7 @@ def check(name, ok, why=""):
 def main():
     print("== health ==")
     h = call("/api/health")
-    check("health reports the current build (>= 2026.12.5-3)", h.get("build", "") >= "2026.12.5-3", str(h.get("build")))
+    check("health reports the current build (>= 2026.12.5-3)", _build_key(h.get("build", "")) >= (2026, 12, 5, 3), str(h.get("build")))
 
     # A compiling model with clips, filed into a folder the lock covers.
     # The name is unique per run: the intake refuses name collisions on

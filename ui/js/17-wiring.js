@@ -318,8 +318,25 @@
     const hidden = well.classList.toggle('hidden');
     document.getElementById('dsl-toggle-label').textContent = hidden ? 'PEEK PROMPT' : 'HIDE PROMPT';
   });
+  // (2026.12.6-6) THE PROMPT IS NOT LOCKED: EDIT hands the compiled text
+  // over for hand-tuning; DONE hands it back. The badge says MANUAL EDITS
+  // the whole time, and COPY FULL / RUN AI use the edited text.
+  document.getElementById('edit-prompt-btn').addEventListener('click', () => {
+    if (state.promptEdited) exitPromptEditMode();
+    else {
+      // Peeking first so the swap is visible rather than two hidden boxes.
+      const pre = document.getElementById('prompt-peek-well');
+      if (pre.classList.contains('hidden')) pre.classList.remove('hidden');
+      enterPromptEditMode();
+      toast('PROMPT UNLOCKED', 'Hand-edit away — COPY FULL copies this text; regenerating overwrites it.', 'ok');
+    }
+  });
+  document.getElementById('prompt-edit-well').addEventListener('input', () => {
+    const ta = document.getElementById('prompt-edit-well');
+    state.promptText = ta.value;      // edits are live: COPY FULL and RUN AI see them
+  });
   document.getElementById('copy-dsl-btn').addEventListener('click', async () => {
-    const text = state.promptText || await buildEngineeredPrompt();
+    const text = currentPromptText() || await buildEngineeredPrompt();
     try { await copyTextRobust(text); } catch {}
     toast('PROMPT COPIED', `${text.length.toLocaleString()} chars — paste into your AI, then drop the reply in Step 2`, 'ok');
   });
@@ -466,6 +483,16 @@
     document.getElementById('prompt-peek-well').classList.remove('hidden');
     document.getElementById('dsl-toggle-label').textContent = 'HIDE PROMPT';
     toast('FIX PROMPT READY', 'The compiler diagnostics are attached to Step 1', 'ok');
+  });
+  // (2026.12.6-6) COPY THE PROBLEMS RIGHT AWAY — no fix round needed, no
+  // mode switch, no detour: the report text itself, one button. The fix
+  // prompt above stays exactly as it was.
+  document.getElementById('copy-problems-btn').addEventListener('click', async () => {
+    const c = getActiveCommit();
+    const text = (c && c.report) || '';
+    if (!text) { toast('NOTHING TO COPY', 'This revision has no compiler report yet.', 'warn'); return; }
+    try { await copyTextRobust(text); } catch {}
+    toast('PROBLEMS COPIED', `${text.length.toLocaleString()} chars of compiler report — every error line with its fix hint`, 'ok');
   });
 
   // Exports

@@ -129,6 +129,7 @@
     [/\btileable|\btexture\b|\bpx\b|\bpattern\b|\bsurface\b|\bmaterial sheet\b/i, 'texture'],
     [/\bbuilding\b|\bhall\b|\btower\b|\broom\b|\bfloors?\b|\bstorey|\bstructure\b|\bhouse\b|\bbunker\b|\bshrine\b/i, 'structure'],
     [/\bpipe\b|\bvalve\b|\bbarrel\b|\bflange\b|\bbolt\b|\brevolved\b|\blathe\b|\bcylind/i, 'prop'],
+    [/\btree\b|\bmangrove\b|\bcanopy\b|\btrunk\b|\bfoliage\b|\bkelp\b|\bcoral\b|\bvine\b|\bflora\b|\bbush\b|\bshrub\b/i, 'flora'],
   ];
   function guessTrack(text) {
     for (const [re, k] of TRACK_GUESS) if (re.test(text)) return k;

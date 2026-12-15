@@ -26,7 +26,7 @@ from urllib.parse import unquote, urlparse
 from studio.blockshape import blockshape_block
 from studio.compile_bridge import HAS_DESIGNBRIDGE, db_core
 from studio.dsl import TRACK_KINDS, detect_kind_from_source, resolve_kind
-from studio.guides import ARCHITECTURE_DOCTRINE, CORE_12, GOTCHAS, INDUSTRIAL_DOCTRINE, STRUCTURE_GRAMMAR, STYLE_KNOWN_KEYS, SYSTEM_CONTEXT, _FORM_NOTE
+from studio.guides import ARCHITECTURE_DOCTRINE, BOTANY_GRAMMAR, CORE_12, FLORA_GRAMMAR, GOTCHAS, INDUSTRIAL_DOCTRINE, STRUCTURE_GRAMMAR, STYLE_KNOWN_KEYS, SYSTEM_CONTEXT, _FORM_NOTE
 from studio.palette import nearest_in_palette, palette_of, palette_table
 from studio.styles import DETAIL_NOTE, clips_block, normalize_style, size_budget_note, slot_block, style_constraints_text, texture_target_block
 
@@ -704,11 +704,30 @@ def build_engineered_prompt(payload):
         "  feedback loop - treat a FAIL as your own compile log.\n"
     )
     if HAS_DESIGNBRIDGE and db_core is not None:
-        try:
-            base = db_core.prompt_for(kind, brief, runnable=runnable)
+        if kind == "flora":
+            # (2026.12.6-6) FLORA GETS ITS OWN BASE, never designbridge's
+            # generic prompt: that one carries the CAD grammar, which is
+            # exactly the cross-track contamination the operator's audit
+            # flagged. The flora grammar block below is the real teacher;
+            # this base is only the role and the reasoning ladder.
+            try:
+                thinking = getattr(db_core, "THINKING", "") or ""
+            except Exception:
+                thinking = ""
+            base = ("You are designing a real plant. You cannot see, and you will not\n"
+                    "write mesh, vertex lists or scattered cubes. You will write a short\n"
+                    "declarative flora document, and a compiler will build it, measure it\n"
+                    "and describe it back to you in words so you can correct it.\n\n"
+                    "THE BRIEF\n  " + brief.strip() + "\n")
+            if thinking:
+                base += "\n" + thinking + "\n"
             contract = getattr(db_core, "_OUTPUT_CONTRACT", "") or ""
-        except Exception as exc:
-            base = f"Design a game {kind}.\n\nTHE BRIEF\n  {brief}\n\n[prompt compiler unavailable: {exc}]"
+        else:
+            try:
+                base = db_core.prompt_for(kind, brief, runnable=runnable)
+                contract = getattr(db_core, "_OUTPUT_CONTRACT", "") or ""
+            except Exception as exc:
+                base = f"Design a game {kind}.\n\nTHE BRIEF\n  {brief}\n\n[prompt compiler unavailable: {exc}]"
     else:
         base = f"Design a game {kind}.\n\nTHE BRIEF\n  {brief}"
 
@@ -731,6 +750,24 @@ def build_engineered_prompt(payload):
         if fb:
             extra.append(fb)
         extra.append(textures_block(payload.get("textures") or []))
+    if kind == "flora":
+        # (2026.12.6-6) The flora grammar travels with every flora prompt -
+        # without it the model was taught the CAD grammar for a tree.
+        extra.append(FLORA_GRAMMAR)
+        extra.append(textures_block(payload.get("textures") or []))
+    if kind == "structure" and payload.get("botany"):
+        # (2026.12.6-6) THE BOTANICAL ROUND: the model authors the SPEC
+        # (a species profile), not raw cell fills - the studio expands it
+        # into a connected-by-construction structure afterwards.
+        extra.append(BOTANY_GRAMMAR)
+        extra.append(
+            "THIS ROUND - BOTANY SPEC\n"
+            "  Write or adjust the species profile only, in the botany spec grammar\n"
+            "  above. Do NOT write structure statements (fill/place/room) and do not\n"
+            "  mix grammars - the studio generates the structure document from the\n"
+            "  spec, compiles it with the real compiler, and reports the real\n"
+            "  connectivity verdicts."
+        )
     if GOTCHAS.get(kind):
         extra.append(GOTCHAS[kind])
 
@@ -751,6 +788,22 @@ def build_engineered_prompt(payload):
             f"  because that is what {src} declares. Write a {kind} document and nothing else;\n"
             "  do not mix two grammars in one document."
         )
+    else:
+        # (2026.12.6-6) THE MISMATCH NOTE - a pinned track that disagrees
+        # with the document is the silent killer: the structure compiled and
+        # rendered while every prompt kept carrying the model grammar. The
+        # pin is obeyed (the operator may be right and the detection wrong),
+        # but the conflict is now said out loud, to the operator's AI too.
+        detected = detect_kind_from_source(dsl)
+        if detected and detected != kind:
+            extra.append(
+                f"TRACK - PINNED {kind.upper()}, BUT THE SOURCE DECLARES {detected.upper()}\n"
+                f"  This asset is pinned to the {kind} track, so THIS prompt carries the {kind}\n"
+                f"  grammar - yet the current document declares itself a {detected}. The operator\n"
+                "  chose to proceed anyway (the detection may be wrong, not them). Obey the\n"
+                f" {kind} grammar above; if the brief clearly belongs to the other track, say so\n"
+                "  in your plan rather than silently writing the wrong grammar."
+            )
 
     # Standing art direction leads the round context: it governs everything
     # that follows, including a NEW TAKE that otherwise inherits nothing.
@@ -1788,8 +1841,9 @@ def world_prompt(storage, world: dict = None, assetMode: str = "staged",
     materials, what stands where, what moves, the light), the placeable
     assets of the library, and the whole op vocabulary: blocks, assets,
     animations, groups, lighting, textures, transient cues, and now the
-    CONTROL OPS (for / while / if / let + $variables) so a repeated build
-    is written once.
+    CONTROL OPS (for / while / if / let + $variables, with the math
+    functions round floor ceil abs min max sqrt sin cos tan - degrees -
+    so a round tower is one loop, never a spiral of misplaced blocks).
 
     THE ASSET LIST HAS TWO SIZES, and the operator picks:
       staged (the default) - the catalog first: folders with counts and
@@ -2053,8 +2107,17 @@ def world_prompt(storage, world: dict = None, assetMode: str = "staged",
         "  identical rows is one loop, not 40 pasted ops. Variables start with",
         "  $; arithmetic (+ - * / % and parentheses) works anywhere a number",
         "  does - in at/from/to and inside nested blocks:",
+        "  The expression language knows numbers, $variables, + - * / % ( ),",
+        "  comparisons, and/or/not, and these functions ONLY: round floor ceil",
+        "  abs min max sqrt sin cos tan. Trig is in DEGREES (0..360 - the",
+        "  sun's convention, and 0..359 loop steps), so a round tower is",
+        '  "10+round(cos($a)*5)" with $a stepping 0..359. Any other text in an',
+        "  expression (Math.round, ^, other functions) FAILS THE WHOLE PASTE",
+        "  with the offending characters named - nothing is skipped silently.",
+        "  Coordinates round to the NEAREST cell (10.6 -> 11). A let may set",
+        "  plain text (a material name) as well as a number.",
         '  let      {"op":"let","var":"$h","value":4} - set a variable (a number,',
-        '           or "$other+1").',
+        '           "$other+1", or plain text like "brick").',
         '  for      {"op":"for","var":"$i","from":0,"to":7,"step":1,"body":[...]}',
         "           - runs body with $i = from, from+step, ... to (inclusive).",
         "           step omitted is 1; negative counts down. Loops nest.",
@@ -2067,7 +2130,8 @@ def world_prompt(storage, world: dict = None, assetMode: str = "staged",
         '  repeat   {"op":"repeat","times":4,"body":[...]} - a loop with no',
         "           counter.",
         "  Conditions: ==  !=  <  <=  >  >=  and  or  not. Values are numbers,",
-        '  $variables, or arithmetic on them ("$i*2+1").',
+        '  $variables, arithmetic on them ("$i*2+1"), and the functions',
+        "  above (min($a,$b), round($x/2)).",
         "",
         "FORMS (the Core 12) - cube, slab_half, plate_quarter, stair, slope_45,",
         "  slope_corner, chamfer_edge, column, girder, corbel_arch,",
@@ -2076,8 +2140,11 @@ def world_prompt(storage, world: dict = None, assetMode: str = "staged",
         "",
         "MATERIALS are names bound to colours. Built in: grass, dirt, stone,",
         "  sand, wood, planks, brick, metal, glass, snow, water, lamp, slate,",
-        "  moss. Declare your own in materials; a name used but not declared",
-        "  gets a default colour and the report says so.",
+        "  moss. Declare your own in the document's \"materials\" - a custom",
+        "  name used WITHOUT being declared renders the DEFAULT GREY, and the",
+        "  compiled preview card flags every undeclared name with its block",
+        "  count BEFORE anything is applied. Declare it or pass \"color\" on the",
+        "  op; never let a colour you meant be defaulted.",
         "  Textures: a block may carry tex=<texture name> when placed, and the",
         "  texture op binds one to a whole material. Ask for the texture round",
         "  (db.world.tex.v1) if you want to see what exists; ops keep using",

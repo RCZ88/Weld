@@ -36,6 +36,7 @@ from studio.prompts import (blockplan_prompt, build_batch_prompt,
 from studio.prompts_batch import blockshapes_prompt, slotmap_prompt_batch
 from studio.roles import role_prompt, roles_list
 from studio.runbook import plan_prompt_manifest, plan_runbook, runbook_prompt
+from studio.sessionloop import session_context_prompt
 from studio.settings_ai import settings_ai_apply, settings_ai_json
 from studio.storage import StudioStorage
 
@@ -50,7 +51,7 @@ SCRIPT_DIR = Path(__file__).resolve().parent.parent
 # shows it in the header (#build-stamp) and /api/health reports it, so
 # "which build is running?" always has a one-glance answer. Keep it in
 # sync with the stamp in ui/index.html when you bump it.
-BUILD_ID = "2026.12.6-4"
+BUILD_ID = "2026.12.15-2"
 
 
 
@@ -824,6 +825,25 @@ def make_handler(storage: StudioStorage, html_path: Path):
                     return self._send_json(storage.journal_entries(40))
 
                 if path == "/api/style-prompt":
+                    # The style-spec round. GET ?brief= is the whole-spec
+                    # prompt (unchanged). POST {brief, section, current}
+                    # builds a SECTION-scoped round: the schema, the art
+                    # direction and the section's current values only -
+                    # the paste-into-the-card door's prompt half.
+                    if body.get("section"):
+                        from studio.guides import style_section_prompt
+                        r = style_section_prompt(str(body.get("section")),
+                                                 str(body.get("brief") or ""),
+                                                 body.get("current"))
+                        if not r:
+                            return self._send_json(
+                                {"ok": False,
+                                 "error": "unknown section - use palette, "
+                                          "budget, prose or omit for all"}, 400)
+                        return self._send_json(
+                            {"ok": True, "prompt": r["prompt"],
+                             "length": len(r["prompt"]),
+                             "section": body.get("section")})
                     brief = (urlparse(self.path).query or "")
                     from urllib.parse import parse_qs
                     b = (parse_qs(brief).get("brief", [""])[0] or
@@ -1393,6 +1413,32 @@ def make_handler(storage: StudioStorage, html_path: Path):
                         not in ("false", "0", "no"))
                     r["folders"] = storage.list_folders()
                     return self._send_json(r)
+                # ---- THE BOTANICAL MODE (2026.12.6-6) ----------------------
+                # A species profile in, a connected-by-construction
+                # structure document out; the family door compiles the
+                # whole S/M/L/XL set and reports every variant's verdicts.
+                if path == "/api/botany/preview":
+                    from studio.botany import generate, SpecError
+                    try:
+                        r = generate(str(body.get("spec") or ""),
+                                     str(body.get("variant") or "") or None)
+                    except (SpecError, ValueError) as exc:
+                        return self._send_json({"ok": False, "error": str(exc)}, 400)
+                    return self._send_json(r)
+                if path == "/api/botany/family":
+                    from studio.botany import family, SpecError
+                    variants = body.get("variants")
+                    variants = [str(v).upper() for v in variants if str(v).upper() in
+                                ("S", "M", "L", "XL")] if isinstance(variants, list) else None
+                    try:
+                        r = family(str(body.get("spec") or ""), variants)
+                    except (SpecError, ValueError) as exc:
+                        return self._send_json({"ok": False, "error": str(exc)}, 400)
+                    # The family report is compact for the toast; the full
+                    # DSL rides along so the UI can file any variant.
+                    r["family"] = [{k: v for k, v in item.items()
+                                    if k != "report"} for item in r["family"]]
+                    return self._send_json(r)
                 # ---- the CUSTOM EDIT round (2026.12.5-3) -------------------
                 # "basically all of the features of what you can do on a
                 # single model should have their batch version... where the
@@ -1824,6 +1870,92 @@ def make_handler(storage: StudioStorage, html_path: Path):
                         return self._send_json(res, 400)
                     return self._send_json(res)
 
+                if path == "/api/sessions":
+                    # CONTINUOUS AUTOMATION SESSIONS (2026.12.15-1).
+                    # One action-based door for the whole session layer:
+                    # the multi-round container around the plan runner.
+                    # Sessions, rounds, events and the session-aware copy
+                    # package live server-side; the UI only orchestrates.
+                    # Nothing here executes plans - that stays with
+                    # /api/runbook/preview and /apply (the one executor).
+                    action = str(body.get("action") or "").strip()
+                    sid = str(body.get("sessionId")
+                              or body.get("taskGroupId") or "").strip()
+                    if action == "list":
+                        return self._send_json(storage.sessions_list(
+                            include_archived=bool(body.get("archived"))))
+                    if action == "get":
+                        if not sid:
+                            return self._send_json(
+                                {"ok": False, "error": "sessionId required"}, 400)
+                        res = storage.session_get(sid)
+                        return self._send_json(res, 200 if res.get("ok") else 404)
+                    if action == "create":
+                        # A session id may be omitted when the operator
+                        # starts from the UI: derive a stable, readable
+                        # taskGroupId from the title + date.
+                        if not sid:
+                            title = str(body.get("taskTitle") or "").strip()
+                            base = re.sub(r"[^a-z0-9]+", "-",
+                                          title.lower()).strip("-")[:40]
+                            base = base or "task"
+                            sid = (base + "-"
+                                   + datetime.date.today().isoformat())
+                        return self._send_json(storage.session_create(
+                            sid, str(body.get("taskTitle") or "")))
+                    if action == "round_start":
+                        return self._send_json(storage.session_round_start(
+                            sid, str(body.get("planText") or ""),
+                            str(body.get("planSummary") or "")))
+                    if action == "round_finish":
+                        return self._send_json(storage.session_round_finish(
+                            sid, int(body.get("number") or 0),
+                            report=body.get("report"),
+                            counts=body.get("counts"),
+                            answers=body.get("answers"),
+                            plan_summary=str(body.get("planSummary") or ""),
+                            status=str(body.get("status") or "complete"),
+                            directive=str(body.get("directive") or "continue")))
+                    if action == "status":
+                        # waiting_for_human / waiting_for_relay / running /
+                        # open - the runner's live stops; completion and
+                        # archive have their own explicit doors.
+                        return self._send_json(storage.session_set_status(
+                            sid, str(body.get("status") or ""),
+                            str(body.get("detail") or "")))
+                    if action == "rename":
+                        return self._send_json(storage.session_rename(
+                            sid, str(body.get("taskTitle") or "")))
+                    if action == "summary":
+                        return self._send_json(storage.session_summary(
+                            sid, str(body.get("summary") or "")))
+                    if action == "archive":
+                        return self._send_json(storage.session_archive(sid, True))
+                    if action == "unarchive":
+                        return self._send_json(storage.session_archive(sid, False))
+                    if action == "complete":
+                        return self._send_json(storage.session_complete(
+                            sid, str(body.get("by") or "operator")))
+                    if action == "reopen":
+                        return self._send_json(storage.session_reopen(sid))
+                    if action == "context":
+                        # the structured package (identity + rounds + the
+                        # complete latest report)
+                        return self._send_json(storage.session_context(sid))
+                    if action == "context_prompt":
+                        # the copy-back TEXT for the AI: the package plus
+                        # the continuation, phased-delivery and completion
+                        # contracts. Built server-side like every prompt.
+                        res = session_context_prompt(storage, sid, BUILD_ID)
+                        return self._send_json(res,
+                                               200 if res.get("ok") else 404)
+                    return self._send_json(
+                        {"ok": False,
+                         "error": "unknown action - use list/get/create/"
+                                  "round_start/round_finish/status/rename/"
+                                  "summary/archive/unarchive/complete/reopen/"
+                                  "context/context_prompt"}, 400)
+
                 if path == "/api/blockshapes/prompt":
                     cands = storage.blockshape_candidates(
                         (body.get("workspaceId") or "").strip())
@@ -2124,6 +2256,33 @@ def make_handler(storage: StudioStorage, html_path: Path):
                             ) if c and c not in names]
                             body["clips"] = names + asked
                     return self._send_json(build_engineered_prompt(body))
+                if path == "/api/style-prompt":
+                    # (2026.12.15-1) POST: the section-scoped round the
+                    # inline wells use - {section, brief, current} teaches
+                    # ONE section's schema with its current values; no
+                    # section = the whole-spec prompt as JSON POST.
+                    if body.get("section"):
+                        from studio.guides import style_section_prompt
+                        r = style_section_prompt(str(body.get("section")),
+                                                 str(body.get("brief") or ""),
+                                                 body.get("current"))
+                        if not r:
+                            return self._send_json(
+                                {"ok": False,
+                                 "error": "unknown section - use palette, "
+                                          "budget, prose or omit for all"}, 400)
+                        return self._send_json(
+                            {"ok": True, "prompt": r["prompt"],
+                             "length": len(r["prompt"]),
+                             "section": body.get("section")})
+                    txt = STYLE_SPEC_PROMPT.format(
+                        brief=str(body.get("brief") or "")
+                        or "(none given - ask the operator what look they "
+                           "want, or propose a sensible default and say so "
+                           "in notes)")
+                    return self._send_json({"ok": True, "prompt": txt,
+                                            "length": len(txt)})
+
                 if path == "/api/style-parse":
                     spec, err = extract_json(body.get("text", ""))
                     if spec is None:

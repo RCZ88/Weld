@@ -34,10 +34,22 @@ def _now() -> str:
 
 # ---- the little expression language for CONTROL OPS (for/while/if/let) ----
 # $variables with + - * / % and parentheses, comparisons == != < <= > >=,
-# and/or/not. Evaluated on numbers; a bare $name that holds a string stays a
-# string so 'at': ['$x', 0, 1] still works when a loop sets text. Deliberately
-# tiny: it exists so a wall is written once, not so a game is scripted here.
+# and/or/not, and the small math set the ops need: round floor ceil abs min
+# max sqrt, with sin/cos/tan in DEGREES (the studio's angle convention is
+# the sun's az - degrees around - and AI loops are written 0..359).
+#
+# 2026.12.6-5, THE SILENT-MIS-EVALUATION FIX. The tokenizer used to be a
+# re.findall over a whitelist, which QUIETLY DROPPED every character it
+# did not know - so an AI writing the natural ring expression
+# "10+round(cos($a)*5)" had 'round', 'cos' and 'sin' stripped and got
+# 10+$a*5 instead: blocks scattered at 150-block intervals across the
+# whole 2000-cell canvas, nothing like the JSON said. The old code's own
+# rule ("invalid values are refused loudly, never silently clamped")
+# applies to tokens too: the language now RECOGNISES the common math
+# functions, and any text it still does not know fails the whole paste
+# with the offending characters named and the grammar restated.
 
+import math as _math
 import operator as _op
 
 _EXPR_BIN = {
@@ -45,12 +57,67 @@ _EXPR_BIN = {
 }
 
 
+def _half_up(x):
+    """Round to nearest, halves UP, everywhere: 2.5 -> 3. Python's round()
+    is banker's (2.5 -> 2) and a loop that says 2.5 must never land on 2.
+    The 1e-9 slack absorbs float noise (sin(30 deg) is 0.49999999996 in
+    binary floats; its exact 0.5 must still round up)."""
+    return _math.floor(float(x) + 0.5 + 1e-9)
+
+
+# The function set, deliberately tiny and side-effect free. Trig is in
+# DEGREES (documented in the world prompt): a loop writes 0..359 and an
+# AI should never need radians to draw a circle of blocks.
+_EXPR_FUNCS = {
+    "round": lambda a: float(_half_up(a[0])),
+    "floor": lambda a: float(_math.floor(a[0])),
+    "ceil": lambda a: float(_math.ceil(a[0])),
+    "abs": lambda a: float(abs(a[0])),
+    "sqrt": lambda a: float(_math.sqrt(a[0])),
+    "min": lambda a: min(a),
+    "max": lambda a: max(a),
+    "sin": lambda a: _math.sin(_math.radians(a[0])),
+    "cos": lambda a: _math.cos(_math.radians(a[0])),
+    "tan": lambda a: _math.tan(_math.radians(a[0])),
+}
+_EXPR_FUNC_ARITY = {"min": (1, 99), "max": (1, 99)}
+for _f in ("round", "floor", "ceil", "abs", "sqrt", "sin", "cos", "tan"):
+    _EXPR_FUNC_ARITY[_f] = (1, 1)
+
+# One master pattern covering EVERY legal token. Anything the string
+# carries that this cannot consume is an error naming the residue - a
+# paste never mis-evaluates silently again.
+_EXPR_TOKEN_RE = re.compile(
+    r"(?P<ws>\s+)"
+    r"|(?P<num>\d+\.?\d*|\.\d+)"
+    r"|(?P<var>\$\w+)"
+    r"|(?P<word>round|floor|ceil|abs|min|max|sqrt|sin|cos|tan"
+    r"|true|false|and|or|not)"
+    r"|(?P<op>==|!=|<=|>=|[-+*/%()<>])"
+    r"|(?P<brk>[\[\],])")
+
+
 def _tok(expr):
-    # true/false are literals too: a condition like "while: cond=false"
-    # used to tokenize to NOTHING ("condition is empty") because the
-    # pattern only knew variables, numbers and operators.
-    return re.findall(r"\$\w+|\btrue\b|\bfalse\b|\d+\.?\d*|[()\[\],]|==|!=|<=|>=|<|>|\band\b|\bor\b|\bnot\b|[-+*/%]",
-                      str(expr) if expr is not None else "")
+    """Tokenize an expression. Every character must be consumed by a known
+    token - unknown text (an invented function, 'Math.', a typo) raises
+    with the residue named instead of being silently dropped."""
+    s = str(expr) if expr is not None else ""
+    out = []
+    i, n = 0, len(s)
+    while i < n:
+        m = _EXPR_TOKEN_RE.match(s, i)
+        if not m:
+            residue = s[i:].strip()[:28]
+            raise ValueError(
+                f"could not read {residue!r} - the expression language "
+                "knows numbers, $variables, + - * / % ( ) [ ] , comparisons, "
+                "and/or/not, and the functions round floor ceil abs min max "
+                "sqrt sin cos tan (angles in DEGREES). Nothing else, and "
+                "nothing is ever skipped silently - fix the expression")
+        i = m.end()
+        if m.lastgroup != "ws":
+            out.append(m.group())
+    return out
 
 
 def _atom(tokens, vars_):
@@ -70,6 +137,29 @@ def _atom(tokens, vars_):
         return True
     if t == "false":
         return False
+    if t in _EXPR_FUNCS:
+        # name(args): one or more comma-separated expressions. The arity
+        # is checked here so 'min($a,$b)' works and 'round($a,$b)' says
+        # exactly what is wrong instead of quietly using the first.
+        if not tokens or tokens.pop(0) != "(":
+            raise ValueError(f"{t}( needs its argument list")
+        args = [_or_expr(tokens, vars_)]
+        while tokens and tokens[0] == ",":
+            tokens.pop(0)
+            args.append(_or_expr(tokens, vars_))
+        if not tokens or tokens.pop(0) != ")":
+            raise ValueError(f"{t}( ... is missing its closing )")
+        lo, hi = _EXPR_FUNC_ARITY.get(t, (1, 1))
+        if not (lo <= len(args) <= hi):
+            raise ValueError(f"{t} takes {'one argument' if lo == hi == 1 else f'{lo}-{hi} arguments'},"
+                             f" got {len(args)}")
+        for a in args:
+            if isinstance(a, bool) or not isinstance(a, (int, float)):
+                raise ValueError(f"{t} needs numbers - {a!r} is not one")
+        try:
+            return _EXPR_FUNCS[t](args)
+        except (ValueError, OverflowError) as exc:
+            raise ValueError(f"{t}({', '.join(str(a) for a in args)}) is not a value: {exc}")
     if t.startswith("$"):
         if t not in vars_:
             raise ValueError(f"{t} was never set - add a let step first")
@@ -85,8 +175,9 @@ def _term(tokens, vars_):
     while tokens and tokens[0] in ("*", "/", "%"):
         o = tokens.pop(0)
         b = _atom(tokens, vars_)
-        if o == "/" and isinstance(v, (int, float)) and b == 0:
-            raise ValueError("division by zero")
+        if o in ("/", "%") and isinstance(v, (int, float)) and b == 0:
+            raise ValueError(f"division by zero ({v} {o} {b}) - guard the "
+                             "divisor, e.g. max(1, $n) or an if step")
         v = _EXPR_BIN[o](v, b)
     return v
 
@@ -676,6 +767,14 @@ class WorldMixin:
 
         report = []
         changes = 0
+        # 2026.12.6-5: undeclared materials, tracked so the COMPILED
+        # PREVIEW can say it - a block whose material the paste never
+        # declared renders the default grey, and the operator saw "a bunch
+        # of glass-looking blocks that are not from my JSON" with nothing
+        # naming the cause. Now the preview card lists every undeclared
+        # name with its block count and the fix, before anything applies.
+        cr_undeclared = {}
+        _defaulted_mats = set()
 
         def _cell_from(step):
             b = step.get("block") or {}
@@ -684,11 +783,27 @@ class WorldMixin:
                 raise ValueError(f"form '{form}' is not one of the Core 12: "
                                  + ", ".join(sorted(WORLD_FORMS)))
             mat = str(b.get("mat") or step.get("mat") or "stone").lower()
-            if mat not in world["materials"]:
-                # A new material name is not an error: it is a colour the AI
-                # forgot to declare. Default it, and say so in the report.
-                world["materials"][mat] = _clean_hex(b.get("color") or step.get("color"))
-                report.append(f"material '{mat}' was not declared - added with a default colour")
+            if mat not in _known_mats:
+                # First sight of this material in the paste. Known means:
+                # the built-in palette, something the world already
+                # carried, or something THIS paste declares or colours.
+                # Unknown + no colour = the DEFAULT GREY the operator
+                # never asked for: it is counted EVERY time it places a
+                # block, so the preview card's total is the true one.
+                color = str(b.get("color") or step.get("color") or "").strip()
+                if color:
+                    world["materials"][mat] = _clean_hex(color)
+                    _known_mats.add(mat)
+                else:
+                    world["materials"][mat] = _clean_hex(None)
+                    _known_mats.add(mat)
+                    _defaulted_mats.add(mat)
+                    report.append(f"material '{mat}' was not declared - added "
+                                  "with a default colour")
+                    cr_undeclared[mat] = {"count": 1,
+                                          "color": world["materials"][mat]}
+            elif mat in _defaulted_mats:
+                cr_undeclared[mat]["count"] += 1
             try:
                 ori = int(b.get("ori", step.get("ori", 0)) or 0)
             except (TypeError, ValueError):
@@ -720,7 +835,11 @@ class WorldMixin:
         def _xyz(v, what="at"):
             if not (isinstance(v, list) and len(v) == 3):
                 raise ValueError(f"{what} needs [x, y, z]")
-            return [int(float(p)) for p in v]
+            # Round to the NEAREST cell (half up), never truncate: a
+            # computed "10.9" is block 11, not 10. Truncation was a second
+            # silent approximation - the preview said one thing, the world
+            # quietly carried another (2026.12.6-5).
+            return [int(_half_up(p)) for p in v]
 
         def _range(step):
             a = _xyz(step.get("from") or step.get("at"), "from")
@@ -889,6 +1008,13 @@ class WorldMixin:
         # loudly at the cap, before a single placement runs.
         asset_budget = {"left": asset_cap}
 
+        # Which materials this paste already KNOWS the colour of: the
+        # built-ins, everything the saved world carried, and everything the
+        # document's "materials" section declared (merged above). An op
+        # naming anything else without a colour of its own is the DEFAULT
+        # GREY case _cell_from counts for the preview card.
+        _known_mats = set(world["materials"])
+
         def _body_spawns_assets(body):
             """Does this loop body place assets? A while whose body never
             changes its condition is a stuck loop; when that body ALSO
@@ -907,7 +1033,10 @@ class WorldMixin:
             """Evaluate a number or a $variable expression."""
             v = _eval_expr(expr, vars_, str(what))
             try:
-                return int(round(float(v)))
+                # Half-up, like _xyz: 2.5 -> 3, one rounding rule for the
+                # whole language (Python's round() is banker's - 2.5 -> 2
+                # - and a loop that says 2.5 should never land on 2).
+                return int(_half_up(v))
             except (TypeError, ValueError):
                 raise ValueError(f"{what} must be a number, got {expr!r}")
 
@@ -950,16 +1079,33 @@ class WorldMixin:
                         raise ValueError("let needs 'var': '$name'")
                     if not name.startswith("$"):
                         name = "$" + name
-                    vars_[name] = _eval_expr(step.get("value"), vars_, name)
+                    # A let may set TEXT, not just a number (documented
+                    # since the language was written, but a plain word
+                    # always failed as "value is empty" - 2026.12.6-5 makes
+                    # it real). A word that looks like an expression
+                    # ($vars, digits, operators) is still EVALUATED; only
+                    # a plain text value is stored as text.
+                    val = step.get("value")
+                    if isinstance(val, str) and not re.search(r"[\$\d+\-*/%()=<>\[\],]", val) \
+                            and val.strip():
+                        vars_[name] = val.strip()
+                    else:
+                        vars_[name] = _eval_expr(val, vars_, name)
                     out.append({"op": "note", "text": f"set {name}"})
                 elif cop == "for":
                     var = str(step.get("var") or "$i").strip()
                     if not var.startswith("$"):
                         var = "$" + var
-                    a = _num(step.get("from") or step.get("start") or 0, "from")
+                    # 'from'/'start'/'step'/'by': explicit values must
+                    # survive None-checks (an or-chain turned a deliberate
+                    # step 0 into the default 1 and killed the guard -
+                    # 2026.12.6-5).
+                    _from = step.get("from") if step.get("from") is not None else step.get("start")
+                    a = _num(_from if _from is not None else 0, "from")
                     b = step.get("to") if step.get("to") is not None else step.get("end")
                     b = _num(b if b is not None else a, "to")
-                    stepv = _num(step.get("step") or step.get("by") or 1, "step")
+                    stepv = step.get("step") if step.get("step") is not None else step.get("by")
+                    stepv = _num(stepv if stepv is not None else 1, "step")
                     if stepv == 0:
                         raise ValueError("for with step 0 never ends")
                     body = step.get("body") or step.get("ops") or step.get("do") or []
@@ -978,7 +1124,8 @@ class WorldMixin:
                             raise ValueError("for body never finished - step 0?")
                 elif cop == "repeat":
                     body = step.get("body") or step.get("ops") or step.get("do") or []
-                    times = _num(step.get("times") or step.get("count") or 1, "times")
+                    times_v = step.get("times") if step.get("times") is not None else step.get("count")
+                    times = _num(times_v if times_v is not None else 1, "times")
                     for _ in range(max(0, min(times, MAX_EXPANSION))):
                         out.extend(_expand(body, depth + 1))
                 elif cop == "while":
@@ -1450,6 +1597,19 @@ class WorldMixin:
                 f"{blocks_added} blocks would be written - over the "
                 f"{WORLD_BLOCK_CAUTION}-block caution line. Meshing a batch "
                 "this big can stall the viewport; confirm deliberately")
+        if cr_undeclared:
+            # The blocks will still place, but they will all wear the same
+            # default grey the operator did not ask for - name that before
+            # the apply, with the fix in the message.
+            worst = max(cr_undeclared.items(), key=lambda kv: kv[1]["count"])
+            cr_warnings.append(
+                "undeclared material(s): " + ", ".join(
+                    f"{m} x{u['count']} (renders default {u['color']})"
+                    for m, u in sorted(cr_undeclared.items(),
+                                       key=lambda kv: -kv[1]["count"])) +
+                f" - declare them in the document's \"materials\" (or pass "
+                f"\"color\" on the op) or {worst[1]['count']} block(s) will "
+                "not look like the JSON meant them to")
         if assets_placed_now > MAX_ASSET_PLACEMENTS * 0.8 and assets_placed_now <= asset_cap:
             cr_warnings.append(
                 f"{assets_placed_now} asset placement(s) - near the "
@@ -1477,6 +1637,10 @@ class WorldMixin:
                 [{"block": f"(+{len(breakdown) - 40} more varieties)",
                   "form": "...", "count": sum(b["count"] for b in breakdown[40:])}]
                 if len(breakdown) > 40 else []),
+            "undeclaredMaterials": [
+                {"mat": m, "count": u["count"], "color": u["color"]}
+                for m, u in sorted(cr_undeclared.items(),
+                                   key=lambda kv: -kv[1]["count"])],
             "assetsPlaced": assets_placed_now,
             "assetCap": asset_cap,
             "assetBreakdown": [{"asset": a, "count": c} for a, c in
@@ -1701,6 +1865,30 @@ class WorldMixin:
                         "who": b["who"],
                         "detail": f"stands at y={b['at'][1]} with nothing "
                                   "under its footprint - a floating prop"})
+
+        # Light zones out of bounds (2026.12.6-5): a zone may be PLACED
+        # outside the canvas on purpose (a lamp beyond the border still
+        # lights the edge), but an invalid persisted position must be
+        # NAMED, not silently rendered nowhere - the live 'untitled
+        # world' carried lamp1 at z=-126 under a documented 0..size-1
+        # range and nothing ever said so. The diagnostic carries the
+        # exact repair op; nothing is moved or deleted by validation.
+        for z in (world.get("lighting") or {}).get("zones") or []:
+            zx, zy, zz = z.get("at") or [0, 0, 0]
+            if not (0 <= float(zx) <= sx and 0 <= float(zy) <= sy
+                    and 0 <= float(zz) <= sz):
+                zname = str(z.get("name") or "")
+                repair = ('{"op":"light.zone","name":"' + zname
+                          + '","at":[in-bounds]} (re-place it inside the '
+                          'canvas) or off=true (remove it)')
+                issues.append({
+                    "kind": "zoneOutOfBounds", "severity": "warn",
+                    "who": f"light zone {zname} at {z.get('at')}",
+                    "detail": f"light zone {zname} sits at "
+                              f"{z.get('at')} - outside the {sx}x{sy}x{sz} "
+                              "canvas. It still lights the border from out "
+                              "there; if that is not intended, repair with "
+                              + repair})
 
         counts = {}
         for i in issues:

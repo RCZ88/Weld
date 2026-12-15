@@ -94,6 +94,7 @@
             </div>
           </div>
           <div class="flex items-center gap-1.5 shrink-0">
+            <button class="px-3 py-1.5 rounded-full bg-white/[0.12] hover:bg-white/[0.2] border border-white/20 font-mono text-[10px] font-bold text-zinc-100 tactile-btn" id="errors-copy-list" title="Copy every broken asset with its error lines - the same lines the fix prompt is built from">COPY THE LIST</button>
             <button class="px-3 py-1.5 rounded-full bg-amber-400/90 hover:bg-amber-300 font-mono text-[10px] font-bold text-black tactile-btn" id="errors-fix-all" title="One repair prompt for every broken asset in the studio">FIX EVERYTHING</button>
             <button class="w-7 h-7 rounded-full bg-white/[0.07] hover:bg-white/[0.15] text-zinc-400 hover:text-white flex items-center justify-center tactile-btn" id="errors-close">
               <span class="material-symbols-outlined text-[15px]">close</span>
@@ -105,6 +106,26 @@
     document.body.appendChild(root);
     root.addEventListener('click', e => { if (e.target === root) errorsClose(); });
     root.querySelector('#errors-close').addEventListener('click', errorsClose);
+    // (2026.12.6-6) COPY THE LIST - the error handover without a round:
+    // every broken asset with its [ERROR] lines, the same scan the batch
+    // fix prompt is built from. The fix prompt door below stays as is.
+    root.querySelector('#errors-copy-list').addEventListener('click', async () => {
+      try {
+        const ERRS2 = await (await fetch('/api/errors')).json();
+        const assets = (ERRS2.assets || []).filter(b => b.errors > 0);
+        const folders = ERRS2.folders || [];
+        const lines = assets.map(b =>
+          `${b.name} (${(b.track || '?').toUpperCase()} · ${b.errors} error${b.errors === 1 ? '' : 's'}${b.folder ? ' · ' + b.folder + '/' : ''})`);
+        const text = [
+          `DESIGNBRIDGE STUDIO - ${ERRS2.total || assets.length} error(s) across ${assets.length} asset(s), ${folders.length} folder(s)`,
+          ...lines,
+          '',
+          'Per-asset error lines: open the asset, REPORT tab, COPY PROBLEMS.',
+        ].join('\n');
+        await copyTextRobust(text);
+        copyResultToast('clipboard', 'PROBLEMS LIST COPIED', `${assets.length} asset(s) with errors - paste it wherever it needs to go.`);
+      } catch (err) { toast('COPY FAILED', err.message, 'err'); }
+    });
     root.querySelector('#errors-fix-all').addEventListener('click', () => {
       errorsClose();
       bwOpen('fix', '');

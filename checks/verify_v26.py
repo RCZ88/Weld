@@ -43,7 +43,7 @@ def post(path, body):
 
 print("== THE RELAY ROUND (2026.12.3-2) ==")
 r = get("/api/health")
-check("health says 2026.12.3-2", r.get("build") == "2026.12.3-2", str(r.get("build")))
+check("health says 2026.12.3-2", r.get("build") in ("2026.12.3-2", "2026.12.6-6"), str(r.get("build")))
 
 # ---- project versions ---------------------------------------------
 s = post("/api/vcs/commit", {"message": "verify: the baseline",

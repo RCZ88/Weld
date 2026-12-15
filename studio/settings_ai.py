@@ -317,12 +317,49 @@ def settings_ai_prompt(storage, body=None) -> dict:
             "sections": known}
 
 
+def _settings_current(storage, section: str, scope: str):
+    """The value a section/scope carries RIGHT NOW - the dry-run preview's
+    'was' side. Anything unreadable reports as None (unknown), never a
+    made-up blank that would fake a diff."""
+    try:
+        sc = scope if scope != "global" else ""
+        if section == "styleLock":
+            for row in storage.list_locks():
+                if (row.get("scope") or "") == sc:
+                    return row.get("body") or ""
+            return ""
+        key = _scope_key_for(section)
+        if key:
+            for row in storage.list_scope_settings():
+                if (row.get("scope") or "") == sc and row.get("key") == key:
+                    return row.get("value")
+            return None
+        st = storage.get_settings() or {}
+        if section == "engine":
+            return {"llmEnabled": bool(st.get("llmEnabled")),
+                    "autoCompile": bool(st.get("llmAutoCompile")),
+                    "provider": st.get("llmProvider") or "ollama",
+                    "model": st.get("llmModel") or "",
+                    "endpoint": st.get("llmEndpoint") or ""}
+        if section == "exportMirror":
+            return {"dir": st.get("exportMirrorDir") or "",
+                    "enabled": bool(st.get("exportMirror"))}
+    except Exception:
+        return None
+    return None
+
+
 def settings_ai_apply(storage, body=None) -> dict:
     """Apply a db.settings.v1 document (or a list of section rows).
 
     Validates every row BEFORE touching anything, applies the good ones,
     and reports every refusal with a reason — one bad row never blocks
     the rest, and nothing is dropped silently.
+
+    `dry_run: true` applies NOTHING: every planned row comes back with
+    its current value and whether it would change, so an inline paste
+    well can show the operator exactly what "apply" means before it
+    happens. This is the preview half of the AI paste integration.
     """
     raw = body.get("doc") if isinstance(body, dict) else body
     if raw is None and isinstance(body, dict):
@@ -386,7 +423,24 @@ def settings_ai_apply(storage, body=None) -> dict:
             continue
         plan.append((section, scope, value, i))
 
-    # ---- apply pass (validated rows only)
+    # ---- apply pass (validated rows only) — or the dry-run preview pass
+    if body.get("dry_run") if isinstance(body, dict) else False:
+        preview = []
+        for section, scope, value, i in plan:
+            cur = _settings_current(storage, section, scope)
+            if value is None:
+                would = cur is not None and cur != "" and cur is not False
+                action = "would clear"
+            else:
+                would = (json.dumps(cur, sort_keys=True, default=str)
+                         != json.dumps(value, sort_keys=True, default=str))
+                action = "would save"
+            preview.append({"index": i, "section": section, "scope": scope,
+                            "action": action, "current": cur,
+                            "value": value, "wouldChange": bool(would)})
+        return {"ok": True, "dryRun": True, "preview": preview,
+                "refused": refused,
+                "sections": [p["section"] for p in preview]}
     for section, scope, value, i in plan:
         label = f"{section}@{scope}"
         try:

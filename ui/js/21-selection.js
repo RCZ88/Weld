@@ -131,6 +131,10 @@
     if (i < 0) state.selection.push(pid); else state.selection.splice(i, 1);
     renderSelectBar();
     document.querySelectorAll(`.sel-box[data-pid="${pid}"]`).forEach(b => { b.checked = state.selection.includes(pid); });
+    // (2026.12.15-2) The palette card's RESTYLE-THE-SELECTION button rides
+    // the selection count, and this fast path skips renderAll - repaint the
+    // small card so the button appears/disappears with the ticks.
+    if (typeof renderPalettes === 'function') { try { renderPalettes(); } catch {} }
   }
   /** One action over the whole selection. Each asset is handled on its own,
    *  so one refusal does not abandon the rest. */

@@ -52,6 +52,7 @@
       textures: (state.textures || []),
       blockPlan: state.blockPlan || null,
       blockShape: !!state.blockShape,
+      botany: !!state.botanyAsk,
     };
     if (API.LIVE) {
       try {
@@ -157,6 +158,10 @@
     state.promptText = text;
     const well = document.getElementById('prompt-peek-well');
     well.textContent = text || '—';
+    // (2026.12.6-6) Regenerating is the documented way out of manual edits,
+    // so the edited twin is retired here: a fresh compile always wins back
+    // the text, and the EDIT badge resets with it.
+    exitPromptEditMode(true);
     const tok = Math.round(text.length / 4);
     const offline = state.promptInfo && state.promptInfo.offline;
     badge.textContent = !tok ? '— TOK'
@@ -169,5 +174,87 @@
     // the badge right here, next to the prompt it measures.
     renderVerifier(state.promptInfo);
     renderLockWarning(state.promptInfo);
+    // The mismatch warning lives on the verifier's doorstep too: the prompt
+    // is where a wrong grammar hurts, so the warning is where the prompt is.
+    renderVerifierMismatch();
+  }
+
+  /* -------------------------------------------------------------------
+   * (2026.12.6-6) THE MISMATCH LINE ON THE VERIFIER - the TRACK card in
+   * SETUP carries the full warning with its buttons; this is the one-line
+   * echo beside the prompt itself, because a wrong grammar is a prompt
+   * problem before it is anything else. Clicking it jumps to the card.
+   * ------------------------------------------------------------------- */
+  function renderVerifierMismatch() {
+    const host = document.getElementById('verify-mismatch');
+    if (!host) return;
+    const mm = trackMismatch(getActiveProject());
+    if (!mm) { host.classList.add('hidden'); host.innerHTML = ''; return; }
+    host.classList.remove('hidden');
+    host.innerHTML = `
+      <button class="w-full flex items-center gap-1.5 px-2 py-1 rounded-lg bg-amber-400/10 hover:bg-amber-400/20 border border-amber-400/30 text-left tactile-btn" id="verify-mm-jump">
+        <span class="material-symbols-outlined text-[12px] text-amber-300 shrink-0">warning</span>
+        <span class="font-mono text-[9.5px] text-amber-300 leading-snug">Prompt carries the <span class="text-zinc-100">${escapeHtml(TRACK_LABELS[mm.pinned] || mm.pinned)}</span> grammar, but the source declares <span class="text-zinc-100">${escapeHtml(TRACK_LABELS[mm.detected] || mm.detected)}</span> — nothing is blocked; click to switch.</span>
+      </button>`;
+    const jump = document.getElementById('verify-mm-jump');
+    if (jump) jump.onclick = async () => {
+      const p = getActiveProject();
+      if (!p) return;
+      try {
+        await setTrackOf(p, mm.detected);
+        await refreshPromptPreview();
+        toast('TRACK SWITCHED', `${p.name} pinned to ${TRACK_LABELS[mm.detected]} — the prompt now matches the source.`, 'ok');
+      } catch (err) { toast('TRACK FAILED', err.message, 'err'); }
+    };
+  }
+
+  /* -------------------------------------------------------------------
+   * (2026.12.6-6) PROMPT EDIT MODE - the prompt is not locked. EDIT swaps
+   * the read-only <pre> for a textarea; the badge says MANUAL EDITS;
+   * COPY FULL and RUN AI use the edited text; regenerating overwrites.
+   * ------------------------------------------------------------------- */
+  function promptEditMode() { return !!(state.promptEdited === true); }
+  function enterPromptEditMode() {
+    const pre = document.getElementById('prompt-peek-well');
+    const ta = document.getElementById('prompt-edit-well');
+    const note = document.getElementById('prompt-edit-note');
+    if (!pre || !ta) return;
+    if (!pre.classList.contains('hidden') || state.promptText) {
+      // Seed the textarea with whatever the operator could see or copy.
+      ta.value = state.promptText || pre.textContent || '';
+    }
+    pre.classList.add('hidden');
+    ta.classList.remove('hidden');
+    if (note) note.classList.remove('hidden');
+    state.promptEdited = true;
+    const badge = document.getElementById('prompt-token-badge');
+    badge.textContent = 'MANUAL EDITS';
+    badge.className = badge.className.replace(/ text-(amber|zinc|emerald)-[0-9]{3}/g, '') + ' text-amber-300';
+    const lbl = document.getElementById('edit-prompt-label');
+    const ico = document.getElementById('edit-prompt-icon');
+    if (lbl) lbl.textContent = 'DONE';
+    if (ico) ico.textContent = 'check';
+    ta.focus();
+  }
+  function exitPromptEditMode(silent) {
+    const pre = document.getElementById('prompt-peek-well');
+    const ta = document.getElementById('prompt-edit-well');
+    const note = document.getElementById('prompt-edit-note');
+    if (ta) ta.classList.add('hidden');
+    if (note) note.classList.add('hidden');
+    if (pre && state.promptEdited) pre.classList.remove('hidden');
+    const wasEdited = state.promptEdited;
+    state.promptEdited = false;
+    const lbl = document.getElementById('edit-prompt-label');
+    const ico = document.getElementById('edit-prompt-icon');
+    if (lbl) lbl.textContent = 'EDIT';
+    if (ico) ico.textContent = 'edit';
+    if (wasEdited && !silent) toast('PROMPT RESTORED', 'The compiled prompt is back — regenerate any time.', 'ok');
+  }
+  function currentPromptText() {
+    const ta = document.getElementById('prompt-edit-well');
+    if (state.promptEdited && ta && document.activeElement === ta) return ta.value;
+    if (state.promptEdited && ta && ta.value) return ta.value;
+    return state.promptText || '';
   }
 

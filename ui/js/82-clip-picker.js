@@ -266,8 +266,10 @@
     const chip = document.getElementById('anim-chip-btn');
     if (!chip) return;
     chip.addEventListener('click', e => {
-      // The native <select> still lives inside the chip: let clicks that
-      // land on it open the dropdown, everything else opens the picker.
+      // (2026.12.15-2) The native <select> is permanently hidden now, so
+      // EVERY click on the chip is a door to the real picker - clicking
+      // the middle of the chip used to fall on the select and open the
+      // browser's default dropdown instead. The guard stays for safety.
       if (e.target.closest('#anim-clip-select')) return;
       const p = getActiveProject();
       const clips = clipsOf();

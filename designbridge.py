@@ -1266,6 +1266,26 @@ def export_glb(doc, path):
     for i, kids in children_of.items():
         if kids: nodes[i]["children"] = kids
 
+    # Child node translations are PARENT-RELATIVE (pivot - parent_pivot);
+    # roots keep their absolute pivot. glTF composes a child's transform on
+    # top of its parent's, so an absolute pivot on a child would double-count
+    # the parent's offset and displace every nested bone (the round-2 D1
+    # finding: same source bytes, two different GLBs depending on which door
+    # produced them, because only the studio download doors patched the
+    # bytes afterwards). The vertices are already pivot-relative
+    # (_pack_mesh), so with this rule the composed world translation equals
+    # bones[].pivot for every bone - the same transform the studio viewport
+    # applies (05-stage-core.js "the same transform the GLB exporter needs")
+    # and the engine JSON declares. One producer, one truth: the CLI, the
+    # on-disk exports/ cache and every download door now emit the same,
+    # composition-correct bytes (round 4).
+    for i, kids in children_of.items():
+        for c in kids:
+            bone = doc.bones[nodes[c]["name"]]
+            pp = doc.bones[bone.parent].pivot
+            nodes[c]["translation"] = [
+                float(bone.pivot[k] - pp[k]) for k in range(3)]
+
     gltf = {
         "asset": {"version": "2.0", "generator": "DesignBridge"},
         "scene": 0, "scenes": [{"nodes": roots}],
@@ -4916,7 +4936,13 @@ def _anim_clip_report(doc, an, width=58):
         for a, b in zip(rk, rk[1:]):
             swing = max(abs(b.rot[i] - a.rot[i]) for i in range(3))
             if swing > biggest[0]:
-                biggest = (swing, bn, a.t, b.t, b.ease or a.ease or "linear")
+                # Playback eases a span by its START key's ease (_baked here,
+                # sampleBone in the viewport): the report describes the same
+                # span, so it must name the same ease. The old form printed
+                # the closing key's ease, which for Fixture B named in_out
+                # for the span that actually plays linear (round-3 finding
+                # N2 - display only, the JSON always carried the truth).
+                biggest = (swing, bn, a.t, b.t, a.ease or "linear")
     if biggest[0] >= 5:
         L.append(f"      biggest swing: {biggest[1]} {biggest[0]:.0f} deg "
                  f"(t={biggest[2]:.2f} -> {biggest[3]:.2f}, ease={biggest[4]})"

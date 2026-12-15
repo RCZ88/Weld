@@ -35,6 +35,28 @@ the door refusals (paste door, plan preview AND apply), the scope override
 prompt door teaching the rule, the self-check failing a prim document, and
 the context package carrying the policy + the classification table.
 
+THE WORLD-OPS EXPRESSION LANGUAGE (2026.12.6-5) - the silent-mis-evaluation
+fix, one suite:
+
+  python3 checks/test_world_expr.py   # 52 checks, no server needed
+
+The operator's report: a coffee-mug world reply "generates a bunch of glass
+... glitches [that] spawn like an infinite amount of things" - blocks that
+were NOT from the JSON. Root cause: the expression tokenizer QUIETLY DROPPED
+every character it did not know, so "10+round(cos($a)*5)" evaluated as
+"10+$a*5" - a diagonal of glitch blocks marching across the canvas. The
+suite proves the math functions (round floor ceil abs min max sqrt, sin/cos/
+tan in DEGREES), the LOUD refusal of unknown text (Math.round, pow, ^, an
+unmatched bracket, arity errors, division by zero), nearest-cell coordinate
+rounding everywhere, text lets (a material by loop variable), undeclared
+materials counted and warned in the compiled preview card, the mug ring
+landing within radius of its centre with preview==apply counts, old
+documents still parsing exactly as before, the loop guardrails (step 0 now
+REALLY refuses - the or-chain swallowed it - repeat times 0 places nothing,
+the stuck while, the expansion ceiling), validate_world naming a
+light zone outside the canvas with the repair op, and the world prompt
+teaching all of it.
+
 self_check_source dry-runs every design document (a raw file, fenced
 blocks, a {"sources":[...]} file, or a plan's compile steps) through the
 REAL compiler: PASS/FAIL per document, the diagnostics, bounds and part

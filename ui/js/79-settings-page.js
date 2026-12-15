@@ -866,6 +866,38 @@
         'ok');
     });
     setPaintExportResolved();
+
+    /* (2026.12.15-1) THE INLINE AI ROUND-TRIPS - every section card gets
+     * its paste well, INSIDE the card, addressed to exactly that card's
+     * sections at THIS scope. No modal round trips, no cross-card
+     * contamination: the preview runs the real applier dry, and apply
+     * goes through the same /api/settings/ai/apply as the whole-page
+     * door. The chip row (data-set-ai) remains the copy door; the well
+     * is the paste half, living where the setting lives. */
+    host.querySelectorAll('[data-set-ai]').forEach(chip => {
+      const card = chip.closest('.rounded-2xl') || chip.closest('div');
+      if (!card || card.querySelector('.ai-paste-mount')) return;
+      const secs = (chip.dataset.setAi || '').split(',').map(s => s.trim()).filter(Boolean);
+      if (!secs.length) return;
+      const mount = document.createElement('div');
+      mount.className = 'ai-paste-mount mt-0.5';
+      card.appendChild(mount);
+      aiPasteWell({
+        mount,
+        kind: 'settings',
+        section: secs[0],
+        sections: secs,
+        scope: _setSel || 'global',
+        hint: 'Copy this card\u2019s prompt, paste the AI\u2019s reply here - a bare value for this card works too - and preview the exact change before it lands.',
+        onApplied: async () => {
+          await paintSettingsRail();
+          if (_setSel !== SET_ENGINE) await paintSettingsScope(_setSel);
+          else if (typeof loadSettingsIntoForm === 'function') {
+            try { await loadSettingsIntoForm(); } catch {}
+          }
+        },
+      });
+    });
   }
 
   /** The draft budget the buttons/selects are holding right now. */

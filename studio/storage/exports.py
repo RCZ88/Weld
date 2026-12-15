@@ -24,7 +24,7 @@ from pathlib import Path
 from urllib.parse import unquote, urlparse
 
 from studio.blockshape import shape_json
-from studio.compile_bridge import compile_source, db_core, export_artifacts, fix_glb_child_pivots
+from studio.compile_bridge import compile_source, db_core, export_artifacts
 from studio.dsl import detect_kind_from_source
 from studio.payload import _slot_payload, mesh_payload
 
@@ -423,11 +423,14 @@ class ExportMixin:
             if not p.is_file():
                 continue
             blob = p.read_bytes()
-            # Every nested rig exports with its children displaced; repaired
-            # here on the way out so a download is correct in Blender and in
-            # the engine alike. See fix_glb_child_pivots.
-            if p.suffix.lower() == ".glb":
-                blob = fix_glb_child_pivots(blob)
+            # GLB note (round 4): export_glb now writes child bone
+            # translations parent-relative (pivot - parent_pivot) at the
+            # single producer, so the CLI, this on-disk cache and every
+            # download door emit the same composition-correct bytes without
+            # any door-side rewrite. The old patch (fix_glb_child_pivots)
+            # assumed absolute translations and would double-correct today's
+            # bytes; it is kept in compile_bridge.py as a rollback asset and
+            # is intentionally no longer called here.
             out[p.name] = blob
         return out
 
@@ -629,10 +632,17 @@ class ExportMixin:
         except Exception as exc:
             return {"ok": False, "error": str(exc), "kind": "none"}
         if not result.ok:
+            # A FAIL with zero syntax errors is a GEOMETRY fail (a floating
+            # flora part, a disconnected structure): saying "0 compile
+            # errors" would read as a contradiction instead of the verdict.
+            why = (f"{result.errors} compile error(s) - nothing to display."
+                   if result.errors else
+                   f"geometry verdict {getattr(result, 'verdicts', {}).get('geometry', 'FAIL')}"
+                   " - the shapes do not connect; the report says where.")
             return {
                 "ok": False,
                 "kind": result.kind,
-                "error": f"{result.errors} compile error(s) - nothing to display.",
+                "error": why,
             }
         if result.kind == "texture":
             return {"ok": True, "kind": "texture", "triangles": 0,

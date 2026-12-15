@@ -19,8 +19,10 @@
  *                      real COPY button (which prompt for which round).
  *   3. RUN THE PLAN    paste the AI's strata.plan.v2 in the Plan
  *                      Studio and walk it page by page.
- *   4. SEND THE REPORT copy the report the plan produced, so the next
- *                      plan starts from data instead of questions.
+ *   4. SEND THE REPORT copy the SESSION CONTEXT the round produced
+ *                      (full report + earlier rounds + the contracts),
+ *                      so the next plan starts from data instead of
+ *                      questions - and lands in the same session.
  *
  * The card lives at the TOP of the AUTOMATE surface - the AI workflow's
  * home - and THE CONTEXT BUILDER is inside it, not behind a dialog: the
@@ -182,7 +184,7 @@
         </button>
         <button type="button" id="ail-step4" class="flex items-center gap-1.5 px-2 py-1.5 rounded-xl bg-white/[0.06] hover:bg-white/[0.14] border border-white/[0.12] font-mono text-[9.5px] font-bold text-zinc-200 tactile-btn text-left">
           <span class="w-4 h-4 rounded-full bg-white/90 text-zinc-950 text-[9px] font-bold flex items-center justify-center shrink-0">4</span>
-          <span class="min-w-0">SEND THE REPORT<span class="block text-[8px] font-semibold text-zinc-500 normal-case">the report goes back</span></span>
+          <span class="min-w-0">SEND THE REPORT<span class="block text-[8px] font-semibold text-zinc-500 normal-case">the session context goes back - rounds continue</span></span>
         </button>
       </div>
       <div class="rounded-xl bg-black/25 border border-white/[0.06] p-2.5 flex flex-col gap-1.5">
@@ -232,9 +234,16 @@
     });
     card.querySelector('#ail-step4').addEventListener('click', () => {
       if (typeof planState !== 'undefined' && planState) {
-        if (typeof copyPlanStatus === 'function') copyPlanStatus();
+        if (planState.sessionId && typeof sessionsCopyContext === 'function') {
+          sessionsCopyContext();
+        } else if (typeof copyPlanStatus === 'function') {
+          copyPlanStatus();
+        }
+      } else if (typeof activeSessionId !== 'undefined' && activeSessionId
+                 && typeof openSessionRunner === 'function') {
+        openSessionRunner(activeSessionId);
       } else {
-        toast('NO REPORT YET', 'Run a plan first (move 3) — then the report'
+        toast('NO REPORT YET', 'Run a plan first (move 3) - then the session context'
           + ' copies from here.', 'warn');
         if (typeof openPlanStudio === 'function') openPlanStudio('execute');
       }

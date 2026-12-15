@@ -4,6 +4,568 @@ Versions are `YYYY.MM.DD-N` (N = subversion within the day). The same
 stamp shows in the UI header, `/api/health`, and `/api/changelog`, so
 "which build is running?" always has one answer.
 
+## 2026.12.15-2 — the library navigator, the playback rack, and MULTI-EDIT
+
+### The problem this version is about
+
+The operator's round report, verbatim in essence:
+
+1. "new assets aren't added to the file system. IT IS NOT SHOWING ON THE
+   FOLDER SYSTEM. it is there when we search using the keyword on Ctrl+F
+   but it doesn't show" + "when the thing just loaded, it SHOULD DIRECT
+   THE VIEW OF THE FOLDER TO IT."
+2. "the search bar feature of the side left thing should not just
+   display the thing and remove all — it should keep it as it is and
+   just show the items surrounding it. Only direct me to it without
+   removing the others from the view."
+3. "the selection of the animation, when you don't click on the icon it
+   still opens the default popup."
+4. "we still haven't got the time player thing with the proper timeline
+   draggable thing, like the ones on YouTube — that line thing."
+5. "the minimize and the close button is in a lot of the UI still
+   overlapping the other stuff — make sure it doesn't overlap anything
+   on any and all of the UI." + "is the applying of the palette working?"
+6. "I would like you to work on the FEATURE OF MULTIPLE SELECT then BE
+   ABLE TO MULTIPLE EDIT — select multiple things to be editing and
+   changing. It doesn't have to be edit, it can be like fix or stuff in
+   that area."
+7. "WHY IS THE BOTTOM BAR HAVING THE SWITCH FEATURE OF THE OTHER
+   FEATURES? NO DUPLICATION of the same features with multiple different
+   buttons on different places. The viewing point on the center bottom
+   bar can be collapsed into something so we can fit more features like
+   THE PLAYBACK. Make it a proper and intentional and PROFESSIONAL
+   DESIGN SYSTEM."
+
+### A. The library navigator — search that directs, and the reveal on load (`93-library-nav.js`, new)
+
+- **THE ROOT CAUSE OF THE INVISIBLE ASSET, found by driving the real
+  app:** a fresh asset lands UNFILED (empty folder), and a scoped
+  library (`inScope`, 15-render.js) dropped everything outside the
+  active workspace root — so a new asset existed (Ctrl+F searches all
+  of `state.projects`) but never rendered in the folder tree. An
+  unfiled asset is now NEVER hidden by the scope: it renders at the
+  tree's root under the Unfiled marker, scoped or not, so a new thing
+  is never invisible and can be dragged into the project.
+- **THE PLAN RUNNER'S REFRESH IS UNCONDITIONAL** (48-plan-runner.js): a
+  response without `projects` used to leave the tree silently stale
+  until reload. Missing payload = fetch the fresh bootstrap, then
+  paint. Plus the creation diff (before/after ids) directs the tree to
+  whatever the round created.
+- **THE REVEAL ON LOAD — `revealNewAssets(ids)`**: every creation path
+  funnels through `afterMutation` (16-crud.js now captures the library
+  before applying the response) or the plan runner, and the tree is
+  DIRECTED to the first new asset: folder path un-collapsed, the
+  folder's chunk expanded past it if the sort would hide it beyond the
+  120-card window, a date filter that would hide it cleared WITH A
+  TOAST (loud, not silent), the flash ring, and the NEW dot. When a
+  round creates several, the toast says how many and which one is
+  showing.
+- **THE INLINE NAVIGATE BAR** (the left pod's search button): typing
+  NEVER filters the tree — matches wear quiet amber rings, the current
+  match wears the accent ring and is scrolled to with its neighbours
+  intact (the "keep it as it is" contract), Enter/Shift+Enter/arrow
+  keys walk the matches, the count chip says `3/17`, Esc clears.
+  Moving to a match un-collapses only its folder path and expands only
+  its chunk. The deep FIND modal (versions, folders, source lines)
+  keeps Ctrl+F and its result-click still reveals inside the tree.
+
+### B. The playback rack — the YouTube line, for real (index.html + 05-stage-core.js)
+
+- **The dock's centre belongs to playback.** The scrubber was literally
+  2px wide at 1600px — crushed behind the mode rail and the camera
+  cluster. It is now 520-570px wide at every width from 1280 up.
+- **A real video-player bar**: play/pause, the clip chip, the current
+  time in milliseconds, the WIDE draggable timeline (fat ~21px hit
+  area, 5px visible line, white gradient fill, a knob that swells
+  1.35x under the pointer), the key-tick row and the event diamonds on
+  it, the total time, speed, FX, SFX. Hover anywhere for the exact
+  time (the rack's readout chip); drag anywhere to scrub.
+- **The timeline is a real slider**: `role="slider"` + `tabindex="0"`,
+  arrow keys nudge ±50ms (Shift = ±25% of the clip), Home/End jump,
+  focus ring for discoverability.
+- **THE CLIP CHIP OPENS THE REAL PICKER FROM ANYWHERE ON IT.** The
+  native `<select>` used to be un-hidden across the chip's middle, so
+  a click there opened the browser's default dropdown instead of the
+  custom clip picker. The select is now permanently hidden (kept for
+  programmatic compatibility), the label always names the live clip
+  (`idle ↻`), and the whole chip is the door.
+
+### C. The bottom dock — one home per feature, playback in the middle
+
+- **THE MODE RAIL IS GONE FROM THE DOCK.** BUILD/SCENE/WORLD/AUTO
+  duplicated the header's mode chip (which opens the same four
+  surfaces), the right slab's CAD/AUTO control, and the A key — three
+  doors to one feature on a bar that needed the width. The chip is the
+  canonical switcher; `_paintModeRail` survives as the one painter of
+  "which surface is live" for the chip and the slab.
+- **THE CAMERA CLUSTER COLLAPSED INTO ONE VIEW BUTTON** that opens a
+  popover with the same buttons (same ids, same wiring — nothing
+  relearned): ISO/FRONT/SIDE/TOP, LIT, wireframe, auto-rotate, floor,
+  reset. The button names the live preset (VIEW · SIDE). Keyboard
+  1/2/3/4, W/L/R/G/F unchanged. Outside click and Esc close it.
+- Layout verified at 1280/1366/1920/2560: no overflow, the scrubber
+  541-570px at the narrow widths.
+
+### D. The window controls never sit on content — measured, not assumed
+
+- **`dbWinReserveCorner`** (73-windows.js): after the fixed minimize/
+  close pair attaches — and again every time the popup is shown, its
+  innards rebuilt, or the modalIn motion settles (240ms re-run; geometry
+  measured mid-animation is the wrong geometry) — the REAL cluster
+  rectangle is measured against the card's top rows and every
+  header-like row that reaches into the corner gets
+  `.db-win-clear` (86px of reserved padding, `!important` against the
+  Tailwind runtime's injection order). The pair itself tightened to
+  24px buttons in a 30px band.
+- **Every show path re-measures**: the registry observers watch class
+  flips now (a popup's SHOW is a class change, which the old
+  childList-only observers never saw), and the static popups wired
+  while hidden (animate, palette sheet, …) get the same show-watch —
+  the animate modal's button group was the bug that proved the gap.
+- Browser-verified on find, settings, branch map, versions, animate,
+  intake and the multi-edit modal: ZERO interactive elements under the
+  cluster on any of them.
+- (Found and fixed a round-older bug on the way: a CSS comment
+  containing `px-*/pr-*` terminated itself early and silently dropped
+  two rules from the sheet — the "embedded comment terminator" scan is
+  now part of the round's checks.)
+
+### E. MULTI-EDIT — multi-select then edit/fix/change, first-class
+
+- **The selection bar carries a MULTI-EDIT button** (30-selbar.js):
+  tick assets (or ctrl-click cards, or tick folders), and the bar's
+  accent button opens the whole batch menu aimed at exactly the ticked
+  set (folders expand to their contents). It used to hide behind the ⋯
+  menu as "SELECT BATCH PROCESSES…".
+- **The modal is titled what it is**: MULTI-EDIT — N ASSETS, with all
+  fifteen processes (fix, custom edit, restyle, map textures,
+  customize JSON, animate, add missing animations, copy contents,
+  lint, resize, batch prompt, rename, export, delete).
+- **RESTYLE WITH THE ACTIVE PALETTE** (new op): the active region's
+  palette becomes the style lock for the restyle round, prefilled —
+  "apply the palette to these" without retyping a word.
+- **The palette card bridges to the selection too** (37-palettes.js):
+  with assets ticked, every region row grows RESTYLE THE N SELECTED
+  WITH THIS, which opens the same round prefilled. The palette
+  repaints on every tick (the checkbox fast path now refreshes it).
+
+### F. The palette truth, said out loud
+
+- Activating a region now answers with what it actually does: "N named
+  colours ride every prompt from now on. It does not recolor existing
+  revisions: tick assets and RESTYLE them with it, or run a prompt
+  round." The old toast ("N named colours in the prompt") is exactly
+  the silence that read as "applying the palette not working."
+- `afterMutation` refreshes palettes and asset meta (they ride the
+  library; a palette saved in a round is instantly usable, no stale
+  "No regions yet").
+
+### G. Build-stamp hygiene (the checks that were quietly lying)
+
+- `window.DB_BUILD` was still `2026.12.6-5` in index.html while the
+  chip said 12.15-1 — the e2e pin agreed with the STALE stamp, so the
+  suite was green against the wrong truth. Both now say 2026.12.15-2,
+  and one script tag still carrying `?v=2026.12.6-6` is bumped too.
+- The build comparisons in `e2e_test_2026.12.5-{2,3,4}.py` were LEXICAL:
+  `"2026.12.15-2" >= "2026.12.5-4"` is false ( `'1' < '5'` ), so the
+  same suite passes on the 5th of a month and fails on the 15th. All
+  three now parse `YYYY.MM.DD-N` into sortable tuples.
+- The offline-sheet generator knows `h-9` (2.25rem) and the
+  `ai-paste-mount` marker class now — both were flagged unrecognized
+  since the last round.
+
+### Checks
+
+Fresh workspace, live server: `verify_all` 40/40 · `verify_v33` 55/55 ·
+`verify_v32` 40/40 · `e2e_test_2026.12.5-2` 41/41 · `-3` 32/32 · `-4`
+16/16 · `test_world_expr` 52/52 · geometry policy, model prims, prompt
+ops, filing options all green · `patch_tailwind_fallback --check` exits
+0 (with the two new tokens) · `--audit` 4/4 revisions agree · favicon
+routes serve real bytes · no missing local asset references · the
+undefined-call scan reports nothing new from the round's files.
+Browser-driven at 1280/1366/1920/2560: boot paints with ZERO console
+errors; the pairwise overlap scan counts 61/59/52/48 against the
+shipped -1 build's 60/59/52/48 on equivalent state — the same
+pre-existing patterns (the hardware panel's detach/profiler buttons
+near the tabs strip, the scene toolbar's fresh-chip), nothing this
+round added. The frozen-in-time suites v24/v25/v26 (which pin exact
+2026.12.2-3 build ids) and v27's "manifest carries the resolved def"
+fail exactly as they do on the shipped -1 build — pre-existing, not
+this round's.
+
+### Files touched
+
+Frontend: `ui/js/93-library-nav.js` (new), `ui/js/15-render.js`,
+`ui/js/16-crud.js`, `ui/js/21-selection.js`, `ui/js/30-selbar.js`,
+`ui/js/37-palettes.js`, `ui/js/48-plan-runner.js`, `ui/js/05-stage-core.js`,
+`ui/js/51-automate-panel.js`, `ui/js/70-selbatch.js`, `ui/js/73-windows.js`,
+`ui/js/82-clip-picker.js`, `ui/index.html`, `ui/css/studio.css`,
+`ui/css/studio.tailwind.css`.
+Backend: `studio/http_api.py` (BUILD_ID only).
+Tools/checks: `tools/patch_tailwind_fallback.py`,
+`checks/e2e_test_2026.12.5-2.py`, `checks/e2e_test_2026.12.5-3.py`,
+`checks/e2e_test_2026.12.5-4.py`.
+
+## 2026.12.15-1 — continuous sessions, the physics layer, and the inline AI round-trip
+
+### The problem this version is about
+
+Three operator demands:
+
+1. "Once you're done with one request, you're not able to group and
+   continue to the other... it needs to be able to handle multiple
+   rounds... unless the AI specifies that it's done."
+2. "Give a context of how long everything will be — a few thousand lines,
+   15,000 lines is ridiculous. It needs to be in phases: multiple back
+   and forth, not everything at once."
+3. "The JSON settings — colour style, animation, palette — the paste AI
+   thing is very much separate from the main configuration UI... the
+   paste shouldn't just be for all of it, it can be specific for certain
+   parts... this applies to ALL generate-ai-prompt and response pasting."
+   Plus: research the physics that is actually useful for these games and
+   3D modelling, and put it to work.
+
+### A. Continuous automation sessions (the multi-round container)
+
+- **`studio/storage/sessions.py`** (new): `sessions`, `session_rounds`
+  and `session_events` tables — server-authoritative persistence keyed
+  by the plan's own `taskGroupId`. Rounds are append-only and immutable
+  (a rerun is a new round); completion is never inferred from a plan
+  finishing its steps.
+- **`/api/sessions`** (new route, one action-based door): list / get /
+  create / round_start / round_finish / status / rename / summary /
+  archive / unarchive / complete / reopen / context / context_prompt.
+- **`studio/sessionloop.py`** (new): the relay protocol —
+  `read_session_directive` (the plan's `session.status` =
+  continue|complete, absent = continue) and `session_context_prompt`
+  (the copy-back package: identity + earlier-round summaries + the
+  COMPLETE latest report + the continuation, phased-delivery and
+  completion contracts).
+- **The runner's dead end became the continuation composer**
+  (`91-sessions.js`, new; hooks in `48-plan-runner.js`): the session
+  header rides the pages rail; ask/relay stops update the session's live
+  status (waiting_for_human / waiting_for_relay / running); a finished
+  round lands on the ROUND screen — timeline of collapsible round cards
+  (view plan / view full report / answers), COPY SESSION CONTEXT FOR THE
+  AI (recommended) + COPY LATEST REPORT (compat), and the composer:
+  paste the AI's next plan → PREVIEW (validated by the real runner,
+  priced by the phase budget) → RUN NEXT ROUND, all inside the same
+  session. taskGroupId routing follows the spec: same id joins, absent
+  id inherits (announced), different id never silently joins (dialog).
+- **Completion**: the AI's `session.status=complete` shows a banner with
+  its summary — the operator confirms (COMPLETE THE SESSION / KEEP IT
+  OPEN). Explicit operator complete/reopen/archive always available;
+  history is kept, reopening records a resumed event.
+- **The AUTOMATE surface gains the SESSIONS navigator**: every session
+  with status chip (pulsing while waiting_for_ai), rounds count, last
+  round result; open / new / refresh; sessions survive reload
+  (server-side) and restore into the runner. The AI LOOP card's move 4
+  now sends the session context.
+- Plan prompts teach the protocol (MARK THE SESSION + PHASED DELIVERY:
+  one plan = one phase, ≈30 steps; "a 15,000-line everything-at-once
+  dump is a bug, not a virtue").
+
+### B. The physics layer (static structural analysis)
+
+- **`structurebridge.py`**: `physics_analysis(doc)` — per-cell mass
+  (form volume × material density), centre of mass, support polygon
+  (convex hull of ground cells) + tipping margin/stability ratio,
+  cantilever scan (per support-class reach limits: STD 2, SPAN/girder 4,
+  BRACKET/COLUMN/NON_LOAD 1), column crush (load vs material strength),
+  Archimedes buoyancy (declared `waterline=N`), and current drag
+  (declared `current=(dx,dz) strength=0-3`; porosity-aware projected
+  area, windward centroid arm, restoring lever measured along the push).
+  `physics_issues` feeds `validate()` (tipping/crush/drag can FAIL the
+  compile) and the report prints a PHYSICS section with every number.
+- Materials: optional `density=` / `strength=` on the material line;
+  ~40 texture keywords carry defaults (MAT_PHYSICS). The grammar prompt
+  documents the whole contract; **`PHYSICS_REFERENCE.md`** (new) records
+  the research grounding (Medieval Engineers / Teardown per-voxel
+  integrity, the support-polygon tipping rule, Archimedes, the 1/4
+  cantilever rule, the drag equation).
+- **Botany is physics-aware now**: the layer caught two real flaws in
+  the generated trees (a canopy leader crushing another cluster's kelp
+  droop at 3.7× strength; leaning/current-loaded crowns tipping small
+  root plates). Fixes: reaction wood (soft cells under load become
+  bark), anchor roots on the lean side and downstream, porosity-aware
+  drag, declared wood strength sized from the measured worst load, and
+  `waterline=`/`current=` riding the generated header.
+
+### C. The inline AI round-trip (paste lives IN the setting)
+
+- **`92-ai-paste.js`** (new): one component, `aiPasteWell`, two kinds —
+  `settings` (db.settings.v1 sections) and `stylespec` (the style spec's
+  palette / budget / prose). COPY PROMPT (section-scoped, carrying the
+  section's current values) → paste INLINE in the card → PREVIEW WHAT
+  CHANGES (real dry-run diff: current → incoming, refusals named) →
+  APPLY through the ONE applier. Bare values are addressed automatically
+  (plain text → text-kind sections, bare JSON → the section's value).
+- **`studio/settings_ai.py`**: `dry_run` on
+  `/api/settings/ai/apply` — validates and describes every row with its
+  current value and `wouldChange`, writes nothing.
+- **Settings page** (`79-settings-page.js`): every section card mounts
+  its well (styleLock, animLock, the scoped-defaults four, export
+  formats, export mirror) at the card's own scope. The modal door stays
+  for whole-document rounds.
+- **Style spec card** (`14-style-controls.js`): each spec block carries
+  its own well; a section not yet in the spec still gets its door in a
+  card footer (a fresh style needs the palette round most). The answer
+  is MERGED into the spec and the lock re-derived from the merged whole
+  — a palette round can never clobber the rules.
+- **`/api/style-prompt` POST {section, brief, current}**: section-scoped
+  prompts (`studio/guides.py style_section_prompt`) — palette / budget /
+  prose, each teaching only its schema with the current values inline.
+
+### Checks
+
+`checks/verify_v33_sessions_physics.py` (new): sessions lifecycle over
+HTTP (create/idempotent create/rounds immutable/context/context_prompt/
+complete/reopen/archive/events/directive protocol/unknown action), the
+directive parser, the plan prompt's protocol teaching, physics
+(hand-checkable COM, tipping/crush/cantilever/buoyancy/drag verdicts,
+porosity, sound build passes), physics-aware botany, and the paste
+integration (dry_run + refusals + section prompts). 55/55. Regressions:
+verify_v32 40/40, verify_all 40/40, geometry suites green, tailwind
+fallback check green.
+
+### Files touched
+
+Backend: `studio/storage/sessions.py` (new), `studio/storage/__init__.py`,
+`studio/sessionloop.py` (new), `studio/http_api.py`,
+`studio/settings_ai.py`, `studio/guides.py`, `studio/runbook.py`,
+`structurebridge.py`, `studio/botany.py`, `checks/verify_v33_sessions_physics.py` (new),
+`checks/verify_v32_type_control_and_nature.py` (physics-era fixtures),
+`PHYSICS_REFERENCE.md` (new).
+Frontend: `ui/js/91-sessions.js` (new), `ui/js/92-ai-paste.js` (new),
+`ui/js/48-plan-runner.js`, `ui/js/79-settings-page.js`,
+`ui/js/14-style-controls.js`, `ui/js/90-ai-loop.js`, `ui/index.html`,
+`ui/css/studio.css`, `ui/css/studio.tailwind.css`.
+
+## 2026.12.6-6 — type control, copy the problems, and the nature pipeline
+
+### The problem this version is about
+
+Two operator complaints, then an audit of the whole nature pipeline:
+
+1. "I don't think the automatic detection of type is working properly. It
+   renders, but it doesn't select the type properly - and I'm UNABLE TO
+   CHANGE those. The prompts shouldn't be locked. If it's not suitable,
+   just give a warning and let me proceed anyway - it might be the
+   system's fault, not mine."
+2. "I should be able to copy the error message RIGHT AWAY. Keep the fix
+   prompt feature."
+3. The audit: track-specific prompt generation (P0), a structural
+   topology validator (P0), botanical structure authoring (P1), a tree
+   family generator (P1), environmental growth (P1), gameplay-aware
+   validation (P1), an ecosystem composer (P2) and an LOD profiler (P2).
+
+### The root causes (found by running the studio, not by reading it)
+
+- A PINNED track silently overrode the document: paste a structure
+  document into an asset pinned MODEL and it compiled and rendered (the
+  compiler routes on the document's own first line) while every prompt
+  kept carrying the MODEL grammar. No warning anywhere.
+- The TRACK switcher worked but was buried (SETUP -> THIS ASSET ->
+  TRACK); the header pill displayed a type with no way to reach it.
+- The FLORA track existed in the compiler (florabridge.py, routed in
+  compile_source) with no button, label, prompt grammar or mesh payload -
+  a track the system supported that the operator could not pick, could
+  not prompt, and could not see.
+- AUTO detection read only the first line; prose before the document
+  left it resolving to MODEL.
+- The engineered prompt preview was a read-only <pre> - locked.
+- No copy path existed for a compiler report; only the fix prompt.
+
+### The fixes
+
+TYPE CONTROL - a warning, never a lock:
+- The MISMATCH WARNING: a pinned track that disagrees with the head
+  document is shown in the TRACK card, on the prompt verifier and at
+  step 1, each with one-click SWITCH TO <DETECTED> / LET THE DOCUMENT
+  DECIDE. Proceeding is always allowed; the prompt itself tells the AI
+  which grammar is in force and to flag the conflict rather than mix.
+- FLORA is selectable everywhere: track card, header pill, new-asset
+  dialog, intake split + filing selects, bulk guess, feature matrix,
+  context menu.
+- SMARTER AUTO, one rule on both sides: the declaration line still wins;
+  with none, a line-initial statement signature decides (structure ops,
+  flora parts, model bones/boxes...). studio/dsl.py is authoritative and
+  18-tracks.js mirrors it, so the client preview and the server verdict
+  never disagree. explain_kind_detection() says which rule fired.
+- THE PROMPT IS UNLOCKED: an EDIT toggle swaps the read-only preview for
+  a textarea; the badge says MANUAL EDITS; COPY FULL and RUN AI use the
+  edited text; regenerating overwrites, EDIT again restores.
+- The header pill names the track IN FORCE (AUTO says what it resolved
+  to) and is a door: one click opens SETUP, expands THIS ASSET, lands on
+  the TRACK card.
+
+COPY THE PROBLEMS - the handover without a round:
+- COPY PROBLEMS on the REPORT tab (the whole compiler report text) and on
+  the WHAT-NEXT fail card; COPY THE LIST in the errors modal (every
+  broken asset with counts). The fix-prompt doors are unchanged.
+
+P0 TRACK-SPECIFIC PROMPTS:
+- FLORA_GRAMMAR added and carried by every flora prompt; the flora base
+  prompt is built in the studio, never designbridge's generic prompt
+  (which teaches the CAD grammar - the exact cross-track contamination
+  the audit flagged). Flora gets its own shape budget (parts, not boxes
+  or layers).
+- The mismatch note travels in the prompt when pin and document disagree.
+
+P0 TOPOLOGY VALIDATOR (structurebridge):
+- Cell provenance: every cell remembers the source line that wrote it.
+- Conflicting assignments: a cell rewritten with different content is a
+  reported conflict naming both lines (the later write still wins).
+- COMPONENT CENSUS in the audit's own shape: "N component(s) detected, M
+  connected to ground, K floating", and per floating component the line,
+  an example cell, the NEAREST grounded cell and the suggested
+  correction.
+- ground_extend=N (0-8): the world-generation placement contract the tree
+  specs kept demanding, now a real, documented, validated header field,
+  echoed in the report.
+- GAMEPLAY section: measured player passages at ground level and the
+  largest clear rectangle ("can a leviathan pass" has a number).
+- LOD ESTIMATES: cells / merged columns / silhouette per level, labelled
+  as authoring-side estimates.
+- geometry_verdict() recognises the census phrasing (the READY gate
+  still fails floating geometry).
+
+P1 BOTANICAL MODE (studio/botany.py + the BOTANY card):
+- A species profile (palette, trunk, roots, branches, canopy,
+  environment, seed) compiles to a structure document whose every cell
+  is face-connected BY CONSTRUCTION - built on contacts measured against
+  cells_touch, not assumed: cube chains for roots/trunk/branches (cubes
+  touch on every face; columns never touch sideways), slab_half /
+  plate_quarter only as canopy shells (nothing may stand on a slab),
+  crown cubes between shell layers.
+- FAMILY: one profile -> the S/M/L/XL set with NON-LINEAR morphology
+  (XL: 6 roots, 3 whorls, +1 branch level, a third shell layer - never
+  "M x 2"), each variant compiled for real and judged by the real
+  validator; a family report, not a hope.
+- ENVIRONMENTAL GROWTH: current=(dx,dz) strength, water_depth, substrate
+  and light deform the tree deterministically at generation time - never
+  runtime animation. Substrate picks the root style when the profile
+  does not; water depth raises the stilts; the current drags branches,
+  canopies and root angles downstream.
+- The BOTANY card (structure track, SETUP -> THIS ASSET): spec textarea,
+  GENERATE (compiles through the standard door - real commit, real
+  report), FAMILY, and ASK THE AI FOR A SPEC (the model authors the
+  species profile; BOTANY_GRAMMAR travels with that round).
+
+THE FLORA TRACK, FINALLY WHOLE:
+- mesh_payload carries flora: 452-triangle trees render on the stage
+  with vertex colours (the compiler's own shading), one plant group,
+  pixel-space extents and a 1/16 scale note.
+- A FAIL with zero syntax errors now says "geometry verdict FAIL - the
+  shapes do not connect" instead of the contradictory "0 compile
+  errors".
+
+P2, PLANNED (ROADMAP.md): the ecosystem composer (species mix + density
++ spacing through the world builder) and the runtime LOD profiler
+(engine-side parity checks). The authoring halves - LOD estimates,
+gameplay clearance - shipped above.
+
+### Verification
+- checks/verify_v32_type_control_and_nature.py: 40/40 (detection,
+  prompt separation, mismatch note, ground_extend, census, conflicts,
+  6 species x 4 variants, flora payload).
+- checks/test_geometry.py 35/35; verify_v26 22/22; verify_v31 20/20;
+  verify_all 35 passed (the same 5 pre-existing failures as the
+  pre-change baseline - proven by stashing the round and re-running).
+- Browser walkthrough: mismatch warning + one-click switch, COPY
+  PROBLEMS (8,226 chars of report), prompt EDIT round trip, BOTANY
+  GENERATE (PASS, connected, full report), FAMILY (4 assets filed),
+  flora compile + stage render, pill-click door. Walkthrough assets
+  removed afterwards.
+
+## 2026.12.6-5 — the world-ops expression language: fixed, taught, and loud
+
+### The problem this version is about
+
+The operator's report: a coffee-mug world reply — one JSON built from the
+syntax, "a total of a thousand blocks or something like that" — came back
+as "a bunch of glass … glitches [that] spawn like an infinite amount of
+things … it's supposed to generate all of the things that are from the
+JSON syntax." The board generation was broken: the world filled with
+blocks that were not what the JSON said.
+
+### The root cause (found by reproducing it, not by reading it)
+
+The world-ops expression tokenizer was a `re.findall` over a whitelist of
+tokens — which **silently drops every character it does not recognise**.
+An AI writing the natural ring expression `10+round(cos($a)*5)` had
+`round`, `cos` and `sin` stripped and got `10+$a*5` instead: a diagonal of
+glitch blocks marching across the whole 2000-cell canvas at 150-block
+intervals. The prompt never taught functions, so the AI was
+off-contract — but the studio's own law ("invalid values are refused
+loudly, never silently clamped") applied to tokens too, and it was being
+broken silently. Two more silent approximations rode along: `at`
+coordinates TRUNCATED (`int(float(10.9))` → 10) instead of rounding, and
+a material the paste never declared rendered the DEFAULT GREY with
+nothing naming it — "a bunch of blocks that are not from my JSON."
+
+### The fix (one rule: the JSON is the truth, approximations must be loud)
+
+- **The language knows the math the ops need** (`studio/storage/worlds.py`):
+  `round floor ceil abs min max sqrt` and `sin cos tan` — **trig in
+  DEGREES**, the studio's own angle convention (the sun's az, the natural
+  `0..359` loop). A round tower is now one loop:
+  `"10+round(cos($a)*5)"`, and it draws a ring.
+- **Unknown text fails the WHOLE paste, loudly.** The tokenizer is a
+  full-coverage scanner: any character it cannot consume raises with the
+  offending residue named and the grammar restated — `Math.round($x)`,
+  `pow($a,2)`, `$x ^ 2`, `random()` are all refused instead of quietly
+  re-parsed into a different expression. Division by zero (both `/` and
+  `%`) and arity errors (`round(x, y)`) are ValueErrors with the fix in
+  the message, not crashes.
+- **One rounding rule, everywhere: nearest, halves up.** `_xyz`
+  coordinates, `_num` loop bounds and the `round` function all round
+  half-up (Python's banker's `round(2.5) == 2` is gone from the ops
+  path); a 1e-9 slack absorbs float noise so `sin(30)*5` (2.4999999996)
+  still lands on 3.
+- **`let` may set text** — documented since the language was written, but
+  a plain word always failed as "value is empty". `{"op":"let","var":
+  "$m","value":"clay_red"}` followed by `"mat": "$m"` now places the
+  named material.
+- **The loop guardrails actually fire**: `for` with an explicit
+  `"step": 0` was swallowed by an or-chain into the default `step 1`
+  (the "for with step 0 never ends" refusal was DEAD — `step.get("step")
+  or … or 1` eats a spelled-out zero); `repeat` with `"times": 0` ran
+  once instead of never. Both use None-checks now; the refusals are real.
+- **Undeclared materials are named before anything applies**: the
+  compiled preview card carries a distinct **"NOT FROM YOUR JSON"** line —
+  every undeclared name with its block count and the default colour it
+  would render, plus the fix (declare it in the document's `materials`
+  or pass `color` on the op). The data rides
+  `compileReport.undeclaredMaterials`; the warnings flow into the paste
+  card, the confirm card and `self_check_world.py`'s NOTE lines.
+- **`validate_world` names a light zone outside the canvas** with its
+  exact coordinates and the repair op (the live `untitled world` carried
+  `lamp1` at `[556, 9.5, -126]` under a documented `0..size-1` range and
+  nothing ever said so). Validation moves nothing — a zone MAY sit
+  outside on purpose; the diagnostic carries the exact re-place/remove op.
+- **The world prompt teaches the truth** (`studio/prompts.py`): the
+  function set, the DEGREES rule, "any other text FAILS THE WHOLE PASTE
+  with the offending characters named — nothing is skipped silently",
+  nearest-cell rounding, and "declare your materials or the preview card
+  will flag them." The manifest blurb carries the same.
+
+### The proof
+
+`checks/test_world_expr.py` — **52 checks, no server needed**: every
+function evaluated against hand-computed truth, unknown text refused with
+the residue named, the guardrails firing (step 0, stuck while, expansion
+ceiling, `repeat times 0`), a ring landing within radius of its centre
+with preview counts equal to apply counts, old arithmetic documents
+placing exactly where they always did, the zone diagnostic naming
+`lamp1` at `-126` with the repair op, and the prompt teaching all of it.
+`self_check_world.py` on a 205-op mug document: 325 blocks, footprint
+`[14,0,14]..[28,7,26]` — a mug, not a scatter. Full battery green:
+verify_all 40/40 · e2e-2 41/41 · e2e-3 32/32 · e2e-4 16/16 (pinned to
+the new stamp) · geometry policy · prompt ops · filing options · model
+prims · `patch_tailwind_fallback.py --check` exit 0 · `--audit` 6/6
+revisions agree.
+
 ## 2026.12.6-4 — the context contract, the box-only rule, and THE AI LOOP
 
 ### The problem this version is about

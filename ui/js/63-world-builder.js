@@ -1273,6 +1273,10 @@
           <span class="bar" style="width:${Math.max(4, Math.round((r.count || 0) / maxN * 120))}px"></span></div>`).join('')}
         ${(cr.blockBreakdown || []).length > 14 ? `<div class="wcompile-brow" style="color:#71717a">… ${(cr.blockBreakdown || []).length - 14} more variety(ies)</div>` : ''}
       </div>` : ''}
+      ${(cr.undeclaredMaterials || []).length ? `
+      <div class="wcompile-warn"><b>NOT FROM YOUR JSON:</b> ${(cr.undeclaredMaterials).map(m =>
+        `${escapeHtml(m.mat)} ×${(m.count || 0).toLocaleString()} (renders default ${escapeHtml(m.color || '#8A8F98')})`).join(', ')} —
+        these material(s) were never declared, so the studio cannot know their colours. Declare them in the document's "materials" (or pass "color" on the op) and re-paste, or these blocks will not look like your JSON meant them to.</div>` : ''}
       ${warn.map(w => `<div class="wcompile-warn">⚠ ${escapeHtml(w)}</div>`).join('')}
       ${confirmNeeded ? `
       <div class="wcompile-warn">

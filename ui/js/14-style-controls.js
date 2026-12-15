@@ -243,6 +243,83 @@
         <span class="text-zinc-500">${escapeHtml(k)}:</span>
         <span class="text-zinc-300">${escapeHtml(specValue(v))}</span>
       </div>`).join('');
+
+    mountStyleSpecWells(spec);
+  }
+
+  /* ------------------------------------------------------------------ *
+   * (2026.12.15-1) THE SECTION WELLS - each block of the spec display
+   * carries its own AI round-trip, addressed to exactly that section.
+   * The prompt teaches only the section's schema and carries its current
+   * values; the pasted answer is MERGED into the spec the studio holds
+   * and the lock is re-derived from the merged whole, so a palette round
+   * can never clobber the rules and a rules round can never reset the
+   * colours. This is the paste living IN the configuration UI, per
+   * section - not one all-or-nothing door somewhere else.
+   * ------------------------------------------------------------------ */
+  function styleSpecCommit(r, mergedSpec) {
+    if (r.lock) lockEl.value = r.lock;
+    state.settings.styleSpec = mergedSpec && typeof mergedSpec === 'object'
+      ? mergedSpec : state.settings.styleSpec;
+    syncSettings({ styleSpec: state.settings.styleSpec }, true);
+    pushLock(true);
+    renderStyleSpec();
+    if (r.style && Object.keys(r.style).length) return setStyle(r.style);
+    return Promise.resolve();
+  }
+
+  function mountStyleSpecWells(spec) {
+    if (typeof aiPasteWell !== 'function') return;
+    // A section whose block is not in the spec yet must STILL have its
+    // door - a fresh style has no palette block, and "no palette" is
+    // exactly when the palette round is needed. Hidden blocks' wells
+    // land in a card footer so the doors always exist.
+    let footer = document.getElementById('style-spec-wells');
+    if (!footer) {
+      footer = document.createElement('div');
+      footer.id = 'style-spec-wells';
+      footer.className = 'flex flex-col gap-1.5 mt-1';
+      const bodyEl = document.getElementById('style-spec-body');
+      const card = document.getElementById('style-spec-card');
+      (bodyEl && !bodyEl.classList.contains('hidden') ? bodyEl : card).appendChild(footer);
+    }
+    const mounts = [
+      ['style-spec-palette-wrap', 'palette', 'colour palette',
+        'what this style\u2019s colours should become - roles stay free-form'],
+      ['style-spec-settings', 'budget', 'shape budget',
+        'how complex, symmetrical, proportioned and detailed the assets should be'],
+      ['style-spec-rules-wrap', 'prose', 'rules & art direction',
+        'the words half - surface, silhouette, materials, rules, bans, notes'],
+    ];
+    // clear stale mounts: renderStyleSpec repaints the wraps each pass
+    footer.innerHTML = '';
+    mounts.forEach(([wrapId, section, label, hint]) => {
+      const wrap = document.getElementById(wrapId);
+      const visible = wrap && !wrap.classList.contains('hidden');
+      let mount;
+      if (visible) {
+        mount = wrap.querySelector(':scope > .ai-paste-mount');
+        if (!mount) {
+          mount = document.createElement('div');
+          mount.className = 'ai-paste-mount';
+          wrap.appendChild(mount);
+        }
+      } else {
+        mount = document.createElement('div');
+        mount.className = 'ai-paste-mount';
+        footer.appendChild(mount);
+      }
+      aiPasteWell({
+        mount,
+        kind: 'stylespec',
+        section,
+        label,
+        hint,
+        briefPlaceholder: `art direction for ${label} only (optional)`,
+        getCurrent: () => aiSpecSectionFields(section, spec),
+        commit: styleSpecCommit,
+      });
+    });
   }
 
   document.getElementById('style-spec-clear').addEventListener('click', () => {
@@ -689,6 +766,14 @@
       acts.appendChild(btn('FIX THE ERRORS', 'attaches the report', true, async () => {
         await startFresh({ from: commit.tag, mode: 'fix', quiet: true });
         toast('FIX MODE', 'Diagnostics attached — add a hint, or just copy the prompt', 'ok');
+      }));
+      // (2026.12.6-6) COPY THE PROBLEMS RIGHT AWAY - sometimes the round
+      // goes to a different chat or a bug report, not to a fix prompt.
+      acts.appendChild(btn('COPY THE PROBLEMS', 'the report text, one click', false, async () => {
+        const text = commit.report || '';
+        if (!text) { toast('NOTHING TO COPY', 'This revision has no compiler report.', 'warn'); return; }
+        try { await copyTextRobust(text); } catch {}
+        toast('PROBLEMS COPIED', `${text.length.toLocaleString()} chars — every error line with its fix hint`, 'ok');
       }));
       acts.appendChild(btn('SEE THE REPORT', 'line numbers and fixes', false, () => switchRightTab('report')));
       card.classList.remove('hidden'); card.classList.add('flex');

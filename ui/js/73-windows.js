@@ -413,7 +413,64 @@
     const native = dbWinPickClose(card);
     if (native && !bar.contains(native)) native.classList.add('db-win-native-close');
     card.dataset.winControls = '1';
+    // (2026.12.15-2) THE CORNER IS RESERVED, NOT JUST OCCUPIED. The pair
+    // is chrome over the card - but chrome that SITS ON content is the
+    // overlap bug the operator keeps reporting. Every header-like row in
+    // the cluster's band now clears the same width, so nothing renders
+    // and nothing is clickable under the buttons. The SOON variant
+    // re-measures after the modal-in motion settles (geometry measured
+    // mid-animation is the wrong geometry).
+    dbWinReserveCorner(card);
+    clearTimeout(card._dbWinReserveT);
+    card._dbWinReserveT = setTimeout(() => dbWinReserveCorner(card), 240);
     return bar;
+  }
+
+  /* ------------------------------------------------------------------
+   * (2026.12.15-2) THE CORNER RESERVATION.
+   * "the minimize and the close button is in a lot of the ui still
+   *  overlapping the other stuff" - the fixed pair is pinned at the
+   * card's top-right, and headers that do not know about it render
+   * their right-side content straight under the buttons. This measures
+   * the REAL cluster rectangle against the card's top rows (when the
+   * popup is visible) and clears a matching band on every header-like
+   * row that reaches into the corner. Idempotent: re-runs clear their
+   * own marks first. Rows too tall to be headers are left alone - the
+   * pair is 34px tall and only ever claims the top band.
+   * ------------------------------------------------------------------ */
+  function dbWinReserveCorner(card) {
+    if (!card) return;
+    const bar = card.querySelector(':scope > .db-win-controls');
+    if (!bar) return;
+    const br = bar.getBoundingClientRect();
+    if (!br.width || !br.height) return;            // hidden - nothing to reserve
+    (card._dbWinPadded || []).forEach(el => el.classList.remove('db-win-clear'));
+    card._dbWinPadded = [];
+    const cr = card.getBoundingClientRect();
+    if (!cr.width) return;
+    [...card.children].forEach(el => {
+      if (el === bar || typeof el.getBoundingClientRect !== 'function') return;
+      const r = el.getBoundingClientRect();
+      if (!r.width || !r.height) return;
+      if (r.height < 8) return;                      // a gradient strip, not a row
+      if (r.top - cr.top > 96) return;               // starts below the band
+      if (r.bottom - r.top > 130) return;            // a body, not a header row
+      if (r.right < br.left - 12) return;            // never reaches the corner
+      el.classList.add('db-win-clear');
+      card._dbWinPadded.push(el);
+    });
+  }
+
+  /** The settled re-run: a popup's SHOW is a class flip followed by the
+   *  180ms modalIn animation, and geometry measured mid-flight is the
+   *  wrong geometry (the animate modal's button group ended up under the
+   *  pair because the reservation ran on a transformed card). Every
+   *  show re-measures now, after the motion has settled. */
+  function dbWinReserveCornerSoon(card) {
+    if (!card) return;
+    dbWinReserveCorner(card);
+    clearTimeout(card._dbWinReserveT);
+    card._dbWinReserveT = setTimeout(() => dbWinReserveCorner(card), 240);
   }
 
   /** Make ONE popup card a window. opts: { modal, persist, header, noCollapse } */
@@ -1056,10 +1113,19 @@
           // The card survived but its innards were rebuilt: put the fixed
           // pair back rather than leaving the popup without a close.
           dbWinEnsureControls(card, dbWinFindHeader(card), {});
+        } else {
+          // (2026.12.15-2) Showing the popup (hidden -> flex) or rebuilding
+          // its innards re-measures the corner reservation - the buttons
+          // must never land on freshly painted content. The SOON variant
+          // re-measures after the modalIn motion settles.
+          dbWinReserveCornerSoon(card);
         }
       };
       wire();
+      // class changes too: a popup's SHOW is a class flip on the modal,
+      // and the corner has to be reserved the moment the card is visible.
       new MutationObserver(wire).observe(modal, { childList: true, subtree: false });
+      new MutationObserver(wire).observe(modal, { attributes: true, attributeFilter: ['class'], childList: false, subtree: false });
     });
     // Dynamic modals (created on demand by the batch workshop, the selection
     // batch menu, the errors panel, the identity card, the plan runner, the
@@ -1103,10 +1169,13 @@
                 dbWindowizeCard(card, { modal: mid, persist: mid, header: headerSel });
               } else if (!card.querySelector('.db-win-controls')) {
                 dbWinEnsureControls(card, dbWinFindHeader(card), {});
+              } else {
+                dbWinReserveCornerSoon(card);
               }
             };
             wire();
             new MutationObserver(wire).observe(root, { childList: true, subtree: false });
+            new MutationObserver(wire).observe(root, { attributes: true, attributeFilter: ['class'], childList: false, subtree: false });
           }
         });
       });
@@ -1135,6 +1204,18 @@
           header: reg ? reg[2] : null,
         });
       }
+      // (2026.12.15-2) THE STATIC POPUPS GET THE SAME SHOW-WATCH the
+      // registry popups have: a popup wired while HIDDEN (the animate
+      // modal, the palette sheet, ...) never re-measured its corner
+      // reservation when it opened, so its header content rendered under
+      // the fixed pair. One class-flip observer per backdrop, forever.
+      const watchShow = () => {
+        if (bd.classList.contains('hidden')) return;
+        const c = (cardSel && cardSel !== ':scope > div')
+          ? bd.querySelector(cardSel) : bd.firstElementChild;
+        if (c) dbWinReserveCornerSoon(c);
+      };
+      new MutationObserver(watchShow).observe(bd, { attributes: true, attributeFilter: ['class'], childList: false, subtree: false });
     });
   }
 

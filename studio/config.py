@@ -50,6 +50,18 @@ DEFAULT_SETTINGS = {
     "llmModel": "qwen2.5-coder:7b",
     "llmApiKey": "",
     "llmAutoCompile": True,
+    # (2026.12.16-1) BIG COPIES, SPLIT INTO FILES: when a copy that goes
+    # back to the AI (the session context, a report, the world prompt's
+    # COMPLETE view) exceeds splitCopyMax in splitCopyUnit, it lands as
+    # numbered .txt files instead of one giant paste.
+    "splitCopyOn": True,
+    "splitCopyUnit": "chars",        # 'chars' | 'words'
+    "splitCopyMax": 20000,
+    # The texture-mapping prompt's two toggles (the ask row): the selected
+    # folder's textures are listed by default; the models' colour lists can
+    # be dropped for a smaller round.
+    "slotmapPromptTextures": True,
+    "slotmapPromptColours": True,
     # Per-asset shape budgets: {projectId: {complexity, symmetry, ...}}
     "styles": {},
     # Standing art direction, shared by every asset, plus named presets

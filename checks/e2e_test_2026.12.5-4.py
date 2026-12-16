@@ -62,9 +62,9 @@ def main():
     check("the offline sheet link is present",
           "ui/css/studio.tailwind.css" in html)
     check("the served page carries the current build tag",
-          # (2026.12.6-4) the stamp moved forward; the check stays
+          # (2026.12.16-1) the stamp moved forward; the check stays
           # "the tag the UI stamps is the build we are running".
-          "DB_BUILD = '2026.12.15-2'" in html)
+          "DB_BUILD = '2026.12.16-1'" in html)
 
     print("== the sheet covers every class in ui/ ==")
     proc = subprocess.run(

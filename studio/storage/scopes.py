@@ -73,6 +73,19 @@ SCOPE_KEYS = {
         "kind": "string",
         "what": "model geometry policy in scope: boxes (STRATA default, rule strata.geometry.v1) or any (non-STRATA workflow)",
     },
+    # THE TEXTURE SOURCING SCOPE (2026.12.15-3): "the ability to select a
+    # scope in which which texture to select out of, from like which folder
+    # to select the texture from, because the AI is going to go blindly
+    # with all the textures in different locations." Which folder's
+    # textures ride the prompts and the binding pickers for assets in
+    # this scope - '' (or "all") is the whole workspace, a path is that
+    # folder and everything under it. Imported PNGs belong to every
+    # scope (they were added to the workspace, not filed in it), the
+    # same rule usable_textures() already applies.
+    "texture_scope": {
+        "kind": "string",
+        "what": "which folder's textures ride the prompts and binding pickers for assets in scope ('' = the whole workspace)",
+    },
     # THE EXPORT FORMAT MAPPING (2026.12.4-10): which file each KIND of
     # asset becomes when exported - "the model leaves as .json and the
     # texture as .jpg". Scoped like everything else, so one folder can
@@ -273,6 +286,31 @@ class ScopeMixin:
             # "boxes" | "any" only; the strict side is the default so an
             # unusable value never opens a non-STRATA scope by accident.
             value = _clean_model_geometry(value)
+        elif key == "texture_scope":
+            # "" / "all" / "*" name the whole workspace; anything else must
+            # be a real folder path (or a parent of one) - a scope pointing
+            # at a folder that does not exist would silently offer NOTHING,
+            # and silent approximation is a bug (rule 19). Refuse it loudly.
+            v = str(value or "").strip().strip("/")
+            if v.lower() in ("", "all", "*"):
+                v = ""
+            else:
+                known = set(self.list_folders())
+                try:
+                    known |= {t.get("folder") or "" for t in self.list_textures()}
+                except Exception:
+                    pass
+                known.discard("")
+                ok = v in known or any(
+                    f == v or f.startswith(v + "/") for f in known)
+                if not ok:
+                    raise ValueError(
+                        f"texture_scope {v!r} is not a folder in this workspace "
+                        "(or a parent of one). Use one of: "
+                        + ", ".join(sorted(known)[:24])
+                        + (" ..." if len(known) > 24 else "")
+                        + " - or '' for the whole workspace.")
+            value = v
         else:
             value = str(value or "").strip()
         with self._connect() as conn:

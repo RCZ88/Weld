@@ -404,7 +404,7 @@ def _display_spec(spec: dict) -> dict:
 
 
 
-def textures_block(textures: list) -> str:
+def textures_block(textures: list, scope: str = "") -> str:
     """The texture assets a structure may bind its materials to.
 
     A building names textures by the asset name they live under, so a model
@@ -412,13 +412,21 @@ def textures_block(textures: list) -> str:
     workspace. Listing what is actually there turns that from a guess into a
     choice - and a material bound to a name that does not exist is a broken
     building nobody notices until it spawns.
+
+    (2026.12.15-3) `scope` names the folder the list was narrowed to: the
+    operator sets which folder's textures may be named at all, and the AI
+    is TOLD the list is closed to that folder - so it neither invents a
+    name from outside nor wonders where the rest went.
     """
     if not textures:
         return ("TEXTURES AVAILABLE - none yet\n"
                 "  This workspace has no compiling texture assets, so invent material\n"
                 "  names that describe the surface you want and give each a color=.\n"
                 "  The textures can be made afterwards under the names you chose.")
-    lines = ["TEXTURES AVAILABLE - bind materials to these names and no others"]
+    narrowed = (f" - from {scope} and below, the sourcing scope the operator set"
+                if scope else "")
+    lines = ["TEXTURES AVAILABLE - bind materials to these names and no others"
+             + narrowed]
     for t in textures[:40]:
         where = f"  [{t['folder']}]" if t.get("folder") else ""
         cols = ("  " + " ".join(t.get("colors") or [])) if t.get("colors") else ""
@@ -649,6 +657,20 @@ def build_engineered_prompt(payload):
     runnable = bool(payload.get("runnable", False))
     reuse = payload.get("blocks") or []
 
+    # (2026.12.15-4) FEATURE CHIPS. `features` is an optional list naming
+    # the modules this prompt may carry. ABSENT = today's behaviour (every
+    # module its conditions allow); PRESENT = only the named modules ride.
+    # The track grammar is NEVER optional - one grammar per track, never
+    # mixed - so it is not a chip.
+    _feats_raw = payload.get("features")
+    if isinstance(_feats_raw, str):
+        _feats_raw = re.split(r"[\s,]+", _feats_raw)
+    feats = [str(f).strip().lower() for f in _feats_raw
+             if str(f).strip()] if isinstance(_feats_raw, (list, tuple)) else None
+
+    def chip(name):
+        return True if feats is None else (name in feats)
+
     # AUTO: the track is read off the document that exists, and only guessed
     # from the brief when there is no document yet. One project can therefore
     # hold a model, a prop and a texture without the operator switching a
@@ -749,12 +771,18 @@ def build_engineered_prompt(payload):
         fb = forms_block((payload.get("style") or {}).get("forms"))
         if fb:
             extra.append(fb)
-        extra.append(textures_block(payload.get("textures") or []))
+        # (2026.12.15-4) the texture catalogue is part of the lut module -
+        # a features list without it means a round that must not name textures.
+        if chip("lut_12_style_lock"):
+            extra.append(textures_block(payload.get("textures") or [],
+                                           str(payload.get("textureScope") or "")))
     if kind == "flora":
         # (2026.12.6-6) The flora grammar travels with every flora prompt -
         # without it the model was taught the CAD grammar for a tree.
         extra.append(FLORA_GRAMMAR)
-        extra.append(textures_block(payload.get("textures") or []))
+        if chip("lut_12_style_lock"):
+            extra.append(textures_block(payload.get("textures") or [],
+                                           str(payload.get("textureScope") or "")))
     if kind == "structure" and payload.get("botany"):
         # (2026.12.6-6) THE BOTANICAL ROUND: the model authors the SPEC
         # (a species profile), not raw cell fills - the studio expands it
@@ -808,7 +836,7 @@ def build_engineered_prompt(payload):
     # Standing art direction leads the round context: it governs everything
     # that follows, including a NEW TAKE that otherwise inherits nothing.
     lock_block = style_lock_text(style_lock, payload.get("style"), kind)
-    if lock_block:
+    if lock_block and chip("lut_12_style_lock"):
         extra.append(lock_block)
 
     # The plan the model agreed to, stated back as the constraint it is.
@@ -826,13 +854,34 @@ def build_engineered_prompt(payload):
     if kind == "texture" and payload.get("textureIntent"):
         extra.append(texture_target_block(payload.get("textureIntent")))
 
+    # (2026.12.15-4) THE SCALE ANCHORS MODULE - the proportion references a
+    # blind author has no feel for: humanoid 16x34x12, one block 16x16x16,
+    # a two-block door. Default ON (feats unset); chip-gated when the
+    # caller sent a features list.
+    if chip("voxel_scale_anchors") and kind in ("model", "prop", "structure", "flora"):
+        extra.append(
+            "STRATA SCALE ANCHORS - 16 px = 1 m = 1 block\n"
+            "  Judge every proportion against these before sending:\n"
+            "    humanoid standing     16 x 34 x 12 voxels\n"
+            "    one block              16 x 16 x 16\n"
+            "    a two-block door        16 x 32 x 8\n"
+            "  The ground is y=0 and the model touches it exactly. Fractions are\n"
+            "  legal. Check your bounds against the anchors - a head wider than the\n"
+            "  torso reads as a toy, and legs shorter than two blocks read as a pet."
+        )
+
     # A model or prop's colour slots, and which already carry a texture.
-    if kind in ("model", "prop") and payload.get("slots"):
+    if kind in ("model", "prop") and payload.get("slots") \
+            and chip("lut_12_style_lock"):
         extra.append(slot_block(payload.get("slots") or [],
                                 payload.get("slotBindings") or {}, kind))
 
     # Clips alongside the geometry. Only the model track has bones to move.
-    if payload.get("wantClips") and kind == "model":
+    # (2026.12.15-4) The anim module is chip-gated: an explicit features list
+    # without anim_clips_events means a geometry-only round, even when the
+    # caller's wantClips was left over from an earlier round.
+    if (payload.get("wantClips") or chip("anim_clips_events")) \
+            and chip("anim_clips_events") and kind == "model":
         lvl = int(payload.get("complexity") or (payload.get("style") or {}).get("complexity") or 3)
         extra.append(clips_block(payload.get("clips") or [], lvl))
         # The folder's animation lock turns "some clips" into a contract:
@@ -1831,6 +1880,110 @@ def folders_block(folders: list, open_folder: str = "") -> str:
 # a 64-zone rig would swamp the paste.
 MAX_LIGHT_ZONES_PROMPT = 24
 
+# (2026.12.16-1) THE COMPLETE VIEW. The world prompt used to carry only
+# per-material counts, so an AI asked to EXTEND a place could not see the
+# place: it invented a parallel world next to the real one. The operator
+# can now send the actual map - layer by layer, run-length encoded - and
+# the AI answers against the world as it stands. The cap keeps one
+# runaway terrain from swamping the paste; past it the prompt says what
+# was cut, and the split-files copy carries the whole thing.
+WORLD_VIEW_CHAR_CAP = 16000
+
+
+def world_view_section(world: dict) -> list:
+    """The world's actual block map, as text an AI can read back.
+
+    Layer by layer (y=0 up), each layer a set of z rows, each row the
+    runs of identical blocks along x: ``x0-5 stone``, ``x6 cube.slab_half``.
+    The bounding box is stated first so coordinates read against it, and
+    the whole section is capped - past the cap the remaining layers are
+    named, not shown, and the AI is told to ask in bands.
+    """
+    blocks = world.get("blocks")
+    if not isinstance(blocks, dict) or not blocks:
+        return []
+    # key format on the wire: "x,y,z" -> {form, mat, ori, ...}
+    layers = {}
+    minx = maxx = minz = maxz = None
+    for key, cell in blocks.items():
+        try:
+            parts = str(key).split(",")
+            if len(parts) != 3:
+                continue
+            x, y, z = int(parts[0]), int(parts[1]), int(parts[2])
+        except (ValueError, TypeError):
+            continue
+        if not isinstance(cell, dict):
+            continue
+        layers.setdefault(y, {})[(x, z)] = cell
+        if minx is None or x < minx:
+            minx = x
+        if maxx is None or x > maxx:
+            maxx = x
+        if minz is None or z < minz:
+            minz = z
+        if maxz is None or z > maxz:
+            maxz = z
+    if not layers:
+        return []
+    L = ["THE COMPLETE VIEW - the world's actual block map, layer by layer.",
+         "  Read coordinates against this box before you place anything:",
+         f"  blocks occupy x {minx}..{maxx}, z {minz}..{maxz} (y is the layer",
+         "  number). Each row lists the runs of identical blocks along x.",
+         "  A run is `x<a>-<b> material` (or `x<n> material` for one cell);",
+         "  a form other than the cube is named after the material, like",
+         "  `x4-9 stone stair`. This is the world as it stands - extend it,",
+         "  do not rebuild it: ops that re-place what is already shown are",
+         "  wasted budget."]
+    used = 0
+    cut = 0
+    for y in sorted(layers):
+        rows = layers[y]
+        zs = sorted({zz for (_x, zz) in rows})
+        head = f"  y={y}  ({len(zs)} row(s))"
+        if used > WORLD_VIEW_CHAR_CAP:
+            cut += 1
+            continue
+        L.append(head)
+        used += len(head)
+        for z in zs:
+            runs = []
+            xs = sorted(x for (x, zz) in rows if zz == z)
+            i = 0
+            while i < len(xs):
+                x0 = prev = xs[i]
+                cell = rows[(x0, z)]
+                i += 1
+                while i < len(xs) and xs[i] == prev + 1 \
+                        and _same_block(rows.get((xs[i], z)), cell):
+                    prev = xs[i]
+                    i += 1
+                form = str(cell.get("form") or "cube")
+                mat = str(cell.get("mat") or "stone")
+                name = mat if form == "cube" else f"{mat} {form}"
+                runs.append(f"x{x0} {name}" if x0 == prev else f"x{x0}-{prev} {name}")
+            line = f"    z={z}: " + " | ".join(runs)
+            if used + len(line) > WORLD_VIEW_CHAR_CAP:
+                cut += 1
+                continue
+            L.append(line)
+            used += len(line)
+    if cut:
+        L.append(f"  ... {cut} more row(s)/layer(s) not shown - the view is")
+        L.append("  capped so the paste stays sane. Ask for the rest in")
+        L.append("  bands ('show me y=3 z=20..40') or read the world JSON;")
+        L.append("  never guess what a capped row held.")
+    return L
+
+
+def _same_block(a, b) -> bool:
+    """Two cells are 'the same run' when material, form and ori agree."""
+    if not isinstance(a, dict) or not isinstance(b, dict):
+        return False
+    return (a.get("mat") or "stone") == (b.get("mat") or "stone") \
+        and (a.get("form") or "cube") == (b.get("form") or "cube") \
+        and (a.get("ori") or 0) == (b.get("ori") or 0)
+
 
 def world_prompt(storage, world: dict = None, assetMode: str = "staged",
                  nameLimit: int = 60, sections: dict = None) -> str:
@@ -2197,6 +2350,10 @@ def world_prompt(storage, world: dict = None, assetMode: str = "staged",
         "  uses loops, or the operator asks for the self-check.",
     ]
     sec_state = ["THE WORLD AS IT STANDS" + (f" - {name}" if name else "")] + state
+    # (2026.12.16-1) THE COMPLETE VIEW: when the client sends the actual
+    # block map (worldView=complete), the prompt carries it - layer by
+    # layer, run-length encoded, capped - instead of only material counts.
+    sec_view = world_view_section(world)
     if staged:
         sec_library = [
             "THE LIBRARY, IN STAGES - a catalog first, names on request.",
@@ -2250,9 +2407,11 @@ def world_prompt(storage, world: dict = None, assetMode: str = "staged",
         "no json.",
     ]
     # The sections, in order. `sections` (id -> bool) drops the ones the
-    # round does not need - the same door the plan prompt has.
-    parts = {"vocab": L, "state": sec_state, "library": sec_library,
-             "style": sec_style}
+    # round does not need - the same door the plan prompt has. The view
+    # rides between state and library: the world first, what can stand in
+    # it second.
+    parts = {"vocab": L, "state": sec_state, "view": sec_view,
+             "library": sec_library, "style": sec_style}
     if isinstance(sections, dict):
         keep = {k: v for k, v in parts.items()
                 if str(sections.get(k, sections.get(k.replace("library", "assets"), True))).lower()
@@ -2260,7 +2419,7 @@ def world_prompt(storage, world: dict = None, assetMode: str = "staged",
     else:
         keep = parts
     out = []
-    for k in ("vocab", "state", "library", "style"):
+    for k in ("vocab", "state", "view", "library", "style"):
         block = keep.get(k)
         if block:
             if out:
@@ -2284,7 +2443,7 @@ def world_prompt_manifest(storage, world: dict = None, assetMode: str = "staged"
         txt = ""
     # Measure each section by building with it dropped, then subtracting.
     sizes = {}
-    for sid in ("vocab", "state", "library", "style"):
+    for sid in ("vocab", "state", "view", "library", "style"):
         try:
             without = world_prompt(storage, world, assetMode=assetMode,
                                    nameLimit=nameLimit,
@@ -2297,6 +2456,8 @@ def world_prompt_manifest(storage, world: dict = None, assetMode: str = "staged"
          "what": "the contract, every op incl. the CONTROL OPS (for/while/if/let), the Core 12 forms, materials, the rules"},
         {"id": "state", "label": "The world as it stands",
          "what": "canvas size, materials with counts and textures, sun, what stands where and playing what, groups + motion"},
+        {"id": "view", "label": "The complete view (the block map)",
+         "what": "the world's ACTUAL map, layer by layer, run-length encoded - only in COMPLETE view mode; in COMPACT mode the counts above are all the AI sees"},
         {"id": "library", "label": "The asset list",
          "what": ("the folder catalog + one name page (STAGED) - the AI asks for the folders it needs"
                   if str(assetMode) != "full" else "every placeable name, up to the cap") },
@@ -2306,7 +2467,9 @@ def world_prompt_manifest(storage, world: dict = None, assetMode: str = "staged"
     for r in rows:
         r["chars"] = sizes.get(r["id"]) or 0
     return {"ok": True, "sections": rows, "length": len(txt),
-            "assetMode": assetMode, "nameLimit": nameLimit}
+            "assetMode": assetMode, "nameLimit": nameLimit,
+            "viewMode": ("complete" if (sizes.get("view") or 0) > 0
+                          else "compact")}
 
 
 def world_tex_prompt(storage, world: dict = None) -> str:

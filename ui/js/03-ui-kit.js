@@ -152,6 +152,137 @@
     toast(what, detail, 'ok');
   }
 
+  /* =====================================================================
+   * (2026.12.16-1) BIG COPIES, SPLIT INTO FILES.
+   *
+   * The automation loop's copy-back (the session context: the full
+   * report + the earlier rounds + the contracts) and the world prompt's
+   * COMPLETE view both grow with the work, and one giant paste is its
+   * own failure mode - chat UIs truncate, clipboard writes die quietly,
+   * and the AI loses the tail. The operator asked for it in so many
+   * words: the response should come back as MULTIPLE .txt FILES, each
+   * under a maximum of X words or characters, with X customizable in
+   * the settings.
+   *
+   * splitTextParts() is the shared cutter: it never breaks a word, and
+   * prefers to break at a line - the natural seam of these documents.
+   * copyBigTextForAi() is the door every big copy goes through: under
+   * the maximum it is the ordinary clipboard copy; over it, the text
+   * lands as numbered .txt files with a part header, so the relay can
+   * paste them in order.
+   * =================================================================== */
+
+  /** The split settings, with the defaults the studio ships. */
+  function splitCopySettings() {
+    const s = (typeof state !== 'undefined' && state.settings) || {};
+    return {
+      on: s.splitCopyOn !== false,
+      unit: s.splitCopyUnit === 'words' ? 'words' : 'chars',
+      max: Math.max(500, parseInt(s.splitCopyMax, 10) || 20000),
+    };
+  }
+
+  function _measureText(text, unit) {
+    if (unit === 'words') return String(text).trim() ? String(text).trim().split(/\s+/).length : 0;
+    return String(text).length;
+  }
+
+  /** Cut text into parts, each at most `max` units (words or characters).
+   *  Never cuts a word in half; prefers a line boundary, then a space.
+   *  The settings clamp their own maximum (splitCopySettings) - this
+   *  cutter honours whatever it is given, so tests can cut small. */
+  function splitTextParts(text, unit, max) {
+    const s = String(text ?? '');
+    const limit = Math.max(1, max | 0);
+    if (unit !== 'words' && s.length <= limit) return [s];
+    if (unit === 'words' && _measureText(s, 'words') <= limit) return [s];
+    const parts = [];
+    if (unit === 'words') {
+      // Word mode: never a half word, so the cut is always at a space.
+      const words = s.split(/(\s+)/);          // keep the separators
+      let buf = [], count = 0;
+      for (const w of words) {
+        if (/^\s+$/.test(w) || w === '') { buf.push(w); continue; }
+        if (count >= limit && buf.length) {
+          parts.push(buf.join(''));
+          buf = []; count = 0;
+        }
+        buf.push(w); count += 1;
+      }
+      if (buf.length) parts.push(buf.join(''));
+      return parts;
+    }
+    // Char mode: prefer a newline near the cut, then a space, so the
+    // seams land where a human (or an AI) would break the document.
+    let i = 0;
+    while (i < s.length) {
+      if (s.length - i <= limit) { parts.push(s.slice(i)); break; }
+      let cut = i + limit;
+      const nl = s.lastIndexOf('\n', cut);
+      const sp = s.lastIndexOf(' ', cut);
+      if (nl > i + limit * 0.5) cut = nl;
+      else if (sp > i + limit * 0.5) cut = sp;
+      parts.push(s.slice(i, cut));
+      i = cut;
+      while (s[i] === '\n' || s[i] === ' ') i += 1;   // seam whitespace rides the cut
+    }
+    return parts.filter(p => p.length);
+  }
+
+  function _downloadTextFile(name, content) {
+    const blob = new Blob([content], { type: 'text/plain;charset=utf-8' });
+    const href = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = href;
+    a.download = name;
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(href), 8000);
+  }
+
+  /** The door for every copy that can be big. Under the setting's
+   *  maximum, or with the setting off, it is the ordinary clipboard copy
+   *  (callers keep their own toasts). Over it: the text is cut into
+   *  numbered .txt files (each with a PART k OF n header) and downloaded,
+   *  and part 1 is ALSO placed on the clipboard so the round can start
+   *  immediately. opts: { what, note } name the copy in the split toast. */
+  async function copyBigTextForAi(label, text, opts) {
+    const o = opts || {};
+    const s = String(text ?? '');
+    const cfg = splitCopySettings();
+    const size = _measureText(s, cfg.unit);
+    if (!cfg.on || size <= cfg.max) {
+      const how = await copyTextRobust(s);
+      return { split: false, how, size };
+    }
+    const parts = splitTextParts(s, cfg.unit, cfg.max);
+    const slug = String(label || 'designbridge-copy')
+      .toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40)
+      || 'designbridge-copy';
+    const stamp = new Date().toISOString().replace(/[:T]/g, '-').slice(0, 16);
+    const n = parts.length;
+    parts.forEach((p, k) => {
+      const header = [
+        `PART ${k + 1} OF ${n} — ${o.what || 'the studio copy'}`,
+        `Paste this to your AI${n > 1 ? ' first' : ''}, in order (part ${k + 1} of ${n}).`,
+        '',
+        '',
+      ].join('\n');
+      _downloadTextFile(`${slug}_part${String(k + 1).padStart(2, '0')}of${String(n).padStart(2, '0')}_${stamp}.txt`,
+        header + p);
+    });
+    // Part 1 also goes to the clipboard so the relay can start pasting at
+    // once; the files carry the whole round in order.
+    let how = 'download';
+    try { how = await copyTextRobust(parts[0]); } catch {}
+    toast('SPLIT INTO ' + n + ' FILE' + (n === 1 ? '' : 'S'),
+      `${size.toLocaleString()} ${cfg.unit} is over the ${cfg.max.toLocaleString()} ${cfg.unit} maximum`
+      + ` - ${n} .txt file(s) downloaded, part 1 on the clipboard.`
+      + (o.note ? ' ' + o.note : ''), 'ok');
+    return { split: true, how, size, parts: n };
+  }
+  window.copyBigTextForAi = copyBigTextForAi;
+  window.splitTextParts = splitTextParts;
+
   function toast(title, detail = '', tone = 'neutral') {
     const stack = document.getElementById('toast-stack');
     const tones = {
@@ -177,5 +308,10 @@
     if (!el) return;
     el.classList.toggle('bg-white/20', on);
     el.classList.toggle('text-white', on);
+    // (2026.12.15-3) The console's DISPLAY toggles are grid tiles, not
+    // pills: the same call also flips their dedicated on-state class so
+    // .db-pop-toggle styling can light the tile without depending on the
+    // pill classes above.
+    el.classList.toggle('is-on', !!on);
   }
 

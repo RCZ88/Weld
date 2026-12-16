@@ -583,10 +583,19 @@
       const r = await withBusy('BUILDING THE SESSION CONTEXT\u2026', () =>
         sessionsApi('context_prompt', { sessionId: planState.sessionId }));
       if (!r || !r.ok) throw new Error((r && r.error) || 'no context came back');
-      await copyTextRobust(r.prompt);
-      toast('SESSION CONTEXT COPIED',
-        `Round ${r.round} - paste it to your AI. It carries the full report,`
-        + ' the earlier rounds, and the phased-delivery contract.', 'ok');
+      // (2026.12.16-1) The copy-back can outgrow any one paste: the full
+      // report + the earlier rounds + the contracts grow with the work.
+      // Over the split maximum it lands as numbered .txt files instead -
+      // the relay pastes them in order and nothing truncates the tail.
+      const res = await copyBigTextForAi('session-context', r.prompt, {
+        what: 'the session context',
+        note: 'Paste the parts to your AI in order - part 1 is on the clipboard.',
+      });
+      if (!res.split) {
+        toast('SESSION CONTEXT COPIED',
+          `Round ${r.round} - paste it to your AI. It carries the full report,`
+          + ' the earlier rounds, and the phased-delivery contract.', 'ok');
+      }
     } catch (err) {
       toast('COPY FAILED', String(err.message || err), 'err');
     }

@@ -2,7 +2,7 @@
 
 > This is the handoff prompt for any AI session that picks the project up
 > next. Paste this whole file as your first message. It describes what the
-> system IS right now (build `2026.12.15-2`), what was just verified by
+> system IS right now (build `2026.12.15-4`), what was just verified by
 > actually driving the app, and the rules that must never be broken.
 
 ## WHO YOU ARE IN THIS PROJECT
@@ -33,7 +33,92 @@ protocol. Start it with:
 python3 studio_server.py --port 8765 --workspace ./workspace
 ```
 
-## THE CURRENT BUILD: 2026.12.15-2 — the library navigator, the playback rack, and MULTI-EDIT
+## THE CURRENT BUILD: 2026.12.15-4 — the creator's round
+
+The operator's round report (full detail in CHANGELOG.md §2026.12.15-4;
+the creator-experience audit with the ranked next rocks is
+`docs/CREATOR_AUDIT.md`):
+
+1. **THE SPATIAL TEXTURE LAYERS.** "The AI has no control over where the
+   colour changes are" - now it has exact placement: `band y=a..b` with
+   `edge=jagged amp=N` (the grass-side lip), `spot at=(x,y) r=R`,
+   `rect`, `px`, `ramp stops=(0:#.., 0.5:#.., 1:#..) dir=v|h|d`, and
+   `only=<region>` (top:R / bottom:R / left:C / right:C / y=a..b /
+   x=a..b) on noise/scatter/veins/dither. All validated loudly at parse
+   time with line numbers and FIX lines.
+2. **FACES - one texture, a different tile per side of the block.**
+   `face up / face side / face down` sections; a face does NOT inherit
+   the base stack. Exports `<name>_<face>.png` + materials per face,
+   previews as a strip, serves `/api/preview/<pid>/<cid>/<face>`, and
+   binds PER FACE in the viewport (triangles bucketed by colour AND
+   signed-normal face class). A face not declared stays flat colour.
+   Faceless documents are byte-identical to before (--audit 100%).
+3. **THE CODE SURFACE EARNS ITS VERTICAL.** One IDE metric set for every
+   mounted code editor (12.5px/1.7), soft wrap in narrow wells, the
+   SOURCE tab rebuilt: LIVE chip on top, the editor in the prime space,
+   the committed HEAD foldable below.
+4. **THE LIVE COMPILER.** POST /api/lint runs the REAL compiler on a
+   draft in memory (pure, nothing saved). The SOURCE tab shows the
+   verdict as you type: LIVE chip (PASS + bounds / N errors), a
+   diagnostics panel with FIX lines (click a row to jump to its line),
+   and red rails on the bad lines inside the editor.
+5. **LEANER AI ROUNDS.** The context package (entry AND task stages)
+   carries a whole-library manifest `name|track|status|bounds|folder`;
+   inspect is source-opt-in and FAILs carry their actual errorMessages;
+   feature chips (`anim_clips_events`, `lut_12_style_lock`,
+   `voxel_scale_anchors`) gate the optional prompt modules - ABSENT =
+   today's behaviour, PRESENT = only the named modules ride, the track
+   grammar is NEVER a chip.
+
+## THE PREVIOUS BUILD: 2026.12.15-3 — the console earns its space
+
+The operator's round report (full detail in CHANGELOG.md §2026.12.15-3):
+
+1. **POPOVERS ARE GLOBAL, NEVER CLIPPED, NEVER BURIED.** The dock's
+   VIEW dropdown was mounted inside the overflow-hidden pill and sank
+   behind it; the AI menus opened at z 70 under the z 330 settings
+   page, AND the ctx menu was accidentally nested inside the blockplan
+   modal (invisible whenever that modal was hidden). Now: ONE popover
+   layer at the end of <body> (`94-poplayer.js`, z 460) places its
+   panels against the anchor's real rectangle - viewport-clamped,
+   closing on outside click, Esc, and any modal opening. The z ladder
+   is explicit: windows 390 - boot 400 - ask 420 - export menu 455 -
+   pop layer 460 - ctx menu 480 - toasts 500. The ctx menu is a
+   top-level element.
+2. **THREE CONSOLE DOORS, ONE JOB EACH.** The angles and the surface
+   are separate buttons (the operator called the mixed popover "two
+   separate things"): VIEW (angles + reset), DISPLAY (structure / LIT
+   / borders / measure / rotate / floor as tiles), and LIGHT - the sun
+   and the display's illumination, GENERIC for every kind: a texture
+   on stage keeps the whole LIGHT panel (its display form is lit by
+   the same sun). The left pod keeps only per-kind rows (texture
+   shape, structure interior) and hides for models/props. The playback
+   rack compacted (442px of scrubber where -2 carried 541+).
+3. **THE START NEW ASSET MODAL SCROLLS.** Card capped at 92vh, header
+   and action row pinned, everything between scrolls - the folder
+   preview can grow all it wants.
+4. **THE TEXTURE BINDINGS STUDIO** (`96-texbind.js`): plain-words
+   explanation, colour + texture ROWS (no format syntax), the SOURCING
+   folder picker (the new `texture_scope` scoped setting, layered like
+   everything else), and the inline AI round-trip for slotBindings.
+   The prompt's TEXTURES AVAILABLE block narrows to the scope AND SAYS
+   SO; the slot pickers offer the same closed set; a bad folder is
+   refused loudly. `db.settings.v1` grows the `textureScope` section.
+5. **IDE COLOUR EVERYWHERE** (`95-syntax.js`): JSON and every track's
+   grammar in the JetBrains palette, via a backdrop-behind-transparent-
+   textarea editor that keeps input fully native. Every paste surface
+   that takes code is wired (cassette, lock JSON, block plan, jsonpick,
+   rename, intake, bulk, direct DSL, botany, plan relay, AI wells,
+   askText doors that pass `lang:`); fields inside closed modals mount
+   on first focus. The DSL well keeps its gutter and gains the full
+   track vocabulary.
+6. **THE OVERLAP SCAN IMPROVED**: every stage (boot/world/paste at
+   1280/1366/1920/2560) carries exactly one FEWER overlap than the
+   shipped -2 build on the same fresh-workspace state - the
+   pre-existing "+ FORK <-> view-collapse" collision died with the
+   smaller STAGE pod. Nothing new overlaps.
+
+## THE PREVIOUS BUILD: 2026.12.15-2 — the library navigator, the playback rack, and MULTI-EDIT
 
 The operator's round report (full detail in CHANGELOG.md §2026.12.15-2):
 
@@ -209,33 +294,32 @@ routes serve real bytes; Ctrl+K carries everything.
 ## WHAT WAS VERIFIED IN THIS BUILD (by driving the real app)
 
 - **All suites green on a fresh workspace:** `verify_all.py` 40/40 ·
-  `verify_v33` 55/55 · `verify_v32` 40/40 ·
-  `e2e_test_2026.12.5-2.py` 41/41 · `e2e_test_2026.12.5-3.py` 32/32 ·
-  `e2e_test_2026.12.5-4.py` 16/16 (pinned to the new stamp, dates
-  parsed) · `test_world_expr.py` 52/52 · geometry policy · model prims
-  · prompt ops · filing options · `patch_tailwind_fallback.py --check`
-  exits 0 · `--audit` revisions agree.
-- **Browser-driven:** boot paints with ZERO console errors; the scoped
-  library shows unfiled assets (the invisible-asset bug, reproduced
-  then fixed); the NEW ASSET flow lands the tree on the fresh asset
-  with flash ring + NEW dot; the navigate bar rings matches without
-  filtering (Enter walks 1/4 → 3/4, Esc clears); a real mouse click on
-  the clip chip's MIDDLE opens the custom picker; dragging the
-  timeline moves the playhead (75% of 0.8s = 0.600s, fill 75%); the
-  VIEW popover opens/persists on preset clicks/closes outside; the
-  header mode chip switches BUILD↔WORLD and the A key toggles AI; the
-  MULTI-EDIT button opens the 15-op modal; RESTYLE WITH THE ACTIVE
-  PALETTE prefills the batch workshop's lock; the window controls sit
-  on NOTHING across find/settings/branch map/versions/animate/intake/
-  multi-edit; dock layout verified at 1280/1366/1920/2560 with the
-  scrubber 541-570px at the narrow widths.
-- **Honest note:** the pairwise overlap scan counts 61/59/52/48 against
-  the shipped -1 build's 60/59/52/48 on equivalent state — the same
-  pre-existing patterns (the hardware panel's detach/profiler buttons
-  near the tabs strip, the scene toolbar's fresh-chip). The
-  frozen-in-time suites v24/v25/v26 (pinning exact 2026.12.2-3 build
-  ids) and v27's "manifest carries the resolved def" fail exactly as
-  they do on the shipped -1 build — pre-existing, not this round's.
+  e2e `.5-2` 41/41 · `.5-3` 32/32 · `.5-4` 16/16 (pinned to the -3
+  stamp) · v28-v33 suites · `test_world_expr.py` 52/52 · geometry
+  policy · prompt ops · filing options ·
+  `patch_tailwind_fallback.py --check` exits 0 · `--audit` 4/4.
+- **Browser-driven:** boot paints with ZERO console errors; the three
+  console doors open through the global layer FULLY VISIBLE at every
+  width (never clipped by the pill); a toggle pick closes DISPLAY; the
+  LIGHT door names the sun's live state and its sliders drive it; a
+  TEXTURE on stage keeps the whole LIGHT panel (the -2 build swapped
+  it out) while the LIT lift/curve hide (no light data); the AI chip's
+  menu opens OVER the settings page (z 480 over 330); the bindings
+  studio opens with rows + sourcing picker + AI well, saves through
+  the real API, and narrows its texture options to the sourcing
+  folder; the model prompt carries the narrowed TEXTURES AVAILABLE
+  line; the new-asset modal scrolls (1112px of content in a 355px
+  host, capped at 92vh); the syntax editors paint tokens on the
+  cassette, the ask dialog and the jsonpick field; every modal is
+  present in the DOM (a broken textarea attribute swallowed three
+  modals mid-round - found by the DOM parse check, fixed from the
+  pristine -2 source).
+- **Overlap scan at 1280/1366/1920/2560, fresh workspace, against the
+  SHIPPED -2 build on its own fresh workspace:** every stage improved
+  by exactly one (the "+ FORK <-> view-collapse" collision is gone);
+  nothing new overlaps; the remaining hits are -2's own pre-existing
+  patterns (instruction-apply vs the quick chips, world-add-asset /
+  world-undo vs the dock's right end).
 
 ## NON-NEGOTIABLE RULES
 

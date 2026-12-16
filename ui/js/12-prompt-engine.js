@@ -49,10 +49,30 @@
       wantClips: document.getElementById('ctx-clips').checked,
       clips: clipsFromBrief(state.lastInstruction || ''),
       blocks: reuseActive() ? (state.blocks || []) : [],
-      textures: (state.textures || []),
+      // (2026.12.15-3) THE TEXTURES THE AI MAY NAME follow the sourcing
+      // scope: "the AI is not going to go blindly with all the textures
+      // in different locations" - the folder that sets texture_scope
+      // narrows the catalogue the prompt carries (96-texbind.js owns
+      // the ladder; the filter is the folder and everything under it).
+      textures: texturesInScope(state.textures || []),
+      textureScope: textureScopeForActive(),
       blockPlan: state.blockPlan || null,
       blockShape: !!state.blockShape,
       botany: !!state.botanyAsk,
+      // (2026.12.15-4) FEATURE CHIPS - the modules this prompt may carry.
+      // Sent as a list on every build so the chips are authoritative; the
+      // server treats an ABSENT key as "today's behaviour" (the plan ops
+      // from the AI rely on that). The track grammar is never a chip.
+      features: (() => {
+        const f = [];
+        const lut = document.getElementById('chip-lut');
+        const scales = document.getElementById('chip-scales');
+        const anim = document.getElementById('ctx-clips');
+        if (!lut || lut.checked) f.push('lut_12_style_lock');
+        if (!scales || scales.checked) f.push('voxel_scale_anchors');
+        if (anim && anim.checked) f.push('anim_clips_events');
+        return f;
+      })(),
     };
     if (API.LIVE) {
       try {

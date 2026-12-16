@@ -46,13 +46,19 @@ def _slot_payload(storage, project_id, kind):
             t = by_name.get(name)
             if not t:
                 continue
-            out[hx.upper()] = {
+            entry = {
                 "name": name,
                 "url": t.get("url") or f"/api/preview/{t['id']}/{t['head']}",
                 # One tile per block: a model measures in voxels (16 to the
                 # block), a structure measures in cells (one to the block).
                 "tile": 16.0 if kind in ("model", "prop") else 1.0,
             }
+            # (2026.12.15-4) A faces texture binds PER FACE: the viewport
+            # paints up/side/down triangles with their own tile. A texture
+            # without faces is exactly the whole-mesh tile it always was.
+            if t.get("faces") and t.get("faceUrls"):
+                entry["faces"] = {f: t["faceUrls"][f] for f in t["faces"]}
+            out[hx.upper()] = entry
         return {"slotTextures": out}
     except Exception:
         return {}

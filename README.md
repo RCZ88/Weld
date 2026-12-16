@@ -27,6 +27,38 @@ No tool calling. No API key. No third-party packages. No GPU needed to compile.
 
 ---
 
+## What's new in 2026.12.16-1 — the ask row, the unmapped updater, the complete world view, and split-file copies
+
+- **THE ASK ROW — TWO TOGGLES AND THE SELECTED FOLDER.** The
+  texture-mapping prompt now lists the SELECTED folder's textures by
+  default (the texture library's picker, or the open asset's sourcing
+  scope) and names the folder in the section header. Two toggles in the
+  batch mapping modal control what rides it: THE FOLDER'S TEXTURES
+  (default on) and THE MODELS' COLOURS (default on - drop them for a
+  much smaller round; the AI is taught the `inspect` op so it still
+  binds by real hex). Both persist with the rest of the settings, and
+  every door - the shelf, the modal, the library's ASK THE AI - asks
+  the same way.
+- **THE UPDATE-THE-UNMAPPED ROUND.** A model copied into a folder
+  arrives with every colour flat. `/api/slotmap/unmapped` reports which
+  assets have unmapped colours and what the library suggests for each
+  (the binding the rest of the design already agreed on); the
+  UPDATE THE UNMAPPED button applies exactly those, previewed through
+  the same door a pasted AI reply uses. When something NEW lands
+  unmapped - a texture import, an intake round - the studio ASKS, once
+  per change: "update them now?"
+- **THE COMPLETE VIEW.** The world prompt can now carry the actual
+  block map - layer by layer, run-length encoded, capped at 16k
+  characters - so the AI extends the real place instead of inventing a
+  parallel one. A WORLD VIEW row (COMPACT / COMPLETE) sits beside
+  ASSET LIST; WHAT'S IN THE PROMPT measures the view like every other
+  section.
+- **BIG COPIES, SPLIT INTO FILES.** Over a customizable maximum
+  (characters or words - the new ENGINE & RELAY card), any copy that
+  goes back to the AI lands as numbered `.txt` files with PART k OF n
+  headers, part 1 also on the clipboard: the session context, the
+  reports, the context package, and the world prompt.
+
 ## What's new in 2026.12.5-3 — the header un-crushed, batch parity + custom edit, the clip picker, db.settings.v1, and two engine specs
 
 - **THE HEADER, RE-BALANCED.** The top bar carried 15+ controls at

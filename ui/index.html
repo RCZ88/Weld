@@ -54,8 +54,8 @@
     }
   };
 </script>
-<link rel="stylesheet" href="ui/css/studio.css?v=2026.12.15-2">
-<script>window.DB_BUILD = '2026.12.15-2';</script>
+<link rel="stylesheet" href="ui/css/studio.css?v=2026.12.16-1">
+<script>window.DB_BUILD = '2026.12.16-1';</script>
 </head>
 <body class="h-screen w-screen relative overflow-hidden bg-[#08090c] cad-technical-workbench font-sans antialiased">
 
@@ -248,7 +248,7 @@
         <span id="header-fps-value">—</span>
       </button>
       <span class="font-mono text-[10px] font-semibold px-2 py-0.5 rounded-full bg-white/[0.06] text-zinc-400 border border-white/10 cursor-pointer hover:text-white transition-colors hidden min-[1500px]:inline" id="engine-status-pill" title="Storage engine status — click for Studio settings">CONNECTING…</span>
-      <span class="font-mono text-[10px] font-semibold px-2 py-0.5 rounded-full bg-white/[0.06] text-zinc-400 border border-white/10 cursor-pointer hover:text-white transition-colors hidden min-[1600px]:inline" id="build-stamp" title="UI build: 2026.12.15-2. If this is older than the bundle you just unzipped, the page is stale — hard-refresh with Ctrl+Shift+R (Cmd+Shift+R on Mac). Click for the changelog.">BUILD 12.15-2</span>
+      <span class="font-mono text-[10px] font-semibold px-2 py-0.5 rounded-full bg-white/[0.06] text-zinc-400 border border-white/10 cursor-pointer hover:text-white transition-colors hidden min-[1600px]:inline" id="build-stamp" title="UI build: 2026.12.16-1. If this is older than the bundle you just unzipped, the page is stale — hard-refresh with Ctrl+Shift+R (Cmd+Shift+R on Mac). Click for the changelog.">BUILD 12.16-1</span>
     </div>
 
     <!-- (2026.12.6-1) THE AUTOMATE DOOR IS GONE FROM THE HEADER. It was
@@ -400,16 +400,22 @@
       </div>
     </div>
 
-    <!-- C. VIEW — what you are looking at and how it is lit.
-         It lived along the bottom of the stage, where it covered the 2D
-         blueprints and the block counts. It is a per-asset control, so it
-         belongs beside the asset. The sun is here for every kind of asset
-         because a moving light is just shading; the interior controls are
-         structures only, because only a building has an inside. -->
+    <!-- C. STAGE DISPLAY — the per-kind view questions.
+         (2026.12.15-3) The GENERIC view controls moved to the bottom
+         dock's three doors (94-poplayer.js): VIEW holds the camera
+         angles, DISPLAY holds the surface toggles (structure mode, LIT,
+         borders, measure, rotate, floor), and LIGHT holds the sun and
+         the display's illumination - GENERIC for every kind, textures
+         included, which until now had no lighting control at all. What
+         is LEFT here is per-kind by nature: a texture's display form
+         (what shape the tile is judged on) and a structure's interior
+         (zones, the cut, the light levels). A model or prop shows
+         neither, so the pod hides for them - the left column gets its
+         space back too. -->
     <div class="mt-3 p-3 rounded-2xl bg-black/60 border border-white/[0.1] shadow-glass-well flex-col gap-2 relative overflow-hidden hidden" id="view-pod">
       <div class="flex items-center gap-1.5 font-mono text-[10.5px]">
         <span class="material-symbols-outlined text-[13px] text-zinc-300">visibility</span>
-        <span class="text-zinc-300 uppercase font-semibold tracking-wide">VIEW</span>
+        <span class="text-zinc-300 uppercase font-semibold tracking-wide">STAGE</span>
         <span class="text-zinc-400 text-[10px] truncate" id="view-kind"></span>
         <button class="ml-auto w-5 h-5 rounded-md hover:bg-white/10 flex items-center justify-center tactile-btn" id="view-collapse" title="Collapse">
           <span class="material-symbols-outlined text-[13px] text-zinc-400" id="view-chevron">expand_less</span>
@@ -423,63 +429,6 @@
              tile being judged on? A half slab and a full cube break a
              tiling in different places. -->
         <div class="hidden flex-col gap-1.5" id="sb-shape-row"></div>
-        <!-- SUN — every kind -->
-        <div class="flex flex-col gap-1.5" id="sb-stage-buttons">
-          <div class="flex items-center gap-1.5">
-            <button class="px-2 py-1 rounded-full font-mono text-[10px] font-semibold border tactile-btn" id="sb-sun" title="A directional sun you can move">SUN</button>
-            <button class="px-2 py-1 rounded-full font-mono text-[10px] font-semibold border tactile-btn" id="sb-gizmo" title="Show a marker where the light is coming from">SOURCE</button>
-            <button class="px-2 py-1 rounded-full font-mono text-[10px] font-semibold border tactile-btn" id="sb-edges" title="Outline every block or box. Off reads as solid form; on reads as construction.">BORDERS</button>
-            <!-- (2026.12.5-2) THE MEASURE MODE: the model's bounding box plus
-                 W/H/L dimension lines, labelled in voxels and metres. -->
-            <button class="px-2 py-1 rounded-full font-mono text-[10px] font-semibold border tactile-btn" id="sb-dims" title="Show the model's dimensions: a bounding box with W / H / L measurement lines, in voxels and metres (M)">MEASURE</button>
-            <button class="px-2 py-1 rounded-full font-mono text-[10px] font-semibold border tactile-btn" id="sb-bright" title="Brightness of the display itself: exposure, sun power, and how much the realistic LIGHT mode lifts the dark.">BRIGHT</button>
-          </div>
-          <!-- BRIGHTNESS — the display's own illumination. The realistic LIGHT
-               mode honestly reports cells at level 0 as black, which is the
-               truth but not a usable display; the sun at "day" was also far
-               weaker than a day. These four sliders fix both without touching
-               what the light model SAYS. -->
-          <div class="hidden flex-col gap-1" id="sb-bright-row">
-            <div class="flex items-center gap-1.5">
-              <span class="font-mono text-[9px] text-zinc-500 uppercase tracking-wider w-14 shrink-0">Exposure</span>
-              <input class="flex-1 min-w-0 accent-white" id="sb-exp" type="range" min="0.2" max="3" step="0.05" value="1.15"/>
-              <span class="font-mono text-[9px] text-zinc-400 w-8 text-right shrink-0" id="sb-exp-label">1.15</span>
-            </div>
-            <div class="flex items-center gap-1.5">
-              <span class="font-mono text-[9px] text-zinc-500 uppercase tracking-wider w-14 shrink-0">Sun power</span>
-              <input class="flex-1 min-w-0 accent-amber-300" id="sb-sunpow" type="range" min="0.2" max="4" step="0.1" value="1"/>
-              <span class="font-mono text-[9px] text-zinc-400 w-8 text-right shrink-0" id="sb-sunpow-label">1.0×</span>
-            </div>
-            <div class="flex items-center gap-1.5">
-              <span class="font-mono text-[9px] text-zinc-500 uppercase tracking-wider w-14 shrink-0">LIT lift</span>
-              <input class="flex-1 min-w-0 accent-amber-300" id="sb-litfloor" type="range" min="0.02" max="0.45" step="0.01" value="0.04"/>
-              <span class="font-mono text-[9px] text-zinc-400 w-8 text-right shrink-0" id="sb-litfloor-label">0.04</span>
-            </div>
-            <div class="flex items-center gap-1.5">
-              <span class="font-mono text-[9px] text-zinc-500 uppercase tracking-wider w-14 shrink-0">LIT curve</span>
-              <input class="flex-1 min-w-0 accent-amber-300" id="sb-litgamma" type="range" min="0.6" max="2.2" step="0.1" value="1.3"/>
-              <span class="font-mono text-[9px] text-zinc-400 w-8 text-right shrink-0" id="sb-litgamma-label">1.3</span>
-            </div>
-            <button class="self-start px-2 py-0.5 rounded-full font-mono text-[9px] font-semibold text-zinc-400 hover:text-white border border-white/10 tactile-btn" id="sb-bright-reset" title="Back to the defaults">RESET</button>
-          </div>
-          <div class="hidden flex-col gap-1" id="sb-sun-row">
-            <div class="flex items-center gap-1.5">
-              <span class="font-mono text-[9px] text-zinc-500 uppercase tracking-wider w-10 shrink-0">Dir</span>
-              <input class="flex-1 min-w-0 accent-amber-300" id="sb-azi" type="range" min="0" max="359" step="5" value="45"/>
-              <span class="font-mono text-[9px] text-zinc-400 w-7 text-right shrink-0" id="sb-azi-label">45&deg;</span>
-            </div>
-            <div class="flex items-center gap-1.5">
-              <span class="font-mono text-[9px] text-zinc-500 uppercase tracking-wider w-10 shrink-0">Height</span>
-              <input class="flex-1 min-w-0 accent-amber-300" id="sb-ele" type="range" min="-10" max="90" step="5" value="55"/>
-              <span class="font-mono text-[9px] text-zinc-400 w-7 text-right shrink-0" id="sb-ele-label">55&deg;</span>
-            </div>
-            <div class="flex items-center gap-1.5">
-              <span class="font-mono text-[9px] text-zinc-500 uppercase tracking-wider w-10 shrink-0">Sky</span>
-              <input class="flex-1 min-w-0 accent-amber-300" id="sb-sky" type="range" min="0" max="100" step="5" value="100"/>
-              <span class="font-mono text-[9px] text-zinc-400 w-7 text-right shrink-0" id="sb-sky-label">day</span>
-            </div>
-          </div>
-        </div>
 
         <!-- INSIDE — structures only -->
         <div class="hidden flex-col gap-1.5 pt-2 border-t border-white/[0.08]" id="view-interior">
@@ -954,6 +903,22 @@
               </label>
             </div>
           </div>
+          <!-- (2026.12.15-4) FEATURE MODULES - which optional modules ride the
+               compiled prompt. The track grammar itself is NEVER optional
+               (one grammar per track, never mixed); these are the modules
+               around it. Unticking produces a leaner prompt with exactly the
+               sections you named - nothing leaks. -->
+          <div class="flex items-center justify-between gap-2 px-2 py-1.5 rounded-xl bg-black/30 border border-white/[0.06]">
+            <span class="font-mono text-[10px] text-zinc-500 uppercase tracking-wider shrink-0">Feature modules</span>
+            <div class="flex items-center gap-2 shrink-0 font-mono text-[10.5px]">
+              <label class="flex items-center gap-1 cursor-pointer text-zinc-400 hover:text-white" title="The style lock, the colour-slot bindings and the TEXTURES AVAILABLE catalogue. Untick for a geometry-only round where the AI must not name textures.">
+                <input checked="" class="rounded focus:ring-0 w-3 h-3" id="chip-lut" type="checkbox"/><span>STYLE+BINDINGS</span>
+              </label>
+              <label class="flex items-center gap-1 cursor-pointer text-zinc-400 hover:text-white" title="STRATA scale anchors (16 px = 1 m; humanoid 16x34x12; block 16x16x16) so a blind author judges proportions against real references.">
+                <input checked="" class="rounded focus:ring-0 w-3 h-3" id="chip-scales" type="checkbox"/><span>SCALE ANCHORS</span>
+              </label>
+            </div>
+          </div>
           <!-- VERIFIER — what is actually in the prompt you're about to copy -->
           <div class="px-2 py-1.5 rounded-xl bg-black/40 border border-white/[0.07] flex flex-col gap-1.5" id="verify-box">
             <button class="w-full flex items-center justify-between gap-2 tactile-btn" id="verify-toggle">
@@ -1002,7 +967,7 @@
               </button>
             </div>
           </div>
-          <textarea class="w-full p-2.5 rounded-xl recessed-well font-mono text-[10.5px] text-zinc-200 placeholder-zinc-500 focus:outline-none focus:border-white/30 resize-none h-20 transition-colors" id="ai-cassette-input" placeholder="// Paste the model's whole reply — the document is extracted automatically"></textarea>
+          <textarea class="w-full p-3 rounded-xl recessed-well font-mono text-[11.5px] leading-[1.65] text-zinc-200 placeholder-zinc-500 focus:outline-none focus:border-white/30 resize-none min-h-[176px] transition-colors" id="ai-cassette-input" placeholder="// Paste the model's whole reply — the document is extracted automatically" data-db-lang="dsl"></textarea>
           <input class="w-full px-3 py-1.5 rounded-xl recessed-well font-mono text-[11px] text-zinc-200 placeholder-zinc-500 focus:outline-none focus:border-white/30" id="commit-note-input" placeholder="Revision note (e.g. wider shoulders + gold visor)" type="text"/>
           <button class="w-full relative overflow-hidden flex items-center justify-center gap-2 py-2.5 rounded-full bg-white hover:bg-zinc-100 text-zinc-950 font-mono text-xs font-semibold shadow-glow-white tactile-btn" id="compile-btn">
             <span class="material-symbols-outlined text-[16px]">play_circle</span>
@@ -1378,7 +1343,7 @@
             </div>
             <button class="font-mono text-[9px] text-zinc-500 hover:text-white tactile-btn px-1.5 py-0.5 rounded-lg hover:bg-white/[0.07]" id="botany-sample-btn" title="Load the sample species profile">SAMPLE</button>
           </div>
-          <textarea class="w-full p-2.5 rounded-xl recessed-well font-mono text-[10px] leading-relaxed text-zinc-200 placeholder-zinc-600 focus:outline-none focus:border-emerald-400/40 resize-none h-40" id="botany-spec" spellcheck="false" placeholder="species abyssal_mangrove seed=3302&#10;trunk height=7 base=1.2 top=0.5 flare=0.6&#10;roots count=3 style=stilt spread=3&#10;branches whorls=2 levels=1 length=3&#10;canopy clusters=5 radius=2 droop=1&#10;environment current=(1,0) strength=0.6 water_depth=1"></textarea>
+          <textarea class="w-full p-3.5 rounded-2xl recessed-well font-mono text-[12px] leading-[1.7] text-zinc-200 placeholder-zinc-600 focus:outline-none focus:border-emerald-400/40 resize-none min-h-[224px]" id="botany-spec" spellcheck="false" placeholder="species abyssal_mangrove seed=3302&#10;trunk height=7 base=1.2 top=0.5 flare=0.6&#10;roots count=3 style=stilt spread=3&#10;branches whorls=2 levels=1 length=3&#10;canopy clusters=5 radius=2 droop=1&#10;environment current=(1,0) strength=0.6 water_depth=1" data-db-lang="dsl"></textarea>
           <div class="flex items-center gap-1.5">
             <select class="px-2 py-1.5 rounded-xl recessed-well font-mono text-[10.5px] text-zinc-200 border border-white/10 focus:outline-none" id="botany-variant" title="Which size class GENERATE expands">
               <option value="S">S</option>
@@ -1556,7 +1521,7 @@
           <div class="hidden flex-col gap-1.5" id="lock-json-row">
             <textarea id="lock-json" rows="3" spellcheck="false"
               class="w-full p-2 rounded-lg recessed-well font-mono text-[10.5px] leading-relaxed resize-y"
-              placeholder="Paste the AI's whole reply — the JSON is extracted automatically"></textarea>
+              placeholder="Paste the AI's whole reply — the JSON is extracted automatically" data-db-lang="json"></textarea>
             <div class="flex items-center gap-1.5">
               <button class="flex-1 px-2 py-1 rounded-lg bg-white hover:bg-zinc-100 text-zinc-950 font-mono text-[10px] font-bold tactile-btn" id="lock-json-ok">PARSE &amp; APPLY</button>
               <button class="px-2 py-1 rounded-lg bg-white/[0.07] hover:bg-white/[0.15] border border-white/10 font-mono text-[10px] text-zinc-300 tactile-btn" id="lock-json-cancel">CANCEL</button>
@@ -1678,7 +1643,7 @@
       </div>
     </div>
 
-    <!-- TAB 2: SOURCE EDITOR -->
+    <!-- TAB 2: SOURCE EDITOR (2026.12.15-4: the live compiler lives here) -->
     <div class="right-tab-panel hidden flex-1 flex-col min-h-0 pt-3 gap-2.5" data-panel="dsl">
       <div class="flex items-center justify-between">
         <div class="flex items-baseline gap-2 min-w-0">
@@ -1690,9 +1655,20 @@
           <button class="px-2.5 py-1 rounded-full bg-white/15 hover:bg-white/25 border border-white/20 font-mono text-[11px] font-semibold text-white tactile-btn" id="recompile-direct-dsl-btn">COMMIT EDIT</button>
         </div>
       </div>
-      <div class="p-3 rounded-2xl recessed-well font-mono text-[10.5px] leading-relaxed overflow-x-auto text-zinc-300 max-h-44 overflow-y-auto shrink-0" id="dsl-well"></div>
-      <span class="font-mono text-[9.5px] text-zinc-500 shrink-0">Edit below and press COMMIT EDIT to compile it as a new version.</span>
-      <textarea class="flex-1 w-full p-3 rounded-2xl recessed-well font-mono text-[10.5px] leading-relaxed text-zinc-200 focus:outline-none focus:border-white/30 resize-none" id="direct-dsl-editor" spellcheck="false"></textarea>
+      <!-- (2026.12.15-4) LIVE COMPILER STATUS - the real compiler, run on the
+           draft as you type, debounced. Never a second opinion: /api/lint IS
+           the compiler that will judge the commit. -->
+      <div class="flex items-center gap-2 shrink-0 min-w-0" id="live-lint-row">
+        <span id="live-lint-chip" class="px-2 py-0.5 rounded-full font-mono text-[10px] border border-white/10 bg-white/[0.05] text-zinc-400 whitespace-nowrap">LIVE · idle</span>
+        <span id="live-lint-kind" class="font-mono text-[9.5px] text-zinc-500 truncate">—</span>
+        <button id="dsl-well-toggle" class="ml-auto px-2 py-0.5 rounded-full font-mono text-[10px] text-zinc-300 tactile-btn bg-white/[0.07] border border-white/10 hover:bg-white/[0.15] whitespace-nowrap">HEAD ▾</button>
+      </div>
+      <div id="live-lint-panel" class="hidden rounded-xl recessed-well p-2.5 font-mono text-[10.5px] leading-relaxed overflow-y-auto max-h-44 shrink-0"></div>
+      <textarea class="flex-1 min-h-[220px] w-full p-3.5 rounded-2xl recessed-well font-mono text-[12px] leading-[1.7] text-zinc-200 focus:outline-none focus:border-white/30 resize-none" id="direct-dsl-editor" spellcheck="false" data-db-lang="dsl"></textarea>
+      <div id="dsl-well-wrap" class="shrink-0 flex flex-col gap-1 min-h-0">
+        <span class="font-mono text-[9.5px] text-zinc-500 shrink-0">COMMITTED HEAD — the last compiling version. Edit above; COMMIT EDIT makes a new one.</span>
+        <div class="p-3 rounded-2xl recessed-well font-mono text-[11px] leading-[1.7] overflow-auto text-zinc-300 max-h-56 min-h-[72px]" id="dsl-well"></div>
+      </div>
     </div>
 
     <!-- TAB 3: COMPILER REPORT -->
@@ -1867,64 +1843,55 @@
   <div class="pointer-events-auto flex items-center gap-4 glass-pod-panel px-4 py-2 rounded-full max-w-5xl w-full justify-between relative overflow-hidden" id="bottom-dock-content">
     <div class="absolute inset-x-0 top-0 h-[1px] bg-gradient-to-r from-transparent via-white/35 to-transparent"></div>
 
-    <!-- (2026.12.15-2) THE DOCK CARRIES PLAYBACK, NOT SWITCHES. The mode
-         rail (BUILD/SCENE/WORLD/AUTO) is GONE from here: it duplicated the
-         header's mode chip, the right slab's CAD/AUTO control and the A
-         key - three doors to one feature is two too many on a bar this
-         narrow. The camera cluster collapsed into ONE VIEW button that
-         opens the same controls in a popover, which freed the centre for
-         what the dock is FOR: the playback rack with a real, wide,
-         draggable timeline - the video-player line the operator asked
-         for. Everything keeps its id, so every wiring survives. -->
+    <!-- (2026.12.15-3) THE DOCK: THREE VIEW DOORS, THEN PLAYBACK.
+         The old single VIEW popover mixed two different questions -
+         "where is the camera" and "what does the surface show" - and
+         its panel was mounted INSIDE this overflow-hidden pill, so it
+         was clipped the moment it opened (the sinking-dropdown bug).
+         The console buttons are now three doors with ONE job each:
 
-    <!-- THE VIEW POPOVER — the camera presets and stage toggles, one door.
-         Same buttons, same ids, same wiring; they live in a popover now
-         instead of eating 400px of the dock. Keyboard 1/2/3/4, W, L, R,
-         G and F still work everywhere. -->
-    <div class="relative shrink-0" id="dock-view-home">
-      <button class="flex items-center gap-1.5 h-8 px-3 rounded-full bg-black/50 border border-white/[0.08] shadow-glass-well font-mono text-[11px] font-semibold text-zinc-300 hover:text-white tactile-btn" id="dock-view-btn" title="Camera presets and stage view toggles — ISO/FRONT/SIDE/TOP (1-4), lit (L), wireframe (W), auto-rotate (R), floor (G), reset (F)">
+           VIEW    - the camera ANGLES (ISO/FRONT/SIDE/TOP + reset)
+           DISPLAY - the SURFACE: structure mode, LIT, borders, measure,
+                     rotate, floor - what the model is drawn as
+           LIGHT   - the sun and the display's own illumination, GENERIC
+                     for every kind (a texture's display form is lit by
+                     the same sun; until now a texture on stage had NO
+                     lighting control at all)
+
+         Their panels live in #db-pop-layer at the end of <body> (see
+         94-poplayer.js): fixed-position, viewport-clamped, above every
+         modal - never clipped by this pill again. Every panel keeps the
+         element ids the old markup carried, so every wire survives. -->
+    <div class="flex items-center gap-1.5 shrink-0" id="dock-console-cluster">
+      <button class="flex items-center gap-1.5 h-8 px-2.5 rounded-full bg-black/50 border border-white/[0.08] shadow-glass-well font-mono text-[11px] font-semibold text-zinc-300 hover:text-white tactile-btn" id="dock-view-btn" title="The camera angle — ISO / FRONT / SIDE / TOP (1-4), reset (F)">
         <span class="material-symbols-outlined text-[15px] text-zinc-400">videocam</span>
-        <span>VIEW</span>
+        <span class="hidden min-[1400px]:inline">VIEW</span>
         <span class="font-mono text-[9.5px] text-zinc-500" id="dock-view-current">ISO</span>
         <span class="material-symbols-outlined text-[13px] text-zinc-500">expand_more</span>
       </button>
-      <div class="hidden absolute bottom-[calc(100%+10px)] left-0 z-50 flex flex-col gap-2 p-2 rounded-2xl glass-pod-panel border border-white/15 shadow-2xl" id="dock-view-pop">
-        <div class="flex items-center gap-1">
-          <button class="cam-btn px-3 py-1 rounded-full font-mono text-[11px] font-semibold tactile-btn" data-cam="iso">ISO</button>
-          <button class="cam-btn px-3 py-1 rounded-full font-mono text-[11px] font-medium tactile-btn" data-cam="front">FRONT</button>
-          <button class="cam-btn px-3 py-1 rounded-full font-mono text-[11px] font-medium tactile-btn" data-cam="side">SIDE</button>
-          <button class="cam-btn px-3 py-1 rounded-full font-mono text-[11px] font-medium tactile-btn" data-cam="top">TOP</button>
-        </div>
-        <div class="w-full h-[1px] bg-white/[0.08]"></div>
-        <div class="flex items-center gap-1">
-          <button class="w-8 h-8 rounded-full bg-white/[0.06] hover:bg-white/[0.14] border border-white/10 flex items-center justify-center text-zinc-400 hover:text-white tactile-btn" id="cam-lit" title="LIT — show the game's own light model instead of studio lighting (L)">
-            <span class="material-symbols-outlined text-[15px]">wb_incandescent</span>
-          </button>
-          <button class="w-8 h-8 rounded-full bg-white/[0.06] hover:bg-white/[0.14] border border-white/10 flex items-center justify-center text-zinc-400 hover:text-white tactile-btn" id="cam-wireframe" title="Toggle wireframe (W)">
-            <span class="material-symbols-outlined text-[15px]">grid_4x4</span>
-          </button>
-          <button class="w-8 h-8 rounded-full bg-white/[0.06] hover:bg-white/[0.14] border border-white/10 flex items-center justify-center text-zinc-400 hover:text-white tactile-btn" id="cam-autorotate" title="Auto rotate (R)">
-            <span class="material-symbols-outlined text-[15px]">360</span>
-          </button>
-          <button class="w-8 h-8 rounded-full bg-white/[0.06] hover:bg-white/[0.14] border border-white/10 flex items-center justify-center text-zinc-400 hover:text-white tactile-btn" id="cam-floor" title="Toggle the floor grid (G)">
-            <span class="material-symbols-outlined text-[15px]">grid_on</span>
-          </button>
-          <button class="w-8 h-8 rounded-full bg-white/[0.06] hover:bg-white/[0.14] border border-white/10 flex items-center justify-center text-zinc-400 hover:text-white tactile-btn" id="cam-reset" title="Reset the view (F)">
-            <span class="material-symbols-outlined text-[15px]">recenter</span>
-          </button>
-        </div>
-      </div>
+      <button class="flex items-center gap-1.5 h-8 px-2.5 rounded-full bg-black/50 border border-white/[0.08] shadow-glass-well font-mono text-[11px] font-semibold text-zinc-300 hover:text-white tactile-btn" id="dock-display-btn" title="The surface — structure mode / bones (W), LIT (L), borders, measure (M), auto-rotate (R), floor (G)">
+        <span class="material-symbols-outlined text-[15px] text-zinc-400">layers</span>
+        <span class="hidden min-[1400px]:inline">DISPLAY</span>
+        <span class="material-symbols-outlined text-[13px] text-zinc-500">expand_more</span>
+      </button>
+      <button class="flex items-center gap-1.5 h-8 px-2.5 rounded-full bg-black/50 border border-white/[0.08] shadow-glass-well font-mono text-[11px] font-semibold text-zinc-300 hover:text-white tactile-btn" id="dock-light-btn" title="The lighting — the sun (direction, height, sky) and the display's exposure. Works for every kind of asset, textures included.">
+        <span class="material-symbols-outlined text-[15px] text-zinc-400">wb_twilight</span>
+        <span class="hidden min-[1400px]:inline">LIGHT</span>
+        <span class="font-mono text-[9.5px] text-zinc-500" id="dock-light-current">SUN OFF</span>
+        <span class="material-symbols-outlined text-[13px] text-zinc-500">expand_more</span>
+      </button>
     </div>
 
-    <!-- THE PLAYBACK RACK — the dock's centre of gravity. A real
-         video-player bar: play, the current time, a WIDE draggable
-         timeline (fat hit area, visible line, knob that swells under the
-         pointer, key ticks and event diamonds on it), the total time,
-         then the clip chip and speed. This is the YouTube line the
-         operator asked for - drag anywhere, hover for the exact time. -->
-    <div class="flex items-center gap-2.5 flex-1 min-w-0 mx-1" id="dock-anim-cluster">
-      <button class="w-9 h-9 rounded-full bg-white/15 hover:bg-white/25 active:bg-white/30 border border-white/20 flex items-center justify-center text-white shadow-sm tactile-btn shrink-0" id="play-pause-btn" title="Play / pause (Space)">
-        <span class="material-symbols-outlined text-[19px]">pause</span>
+    <!-- THE PLAYBACK RACK — compact. (2026.12.15-3) the operator called
+         the centre console's oversized scrubber a waste of space: "if
+         it's just used for dragging the thing, make it a bit smaller."
+         The rack keeps every behaviour - play, the clip chip door, the
+         millisecond readouts, the draggable timeline with key ticks,
+         speed, fx and sfx - in a tighter line that yields its width to
+         the console doors and the stage behind it. -->
+    <div class="flex items-center gap-2 flex-1 min-w-0 mx-1" id="dock-anim-cluster">
+      <button class="w-8 h-8 rounded-full bg-white/15 hover:bg-white/25 active:bg-white/30 border border-white/20 flex items-center justify-center text-white shadow-sm tactile-btn shrink-0" id="play-pause-btn" title="Play / pause (Space)">
+        <span class="material-symbols-outlined text-[18px]">pause</span>
       </button>
       <!-- (2026.12.6-1) THE CLIP CHIP IS A DOOR. The bare <select> hid the
            clips behind a browser dropdown with no details, no preview and
@@ -1939,8 +1906,8 @@
         <select class="hidden bg-transparent font-mono text-[11px] text-zinc-200 focus:outline-none cursor-pointer" id="anim-clip-select" title="Which clip to play" tabindex="-1" aria-hidden="true"></select>
         <span class="material-symbols-outlined text-[13px] text-zinc-500">expand_more</span>
       </div>
-      <div class="flex items-center gap-2.5 flex-1 min-w-0" id="anim-rack-cluster">
-        <span class="font-mono text-[11px] font-medium text-zinc-300 shrink-0 tabular-nums" id="scrubber-time">0.000s</span>
+      <div class="flex items-center gap-2 flex-1 min-w-0" id="anim-rack-cluster">
+        <span class="font-mono text-[10.5px] font-medium text-zinc-300 shrink-0 tabular-nums" id="scrubber-time">0.000s</span>
         <div class="flex-1 flex flex-col justify-center min-w-0" id="anim-rack-track">
           <div class="relative py-2 -my-1 cursor-pointer group" id="timeline-scrubber" role="slider" tabindex="0"
                aria-label="Timeline — drag or arrow keys to seek"
@@ -1952,10 +1919,10 @@
             <div class="relative h-[5px] mt-[3px] rounded-full overflow-hidden" id="rack-keys-row" title="One tick per bone key on the clip"></div>
           </div>
         </div>
-        <span class="font-mono text-[11px] font-medium text-zinc-500 shrink-0 tabular-nums" id="scrubber-total">0.500s</span>
+        <span class="font-mono text-[10.5px] font-medium text-zinc-500 shrink-0 tabular-nums" id="scrubber-total">0.500s</span>
       </div>
       <div class="flex items-center gap-1 px-1.5 py-1 rounded-full bg-black/50 border border-white/[0.08] font-mono text-[10.5px] text-zinc-400 shadow-glass-well shrink-0" title="Playback speed — events, fx and hit-stop scale with it, so an attack-speed upgrade is a setting, not a re-author">
-        <span class="material-symbols-outlined text-[13px] text-zinc-500">speed</span>
+        <span class="material-symbols-outlined text-[13px] text-zinc-500 hidden min-[1600px]:inline">speed</span>
         <select class="bg-transparent font-mono text-[10.5px] text-zinc-300 focus:outline-none cursor-pointer" id="anim-speed-select">
           <option value="0.25">0.25x</option>
           <option value="0.5">0.5x</option>
@@ -1964,10 +1931,10 @@
           <option value="2">2x</option>
         </select>
       </div>
-      <button class="w-8 h-8 rounded-full bg-white/[0.08] hover:bg-white/[0.16] border border-white/15 flex items-center justify-center text-zinc-400 hover:text-white tactile-btn shrink-0" id="vfx-fx-btn" title="Toggle particle FX (events still fire and export)">
+      <button class="w-8 h-8 rounded-full bg-white/[0.08] hover:bg-white/[0.16] border border-white/15 flex items-center justify-center text-zinc-400 hover:text-white tactile-btn shrink-0 hidden min-[1200px]:flex" id="vfx-fx-btn" title="Toggle particle FX (events still fire and export)">
         <span class="material-symbols-outlined text-[15px]">blur_on</span>
       </button>
-      <button class="w-8 h-8 rounded-full bg-white/[0.08] hover:bg-white/[0.16] border border-white/15 flex items-center justify-center text-zinc-400 hover:text-white tactile-btn shrink-0" id="vfx-sfx-btn" title="Toggle synthesized cue blips (timing preview, not the real sound)">
+      <button class="w-8 h-8 rounded-full bg-white/[0.08] hover:bg-white/[0.16] border border-white/15 flex items-center justify-center text-zinc-400 hover:text-white tactile-btn shrink-0 hidden min-[1200px]:flex" id="vfx-sfx-btn" title="Toggle synthesized cue blips (timing preview, not the real sound)">
         <span class="material-symbols-outlined text-[15px]">graphic_eq</span>
       </button>
     </div>
@@ -2072,9 +2039,17 @@
 <!-- 9. MODAL: NEW ASSET                                                      -->
 <!-- ======================================================================= -->
 <div class="fixed inset-0 z-50 hidden items-center justify-center bg-black/70 backdrop-blur-md p-6" id="new-design-modal">
-  <div class="glass-pod-panel w-full max-w-xl rounded-[28px] p-6 flex flex-col gap-4 animate-modal-in relative">
+  <!-- (2026.12.15-3) THE MODAL SCROLLS. "it's very much too vertically
+       tall... it doesn't fit on the UI vertically. We need a proper
+       scrolling system." Seven track cards, the folder preview that
+       grows when a destination folder is chosen, and the brief box
+       overran every laptop screen with no scroll at all. The card is
+       capped at the viewport now: the header and the action row stay
+       pinned, everything between them scrolls, and the whole setup
+       stays reachable at any window height. -->
+  <div class="glass-pod-panel w-full max-w-xl max-h-[92vh] rounded-[28px] p-6 flex flex-col gap-4 animate-modal-in relative overflow-hidden">
     <div class="absolute inset-x-0 top-0 h-[1px] bg-gradient-to-r from-transparent via-white/40 to-transparent"></div>
-    <div class="flex items-center justify-between">
+    <div class="flex items-center justify-between shrink-0">
       <div class="flex items-center gap-2.5">
         <div class="w-8 h-8 rounded-xl bg-white/10 border border-white/20 flex items-center justify-center text-zinc-100">
           <span class="material-symbols-outlined text-[18px]">add_box</span>
@@ -2088,6 +2063,7 @@
         <span class="material-symbols-outlined text-[15px]">close</span>
       </button>
     </div>
+    <div class="flex-1 min-h-0 overflow-y-auto flex flex-col gap-4 pr-1.5 -mr-1.5" id="new-design-scroll">
     <div class="grid grid-cols-3 gap-2.5">
       <button class="new-track-card p-3 rounded-2xl glass-card-item text-left flex flex-col gap-2" data-track="model">
         <div class="flex items-center gap-2">
@@ -2247,7 +2223,8 @@
         <textarea class="w-full px-3.5 py-2.5 rounded-xl recessed-well font-mono text-xs placeholder-zinc-500 h-20 resize-none" id="new-design-prompt" placeholder="Describe silhouette, proportions, materials, or animation..."></textarea>
       </div>
     </div>
-    <div class="flex items-center justify-end gap-2 pt-2 border-t border-white/[0.08]">
+    </div>
+    <div class="flex items-center justify-end gap-2 pt-2 border-t border-white/[0.08] shrink-0">
       <button class="px-4 py-2 rounded-full bg-white/[0.07] hover:bg-white/[0.15] font-mono text-xs text-zinc-300 tactile-btn" id="cancel-new-design-btn">CANCEL</button>
       <button class="px-4 py-2 rounded-full bg-white/[0.07] hover:bg-white/[0.15] font-mono text-xs text-zinc-300 tactile-btn flex items-center gap-1.5" id="new-paste-btn" title="You already have the source — skip the brief and paste it straight in">
         <span class="material-symbols-outlined text-[13px]">content_paste_go</span>I HAVE THE SOURCE
@@ -2326,7 +2303,7 @@
      layer asks questions (complete/rename/new) while the runner is
      open, and a dialog the runner covers is a dialog that cannot be
      answered. -->
-<div class="fixed inset-0 z-[340] hidden items-center justify-center bg-black/70 backdrop-blur-md p-6" id="ask-modal">
+<div class="fixed inset-0 z-[420] hidden items-center justify-center bg-black/70 backdrop-blur-md p-6" id="ask-modal">
   <div class="glass-pod-panel w-full max-w-md max-h-[92vh] overflow-y-auto rounded-[22px] p-5 flex flex-col gap-3 animate-modal-in relative">
     <div class="absolute inset-x-0 top-0 h-[1px] bg-gradient-to-r from-transparent via-white/40 to-transparent"></div>
     <div class="flex items-start gap-2.5">
@@ -2514,7 +2491,7 @@
         <label class="font-mono text-[11px] text-zinc-400 uppercase block mb-1">Paste the plan</label>
         <textarea id="blockplan-input" spellcheck="false" rows="9"
           class="w-full px-3 py-2.5 rounded-xl bg-black/50 border border-white/[0.1] font-mono text-[11px] text-zinc-100 resize-y focus:outline-none focus:border-white/30"
-          placeholder='{&#10;  "forms": ["cube", "slab_half", "stair"],&#10;  "materials": [&#10;    {"alias": "wall", "texture": "soot_iron_plate", "color": "#3A3F45"}&#10;  ]&#10;}'></textarea>
+          placeholder='{&#10;  "forms": ["cube", "slab_half", "stair"],&#10;  "materials": [&#10;    {"alias": "wall", "texture": "soot_iron_plate", "color": "#3A3F45"}&#10;  ]&#10;}' data-db-lang="json"></textarea>
       </div>
       <div id="blockplan-report" class="hidden rounded-xl border border-white/[0.09] bg-black/40 p-3 font-mono text-[10.5px] leading-relaxed"></div>
     </div>
@@ -2546,7 +2523,7 @@
       </p>
       <textarea id="jsonpick-input" spellcheck="false" rows="10"
         class="w-full px-3 py-2.5 rounded-xl bg-black/50 border border-white/[0.1] font-mono text-[11px] text-zinc-100 resize-y focus:outline-none focus:border-white/30"
-        placeholder='{&#10;  "action": "download",&#10;  "format": "glb",&#10;  "versions": "head",&#10;  "name": "foundry_mobs",&#10;  "select": ["stalker_mob", "Gloom Stalker", "coffee*", "folder:STRATA/era2"]&#10;}'></textarea>
+        placeholder='{&#10;  "action": "download",&#10;  "format": "glb",&#10;  "versions": "head",&#10;  "name": "foundry_mobs",&#10;  "select": ["stalker_mob", "Gloom Stalker", "coffee*", "folder:STRATA/era2"]&#10;}' data-db-lang="json"></textarea>
       <div id="jsonpick-report" class="hidden rounded-xl border border-white/[0.09] bg-black/40 p-3 font-mono text-[10.5px] leading-relaxed"></div>
     </div>
     <div class="px-5 py-3 border-t border-white/[0.08] flex items-center gap-2">
@@ -2564,9 +2541,6 @@
   </div>
 </div>
 
-<div class="fixed z-[70] hidden" id="ctx-menu" style="min-width:208px">
-  <div class="glass-pod-panel rounded-[14px] overflow-hidden border border-white/[0.14] shadow-2xl py-1" id="ctx-menu-body"></div>
-</div>
 
 <!-- ======================================================================= -->
 <!-- MODAL: BULK RENAME — a JSON mapping, and the prompt that writes one       -->
@@ -2624,7 +2598,7 @@
         <div class="flex-1"></div>
         <span class="font-mono text-[10.5px] text-zinc-500" id="rename-parsed">nothing parsed yet</span>
       </div>
-      <textarea class="w-full h-32 px-3 py-2 rounded-xl recessed-well font-mono text-[11px] leading-relaxed placeholder-zinc-500 resize-none" id="rename-input" spellcheck="false" placeholder='{"assets":[{"id":"untitled_model_9f2a","name":"slag_crane"}]}'></textarea>
+      <textarea class="w-full h-32 px-3 py-2 rounded-xl recessed-well font-mono text-[11px] leading-relaxed placeholder-zinc-500 resize-none" id="rename-input" spellcheck="false" placeholder='{"assets":[{"id":"untitled_model_9f2a","name":"slag_crane"}]}' data-db-lang="json"></textarea>
       <div class="hidden flex-col gap-1 max-h-36 overflow-y-auto pr-1" id="rename-results"></div>
     </div>
 
@@ -2660,7 +2634,7 @@
         <label class="font-mono text-[11px] text-zinc-400 uppercase">AI output</label>
         <span class="font-mono text-[10.5px] text-zinc-500" id="intake-detect">nothing detected yet</span>
       </div>
-      <textarea class="w-full h-52 px-3.5 py-2.5 rounded-xl recessed-well font-mono text-[10.5px] leading-relaxed placeholder-zinc-500 resize-none" id="intake-input" spellcheck="false" placeholder="Paste the whole answer — six props, or three takes on one mob, prose and all. Fenced blocks are read first; failing that, every `model` / `design` / `texture` line starts a new document."></textarea>
+      <textarea class="w-full h-52 px-3.5 py-2.5 rounded-xl recessed-well font-mono text-[10.5px] leading-relaxed placeholder-zinc-500 resize-none" id="intake-input" spellcheck="false" placeholder="Paste the whole answer — six props, or three takes on one mob, prose and all. Fenced blocks are read first; failing that, every `model` / `design` / `texture` line starts a new document." data-db-lang="dsl"></textarea>
     </div>
     <div>
       <label class="font-mono text-[11px] text-zinc-400 uppercase block mb-1">Routing</label>
@@ -2926,7 +2900,7 @@
     <!-- STEP 3 - the answer, compiled, and only then filed -->
     <div class="hidden flex-col gap-2" id="bulk-stage-3">
       <label class="font-mono text-[11px] text-zinc-400 uppercase block">Paste the whole answer</label>
-      <textarea class="w-full h-40 px-3.5 py-2.5 rounded-xl recessed-well font-mono text-[11px] leading-relaxed placeholder-zinc-600 focus:outline-none" id="bulk-results" placeholder="Paste everything the AI sent back. Fenced or bare, in any order - each document is matched to its item by name."></textarea>
+      <textarea class="w-full h-40 px-3.5 py-2.5 rounded-xl recessed-well font-mono text-[11px] leading-relaxed placeholder-zinc-600 focus:outline-none" id="bulk-results" placeholder="Paste everything the AI sent back. Fenced or bare, in any order - each document is matched to its item by name." data-db-lang="dsl"></textarea>
       <div class="flex flex-col gap-1 max-h-44 overflow-y-auto pr-0.5" id="bulk-match"></div>
       <p class="font-mono text-[10px] text-zinc-500 leading-snug" id="bulk-match-note"></p>
       <button class="self-start font-mono text-[10px] text-zinc-500 hover:text-zinc-300 underline decoration-dotted" id="bulk-briefs-btn"
@@ -3108,6 +3082,42 @@
             The relay form is saved by the SAVE RELAY button at the bottom. The scope panels on the
             left each save themselves the moment you press their own SAVE — nothing is staged.
           </p>
+
+          <!-- (2026.12.16-1) BIG COPIES, SPLIT INTO FILES. A copy that goes back to
+               the AI (the session context, a report, the world prompt's COMPLETE view)
+               can outgrow what a chat paste survives; over the maximum it lands as
+               numbered .txt files, one paste each, in order. The unit and the maximum
+               are the operator's. -->
+          <div class="p-3 rounded-2xl border border-sky-400/20 bg-sky-400/[0.03] flex flex-col gap-2.5">
+            <div class="flex items-center gap-2">
+              <span class="material-symbols-outlined text-[15px] text-sky-300">content_cut</span>
+              <div class="font-mono text-[11px] font-bold text-white uppercase tracking-wide">Big copies — split into files</div>
+              <div class="flex-1"></div>
+              <label class="flex items-center gap-1.5 cursor-pointer font-mono text-[10px] text-zinc-300">
+                <input class="rounded bg-black/60 border-white/20 text-zinc-300 focus:ring-0 w-3.5 h-3.5" id="set-split-on" type="checkbox"/>
+                <span>SPLIT WHEN OVER THE MAXIMUM</span>
+              </label>
+            </div>
+            <div class="grid grid-cols-2 gap-2.5">
+              <div>
+                <label class="font-mono text-[10px] text-zinc-400 uppercase block mb-1">Count by</label>
+                <select class="w-full px-3 py-2 rounded-xl recessed-well font-mono text-xs text-white border border-white/10 focus:outline-none focus:border-white/30" id="set-split-unit" title="What the maximum counts - characters or words">
+                  <option value="chars">Characters</option>
+                  <option value="words">Words</option>
+                </select>
+              </div>
+              <div>
+                <label class="font-mono text-[10px] text-zinc-400 uppercase block mb-1">Maximum per file</label>
+                <input class="w-full px-3 py-2 rounded-xl recessed-well font-mono text-xs text-white placeholder-zinc-500 focus:outline-none focus:border-white/30" id="set-split-max" placeholder="20000" type="number" min="500" step="500" title="Each .txt file carries at most this many of the chosen unit"/>
+              </div>
+            </div>
+            <p class="font-mono text-[9px] text-zinc-500 leading-snug">
+              Applies to the copies that go back to your AI: the SESSION CONTEXT and REPORT (the
+              automation loop), the CONTEXT PACKAGE, and the world prompt. Under the maximum the
+              copy is the ordinary clipboard paste; over it, the text is cut into numbered .txt
+              files (part 1 also lands on the clipboard) so no chat truncates the tail.
+            </p>
+          </div>
         </div>
 
         <!-- ======== ONE SCOPE'S EDITORS (built by 79-settings-page.js) ======== -->
@@ -3129,139 +3139,290 @@
 <!-- Toast stack -->
 <div class="fixed bottom-24 right-7 z-50 flex flex-col gap-2 pointer-events-none" id="toast-stack"></div>
 
+<!-- ======================================================================= -->
+<!-- THE GLOBAL POPOVER LAYER (2026.12.15-3)                                 -->
+<!-- One fixed, pointer-transparent host at the end of <body>. The console's -->
+<!-- popover PANELS live here — not inside the dock pill (overflow-hidden    -->
+<!-- clipped them: the sinking VIEW dropdown) and not inside any modal       -->
+<!-- (z-order buried them: the AI menus opening behind the settings page).   -->
+<!-- 94-poplayer.js places each panel against its anchor's real screen      -->
+<!-- rectangle when it opens: viewport-clamped, above every modal, below    -->
+<!-- only the toasts. The panels keep the element ids they always carried,  -->
+<!-- so every existing wire keeps working.                                   -->
+<!-- ======================================================================= -->
+<!-- THE CONTEXT MENU - a truly GLOBAL surface (2026.12.15-3). It used
+     to sit inside the blockplan modal's markup, so whenever that modal
+     was hidden the menu inherited display:none and every AI chip's menu
+     opened INVISIBLE - the "it pops up but it's too in the back of the
+     layer" bug. z 480: it opens FROM anything, including the settings
+     page's AI chips, so it tops every modal (the ladder: windows 390,
+     boot 400, ask 420, export menu 455, pop layer 460, this 480,
+     toasts 500). -->
+<div class="fixed z-[480] hidden" id="ctx-menu" style="min-width:208px">
+  <div class="glass-pod-panel rounded-[14px] overflow-hidden border border-white/[0.14] shadow-2xl py-1" id="ctx-menu-body"></div>
+</div>
+
+<div id="db-pop-layer">
+  <!-- THE VIEW PANEL — the camera ANGLES, and nothing else. The surface
+       toggles that used to share this popover are a different question
+       and live behind the DISPLAY button now. -->
+  <div class="db-pop-panel hidden" id="dock-view-pop">
+    <div class="db-pop-head">
+      <span class="material-symbols-outlined text-[13px] text-zinc-400">videocam</span>
+      <span class="font-mono text-[9.5px] font-bold text-zinc-300 uppercase tracking-wider">Camera angle</span>
+      <span class="font-mono text-[9px] text-zinc-600">1 · 2 · 3 · 4</span>
+      <div class="flex-1"></div>
+      <button class="db-pop-x tactile-btn" id="dock-view-close" title="Close (Esc)"><span class="material-symbols-outlined text-[13px]">close</span></button>
+    </div>
+    <div class="flex items-center gap-1 px-2 pb-2">
+      <button class="cam-btn px-3 py-1 rounded-full font-mono text-[11px] font-semibold tactile-btn" data-cam="iso">ISO</button>
+      <button class="cam-btn px-3 py-1 rounded-full font-mono text-[11px] font-medium tactile-btn" data-cam="front">FRONT</button>
+      <button class="cam-btn px-3 py-1 rounded-full font-mono text-[11px] font-medium tactile-btn" data-cam="side">SIDE</button>
+      <button class="cam-btn px-3 py-1 rounded-full font-mono text-[11px] font-medium tactile-btn" data-cam="top">TOP</button>
+    </div>
+    <div class="mx-2 mb-2 pt-2 border-t border-white/[0.08]">
+      <button class="w-full flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-full bg-white/[0.06] hover:bg-white/[0.14] border border-white/10 font-mono text-[10.5px] font-semibold text-zinc-300 hover:text-white tactile-btn" id="cam-reset" title="Frame the whole asset and back to isometric (F)">
+        <span class="material-symbols-outlined text-[14px] text-zinc-400">recenter</span>RESET THE FRAMING
+      </button>
+    </div>
+  </div>
+
+  <!-- THE DISPLAY PANEL — the SURFACE: what the thing on stage is drawn
+       as. Structure mode (the bones), LIT, borders, measure, rotate and
+       the floor live together because they are all answers to that one
+       question; the camera angle is not, and it is not here. -->
+  <div class="db-pop-panel hidden" id="dock-display-pop">
+    <div class="db-pop-head">
+      <span class="material-symbols-outlined text-[13px] text-zinc-400">layers</span>
+      <span class="font-mono text-[9.5px] font-bold text-zinc-300 uppercase tracking-wider">The surface</span>
+      <span class="font-mono text-[9px] text-zinc-600">W · L · M · R · G</span>
+      <div class="flex-1"></div>
+      <button class="db-pop-x tactile-btn" id="dock-display-close" title="Close (Esc)"><span class="material-symbols-outlined text-[13px]">close</span></button>
+    </div>
+    <div class="grid grid-cols-3 gap-1.5 px-2 pb-2">
+      <button class="db-pop-toggle tactile-btn" id="cam-wireframe" title="Structure mode — show only the bones / wireframe (W)">
+        <span class="material-symbols-outlined text-[16px]">grid_4x4</span>
+        <span class="db-pop-toggle-label" id="cam-wireframe-label">STRUCTURE</span>
+      </button>
+      <button class="db-pop-toggle tactile-btn" id="cam-lit" title="LIT — the game's own light model instead of studio lighting (L)">
+        <span class="material-symbols-outlined text-[16px]">wb_incandescent</span>
+        <span class="db-pop-toggle-label" id="cam-lit-label">LIT</span>
+      </button>
+      <button class="db-pop-toggle tactile-btn" id="sb-edges" title="Outline every block or box — off reads as solid form, on reads as construction">
+        <span class="material-symbols-outlined text-[16px]">border_outer</span>
+        <span class="db-pop-toggle-label" id="sb-edges-label">BORDERS</span>
+      </button>
+      <button class="db-pop-toggle tactile-btn" id="sb-dims" title="The bounding box with W / H / L measurement lines, in voxels and metres (M)">
+        <span class="material-symbols-outlined text-[16px]">straighten</span>
+        <span class="db-pop-toggle-label" id="sb-dims-label">MEASURE</span>
+      </button>
+      <button class="db-pop-toggle tactile-btn" id="cam-autorotate" title="Auto rotate (R)">
+        <span class="material-symbols-outlined text-[16px]">360</span>
+        <span class="db-pop-toggle-label" id="cam-autorotate-label">ROTATE</span>
+      </button>
+      <button class="db-pop-toggle tactile-btn" id="cam-floor" title="The floor grid (G)">
+        <span class="material-symbols-outlined text-[16px]">grid_on</span>
+        <span class="db-pop-toggle-label" id="cam-floor-label">FLOOR</span>
+      </button>
+    </div>
+  </div>
+
+  <!-- THE LIGHT PANEL — the sun and the display's own illumination,
+       GENERIC for every kind of asset. The sun lights a texture's
+       display form exactly as it lights a model; until this round a
+       texture on stage swapped the lighting controls out for the shape
+       picker and the sun shone with no way to aim it. The same ids the
+       old left-pod rows carried; the wires did not move. -->
+  <div class="db-pop-panel hidden" id="dock-light-pop">
+    <div class="db-pop-head">
+      <span class="material-symbols-outlined text-[13px] text-zinc-400">wb_twilight</span>
+      <span class="font-mono text-[9.5px] font-bold text-zinc-300 uppercase tracking-wider">Lighting</span>
+      <span class="font-mono text-[9px] text-zinc-600">every kind — textures included</span>
+      <div class="flex-1"></div>
+      <button class="db-pop-x tactile-btn" id="dock-light-close" title="Close (Esc)"><span class="material-symbols-outlined text-[13px]">close</span></button>
+    </div>
+    <div class="flex items-center gap-1.5 px-2 pb-1.5">
+      <button class="px-2.5 py-1 rounded-full font-mono text-[10px] font-semibold border tactile-btn" id="sb-sun" title="A directional sun you can move — it shades every kind of asset, textures included">SUN</button>
+      <button class="px-2.5 py-1 rounded-full font-mono text-[10px] font-semibold border tactile-btn" id="sb-gizmo" title="Show a marker where the light is coming from">SOURCE</button>
+      <div class="flex-1"></div>
+      <button class="px-2 py-0.5 rounded-full font-mono text-[9px] font-semibold text-zinc-400 hover:text-white border border-white/10 tactile-btn" id="sb-bright-reset" title="Back to the defaults">RESET</button>
+    </div>
+    <div class="flex flex-col gap-1 px-2 pb-2" id="sb-sun-row">
+      <div class="flex items-center gap-1.5">
+        <span class="font-mono text-[9px] text-zinc-500 uppercase tracking-wider w-12 shrink-0">Dir</span>
+        <input class="flex-1 min-w-0 accent-amber-300" id="sb-azi" type="range" min="0" max="359" step="5" value="45"/>
+        <span class="font-mono text-[9px] text-zinc-400 w-8 text-right shrink-0" id="sb-azi-label">45&deg;</span>
+      </div>
+      <div class="flex items-center gap-1.5">
+        <span class="font-mono text-[9px] text-zinc-500 uppercase tracking-wider w-12 shrink-0">Height</span>
+        <input class="flex-1 min-w-0 accent-amber-300" id="sb-ele" type="range" min="-10" max="90" step="5" value="55"/>
+        <span class="font-mono text-[9px] text-zinc-400 w-8 text-right shrink-0" id="sb-ele-label">55&deg;</span>
+      </div>
+      <div class="flex items-center gap-1.5">
+        <span class="font-mono text-[9px] text-zinc-500 uppercase tracking-wider w-12 shrink-0">Sky</span>
+        <input class="flex-1 min-w-0 accent-amber-300" id="sb-sky" type="range" min="0" max="100" step="5" value="100"/>
+        <span class="font-mono text-[9px] text-zinc-400 w-8 text-right shrink-0" id="sb-sky-label">day</span>
+      </div>
+    </div>
+    <div class="mx-2 mb-2 pt-2 border-t border-white/[0.08] flex flex-col gap-1" id="sb-bright-row">
+      <div class="font-mono text-[9px] text-zinc-500 uppercase tracking-wider">The display itself</div>
+      <div class="flex items-center gap-1.5">
+        <span class="font-mono text-[9px] text-zinc-500 uppercase tracking-wider w-12 shrink-0">Exposure</span>
+        <input class="flex-1 min-w-0 accent-white" id="sb-exp" type="range" min="0.2" max="3" step="0.05" value="1.15"/>
+        <span class="font-mono text-[9px] text-zinc-400 w-8 text-right shrink-0" id="sb-exp-label">1.15</span>
+      </div>
+      <div class="flex items-center gap-1.5">
+        <span class="font-mono text-[9px] text-zinc-500 uppercase tracking-wider w-12 shrink-0">Sun pow</span>
+        <input class="flex-1 min-w-0 accent-amber-300" id="sb-sunpow" type="range" min="0.2" max="4" step="0.1" value="1"/>
+        <span class="font-mono text-[9px] text-zinc-400 w-8 text-right shrink-0" id="sb-sunpow-label">1.0×</span>
+      </div>
+      <div class="flex items-center gap-1.5" id="sb-litfloor-row">
+        <span class="font-mono text-[9px] text-zinc-500 uppercase tracking-wider w-12 shrink-0">LIT lift</span>
+        <input class="flex-1 min-w-0 accent-amber-300" id="sb-litfloor" type="range" min="0.02" max="0.45" step="0.01" value="0.04"/>
+        <span class="font-mono text-[9px] text-zinc-400 w-8 text-right shrink-0" id="sb-litfloor-label">0.04</span>
+      </div>
+      <div class="flex items-center gap-1.5" id="sb-litgamma-row">
+        <span class="font-mono text-[9px] text-zinc-500 uppercase tracking-wider w-12 shrink-0">LIT curve</span>
+        <input class="flex-1 min-w-0 accent-amber-300" id="sb-litgamma" type="range" min="0.6" max="2.2" step="0.1" value="1.3"/>
+        <span class="font-mono text-[9px] text-zinc-400 w-8 text-right shrink-0" id="sb-litgamma-label">1.3</span>
+      </div>
+    </div>
+  </div>
+</div>
+
 <!-- The Studio app: ordered classic scripts sharing one scope.
      01-api.js loads first, 45-boot.js last. See ui/js/ headers. -->
-<script src="ui/js/01-api.js?v=2026.12.15-2"></script>
-<script src="ui/js/02-state.js?v=2026.12.15-2"></script>
-<script src="ui/js/03-ui-kit.js?v=2026.12.15-2"></script>
-<script src="ui/js/03b-combo.js?v=2026.12.15-2"></script>
-<script src="ui/js/04-pods.js?v=2026.12.15-2"></script>
-<script src="ui/js/05-stage-core.js?v=2026.12.15-2"></script>
-<script src="ui/js/06-lit-mode.js?v=2026.12.15-2"></script>
-<script src="ui/js/07-slot-textures.js?v=2026.12.15-2"></script>
-<script src="ui/js/08-build-inspector.js?v=2026.12.15-2"></script>
-<script src="ui/js/09-stage-bar.js?v=2026.12.15-2"></script>
-<script src="ui/js/10-blueprints.js?v=2026.12.15-2"></script>
-<script src="ui/js/11-components.js?v=2026.12.15-2"></script>
-<script src="ui/js/12-prompt-engine.js?v=2026.12.15-2"></script>
-<script src="ui/js/13-dsl-well.js?v=2026.12.15-2"></script>
-<script src="ui/js/14-style-controls.js?v=2026.12.15-2"></script>
-<script src="ui/js/15-render.js?v=2026.12.15-2"></script>
-<script src="ui/js/16-crud.js?v=2026.12.15-2"></script>
-<script src="ui/js/17-wiring.js?v=2026.12.15-2"></script>
-<script src="ui/js/18-tracks.js?v=2026.12.15-2"></script>
-<script src="ui/js/19-forms.js?v=2026.12.15-2"></script>
-<script src="ui/js/20-reuse.js?v=2026.12.15-2"></script>
-<script src="ui/js/21-selection.js?v=2026.12.15-2"></script>
-<script src="ui/js/21b-filing.js?v=2026.12.15-2"></script>
-<script src="ui/js/22-bulk-create.js?v=2026.12.15-2"></script>
-<script src="ui/js/23-batch-prompts.js?v=2026.12.15-2"></script>
-<script src="ui/js/24-hover-preview.js?v=2026.12.15-2"></script>
-<script src="ui/js/25-intake.js?v=2026.12.15-2"></script>
-<script src="ui/js/26-rename.js?v=2026.12.15-2"></script>
-<script src="ui/js/27-ctx-menu.js?v=2026.12.15-2"></script>
-<script src="ui/js/28-versions.js?v=2026.12.15-2"></script>
-<script src="ui/js/29-split.js?v=2026.12.15-2"></script>
-<script src="ui/js/30-selbar.js?v=2026.12.15-2"></script>
-<script src="ui/js/31-find.js?v=2026.12.15-2"></script>
-<script src="ui/js/32-ask-dialogs.js?v=2026.12.15-2"></script>
-<script src="ui/js/33-dragdrop.js?v=2026.12.15-2"></script>
-<script src="ui/js/34-jsonpick.js?v=2026.12.15-2"></script>
-<script src="ui/js/35-animate.js?v=2026.12.15-2"></script>
-<script src="ui/js/36-setup-groups.js?v=2026.12.15-2"></script>
-<script src="ui/js/37-palettes.js?v=2026.12.15-2"></script>
-<script src="ui/js/38-prompt-shelf.js?v=2026.12.15-2"></script>
-<script src="ui/js/39-textures-slots.js?v=2026.12.15-2"></script>
-<script src="ui/js/40-texture-library.js?v=2026.12.15-2"></script>
-<script src="ui/js/41-blockplan.js?v=2026.12.15-2"></script>
-<script src="ui/js/42-botany.js?v=2026.12.15-2"></script>
+<script src="ui/js/01-api.js?v=2026.12.15-4"></script>
+<script src="ui/js/02-state.js?v=2026.12.15-4"></script>
+<script src="ui/js/03-ui-kit.js?v=2026.12.15-4"></script>
+<script src="ui/js/03b-combo.js?v=2026.12.15-4"></script>
+<script src="ui/js/04-pods.js?v=2026.12.15-4"></script>
+<script src="ui/js/05-stage-core.js?v=2026.12.15-4"></script>
+<script src="ui/js/06-lit-mode.js?v=2026.12.15-4"></script>
+<script src="ui/js/07-slot-textures.js?v=2026.12.15-4"></script>
+<script src="ui/js/08-build-inspector.js?v=2026.12.15-4"></script>
+<script src="ui/js/09-stage-bar.js?v=2026.12.15-4"></script>
+<script src="ui/js/10-blueprints.js?v=2026.12.15-4"></script>
+<script src="ui/js/11-components.js?v=2026.12.15-4"></script>
+<script src="ui/js/12-prompt-engine.js?v=2026.12.15-4"></script>
+<script src="ui/js/13-dsl-well.js?v=2026.12.15-4"></script>
+<script src="ui/js/14-style-controls.js?v=2026.12.15-4"></script>
+<script src="ui/js/15-render.js?v=2026.12.15-4"></script>
+<script src="ui/js/16-crud.js?v=2026.12.15-4"></script>
+<script src="ui/js/17-wiring.js?v=2026.12.15-4"></script>
+<script src="ui/js/18-tracks.js?v=2026.12.15-4"></script>
+<script src="ui/js/19-forms.js?v=2026.12.15-4"></script>
+<script src="ui/js/20-reuse.js?v=2026.12.15-4"></script>
+<script src="ui/js/21-selection.js?v=2026.12.15-4"></script>
+<script src="ui/js/21b-filing.js?v=2026.12.15-4"></script>
+<script src="ui/js/22-bulk-create.js?v=2026.12.15-4"></script>
+<script src="ui/js/23-batch-prompts.js?v=2026.12.15-4"></script>
+<script src="ui/js/24-hover-preview.js?v=2026.12.15-4"></script>
+<script src="ui/js/25-intake.js?v=2026.12.15-4"></script>
+<script src="ui/js/26-rename.js?v=2026.12.15-4"></script>
+<script src="ui/js/27-ctx-menu.js?v=2026.12.15-4"></script>
+<script src="ui/js/28-versions.js?v=2026.12.15-4"></script>
+<script src="ui/js/29-split.js?v=2026.12.15-4"></script>
+<script src="ui/js/30-selbar.js?v=2026.12.15-4"></script>
+<script src="ui/js/31-find.js?v=2026.12.15-4"></script>
+<script src="ui/js/32-ask-dialogs.js?v=2026.12.15-4"></script>
+<script src="ui/js/33-dragdrop.js?v=2026.12.15-4"></script>
+<script src="ui/js/34-jsonpick.js?v=2026.12.15-4"></script>
+<script src="ui/js/35-animate.js?v=2026.12.15-4"></script>
+<script src="ui/js/36-setup-groups.js?v=2026.12.15-4"></script>
+<script src="ui/js/37-palettes.js?v=2026.12.15-4"></script>
+<script src="ui/js/38-prompt-shelf.js?v=2026.12.15-4"></script>
+<script src="ui/js/39-textures-slots.js?v=2026.12.15-4"></script>
+<script src="ui/js/40-texture-library.js?v=2026.12.15-4"></script>
+<script src="ui/js/41-blockplan.js?v=2026.12.15-4"></script>
+<script src="ui/js/42-botany.js?v=2026.12.15-4"></script>
 <!-- (2026.12.6-5) 42-workspaces.js was a dead tag: the file never existed
      (the 41→43 gap is real), and every boot paid a 404 console error for
      it - the same class of bug as the #slab-mode-automate id. Removed. -->
-<script src="ui/js/43-blockshape-mode.js?v=2026.12.15-2"></script>
-<script src="ui/js/44-slotmap-doors.js?v=2026.12.15-2"></script>
-<script src="ui/js/46-runbook.js?v=2026.12.15-2"></script>
-<script src="ui/js/47-scoped-defaults.js?v=2026.12.15-2"></script>
-<script src="ui/js/48-plan-runner.js?v=2026.12.15-2"></script>
-<script src="ui/js/50-scene-mode.js?v=2026.12.15-2"></script>
-<script src="ui/js/51-automate-panel.js?v=2026.12.15-2"></script>
-<script src="ui/js/52-vfx.js?v=2026.12.15-2"></script>
-<script src="ui/js/53-prompt-palette.js?v=2026.12.15-2"></script>
-<script src="ui/js/54-batch-mapping.js?v=2026.12.15-2"></script>
-<script src="ui/js/56-clipboard-keys.js?v=2026.12.15-2"></script>
-<script src="ui/js/57-light-controls.js?v=2026.12.15-2"></script>
-<script src="ui/js/58-automate-extras.js?v=2026.12.15-2"></script>
-<script src="ui/js/59-style-locks-page.js?v=2026.12.15-2"></script>
-<script src="ui/js/60-bulk-bar.js?v=2026.12.15-2"></script>
-<script src="ui/js/61-feature-matrix.js?v=2026.12.15-2"></script>
-<script src="ui/js/62-hw-stats.js?v=2026.12.15-2"></script>
-<script src="ui/js/63-world-builder.js?v=2026.12.15-2"></script>
-<script src="ui/js/64-dates-stats.js?v=2026.12.15-2"></script>
-<script src="ui/js/65-texture-shapes.js?v=2026.12.15-2"></script>
-<script src="ui/js/66-identity-card.js?v=2026.12.15-2"></script>
-<script src="ui/js/67-plan-steps.js?v=2026.12.15-2"></script>
-<script src="ui/js/68-setup-applied.js?v=2026.12.15-2"></script>
-<script src="ui/js/69-batch-fix.js?v=2026.12.15-2"></script>
-<script src="ui/js/70-selbatch.js?v=2026.12.15-2"></script>
-<script src="ui/js/71-errors-badge.js?v=2026.12.15-2"></script>
-<script src="ui/js/72-texgroups.js?v=2026.12.15-2"></script>
-<script src="ui/js/73-windows.js?v=2026.12.15-2"></script>
-<script src="ui/js/74-project-vcs.js?v=2026.12.15-2"></script>
-<script src="ui/js/75-world-light.js?v=2026.12.15-2"></script>
-<script src="ui/js/76-parts-batch.js?v=2026.12.15-2"></script>
-<script src="ui/js/77-sfx-track.js?v=2026.12.15-2"></script>
+<script src="ui/js/43-blockshape-mode.js?v=2026.12.15-4"></script>
+<script src="ui/js/44-slotmap-doors.js?v=2026.12.15-4"></script>
+<script src="ui/js/46-runbook.js?v=2026.12.15-4"></script>
+<script src="ui/js/47-scoped-defaults.js?v=2026.12.15-4"></script>
+<script src="ui/js/48-plan-runner.js?v=2026.12.15-4"></script>
+<script src="ui/js/50-scene-mode.js?v=2026.12.15-4"></script>
+<script src="ui/js/51-automate-panel.js?v=2026.12.15-4"></script>
+<script src="ui/js/52-vfx.js?v=2026.12.15-4"></script>
+<script src="ui/js/53-prompt-palette.js?v=2026.12.15-4"></script>
+<script src="ui/js/54-batch-mapping.js?v=2026.12.15-4"></script>
+<script src="ui/js/56-clipboard-keys.js?v=2026.12.15-4"></script>
+<script src="ui/js/57-light-controls.js?v=2026.12.15-4"></script>
+<script src="ui/js/58-automate-extras.js?v=2026.12.15-4"></script>
+<script src="ui/js/59-style-locks-page.js?v=2026.12.15-4"></script>
+<script src="ui/js/60-bulk-bar.js?v=2026.12.15-4"></script>
+<script src="ui/js/61-feature-matrix.js?v=2026.12.15-4"></script>
+<script src="ui/js/62-hw-stats.js?v=2026.12.15-4"></script>
+<script src="ui/js/63-world-builder.js?v=2026.12.15-4"></script>
+<script src="ui/js/64-dates-stats.js?v=2026.12.15-4"></script>
+<script src="ui/js/65-texture-shapes.js?v=2026.12.15-4"></script>
+<script src="ui/js/66-identity-card.js?v=2026.12.15-4"></script>
+<script src="ui/js/67-plan-steps.js?v=2026.12.15-4"></script>
+<script src="ui/js/68-setup-applied.js?v=2026.12.15-4"></script>
+<script src="ui/js/69-batch-fix.js?v=2026.12.15-4"></script>
+<script src="ui/js/70-selbatch.js?v=2026.12.15-4"></script>
+<script src="ui/js/71-errors-badge.js?v=2026.12.15-4"></script>
+<script src="ui/js/72-texgroups.js?v=2026.12.15-4"></script>
+<script src="ui/js/73-windows.js?v=2026.12.15-4"></script>
+<script src="ui/js/74-project-vcs.js?v=2026.12.15-4"></script>
+<script src="ui/js/75-world-light.js?v=2026.12.15-4"></script>
+<script src="ui/js/76-parts-batch.js?v=2026.12.15-4"></script>
+<script src="ui/js/77-sfx-track.js?v=2026.12.15-4"></script>
 <!-- (2026.12.6-2) THE VFX BANK CARD - the visual effects bank as a
      first-class track: every effect listed with a live looping mini
      preview, one-click full-size stage previews, PLAY ALL, and the JSON
      export. The visual sibling of 77-sfx-track.js. -->
-<script src="ui/js/84-vfx-bank-card.js?v=2026.12.15-2"></script>
+<script src="ui/js/84-vfx-bank-card.js?v=2026.12.15-4"></script>
 <!-- (2026.12.6-2) BATCH CUSTOMIZE - one AI-authored JSON for every
      configuration surface (animation requirements, art style, palettes,
      texture bindings, blockshape, sizes, export formats, track, folder,
      rename) applied to a FOLDER or to the individually selected models.
      Copy the ask, paste the answer, preview, apply. -->
-<script src="ui/js/85-customize.js?v=2026.12.15-2"></script>
-<script src="ui/js/78-scene-timeline.js?v=2026.12.15-2"></script>
-<script src="ui/js/79-settings-page.js?v=2026.12.15-2"></script>
-<script src="ui/js/80-export-jobs.js?v=2026.12.15-2"></script>
-<script src="ui/js/81-history-ui.js?v=2026.12.15-2"></script>
+<script src="ui/js/85-customize.js?v=2026.12.15-4"></script>
+<script src="ui/js/78-scene-timeline.js?v=2026.12.15-4"></script>
+<script src="ui/js/79-settings-page.js?v=2026.12.15-4"></script>
+<script src="ui/js/80-export-jobs.js?v=2026.12.15-4"></script>
+<script src="ui/js/81-history-ui.js?v=2026.12.15-4"></script>
 <!-- (2026.12.5-3) THE CLIP PICKER - the custom popup every animation
      selection uses: clip details, hover-to-preview, and the pencil that
      edits the clip's own lines as a new revision. -->
-<script src="ui/js/82-clip-picker.js?v=2026.12.15-2"></script>
+<script src="ui/js/82-clip-picker.js?v=2026.12.15-4"></script>
 <!-- (2026.12.6-1) THE PROFILER - RAM history, long tasks, loop lag,
      render quality, and the detachable hardware buffer. -->
-<script src="ui/js/83-profiler.js?v=2026.12.15-2"></script>
+<script src="ui/js/83-profiler.js?v=2026.12.15-4"></script>
 <!-- (2026.12.6-3) PROJECTS - the missing layer the 12.6-2 build shipped
      call sites for but never implemented: the active project (a top-level
      folder treated as one repo), the header chip's menu, the projects
      manager and the project history. This file is also why renderAll
      works again - activeWorkspaceRoot() was called by it and never
      defined, so the library painted nothing. -->
-<script src="ui/js/86-projects.js?v=2026.12.15-2"></script>
+<script src="ui/js/86-projects.js?v=2026.12.15-4"></script>
 <!-- (2026.12.6-3) THE ACTION MATRIX - every action surface on one screen:
      which door to use for which combination, which prompt to copy, which
      settings change where. No guessing games. -->
-<script src="ui/js/87-action-matrix.js?v=2026.12.15-2"></script>
+<script src="ui/js/87-action-matrix.js?v=2026.12.15-4"></script>
 <!-- (2026.12.6-3) THE EXPORT MENU - one export button on the dock that
      opens the real menu (settings-driven mapping first, every format
      with its description, the bundles) instead of six keys. -->
-<script src="ui/js/88-export-menu.js?v=2026.12.15-2"></script>
+<script src="ui/js/88-export-menu.js?v=2026.12.15-4"></script>
 <!-- (2026.12.6-3) THE ANIMATION RACK - the video-player layer over the
      scrubber: key/event/fx/sfx markers on the track, a second.millisecond
      readout, and hover previews on clip names. -->
-<script src="ui/js/89-anim-rack.js?v=2026.12.15-2"></script>
+<script src="ui/js/89-anim-rack.js?v=2026.12.15-4"></script>
 
   <!-- (2026.12.6-5) THE AI LOOP - the relay as four numbered moves,
        with THE CONTEXT BUILDER (strata.context.v1) inside it. -->
-  <script src="ui/js/90-ai-loop.js?v=2026.12.15-2"></script>
+  <script src="ui/js/90-ai-loop.js?v=2026.12.15-4"></script>
 
   <!-- (2026.12.15-1) THE SESSION LAYER - continuous automation sessions:
        the multi-round container around the plan runner. A round ends at
        the continuation composer (timeline + paste-the-next-plan + the
        session-aware copy), a session ends only on the AI's explicit
        session.status=complete marker or the operator's own action. -->
-  <script src="ui/js/91-sessions.js?v=2026.12.15-2"></script>
+  <script src="ui/js/91-sessions.js?v=2026.12.15-4"></script>
 
   <!-- (2026.12.15-1) THE INLINE AI ROUND-TRIP - paste lives IN the
        setting it serves. One component for every AI prompt/paste pair:
@@ -3269,11 +3430,15 @@
        palette/budget/prose sections on the SETUP tab. Copy the section's
        prompt, paste the reply inline, PREVIEW the real diff dry, APPLY
        through the one applier. -->
-  <script src="ui/js/92-ai-paste.js?v=2026.12.15-2"></script>
-  <!-- (2026.12.15-2) THE LIBRARY NAVIGATOR - search that directs (the
+  <script src="ui/js/92-ai-paste.js?v=2026.12.15-4"></script>
+  <!-- (2026.12.15-2, unchanged in -3) THE LIBRARY NAVIGATOR - search that directs (the
        tree stays whole, matches are ringed and walked) and the reveal on
        load (every creation path lands the tree on the fresh asset). -->
-  <script src="ui/js/93-library-nav.js?v=2026.12.15-2"></script>
-<script src="ui/js/45-boot.js?v=2026.12.15-2"></script>
+  <script src="ui/js/93-library-nav.js?v=2026.12.15-4"></script>
+  <script src="ui/js/94-poplayer.js?v=2026.12.15-4"></script>
+  <script src="ui/js/95-syntax.js?v=2026.12.15-4"></script>
+  <script src="ui/js/96-texbind.js?v=2026.12.15-4"></script>
+  <script src="ui/js/97-livelint.js?v=2026.12.15-4"></script>
+<script src="ui/js/45-boot.js?v=2026.12.15-4"></script>
 </body>
 </html>

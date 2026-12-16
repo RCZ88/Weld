@@ -78,6 +78,8 @@ _API_ROUTES = [
     ("POST", "/api/runbook/apply", "execute a plan (or a slice); body {text, from?, to?}"),
     ("POST", "/api/runbook/prompt", "the plan prompt with the real state baked in"),
     ("POST", "/api/slotmap/preview", "validate a colour->texture mapping; body {text, scope?}"),
+    # (2026.12.15-4) THE LIVE COMPILER - the real judge on a draft, in memory.
+    ("POST", "/api/lint", "compile a DRAFT without saving it; body {source}. Returns {status: PASS|FAIL, kind, bounds, errors: [{line, message, fix}], warnings}. This is what the SOURCE tab's LIVE chip runs as you type"),
     ("POST", "/api/slotmap/apply", "apply it; scope 'dir:<path>'/'prj:<id>'/'global' writes a default"),
     ("POST", "/api/compile", "compile a document as the next revision of an asset"),
     ("POST", "/api/scopes", "what resolves onto an asset and from where"),

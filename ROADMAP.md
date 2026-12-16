@@ -6,6 +6,40 @@ cheapest and most useful first. Nothing below is implemented yet.
 
 ---
 
+## THE 2026.12.15-4 QUEUE (from the creator audit — see docs/CREATOR_AUDIT.md)
+
+Ranked by what they cost an author per round. Each carries a ready design:
+
+1. **THE 2D ICON PIPELINE** — scoped `icon_rig` (size/projection/yaw/pitch/
+   roll/padding/outlineColor, per-folder presets), a `render_icons` op and
+   export door capturing each PASS head offscreen, auto-fit bounds with
+   padding, nearest-neighbour downsample to 32px, optional 1px silhouette,
+   writing `resources/textures/icons/<folder>/` + `icons_manifest.json`.
+   Full design in CREATOR_AUDIT.md R1.
+2. **DSL ERGONOMICS** — `space=local` bones (pivot-relative boxes; exports
+   stay absolute so byte-compat holds), `bone X mirror_of=Y` with phase
+   offset for walk cycles, and a `pack "<name>"` multi-model wrapper so
+   one reply carries 3-4 creatures cleanly. CREATOR_AUDIT.md R2.
+3. **UNIFIED SUB-PARTS, FINISHED** — inline `sfx` statements inside a model
+   document (local-first, global-bank fallback), two-tier fx/sfx resolution
+   with did-you-mean in lint, `animate` merge verified not to wipe inline
+   sub-parts. Sockets + event fx + the emitted sockets/fx maps already
+   compile today. CREATOR_AUDIT.md R3.
+4. **THE GOLDEN REGRESSION GATE** — `ai_feedback` op -> logs/ai_feedback.jsonl
+   (operator-reviewed, never auto-mutating grammar) + checks/golden_models/
+   fixtures (legacy geometry-only + unified multi-part) that any compiler
+   change must pass 100%. `--audit` is the seed. CREATOR_AUDIT.md R4.
+5. **LORE + WORLD GUARDRAILS** — the `stratum_lore_context` chip fed from the
+   operator's own Stratum notes (never invented), world-spec guardrails
+   (target size, biome, required landmarks, asset policy, turn budget) in
+   the world prompt. CREATOR_AUDIT.md R5.
+6. **COHORT PROXIES + anim_lock IN validate** — `_s/_m/_l/_xl` cohorts with
+   auto low-part distance proxies at export; the folder's anim_lock clip
+   checklist enforced inside validate so missing clips are named warnings.
+   CREATOR_AUDIT.md R6.
+
+---
+
 ## The constraint worth keeping
 
 The reason the current tool works at all is that the AI never touches geometry.

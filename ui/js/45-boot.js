@@ -97,4 +97,11 @@
   boot().then(() => {
     // A plan left unfinished last session can be resumed where it stopped.
     if (typeof offerSavedPlan === 'function') offerSavedPlan();
+    // (2026.12.16-1) The once-per-boot unmapped check: assets that arrived
+    // with colours nothing is bound to (a copy into a folder, an intake
+    // round from another machine) get ONE ask - "update them now?" - and
+    // only when the unmapped set changed since the last ask.
+    if (typeof bmUnmappedCheck === 'function') {
+      setTimeout(() => bmUnmappedCheck({ ask: true }), 4000);
+    }
   });

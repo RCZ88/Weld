@@ -705,24 +705,38 @@ class ExportMixin:
 
 
 
-    def preview_png(self, project_id: str, commit_id: str) -> bytes | None:
+    def preview_png(self, project_id: str, commit_id: str, face: str = "") -> bytes | None:
         """designbridge's own rendered preview for this revision, cached.
 
         The render used to run again on every request, so a texture's tree
         card re-rasterised its preview each time the list redrew. The file is
         deterministic for a given revision, so it is rendered once and read
-        thereafter."""
+        thereafter.
+
+        (2026.12.15-4) face=up|side|down serves ONE face tile of a faces
+        texture, cached as preview_<face>.png; a faceless texture, or a
+        face the document does not declare, returns None (404 upstream)."""
         commit = self._commit_row(project_id, commit_id)
         try:
+            face = (face or "").strip().lower()
             cdir = self.projects_dir / project_id / "commits" / commit["id"] / "preview"
-            f = cdir / "preview.png"
+            fname = f"preview_{face}.png" if face else "preview.png"
+            f = cdir / fname
             if f.exists():
                 return f.read_bytes()
             result = compile_source(commit["dsl"])
             if not result.ok:
                 return None
-            cdir.mkdir(parents=True, exist_ok=True)
-            db_core.preview_any(result.kind, result.doc, str(f))
+            if face:
+                declared = getattr(getattr(result, "doc", None), "faces", None) or {}
+                if face not in declared:
+                    return None
+                img = db_core.paint_face(result.doc, face)
+                cdir.mkdir(parents=True, exist_ok=True)
+                img.scale_nn(12).save_png(str(f))
+            else:
+                cdir.mkdir(parents=True, exist_ok=True)
+                db_core.preview_any(result.kind, result.doc, str(f))
             return f.read_bytes() if f.exists() else None
         except Exception:
             return None

@@ -680,16 +680,96 @@
   .dag-node:hover { opacity: 0.9; }
 
   /* Syntax well */
-  .dsl-line { display: flex; align-items: baseline; gap: 0.5rem; padding: 1px 4px; border-radius: 3px; }
+  .dsl-line { display: flex; align-items: baseline; gap: 0.5rem; padding: 2px 6px; border-radius: 3px; }
   .dsl-line:hover { background: rgba(255, 255, 255, 0.04); }
-  .dsl-gutter { color: #52525b; user-select: none; width: 1.4rem; text-align: right; font-size: 9px; flex-shrink: 0; }
-  .tok-key { color: #a5b4fc; }
-  .tok-name { color: #7dd3fc; }
-  .tok-str { color: #6ee7b7; }
-  .tok-attr { color: #a1a1aa; }
-  .tok-num { color: #e4e4e7; }
-  .tok-hex { color: #fcd34d; }
-  .tok-com { color: #52525b; font-style: italic; }
+  .dsl-gutter { color: #52525b; user-select: none; width: 1.8rem; text-align: right; font-size: 10px; flex-shrink: 0; }
+  .dsl-line.db-errline { background: rgba(224, 108, 117, 0.13); box-shadow: inset 2px 0 0 #e06c75; }
+  .dsl-line.db-errline .dsl-gutter { color: #e06c75; font-weight: 600; }
+  /* (2026.12.15-3) THE IDE PALETTE (95-syntax.js). "add a proper
+   * syntaxing coloring... like JetBrains IDEs" - the tokens now use the
+   * Darcula hues the operator named, and the set grew with the grammars:
+   * keys/attributes amber, strings green, numbers blue, keywords
+   * violet, booleans orange, punctuation grey, unknown characters red.
+   * The DSL well, every JSON paste box and the AI wells share it. */
+  .tok-key { color: #c792ea; }              /* keywords: model, bone, box */
+  .tok-name { color: #7dd3fc; }             /* plain identifiers */
+  .tok-str { color: #98c379; }              /* strings */
+  .tok-attr { color: #e5c07b; }             /* key= names, JSON keys */
+  .tok-num { color: #61afef; }              /* numbers */
+  .tok-hex { color: #f0a45d; }              /* #rrggbb colours */
+  .tok-bool { color: #d19a66; }             /* true / false / null */
+  .tok-punc { color: #7f8489; }             /* { } [ ] , : */
+  .tok-com { color: #5c6370; font-style: italic; }
+  .tok-err { color: #e06c75; }              /* a character no grammar knows */
+
+  /* THE CODE SURFACE (95-syntax.js). A <pre> backdrop sits behind a
+   * transparent-text textarea: the input stays fully native (caret,
+   * selection, undo, IME), the colour is only a view. Metrics are
+   * copied from the textarea's computed style at mount, so the overlay
+   * works inside any existing well without touching its classes.
+   * (2026.12.15-4) THE VERTICAL OVERHAUL - "the code editor has no
+   * vertical, it is tightly packed and does not use the space": every
+   * mounted code editor now carries ONE IDE metric set regardless of
+   * the caller's cramped utility classes - 12.5px type on a 1.7 line,
+   * real padding, soft wrap in narrow wells (no horizontal squeeze),
+   * and error-line tints from the live compiler (97-livelint.js). */
+  .db-code { position: relative; display: block; }
+  .db-code > textarea {
+    position: relative; z-index: 1;
+    color: transparent !important;
+    caret-color: #fff;
+    -webkit-text-fill-color: transparent;
+    /* (2026.12.15-4) the unified editor metrics - the floor every code
+     * surface gets, even when its markup asked for 10.5px/1.4. */
+    font-size: 12.5px !important;
+    line-height: 1.7 !important;
+    padding: 12px 14px !important;
+    min-height: 96px;
+  }
+  .db-code > textarea::selection {
+    background: rgba(96, 165, 250, 0.35);   /* visible on transparent glyphs */
+  }
+  .db-code > textarea::placeholder {
+    color: #71717a; -webkit-text-fill-color: #71717a;
+    opacity: 1;
+  }
+  .db-code-back {
+    position: absolute; inset: 0;
+    margin: 0; border: 0;
+    overflow: hidden;
+    pointer-events: none;
+    /* (2026.12.15-4) soft wrap: the backdrop wraps exactly where the
+     * textarea wraps, so narrow wells (the right rail) never squeeze a
+     * long DSL line into a horizontal scroll nobody can use. */
+    white-space: pre-wrap;
+    overflow-wrap: break-word;
+    color: #d7dae0;
+    z-index: 0;
+  }
+  .db-code-back code {
+    font-family: inherit; font-size: inherit;
+    white-space: inherit;
+    overflow-wrap: inherit;
+  }
+  .db-code-errline {
+    display: block;
+    background: rgba(224, 108, 117, 0.14);
+    box-shadow: inset 2px 0 0 #e06c75;
+    border-radius: 2px;
+  }
+
+  /* (2026.12.15-4) THE LIVE COMPILER panel (97-livelint.js). The chip
+   * states and the diagnostics list under the SOURCE tab. */
+  .db-lint-chip-ok { color: #34d399 !important; border-color: rgba(52, 211, 153, 0.4) !important; background: rgba(52, 211, 153, 0.08) !important; }
+  .db-lint-chip-bad { color: #f87171 !important; border-color: rgba(248, 113, 113, 0.45) !important; background: rgba(248, 113, 113, 0.1) !important; }
+  .db-lint-chip-wait { color: #fbbf24 !important; border-color: rgba(251, 191, 36, 0.4) !important; background: rgba(251, 191, 36, 0.08) !important; }
+  .db-lint-item { display: flex; gap: 8px; align-items: baseline; padding: 4px 6px; border-radius: 8px; cursor: pointer; }
+  .db-lint-item:hover { background: rgba(255, 255, 255, 0.06); }
+  .db-lint-item .db-lint-line { color: #f87171; font-weight: 600; flex-shrink: 0; min-width: 3.2rem; }
+  .db-lint-item.db-lint-warn .db-lint-line { color: #fbbf24; }
+  .db-lint-item .db-lint-msg { color: #e4e4e7; }
+  .db-lint-item .db-lint-fix { color: #a1a1aa; }
+  .db-lint-head { color: #a1a1aa; padding: 2px 6px; }
 
   /* Event markers on the timeline scrubber - one diamond per animation
      event, coloured by type (hit crimson, telegraph amber, fx violet...).
@@ -736,10 +816,12 @@
   }
 
   /* (2026.12.6-3) THE EXPORT MENU (88-export-menu.js) — the one panel
-   * the dock's EXPORT key opens. */
+   * the dock's EXPORT key opens. (2026.12.15-3) z 95 -> 455: it was
+   * under the settings modal and the window stack, the same buried-
+   * popover class the AI menus suffered from. */
   #export-menu-panel {
     position: fixed;
-    z-index: 95;
+    z-index: 455;
     width: 300px;
     max-width: 92vw;
   }
@@ -1751,3 +1833,92 @@
   /* The VIEW popover rides above the dock with the same glass as the
      rest of the chrome; nothing else changes. */
   #dock-view-pop { min-width: 218px; }
+
+  /* ==================================================================
+   * (2026.12.15-3) THE GLOBAL POPOVER LAYER (94-poplayer.js).
+   *
+   * "the dropdown just sinks behind the thing... the pop-up needs to be
+   *  separate, global, a free absolute position."
+   *
+   * One fixed, pointer-transparent host at the end of <body>, above
+   * every app modal and the window stack (which climbs to 390), below
+   * only the toasts (500). Its panels are placed by dbPopOpen against
+   * the anchor's real screen rectangle - never clipped by the
+   * overflow-hidden dock pill, never buried under a settings page.
+   * ================================================================== */
+  #db-pop-layer {
+    position: fixed;
+    inset: 0;
+    z-index: 460;
+    pointer-events: none;
+  }
+  .db-pop-panel {
+    position: fixed;                 /* free: placed against the anchor */
+    pointer-events: auto;
+    display: flex; flex-direction: column; gap: 4px;
+    min-width: 232px; max-width: min(92vw, 380px);
+    padding: 6px;
+    border-radius: 18px;
+    background: rgba(10, 12, 16, 0.96);
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    box-shadow: 0 28px 70px -18px rgba(0, 0, 0, 0.95);
+    backdrop-filter: blur(14px);
+    -webkit-backdrop-filter: blur(14px);
+    animation: modalIn .14s ease-out;
+  }
+  .db-pop-panel.hidden { display: none !important; }
+  .db-pop-head {
+    display: flex; align-items: center; gap: 6px;
+    padding: 4px 6px 2px;
+    font-family: ui-monospace, monospace;
+  }
+  .db-pop-x {
+    width: 22px; height: 22px; border-radius: 999px;
+    display: flex; align-items: center; justify-content: center;
+    background: rgba(255, 255, 255, 0.06);
+    border: 1px solid rgba(255, 255, 255, 0.1);
+    color: #a1a1aa; cursor: pointer;
+    transition: background .12s ease, color .12s ease;
+  }
+  .db-pop-x:hover { background: rgba(255, 255, 255, 0.15); color: #fff; }
+  /* The DISPLAY grid tiles: icon over label, lit when on. The is-on
+   * class is flipped by markToggle / renderStageBar, so the state has
+   * exactly one writer per control. */
+  .db-pop-toggle {
+    display: flex; flex-direction: column; align-items: center; gap: 3px;
+    padding: 9px 4px 7px;
+    border-radius: 14px;
+    background: rgba(255, 255, 255, 0.03);
+    border: 1px solid rgba(255, 255, 255, 0.07);
+    color: #a1a1aa; cursor: pointer;
+    transition: background .13s ease, border-color .13s ease, color .13s ease;
+  }
+  .db-pop-toggle:hover {
+    background: rgba(255, 255, 255, 0.09);
+    border-color: rgba(255, 255, 255, 0.18);
+    color: #e4e4e7;
+  }
+  .db-pop-toggle .material-symbols-outlined { font-size: 17px; }
+  .db-pop-toggle-label {
+    font-family: ui-monospace, monospace;
+    font-size: 8.5px; font-weight: 600;
+    letter-spacing: .04em;
+  }
+  .db-pop-toggle.is-on {
+    background: rgba(255, 255, 255, 0.92);
+    border-color: #fff;
+    color: #18181b;
+  }
+  .db-pop-toggle.is-on:hover { background: #fff; }
+  /* The sun sliders' rows keep the dock's amber accent. */
+  #dock-light-pop input[type="range"] { cursor: pointer; }
+
+  /* (2026.12.15-3) THE Z LADDER, WRITTEN DOWN. Windows stack to 390;
+   * the boot overlay is 400; the ASK dialog sits above the window
+   * stack (420) so a paste never opens behind a focused popup; the
+   * dock's popover layer and the export menu (455/460) sit above the
+   * dialogs they serve; the context menu tops the app (480) because it
+   * opens FROM anything - including the settings page's AI chips,
+   * which spent a whole build opening menus nobody could see; toasts
+   * stay at 500. */
+  #ctx-menu { z-index: 480; }

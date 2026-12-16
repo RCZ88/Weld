@@ -782,30 +782,12 @@
   document.querySelectorAll('.cam-btn').forEach(b =>
     b.addEventListener('click', () => { state.settings.cameraPreset = b.dataset.cam; setCameraPreset(b.dataset.cam); }));
 
-  /* (2026.12.15-2) THE VIEW POPOVER - the camera cluster collapsed into
-   * one door. Same buttons, same ids, same wiring: they live in a
-   * popover above the dock's VIEW button now, and the dock's centre
-   * belongs to the playback rack. Outside pointerdown closes it. */
-  (function wireDockViewPopover() {
-    const btn = document.getElementById('dock-view-btn');
-    const pop = document.getElementById('dock-view-pop');
-    if (!btn || !pop) return;
-    const close = () => pop.classList.add('hidden');
-    btn.addEventListener('click', e => {
-      e.stopPropagation();
-      pop.classList.toggle('hidden');
-    });
-    pop.addEventListener('click', e => e.stopPropagation());
-    document.addEventListener('pointerdown', e => {
-      if (pop.classList.contains('hidden')) return;
-      if (!pop.contains(e.target) && !btn.contains(e.target)) close();
-    });
-    window.addEventListener('keydown', e => {
-      if (e.key === 'Escape' && !pop.classList.contains('hidden')) close();
-    });
-    // A preset click inside the popover keeps it open - operators flip
-    // through views; the toggles stay one hover away.
-  })();
+  /* (2026.12.15-3) THE VIEW POPOVER moved to 94-poplayer.js. The panel
+   * is no longer a child of the overflow-hidden dock pill - it lives in
+   * #db-pop-layer at the end of <body>, placed by dbPopOpen against the
+   * button's real screen rectangle, so it can never be clipped again
+   * (the sinking-dropdown bug) and it sits above every modal (z 460).
+   * The DISPLAY and LIGHT doors are wired there too. */
 
   /** Frame the whole asset: centre the target on it and back off to fit. */
   function resetView(keepAngle = true) {

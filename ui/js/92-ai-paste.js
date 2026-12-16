@@ -82,7 +82,7 @@
           class="w-full rounded-lg bg-black/45 border border-white/[0.09] px-2 py-1 font-mono text-[9.5px] text-zinc-200 placeholder-zinc-600"
           placeholder="${escapeHtml(opts.briefPlaceholder || 'the art direction for this section (optional)')}"/>` : ''}
         <div class="hidden flex-col gap-1.5" data-aiw="well">
-          <textarea rows="5" spellcheck="false" data-aiw="text"
+          <textarea rows="5" spellcheck="false" data-aiw="text" data-db-lang="json"
             class="w-full rounded-lg recessed-well px-2.5 py-2 font-mono text-[10px] leading-relaxed text-white placeholder-zinc-600 resize-y"
             placeholder="${escapeHtml(opts.pastePlaceholder
               || (kind === 'settings'

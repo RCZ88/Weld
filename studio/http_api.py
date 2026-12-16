@@ -51,7 +51,7 @@ SCRIPT_DIR = Path(__file__).resolve().parent.parent
 # shows it in the header (#build-stamp) and /api/health reports it, so
 # "which build is running?" always has a one-glance answer. Keep it in
 # sync with the stamp in ui/index.html when you bump it.
-BUILD_ID = "2026.12.15-2"
+BUILD_ID = "2026.12.16-1"
 
 
 
@@ -924,9 +924,17 @@ def make_handler(storage: StudioStorage, html_path: Path):
 
                 if path.startswith("/api/preview/"):
                     parts = [unquote(x) for x in path.split("/") if x]
+                    # (2026.12.15-4) /api/preview/<pid>/<cid> stays the whole
+                    # tile; /api/preview/<pid>/<cid>/<face> serves ONE face
+                    # tile of a faces texture (up | side | down).
                     if len(parts) == 4:
                         _, _, pid, cid = parts
                         raw = storage.preview_png(pid, cid)
+                        if raw:
+                            return self._send_bytes(raw, "image/png", 200, {"Cache-Control": "no-store"})
+                    elif len(parts) == 5:
+                        _, _, pid, cid, face = parts
+                        raw = storage.preview_png(pid, cid, face=face.lower())
                         if raw:
                             return self._send_bytes(raw, "image/png", 200, {"Cache-Control": "no-store"})
                     return self._send_bytes(b"", "image/png", 404)
@@ -1741,6 +1749,13 @@ def make_handler(storage: StudioStorage, html_path: Path):
                     # the answer back into. A single asset is just a batch
                     # of one, and the reply still names its asset so it can
                     # be pasted anywhere.
+                    #
+                    # (2026.12.16-1) THE OPERATOR'S TWO TOGGLES: the prompt
+                    # lists the SELECTED FOLDER's textures by default
+                    # (scope, from the texture library's folder picker),
+                    # and the models' colour lists can be dropped for a
+                    # smaller round - the AI is taught the inspect op
+                    # instead, so it still answers by real hex.
                     ids = [str(x) for x in (body.get("projectIds") or []) if str(x).strip()]
                     open_pid = (body.get("projectId") or "").strip()
                     # A whole-workspace mapping prompt lists a PAGE of
@@ -1783,13 +1798,22 @@ def make_handler(storage: StudioStorage, html_path: Path):
                             ask = f"the open asset {nm}"
                     else:
                         ask = "every asset listed below"
+                    scope = (body.get("scope") or "").strip().strip("/")
+                    inc_tex = body.get("includeTextures")
+                    inc_col = body.get("includeColours")
                     return self._send_json({"ok": True, "count": len(tg),
                         "assets": [{"id": t["id"], "name": t["name"],
                                     "kind": t["kind"],
                                     "slots": len(t["slots"])} for t in tg],
+                        "scope": scope,
+                        "includeTextures": inc_tex is not False,
+                        "includeColours": inc_col is not False,
                         "prompt": slotmap_prompt_batch(
-                            tg, storage.usable_textures("", body.get("scope") or ""),
-                            ask=ask)})
+                            tg, storage.usable_textures("", scope),
+                            ask=ask,
+                            include_textures=inc_tex is not False,
+                            include_colours=inc_col is not False,
+                            scope=scope)})
 
                 if path == "/api/slotmap/preview":
                     # Same parser and validator as apply, with nothing written.
@@ -1797,6 +1821,30 @@ def make_handler(storage: StudioStorage, html_path: Path):
                     # colour is going to before the operator commits.
                     return self._send_json(storage.plan_slotmap_batch(
                         body, body.get("text") or "", apply=False))
+
+                if path == "/api/slotmap/unmapped":
+                    # (2026.12.16-1) THE UPDATE-THE-UNMAPPED ROUND, detection
+                    # half: which assets still have colours no texture is
+                    # bound to, what the library suggests for each (the
+                    # binding the rest of the design already agrees on), and
+                    # which textures nothing wears yet. Read-only.
+                    return self._send_json(storage.slotmap_unmapped(
+                        (body.get("workspaceId") or "").strip(),
+                        limit=int(body.get("limit") or 400)))
+
+                if path == "/api/slotmap/automap":
+                    # The write half: bind the unmapped colours that carry a
+                    # suggestion, through the same plan/apply machinery the
+                    # paste door uses (apply=false is the preview the
+                    # confirm dialog shows before anything is written).
+                    try:
+                        res = storage.slotmap_automap(
+                            (body.get("workspaceId") or "").strip(),
+                            apply=bool(body.get("apply")),
+                            limit=int(body.get("limit") or 400))
+                    except (TypeError, ValueError):
+                        res = {"ok": False, "error": "bad limit"}
+                    return self._send_json(res, 200 if res.get("ok") else 400)
 
                 if path == "/api/slotmap/apply":
                     # One door for both shapes: a single-asset mapping and a
@@ -2220,6 +2268,57 @@ def make_handler(storage: StudioStorage, html_path: Path):
 
                 if path == "/api/compile":
                     return self._send_json(storage.compile_and_save(body))
+                if path == "/api/lint":
+                    # (2026.12.15-4) THE LIVE COMPILER. Runs the REAL
+                    # compiler on a draft, in memory, and returns its
+                    # diagnostics with line numbers - the only judge, so the
+                    # editor's live view can never disagree with a commit.
+                    # Pure: nothing is saved, no revision is created.
+                    from studio.compile_bridge import compile_source
+                    src = str(body.get("source") or "")
+                    try:
+                        res = compile_source(src)
+                    except Exception as exc:
+                        return self._send_json({"ok": True, "kind": "",
+                                                 "status": "FAIL", "compiles": False,
+                                                 "bounds": "",
+                                                 "errors": [{"severity": "error",
+                                                              "line": 0,
+                                                              "message": str(exc)[:200],
+                                                              "fix": "", "code": "LINT"}],
+                                                 "warnings": []})
+                    errs, warns = [], []
+                    doc = getattr(res, "doc", None)
+                    for d in (getattr(doc, "diags", None) or []):
+                        if isinstance(d, (tuple, list)):
+                            sev, line, msg, fix, code = (list(d) + ["", "", "", "", ""])[:5]
+                        else:
+                            sev = getattr(d, "sev", "") or ""
+                            line = getattr(d, "line", 0) or 0
+                            msg = getattr(d, "msg", "") or getattr(d, "message", "") or ""
+                            fix = getattr(d, "fix", "") or ""
+                            code = getattr(d, "code", "") or ""
+                        item = {"severity": ("error" if str(sev).lower().startswith("err")
+                                            else "warning"),
+                                "line": int(line or 0),
+                                "message": str(msg)[:400],
+                                "fix": str(fix)[:400], "code": str(code)}
+                        (errs if item["severity"] == "error" else warns).append(item)
+                    if not errs and not res.ok:
+                        # A kind whose diagnostics are not on doc.diags (a
+                        # structure, say): read them off the report text so
+                        # the lint surface still names the real problems.
+                        import re as _re
+                        for m in _re.finditer(r"\[ERROR\]\s+line\s+(\d+):\s*(.+)",
+                                              res.report or ""):
+                            errs.append({"severity": "error", "line": int(m.group(1)),
+                                         "message": m.group(2)[:400],
+                                         "fix": "", "code": "REPORT"})
+                    return self._send_json({"ok": True, "kind": res.kind,
+                                             "status": "PASS" if res.ok else "FAIL",
+                                             "compiles": bool(res.ok),
+                                             "bounds": getattr(res, "bounds", "") or "",
+                                             "errors": errs, "warnings": warns})
                 if path == "/api/llm/run":
                     return self._send_json(storage.run_direct_llm(body.get("prompt", "")))
                 if path == "/api/prompt":

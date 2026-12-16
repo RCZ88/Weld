@@ -437,7 +437,7 @@
         <div>
           <div class="flex items-center gap-1.5">
             <span class="font-mono text-[9.5px] text-zinc-400 uppercase tracking-wider">texture bindings</span>
-            <button type="button" class="font-mono text-[9px] text-zinc-500 hover:text-white underline tactile-btn" id="sp-bind-edit">MAP…</button>
+            <button type="button" class="font-mono text-[9px] text-zinc-500 hover:text-white underline tactile-btn" id="sp-bind-edit" title="Open the texture bindings studio: plain-words setup, colour → texture rows, the sourcing folder, and the AI round-trip">BINDINGS…</button>
             ${bindRow ? '<button type="button" class="font-mono text-[9px] text-zinc-600 hover:text-red-300 underline tactile-btn" id="sp-bind-clear">CLEAR</button>' : ''}
           </div>
           <div class="flex flex-wrap gap-1 mt-1">${bindChips || '<span class="font-mono text-[9.5px] text-zinc-600">none set — assets bind their own</span>'}</div>
@@ -650,29 +650,22 @@
     });
 
     /* --- scoped defaults wiring --- */
+    // (2026.12.15-3) THE MAP… DOOR IS THE DESIGNED STUDIO now (96-texbind.js):
+    // plain-words explanation, colour + texture ROWS instead of format
+    // syntax, the sourcing folder picker, and the inline AI round-trip.
     const mapBtn = host.querySelector('#sp-bind-edit');
-    if (mapBtn) mapBtn.addEventListener('click', async () => {
-      const text = await askText({
-        title: 'SCOPE BINDINGS', label: 'colour → texture, one per line',
-        help: `Defaults for ${setScopeLabel(scope)}. Format: #RRGGBB texture_name — a colour no asset under this scope carries is refused.`,
-        value: binds.map(([h, t]) => `${h} ${t}`).join('\n'), multiline: true, confirmLabel: 'SAVE',
+    if (mapBtn) mapBtn.addEventListener('click', () => {
+      openTexBindModal({
+        scope,
+        onSaved: async () => {
+          if (typeof loadScopedDefaults === 'function') await loadScopedDefaults();
+          if (typeof loadAssetMeta === 'function') { try { await loadAssetMeta(); } catch {} }
+          if (typeof renderSlots === 'function') { try { renderSlots(); } catch {} }
+          if (typeof rebuildStage === 'function') { try { rebuildStage(); } catch {} }
+          await paintSettingsRail(); await paintSettingsScope(scope);
+          if (typeof refreshPromptPreview === 'function') { try { refreshPromptPreview(); } catch {} }
+        },
       });
-      if (text === null) return;
-      const value = {};
-      String(text).split('\n').forEach(line => {
-        const m = line.trim().match(/^(#[0-9A-Fa-f]{6})\s+(\S+)$/);
-        if (m) value[m[1].toUpperCase()] = m[2];
-      });
-      try {
-        await apiCall('/api/scopes/set', { method: 'POST',
-          body: JSON.stringify({ scope, key: 'slot_bindings', value }) });
-        if (typeof loadScopedDefaults === 'function') await loadScopedDefaults();
-        if (typeof loadAssetMeta === 'function') await loadAssetMeta();
-        if (typeof renderSlots === 'function') renderSlots();
-        if (typeof rebuildStage === 'function') rebuildStage();
-        await paintSettingsRail(); await paintSettingsScope(scope);
-        toast('DEFAULTS SAVED', `${Object.keys(value).length} binding(s) for ${setScopeLabel(scope)}`, 'ok');
-      } catch (err) { toast('SAVE FAILED', err.message, 'err'); }
     });
     const clearBind = host.querySelector('#sp-bind-clear');
     if (clearBind) clearBind.addEventListener('click', async () => {
@@ -1003,7 +996,7 @@
       help: 'Each row says which SECTION lands on WHICH SCOPE (global, dir:<folder>). '
         + 'A row with value null CLEARS that setting. Unknown sections and bad values are refused and reported - '
         + 'never applied silently.',
-      icon: 'auto_awesome', multiline: true, wide: true,
+      icon: 'auto_awesome', multiline: true, lang: 'json', wide: true,
       confirmLabel: 'APPLY THE SETTINGS',
       placeholder: '{\n  "format": "db.settings.v1",\n  "sections": [\n    { "section": "animLock", "scope": "dir:mobs",\n      "value": { "clips": [{"name": "idle", "desc": "..."}] } }\n  ]\n}',
     });

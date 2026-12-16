@@ -31,6 +31,24 @@ from studio.palette import named_palette, palette_of
 from studio.prompts_batch import apply_slotmap, _norm_hex
 from studio.util import now_iso, png_dims
 
+# (2026.12.15-4) The face list a texture document declares, in canonical
+# order - the same aliases the compiler accepts.
+_FACE_ALIAS_MAP = {"up": "up", "top": "up", "down": "down", "bottom": "down",
+                   "side": "side", "lateral": "side", "north": "side",
+                   "south": "side", "east": "side", "west": "side"}
+
+
+def _faces_of(dsl: str) -> list:
+    """Canonical faces (up/side/down) declared by `face ...` sections."""
+    found = set()
+    for ln in (dsl or "").splitlines():
+        t = ln.strip().split()
+        if len(t) >= 2 and t[0].lower() == "face":
+            canon = _FACE_ALIAS_MAP.get(t[1].lower())
+            if canon:
+                found.add(canon)
+    return [f for f in ("up", "side", "down") if f in found]
+
 
 class TextureMixin:
     """Textures, colour slots, slotmaps, block shapes."""
@@ -43,6 +61,8 @@ class TextureMixin:
 
         Only the ones whose head revision compiles: offering a broken texture
         as a binding target wastes a round when the building references it.
+        (2026.12.15-4) A texture whose document declares face sections
+        carries its face list, so binding doors can offer per-face tiles.
         """
         out = []
         with self._connect() as conn:
@@ -60,7 +80,7 @@ class TextureMixin:
                 if kind != "texture":
                     continue
                 hexes = palette_of(c["dsl"] or "")
-                out.append({"name": p["name"],
+                entry = {"name": p["name"],
                             "folder": (p["folder"] if "folder" in p.keys() else "") or "",
                             # id and head let a caller read this texture's
                             # intent and fetch its PNG for the viewport.
@@ -69,7 +89,14 @@ class TextureMixin:
                             "colors": hexes[:4],
                             "source": "authored",
                             "target": self.texture_intent(p["id"]).get("target", "block"),
-                            "url": f"/api/preview/{p['id']}/{p['head_commit_id']}"})
+                            "url": f"/api/preview/{p['id']}/{p['head_commit_id']}"}
+                faces = _faces_of(c["dsl"] or "")
+                if faces:
+                    # (2026.12.15-4) per-face tile URLs, canonical order.
+                    entry["faces"] = faces
+                    entry["faceUrls"] = {f: f"/api/preview/{p['id']}/{p['head_commit_id']}/{f}"
+                                         for f in faces}
+                out.append(entry)
         for it in self.list_imported_textures():
             out.append({"name": it["name"], "folder": "", "id": it["id"],
                         "head": "", "colors": [], "source": "imported",
@@ -365,6 +392,122 @@ class TextureMixin:
         return out
 
 
+
+    def slotmap_unmapped(self, workspace_id: str = "", limit: int = 400) -> dict:
+        """Which assets still have colours no texture is bound to.
+
+        (2026.12.16-1) THE UPDATE-THE-UNMAPPED ROUND. A model copied into a
+        folder arrives with every colour flat; the folder's default bindings
+        cover some hexes, siblings' own bindings cover others, and the rest
+        is genuinely new. This walk reports, per asset, the colours that
+        have NO binding (own meta or any scope default), and for each a
+        SUGGESTION: the texture the rest of the library binds that same
+        colour to, most votes first. The suggestion is what makes an
+        automatic update honest - it follows the mapping the design already
+        established instead of guessing.
+
+        Also reports the textures nothing references (the "just imported
+        and nothing wears it yet" list), because a new texture and an
+        unmapped colour are the same round seen from both ends.
+        """
+        targets = self.slotmap_targets(None, workspace_id, limit=limit)
+        # The vote table: every binding the studio carries, per colour.
+        # Scope defaults vote once per scope; an asset's own bindings vote
+        # once per asset. A colour most of the library agrees on is the
+        # design; the top vote is the suggestion.
+        votes = {}
+
+        def vote(hx, tex):
+            if not hx or not tex:
+                return
+            votes.setdefault(hx, {})
+            votes[hx][tex] = votes[hx].get(tex, 0) + 1
+
+        try:
+            scope_rows = self._scope_rows() if hasattr(self, "_scope_rows") else {}
+        except Exception:
+            scope_rows = {}
+        for _sc, keys in (scope_rows or {}).items():
+            for hx, tex in ((keys or {}).get("slot_bindings") or {}).items():
+                vote(_norm_hex(hx), tex)
+        for t in targets:
+            for hx, tex in (t.get("bindings") or {}).items():
+                vote(_norm_hex(hx), tex)
+
+        def suggestion_for(hx):
+            top, best = "", 0
+            for tex, n in (votes.get(hx) or {}).items():
+                if n > best or (n == best and tex < top):
+                    top, best = tex, n
+            return (top, best) if top else ("", 0)
+
+        assets, unmapped_colours, suggestable = [], 0, 0
+        for t in targets:
+            try:
+                resolved = self.resolved_slot_bindings(t["id"])
+            except Exception:
+                resolved = {}
+            un = []
+            for sl in t.get("slots") or []:
+                hx = str(sl.get("hex", "")).upper()
+                if not hx or hx in resolved:
+                    continue
+                sug, votes_n = suggestion_for(hx)
+                if sug:
+                    suggestable += 1
+                un.append({"hex": hx, "name": sl.get("name") or "",
+                           "count": sl.get("count", 0),
+                           "suggest": sug, "votes": votes_n})
+            if not un:
+                continue
+            unmapped_colours += len(un)
+            assets.append({"id": t["id"], "name": t["name"],
+                           "kind": t.get("kind") or "",
+                           "unmapped": un,
+                           "mapped": len(resolved)})
+        # Textures nothing wears yet: not named by any binding anywhere.
+        referenced = set()
+        for hx, tally in votes.items():
+            referenced.update(tally.keys())
+        unused = [t["name"] for t in self.usable_textures()
+                  if t["name"] not in referenced]
+        return {"ok": True, "assets": assets,
+                "totals": {"assets": len(assets),
+                           "unmappedColours": unmapped_colours,
+                           "suggestable": suggestable,
+                           "scanned": len(targets)},
+                "unusedTextures": unused[:60]}
+
+    def slotmap_automap(self, workspace_id: str = "", apply: bool = False,
+                        limit: int = 400) -> dict:
+        """Bind the unmapped colours the library already has an answer for.
+
+        Builds the same strata.slotmap.v2 document the AI round would
+        answer with - one asset per row, only the colours that carry a
+        suggestion - and runs it through the SAME plan/apply machinery the
+        paste door uses, so validation, preview and the write cannot drift
+        apart. A colour with no suggestion stays flat and is reported, not
+        guessed at.
+        """
+        report = self.slotmap_unmapped(workspace_id, limit=limit)
+        if not report.get("ok"):
+            return report
+        rows = []
+        for a in report["assets"]:
+            bind = {u["hex"]: u["suggest"] for u in a["unmapped"] if u.get("suggest")}
+            if bind:
+                rows.append({"asset": a["name"], "bind": bind})
+        if not rows:
+            return {"ok": True, "dryRun": not apply, "assets": [],
+                    "notes": ["Nothing to update: every colour either has a "
+                              "binding or no suggestion the library agrees on."],
+                    "textured": 0, "cleared": 0, "skipped": 0, "warnings": 0,
+                    "report": report}
+        text = json.dumps({"format": "strata.slotmap.v2", "assets": rows}, indent=1)
+        res = self.plan_slotmap_batch({"batch": True}, text, apply=apply)
+        if isinstance(res, dict):
+            res["report"] = report
+        return res
 
     def _slotmap_named_ids(self, got: dict, payload: dict) -> list:
         """The project ids a slotmap reply could possibly be about.

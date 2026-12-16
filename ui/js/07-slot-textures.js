@@ -131,10 +131,23 @@
       }
 
       // Bucket each triangle: '' means no texture on this colour.
+      // (2026.12.15-4) A faces texture buckets per colour AND face class:
+      // the SIGNED dominant normal says which class a triangle belongs to
+      // (+Y up, -Y down, else side), and each class gets its own tile. A
+      // face the document does not declare stays flat colour - it must
+      // never silently borrow another face's tile or the strip preview.
       const buckets = new Map();
       for (let i = 0; i < P.length; i += 9) {
         const hx = hexOfVertex(C, i);
-        const key = st[hx] ? hx : '';
+        let key = st[hx] ? hx : '';
+        if (key && st[hx].faces) {
+          const ax = P[i + 3] - P[i], ay = P[i + 4] - P[i + 1], az = P[i + 5] - P[i + 2];
+          const bx = P[i + 6] - P[i], by = P[i + 7] - P[i + 1], bz = P[i + 8] - P[i + 2];
+          const nx = ay * bz - az * by, ny = az * bx - ax * bz, nz = ax * by - ay * bx;
+          const anx = Math.abs(nx), any = Math.abs(ny), anz = Math.abs(nz);
+          const face = (any >= anx && any >= anz) ? (ny > 0 ? 'up' : 'down') : 'side';
+          key = (st[hx].faces[face]) ? (hx + '|' + face) : '';
+        }
         if (!buckets.has(key)) buckets.set(key, []);
         buckets.get(key).push(i);
       }
@@ -162,12 +175,21 @@
         if (!key) {
           mats.push(o.userData.baseMaterial);
         } else {
-          const info = st[key];
-          const m = o.userData.baseMaterial.clone
+          // (2026.12.15-4) composite keys 'hex|face' pick the face tile;
+          // plain hex keeps the whole-mesh tile. A missing face URL falls
+          // back to the base material rather than a broken texture.
+          const [bhex, bface] = key.split('|');
+          const info = st[bhex] || {};
+          const url = bface ? (info.faces && info.faces[bface]) : info.url;
+          const m = (url && o.userData.baseMaterial.clone)
             ? o.userData.baseMaterial.clone()
             : new THREE.MeshStandardMaterial({ vertexColors: true });
-          m.map = loadSlotTexture(info.url, () => { m.needsUpdate = true; });
-          m.needsUpdate = true;
+          if (url) {
+            m.map = loadSlotTexture(url, () => { m.needsUpdate = true; });
+            m.needsUpdate = true;
+          } else {
+            return mats.push(o.userData.baseMaterial);
+          }
           mats.push(m);
         }
       });
@@ -175,7 +197,9 @@
       geo.attributes.color.array = nC;
       geo.attributes.position.needsUpdate = true;
       geo.attributes.color.needsUpdate = true;
-      generatePlanarUVsInto(nP, nU, (st[order.find(k => k)] || {}).tile || 16);
+      const firstKey = order.find(k => k);
+      const tileInfo = firstKey ? (st[firstKey.split('|')[0]] || {}) : {};
+      generatePlanarUVsInto(nP, nU, tileInfo.tile || 16);
       geo.setAttribute('uv', new THREE.Float32BufferAttribute(nU, 2));
       o.material = mats.length > 1 ? mats : mats[0];
       slotTrace.push({ part: o.userData.part, keys: [...buckets.keys()],

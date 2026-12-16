@@ -70,6 +70,8 @@
     // texture layers
     'fill', 'noise', 'gradient', 'brick', 'planks', 'checker',
     'stripes', 'scatter', 'veins', 'dither', 'bevel', 'outline',
+    // (2026.12.15-4) the spatial layers + face sections
+    'band', 'spot', 'rect', 'px', 'ramp', 'face', 'only',
     // world ops vocabulary (materials, loops)
     'for', 'repeat', 'let', 'at', 'step', 'times', 'in', 'sun', 'lamp',
   ]);
@@ -188,10 +190,23 @@
     wrap.appendChild(back);
 
     const paint = () => {
-      // The trailing space keeps the backdrop as tall as the textarea
-      // when the text ends on a newline (a textarea renders that last
-      // empty line; a pre would not).
-      code.innerHTML = dbHighlight(ta.value, ta.dataset.dbLang) + ' ';
+      const html = dbHighlight(ta.value, ta.dataset.dbLang);
+      const errs = (ta._dbCode && ta._dbCode.errors) || null;
+      if (!errs || !errs.size) {
+        // The trailing space keeps the backdrop as tall as the textarea
+        // when the text ends on a newline (a textarea renders that last
+        // empty line; a pre would not).
+        code.innerHTML = html + ' ';
+        return;
+      }
+      // (2026.12.15-4) Live-compiler error tints: wrap each source line;
+      // lines in the error set carry the red rail. Newlines only ever
+      // appear OUTSIDE token spans in both grammars, so splitting the
+      // highlighted HTML on \n is safe.
+      const parts = html.split('\n');
+      code.innerHTML = parts.map((l, i) =>
+        (errs.has(i + 1) ? `<span class="db-code-errline">${l || ' '}</span>` : (l || ' '))
+      ).join('\n') + ' ';
     };
     const sync = () => {
       back.scrollTop = ta.scrollTop;
@@ -224,10 +239,11 @@
         wrap.style.border = '0 solid transparent';
         wrap.dataset.dbDressed = '1';
       }
-      // Soft-wrap would put the backdrop and the textarea out of sync
-      // on the first long line: turn wrapping OFF so both scroll
-      // horizontally, like an editor's default.
-      try { ta.wrap = 'off'; } catch {}
+      // (2026.12.15-4) Soft wrap ON: in narrow wells (the right rail) a
+      // horizontal scroll is hostile - the backdrop wraps exactly where
+      // the textarea wraps (studio.css .db-code-back), so both stay in
+      // lockstep with no horizontal squeeze.
+      try { ta.wrap = 'soft'; } catch {}
       paint();
       sync();
     };
@@ -248,10 +264,34 @@
     // A resize-y drag or a rows change moves the geometry: re-copy the
     // metrics so the backdrop keeps tracking the real box.
     if (window.ResizeObserver) new ResizeObserver(metrics).observe(ta);
-    ta._dbCode = { paint, sync, metrics };
+    ta._dbCode = { paint, sync, metrics, errors: new Set() };
     return ta._dbCode;
   }
   window.dbCodeEditorMount = dbCodeEditorMount;
+
+  /* (2026.12.15-4) THE LIVE ERROR RAIL. The live compiler (97-livelint.js)
+   * reports the REAL compiler's error lines; this pushes them onto the
+   * editor's backdrop as red rails. The editor itself is untouched - the
+   * tints are a view, exactly like the tokens. */
+  function dbCodeSetErrors(ta, lines) {
+    if (!ta || !ta._dbCode) return;
+    const set = new Set((Array.isArray(lines) ? lines : [lines])
+      .map(Number).filter(n => n > 0));
+    ta._dbCode.errors = set;
+    ta._dbCode.paint();
+  }
+  window.dbCodeSetErrors = dbCodeSetErrors;
+
+  /* A read-only well can carry the same tints: given a container that holds
+   * .dsl-line rows (the right rail's HEAD preview), mark the bad rows. */
+  window.dbWellMarkErrors = function dbWellMarkErrors(well, lines) {
+    if (!well) return;
+    const set = new Set((Array.isArray(lines) ? lines : [lines])
+      .map(Number).filter(n => n > 0));
+    well.querySelectorAll('.dsl-line').forEach((row, i) => {
+      row.classList.toggle('db-errline', set.has(i + 1));
+    });
+  };
 
   /* ------------------------------------------------------------------
    * AUTO-WIRING. Textareas opt in declaratively with data-db-lang, so

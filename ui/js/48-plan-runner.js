@@ -412,8 +412,15 @@
 
   async function copyPageReport(p) {
     try {
-      await copyTextRobust(planPageReport(p));
-      toast('PAGE REPORT COPIED', 'Paste it to your AI; it sees exactly what ran and what failed.', 'ok');
+      // (2026.12.16-1) page reports carry read-op data in full, so they
+      // can outgrow one paste; the split door handles both sizes.
+      const res = await copyBigTextForAi('page-report', planPageReport(p), {
+        what: 'the page report',
+        note: 'Paste the parts to your AI in order - part 1 is on the clipboard.',
+      });
+      if (!res.split) {
+        toast('PAGE REPORT COPIED', 'Paste it to your AI; it sees exactly what ran and what failed.', 'ok');
+      }
     } catch (err) { toast('COPY FAILED', err.message, 'err'); }
   }
 
@@ -667,7 +674,7 @@
             <span class="material-symbols-outlined text-[14px] text-zinc-300">forward_to_inbox</span>
             <span class="font-mono text-[10px] font-bold text-zinc-200 uppercase tracking-wide">2 · Send it, then paste your AI's reply</span>
           </div>
-          <textarea id="plan-relay-answer" rows="7" spellcheck="false"
+          <textarea id="plan-relay-answer" rows="7" spellcheck="false" data-db-lang="json"
             class="w-full rounded-xl recessed-well px-3 py-2.5 font-mono text-[10.5px] text-white placeholder-zinc-600 resize-y"
             placeholder="${escapeHtml(a.placeholder || 'paste your AI\u2019s whole reply here - it rides the report back to the planning AI')}">${escapeHtml((prev && prev.answer) || '')}</textarea>
           <div class="font-mono text-[9px] text-zinc-500 leading-snug">The pasted reply is handed back to the AI that wrote this plan, with the status of every step. Its next plan can compile what your AI made.</div>
@@ -675,8 +682,13 @@
       </div>`;
     body.querySelector('#plan-relay-copy').addEventListener('click', async () => {
       try {
-        await copyTextRobust(prompt);
-        toast('PROMPT COPIED', 'Send it to your AI, paste the reply below.', 'ok');
+        const res = await copyBigTextForAi('relay-prompt', prompt, {
+          what: 'the relay prompt',
+          note: 'Paste the parts to your AI in order - part 1 is on the clipboard.',
+        });
+        if (!res.split) {
+          toast('PROMPT COPIED', 'Send it to your AI, paste the reply below.', 'ok');
+        }
       } catch (err) { toast('COPY FAILED', err.message, 'err'); }
     });
     footer.innerHTML = `
@@ -933,8 +945,16 @@
   async function copyPlanStatus() {
     if (!planState) return;
     try {
-      await copyTextRobust(planStatusJson());
-      toast('STATUS COPIED', 'Paste it to the AI; it knows exactly where the plan stopped', 'ok');
+      // (2026.12.16-1) A report with many read ops carries their full data,
+      // so it can outgrow one paste; over the split maximum it lands as
+      // numbered .txt files the relay pastes in order.
+      const res = await copyBigTextForAi('plan-report', planStatusJson(), {
+        what: 'the plan report',
+        note: 'Paste the parts to your AI in order - part 1 is on the clipboard.',
+      });
+      if (!res.split) {
+        toast('STATUS COPIED', 'Paste it to the AI; it knows exactly where the plan stopped', 'ok');
+      }
     } catch (err) { toast('COPY FAILED', err.message, 'err'); }
   }
 

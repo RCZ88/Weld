@@ -78,7 +78,16 @@
     texlibWarn(notes.join('  ·  '), notes.some(n => /error|not a PNG|skipped|already/i.test(n)) ? 'amber' : 'emerald');
     renderTexLib();
     toast('TEXTURES IMPORTED', `${pngs.length} file(s) in the library`, 'ok');
+    // (2026.12.16-1) New textures just landed: if any asset still has
+    // unmapped colours - or the new textures are not worn by anything
+    // yet - the studio asks whether to update the mapping immediately.
+    // Debounced so a multi-file drop asks once, not once per file.
+    if (typeof bmUnmappedCheck === 'function') {
+      clearTimeout(texlibUnmappedTimer);
+      texlibUnmappedTimer = setTimeout(() => bmUnmappedCheck({ ask: true }), 600);
+    }
   }
+  let texlibUnmappedTimer = null;
 
   async function deleteImportedTexture(id, name) {
     const yes = await askConfirm({

@@ -1303,7 +1303,7 @@
       label: 'a db.world.ops.v1 document',
       help: 'The world prompt teaches the shape. PREVIEW first, then APPLY. Ctrl+Enter to preview.',
       icon: 'data_object',
-      multiline: true, wide: true,
+      multiline: true, lang: 'json', wide: true,
       confirmLabel: 'PREVIEW THE OPS',
       placeholder: '{\n  "format": "db.world.ops.v1",\n  "world": "riverside camp",\n  "ops": [\n    {"op": "place", "at": [10,1,10], "block": {"form": "cube", "mat": "planks"}}\n  ]\n}',
       previewLabel: 'WHAT THE STUDIO READS',
@@ -1469,17 +1469,33 @@
     else if (res !== 'nothing pasted') toast('BIND FAILED', res, 'err');
   }
 
-  /** The prompt's view of the world: everything except the block map,
-   *  which the AI never sees anyway - its material counts travel instead,
-   *  so a 60,000-block world costs the same copy as an empty one. */
+  /** The prompt's view of the world. Two sizes, the operator's call:
+   *  COMPACT (the default) - material counts only, the AI answers
+   *    against the summary; cheap on any world.
+   *  COMPLETE - the actual block map rides the prompt, layer by layer,
+   *  run-length encoded (the server builds the text and caps it), so the
+   *  AI EXTENDS the real place instead of inventing a parallel one. A
+   *  big world makes a big prompt - the split-files copy (settings)
+   *  keeps the paste sane when it does. */
+  function worldViewMode() {
+    return state.settings.worldViewMode === 'complete' ? 'complete' : 'compact';
+  }
+
   function worldPromptDoc() {
     const doc = worldDocPayload();
     const counts = {};
     world.blocks.forEach(cell => {
       counts[cell.mat || 'stone'] = (counts[cell.mat || 'stone'] || 0) + 1;
     });
-    doc.blocks = {};
     doc.materialCounts = counts;
+    if (worldViewMode() === 'complete' && world.blocks.size) {
+      // The map itself rides the doc; the server turns it into the
+      // layer-by-layer view and caps it. materialCounts stays too, so
+      // the summary line reads the same in both modes.
+      doc.view = 'complete';
+    } else {
+      doc.blocks = {};
+    }
     return doc;
   }
 
@@ -1489,18 +1505,27 @@
       // what stands where, what moves. An AI asked to extend a place it
       // cannot see invents a parallel one. The asset list size is the
       // operator's: STAGED (catalog + one name page, the AI asks for the
-      // folder pages it needs) or FULL (every name, up to the cap).
+      // folder pages it needs) or FULL (every name, up to the cap). So is
+      // the view: COMPACT (counts) or COMPLETE (the actual map).
       const mode = worldAssetMode();
+      const view = worldViewMode();
       const r = await apiCall('/api/world/prompt', {
         method: 'POST', body: JSON.stringify({
           world: worldPromptDoc(),
           assetMode: mode,
           nameLimit: 60,
         }) });
-      await copyTextRobust(r.prompt || '');
-      toast('WORLD PROMPT COPIED', mode === 'staged'
-        ? 'The catalog + one name page - the AI asks for a folder\'s names, answer with COPY ONE FOLDER\'S ASSET NAMES.'
-        : 'It carries this world as it stands + every placeable asset.', 'ok');
+      const prompt = r.prompt || '';
+      await copyBigTextForAi('world-prompt', prompt, {
+        what: 'the world prompt',
+        note: view === 'complete'
+          ? 'The COMPLETE view - the map itself, layer by layer.'
+          : 'The compact view - material counts only.',
+      });
+      toast('WORLD PROMPT COPIED', (view === 'complete'
+        ? 'The COMPLETE view rides it - the map itself, layer by layer.'
+        : 'Counts only - flip WORLD VIEW to COMPLETE to send the map itself.')
+        + (mode === 'staged' ? ' The AI asks for a folder\'s names; answer with COPY ONE FOLDER\'S ASSET NAMES.' : ''), 'ok');
     } catch (err) { toast('COPY FAILED', err.message, 'err'); }
   }
 
@@ -1528,10 +1553,12 @@
         </div>
       </div>`).join('');
     const mode = worldAssetMode() === 'staged' ? 'STAGED (catalog + one name page)' : 'FULL (every name, up to the cap)';
+    const view = worldViewMode() === 'complete'
+      ? 'COMPLETE (the actual block map, layer by layer)' : 'COMPACT (material counts only - no map)';
     askInfo({
       title: `WHAT'S IN THE WORLD PROMPT — ${(m.length || 0).toLocaleString()} chars`,
       body: `<div class="flex flex-col gap-1.5">${rows}
-        <div class="font-mono text-[9px] text-zinc-500 leading-snug mt-1 px-1">The asset list is ${escapeHtml(mode)} - flip it under ASSET LIST in the panel. Every section is always in: a smaller prompt is a different question to ask, not a hidden part of the contract.</div></div>`,
+        <div class="font-mono text-[9px] text-zinc-500 leading-snug mt-1 px-1">The asset list is ${escapeHtml(mode)} - flip it under ASSET LIST in the panel. The view is ${escapeHtml(view)} - flip it under WORLD VIEW. Every section is always in: a smaller prompt is a different question to ask, not a hidden part of the contract.</div></div>`,
       ok: 'CLOSE',
     });
   }
@@ -1613,6 +1640,30 @@
       b.classList.toggle('text-zinc-300', !on);
       b.classList.toggle('border-white/[0.1]', !on);
     });
+  }
+
+  /* The view toggle paints the same way, and says what the COMPLETE view
+   * would carry - the block count is the cost the operator is choosing. */
+  function paintWorldViewMode() {
+    const panel = document.getElementById('world-panel');
+    if (!panel) return;
+    const mode = worldViewMode();
+    panel.querySelectorAll('[data-world-viewmode]').forEach(b => {
+      const on = b.dataset.worldViewmode === mode;
+      b.classList.toggle('bg-white', on);
+      b.classList.toggle('text-zinc-950', on);
+      b.classList.toggle('border-white', on);
+      b.classList.toggle('bg-white/[0.05]', !on);
+      b.classList.toggle('text-zinc-300', !on);
+      b.classList.toggle('border-white/[0.1]', !on);
+    });
+    const cnt = panel.querySelector('#world-view-count');
+    if (cnt) {
+      const n = (world && world.blocks) ? world.blocks.size : 0;
+      cnt.textContent = mode === 'complete'
+        ? (n ? `${n.toLocaleString()} block(s) ride it` : 'nothing placed yet')
+        : '';
+    }
   }
 
   /* ------------------------------------------------------------------ *
@@ -2031,6 +2082,18 @@
         <button data-world-assetmode="full" class="px-1.5 py-0.5 rounded-full font-mono text-[9px] font-semibold border tactile-btn bg-white/[0.05] text-zinc-300 border-white/[0.1]" title="The prompt carries EVERY placeable name (up to 2000) - one paste, but long on a big library">FULL</button>
         <span class="font-mono text-[8.5px] text-zinc-600" id="world-names-count" title="How many names the STAGED page carries"></span>
       </div>
+      <!-- (2026.12.16-1) THE WORLD VIEW. COMPACT = the AI sees material
+           counts only. COMPLETE = the actual block map rides the prompt,
+           layer by layer, run-length encoded - the AI extends the real
+           place instead of inventing a parallel one. A big world makes a
+           big prompt; the split-files copy keeps the paste sane. -->
+      <div class="flex items-center gap-1.5 px-2 py-1.5 rounded-xl bg-black/30 border border-white/[0.07]">
+        <span class="font-mono text-[9px] text-zinc-500 uppercase tracking-wider shrink-0">World view</span>
+        <div class="flex-1"></div>
+        <button data-world-viewmode="compact" class="px-1.5 py-0.5 rounded-full font-mono text-[9px] font-semibold border tactile-btn bg-white text-zinc-950 border-white" title="The prompt carries material counts only - cheap on any world, but the AI answers against a summary">COMPACT</button>
+        <button data-world-viewmode="complete" class="px-1.5 py-0.5 rounded-full font-mono text-[9px] font-semibold border tactile-btn bg-white/[0.05] text-zinc-300 border-white/[0.1]" title="The prompt carries the world's ACTUAL map, layer by layer, run-length encoded - the AI sees the real place it is extending. A big world makes a big prompt; the split-files copy keeps the paste sane.">COMPLETE</button>
+        <span class="font-mono text-[8.5px] text-zinc-600" id="world-view-count" title="How many blocks the COMPLETE view carries"></span>
+      </div>
       <div class="font-mono text-[9px] text-zinc-500 leading-snug" id="world-stats-line"></div>`;
     // The slab, not the body: the same dock AUTOMATE and SCENE use.
     (document.getElementById('right-slab-content') || document.body).appendChild(panel);
@@ -2059,6 +2122,18 @@
             ? 'The ops prompt carries the folder catalog + one name page.'
             : 'The ops prompt carries every placeable name.', 'ok');
       }));
+    // The view toggle: same pattern, same persistence.
+    panel.querySelectorAll('[data-world-viewmode]').forEach(b =>
+      b.addEventListener('click', () => {
+        state.settings.worldViewMode = b.dataset.worldViewmode;
+        syncSettings({ worldViewMode: b.dataset.worldViewmode });
+        paintWorldViewMode();
+        toast('WORLD VIEW: ' + b.dataset.worldViewmode.toUpperCase(),
+          b.dataset.worldViewmode === 'complete'
+            ? 'The prompt carries the actual map, layer by layer - the AI extends the real place.'
+            : 'The prompt carries material counts only.', 'ok');
+      }));
+    paintWorldViewMode();
     panel.querySelector('#world-folder-pages').addEventListener('click', worldFolderPages);
     // The drag-feel toggles: GROUND vs OBJECT, and the INVERT flip, both
     // persisted - the controls answer to the hand that uses them.
@@ -2115,6 +2190,7 @@
     const manifestBtn = panel.querySelector('#world-prompt-manifest-btn');
     if (manifestBtn) manifestBtn.addEventListener('click', worldPromptManifest);
     paintWorldAssetMode();
+    paintWorldViewMode();
     // The slab header's WORLD segment enters the surface.
     const seg = document.getElementById('slab-mode-world');
     if (seg) seg.addEventListener('click', () => setWorldMode(!window.__worldModeOn));
@@ -2360,6 +2436,7 @@
         + (worldTexBrush ? ` · brush ${worldTexBrush}` : '')
         + (worldDirty ? ' · unsaved' : '');
     }
+    paintWorldViewMode();     // the block count on the view row stays live
     refreshWorldList();
   }
 

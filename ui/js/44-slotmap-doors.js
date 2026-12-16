@@ -72,14 +72,46 @@
       // One selected asset still has an unambiguous owner for a reply that
       // forgets to name itself, so keep that fallback explicit.
       if (sel.length === 1) body.projectId = sel[0];
+      slotmapPromptTogglesInto(body);
       return { body, label: `${sel.length} selected asset${sel.length === 1 ? '' : 's'}` };
     }
     // No selection: the whole workspace is the batch, with the open asset
     // marked so the prompt can say which one is actually being worked on.
     const w = activeWorkspace();
-    return { body: { batch: true, workspaceId: (w || {}).id || '', projectId: openId },
-             label: openId && p ? p.name : (w ? w.name : 'the whole workspace') };
+    const body = { batch: true, workspaceId: (w || {}).id || '', projectId: openId };
+    slotmapPromptTogglesInto(body);
+    return { body, label: openId && p ? p.name : (w ? w.name : 'the whole workspace') };
   }
+
+  /* (2026.12.16-1) THE OPERATOR'S TWO TOGGLES + THE SELECTED FOLDER.
+   * The copy prompt for texture mapping rides whatever the operator
+   * chose: the textures of the SELECTED folder (the texture library's
+   * picker, or the open asset's sourcing scope when nothing was picked)
+   * are listed by default, and the models' colour lists can be dropped
+   * for a smaller round. Both toggles persist with the rest of the
+   * settings, so every door - the shelf, the batch modal, the library's
+   * ASK THE AI - asks the same way. */
+  function slotmapPromptScope() {
+    // The folder picked in the texture library wins; the resolved
+    // sourcing scope of the open asset is the fallback; '' is the whole
+    // workspace.
+    const picked = (typeof texScope === 'string') ? texScope : '';
+    if (picked) return picked;
+    if (typeof textureScopeForActive === 'function') {
+      const s = textureScopeForActive();
+      if (s) return s;
+    }
+    return '';
+  }
+
+  function slotmapPromptTogglesInto(body) {
+    const s = state.settings || {};
+    body.scope = slotmapPromptScope();
+    body.includeTextures = s.slotmapPromptTextures !== false;   // default ON
+    body.includeColours = s.slotmapPromptColours !== false;     // default ON
+    return body;
+  }
+  window.slotmapPromptScope = slotmapPromptScope;
 
   async function slotmapPromptFor() {
     const r = await apiCall('/api/slotmap/prompt', {
@@ -216,7 +248,7 @@
       help: 'One asset or many. Each asset gets its own bind: '
           + '{"assets":[{"asset":"name_a","bind":{...}},{"asset":"name_b","bind":{...}}]}. '
           + 'The whole reply is fine; the JSON is found inside it. Ctrl+Enter to apply.',
-      value: String(prefill || ''), multiline: true, confirmLabel: 'APPLY',
+      value: String(prefill || ''), multiline: true, lang: 'json', confirmLabel: 'APPLY',
       scopeLabel: 'APPLY TO',
       scopeChoices: slotmapScopeChoices(),
       onScopeChange: (s) => { scope = s; },
@@ -283,7 +315,7 @@
     const text = await askText({
       title: 'PASTE THE BLOCK SHAPE JSON', label: 'the JSON reply',
       help: 'The whole reply is fine. Anything too big for one block is refused with a reason.',
-      value: String(prefill || ''), multiline: true, confirmLabel: 'APPLY',
+      value: String(prefill || ''), multiline: true, lang: 'json', confirmLabel: 'APPLY',
     });
     if (text === null || !String(text).trim()) return;
     try {

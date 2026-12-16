@@ -104,10 +104,18 @@
       lines.push('```json');
       lines.push(JSON.stringify(pkg, null, 2));
       lines.push('```');
-      await copyTextRobust(lines.join('\n'));
-      const n = ((pkg.library && pkg.library.matchingTotal) || 0);
-      toast('CONTEXT COPIED', 'Paste it to your AI as the FIRST message of the'
-        + ' task. ' + n + ' matching asset(s), build ' + ((pkg.studio && pkg.studio.build) || '?') + '.', 'ok');
+      // (2026.12.16-1) The context package grows with the scope (an ASSET
+      // stage carries exact sources); over the split maximum it lands as
+      // numbered .txt files the relay pastes in order.
+      const res = await copyBigTextForAi('context-package', lines.join('\n'), {
+        what: 'the context package',
+        note: 'Paste the parts to your AI as the FIRST message(s) of the task, in order.',
+      });
+      if (!res.split) {
+        const n = ((pkg.library && pkg.library.matchingTotal) || 0);
+        toast('CONTEXT COPIED', 'Paste it to your AI as the FIRST message of the'
+          + ' task. ' + n + ' matching asset(s), build ' + ((pkg.studio && pkg.studio.build) || '?') + '.', 'ok');
+      }
     } catch (err) {
       toast('COPY FAILED', err.message, 'err');
     } finally {

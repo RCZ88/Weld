@@ -157,6 +157,17 @@
     }
     askModal.classList.remove('hidden');
     askModal.classList.add('flex');
+    // (2026.12.15-3) THE FIELD IS AN EDITOR WHEN IT TAKES CODE. A paste
+    // door that names its grammar ('json' for the settings/world/plan
+    // replies, 'dsl' for document replies) gets the syntax-coloured
+    // surface (95-syntax.js) - keys amber, strings green, keywords
+    // violet, the JetBrains palette the operator asked for. Doors that
+    // take prose are untouched. Mounted AFTER the modal shows: computed
+    // metrics of a display:none box are empty, and the overlay must
+    // copy the field's real geometry.
+    if (o.multiline && o.lang && typeof dbCodeEditorMount === 'function') {
+      dbCodeEditorMount(area, o.lang);
+    }
     setTimeout(() => { input.focus(); if (!o.multiline) input.select(); }, 20);
     askField = input;
     return new Promise(res => { askResolve = res; });

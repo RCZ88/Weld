@@ -154,7 +154,13 @@
     // marked rather than hidden. The default target is "block", so filtering
     // on it meant a workspace where nobody had set THIS TEXTURE IS FOR
     // offered nothing at all for a model and looked broken.
-    const pool = (state.textureList || []);
+    // (2026.12.15-3) The pool follows the SOURCING scope (96-texbind.js):
+    // the folder that sets texture_scope decides which textures may be
+    // bound at all - the same closed set the prompts and the bindings
+    // studio offer, so the AI and the operator see one catalogue.
+    const pool = (typeof texturesInScope === 'function')
+      ? texturesInScope(state.textureList || [])
+      : (state.textureList || []);
     const natural = t => !t.intent || t.intent.target === want || t.intent.target === 'any';
     const usable = pool.slice().sort((a, b) => (natural(b) ? 0 : 1) - (natural(a) ? 0 : 1));
     list.innerHTML = slots.map(sl => {

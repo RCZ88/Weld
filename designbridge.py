@@ -256,7 +256,26 @@ def _fbm(x, y, seed, scale, octaves=3):
 
 
 TEXTURE_LAYERS = ("fill", "noise", "gradient", "brick", "planks", "checker",
-                  "scatter", "veins", "bevel", "outline", "dither", "border", "stripes")
+                  "scatter", "veins", "bevel", "outline", "dither", "border", "stripes",
+                  # (2026.12.15-4) THE SPATIAL LAYERS - exact placement, not
+                  # chance. The operator's round: "the AI has no control over
+                  # where the colour changes are." These put every boundary
+                  # where the author SAYS it is.
+                  "band", "spot", "rect", "px", "ramp")
+
+# (2026.12.15-4) Face sections. A texture may declare separate tile stacks
+# for the faces of a block: up, down, and side (the four lateral faces
+# share one tile). `face all` or layers before any face line are the base
+# stack - exactly the texture every earlier document is. A faces document
+# exports one PNG + material per declared face, and the studio binds them
+# per face in the viewport. Strictly additive: a document with no `face`
+# line compiles and exports byte-identically to before.
+FACE_ALIASES = {"up": "up", "top": "up",
+                "down": "down", "bottom": "down",
+                "side": "side", "lateral": "side", "north": "side",
+                "south": "side", "east": "side", "west": "side",
+                "all": "all"}
+FACE_ORDER = ("up", "side", "down")
 
 
 class TexLayer:
@@ -267,6 +286,7 @@ class TexLayer:
 class TexDoc:
     def __init__(self):
         self.name, self.size, self.layers = "texture", 16, []
+        self.faces = {}            # canonical face -> [TexLayer] (2026.12.15-4)
         self.diags, self.repairs = [], []
         self.metallic, self.roughness = 0.0, 0.8     # defaults for the material map
 
@@ -280,19 +300,45 @@ class TexDoc:
     def errors(self): return [d for d in self.diags if d[0] == "error"]
 
 
-def paint(doc):
-    """Run the layer stack into an albedo Image."""
+def _only_keep(a, N):
+    """(2026.12.15-4) The `only=` region modifier, as a pixel predicate.
+
+    Regions: top:R  bottom:R  left:C  right:C  y=a..b  x=a..b (all in
+    pixels, inclusive). Returns a callable(x, y) -> bool, or None when the
+    layer carries no `only=`. Validation is loud and happens at PARSE time
+    (a typo must never silently widen to the whole tile); this re-derivation
+    is for validated documents only and is total.
+    """
+    spec = a.get("only")
+    if spec is None:
+        return None
+    s = str(spec).strip().lower()
+    import re as _re
+    m = _re.match(r"^(top|bottom|left|right):(\d+)$", s)
+    if m:
+        n = int(m.group(2))
+        which = m.group(1)
+        if which == "top":    return lambda x, y: y < n
+        if which == "bottom": return lambda x, y: y >= N - n
+        if which == "left":   return lambda x, y: x < n
+        return lambda x, y: x >= N - n
+    m = _re.match(r"^([xy]):(-?\d+)\.\.(-?\d+)$", s)
+    if m:
+        axis, a0, b0 = m.group(1), int(m.group(2)), int(m.group(3))
+        if axis == "y": return lambda x, y: a0 <= y <= b0
+        return lambda x, y: a0 <= x <= b0
+    return lambda x, y: False       # unparseable - parse already errored
+
+
+def _run_layers(img, layers, doc, seedbase):
+    """Run one layer stack into an Image (2026.12.15-4: shared by the base
+    stack and every face stack; the per-layer math is unchanged for the
+    layers that existed before this round)."""
     N = doc.size
-    img = Image(N, N, (0, 0, 0, 0))
-    seedbase = int(_hash01(doc.name) * 1e6)
-    palette = set()
-
-    def note_palette(im):
-        pass
-
-    for layer in doc.layers:
+    for layer in layers:
         k, a = layer.kind, layer.args
         seed = seedbase + int(a.get("seed", 0))
+        keep = _only_keep(a, N)
         if k == "fill":
             img.fill(parse_color(a.get("color", "#808080")))
         elif k == "noise":
@@ -302,6 +348,8 @@ def paint(doc):
             amt = float(a.get("amount", a.get("contrast", 0.5)))
             for y in range(N):
                 for x in range(N):
+                    if keep and not keep(x, y):
+                        continue
                     t = _fbm(x, y, seed, max(1.0, scale), oct)
                     t = 0.5 + (t - 0.5) * amt * 2
                     c = mix(lo, hi, max(0.0, min(1.0, t)))
@@ -351,6 +399,8 @@ def paint(doc):
             amt = float(a.get("amount", 0.2)); sz = int(a.get("size", 1))
             for y in range(N):
                 for x in range(N):
+                    if keep and not keep(x, y):
+                        continue
                     if _hash01(x, y, seed) < amt:
                         for dy in range(sz):
                             for dx in range(sz):
@@ -360,6 +410,8 @@ def paint(doc):
             scale = float(a.get("scale", 5)); thr = float(a.get("amount", 0.12))
             for y in range(N):
                 for x in range(N):
+                    if keep and not keep(x, y):
+                        continue
                     n = _fbm(x, y, seed, scale, 2)
                     if abs(n - 0.5) < thr:
                         img.put(x, y, col)
@@ -367,6 +419,8 @@ def paint(doc):
             col = parse_color(a.get("color", "#00000040")); amt = float(a.get("amount", 0.5))
             for y in range(N):
                 for x in range(N):
+                    if keep and not keep(x, y):
+                        continue
                     if (x + y) % 2 == 0 and _hash01(x, y, seed) < amt:
                         img.put(x, y, col)
         elif k == "bevel":
@@ -382,7 +436,104 @@ def paint(doc):
                 for x in range(N):
                     img.put(x, i, col); img.put(x, N - 1 - i, col)
                     img.put(i, x, col); img.put(N - 1 - i, x, col)
+        # ---- (2026.12.15-4) THE SPATIAL LAYERS --------------------------
+        # Every boundary is where the author said it is. All ranges were
+        # validated loudly at parse time; paint trusts them here.
+        elif k == "band":
+            col = parse_color(a.get("color", "#ffffff"))
+            edge = str(a.get("edge", "crisp")).lower()
+            amp = max(0, min(8, int(a.get("amp", 1) or 1)))
+            rng = a.get("x") if "x" in a else a.get("y")
+            vertical = "x" in a
+            a0, b0 = rng
+            for c in range(N):
+                # Displace only the FAR edge (b0): the near edge is usually
+                # the rim of the tile. jagged = whole-pixel steps; soft =
+                # one 50/50 row at the boundary.
+                if edge == "jagged":
+                    d = int(round((_hash01(c, 31, seed) * 2 - 1) * amp))
+                else:
+                    d = 0
+                hi = b0 + d
+                for i in range(a0, hi + 1):
+                    if i < 0 or i >= N:
+                        continue
+                    x, y = (i, c) if vertical else (c, i)
+                    if edge == "soft" and i == hi and i != a0:
+                        prev = img.get(x, y)
+                        img.put(x, y, mix(prev, col, 0.5))
+                    else:
+                        img.put(x, y, col)
+        elif k == "spot":
+            col = parse_color(a.get("color", "#ffffff"))
+            cx, cy = a.get("at")
+            r = float(a.get("r", 1) or 1)
+            soft = str(a.get("edge", "crisp")).lower() == "soft"
+            r2 = r * r
+            for y in range(N):
+                for x in range(N):
+                    d2 = (x - cx) ** 2 + (y - cy) ** 2
+                    if d2 <= r2:
+                        img.put(x, y, col)
+                    elif soft and d2 <= (r + 1.0) ** 2:
+                        # one-pixel falloff ring at 50/50
+                        prev = img.get(x, y)
+                        img.put(x, y, mix(prev, col, 0.5))
+        elif k == "rect":
+            col = parse_color(a.get("color", "#ffffff"))
+            x0, y0 = a.get("x"), a.get("y")
+            w, h = a.get("w"), a.get("h")
+            for y in range(y0, y0 + h):
+                for x in range(x0, x0 + w):
+                    img.put(x, y, col)
+        elif k == "px":
+            col = parse_color(a.get("color", "#ffffff"))
+            x0, y0 = a.get("at")
+            img.put(x0, y0, col)
+        elif k == "ramp":
+            stops = a.get("_stops")
+            d = str(a.get("dir", "v")).lower()
+            for y in range(N):
+                for x in range(N):
+                    if d == "h":
+                        t = x / (N - 1)
+                    elif d == "d":
+                        t = (x / (N - 1) + y / (N - 1)) / 2.0
+                    else:
+                        t = y / (N - 1)
+                    if t <= stops[0][0]:
+                        c = stops[0][1]
+                    elif t >= stops[-1][0]:
+                        c = stops[-1][1]
+                    else:
+                        for si in range(len(stops) - 1):
+                            p0, c0s = stops[si]
+                            p1, c1s = stops[si + 1]
+                            if p0 <= t <= p1:
+                                u = 0.0 if p1 == p0 else (t - p0) / (p1 - p0)
+                                c = mix(c0s, c1s, u)
+                                break
+                    img.put(x, y, c)
     return img
+
+
+def paint(doc):
+    """Run the base layer stack into an albedo Image (2026.12.15-4: the
+    shared engine; a faceless document is exactly the texture it always was)."""
+    N = doc.size
+    img = Image(N, N, (0, 0, 0, 0))
+    seedbase = int(_hash01(doc.name) * 1e6)
+    return _run_layers(img, doc.layers, doc, seedbase)
+
+
+def paint_face(doc, face):
+    """(2026.12.15-4) Run ONE face's stack into its own tile. A face stack
+    is independent - it does not inherit the base stack; an author who
+    wants the same base everywhere writes the base lines in each face."""
+    N = doc.size
+    img = Image(N, N, (0, 0, 0, 0))
+    seedbase = int(_hash01(doc.name) * 1e6) + 977 * (FACE_ORDER.index(face) + 1) if face in FACE_ORDER else int(_hash01(doc.name) * 1e6)
+    return _run_layers(img, doc.faces.get(face) or [], doc, seedbase)
 
 
 def material_map(doc, albedo):
@@ -418,11 +569,21 @@ def palette_of(img):
 
 
 def recipe_json(doc):
-    return {
+    out = {
         "name": doc.name, "size": doc.size,
         "metallic": doc.metallic, "roughness": doc.roughness,
-        "layers": [{"kind": l.kind, **{k: v for k, v in l.args.items()}} for l in doc.layers],
+        "layers": [{"kind": l.kind, **{k: v for k, v in l.args.items()
+                                     if not k.startswith("_")}}
+                   for l in doc.layers],
     }
+    # (2026.12.15-4) Face stacks ride as their own top-level map - strictly
+    # additive; a faceless recipe is exactly the JSON it always was.
+    if doc.faces:
+        out["faces"] = {f: [{"kind": l.kind, **{k: v for k, v in l.args.items()
+                                              if not k.startswith("_")}}
+                             for l in ls]
+                        for f, ls in doc.faces.items()}
+    return out
 
 
 # ---------------------------------------------------------------- texture parse
@@ -490,6 +651,120 @@ def _suggest(word, opts):
     return best if lev(word.lower(), best.lower()) <= 2 else None
 
 
+def _v_texture_layer(doc, ln, kind, kw):
+    """(2026.12.15-4) Loud validation for the spatial layers and the only=
+    modifier. A typo is an error with the fix in the message - never a
+    silently widened region (rule: silent approximation is a bug)."""
+    N = doc.size
+    if "only" in kw:
+        if kind not in ("noise", "scatter", "veins", "dither"):
+            doc.err(ln, f"'{kind}' does not take only=",
+                    "only= works on noise, scatter, veins and dither", "ONLY")
+        else:
+            s = str(kw["only"]).strip().lower()
+            if not (_re_only_top.match(s) or _re_only_axis.match(s)):
+                doc.err(ln, f"only={kw['only']!s} is not a region",
+                        "only=top:3 | bottom:4 | left:2 | right:6 | y=4..15 | x=2..8",
+                        "ONLY")
+    if kind == "band":
+        key = "x" if "x" in kw else ("y" if "y" in kw else None)
+        if not key:
+            doc.err(ln, "band needs y=a..b, or x=a..b for a vertical band",
+                    "band y=0..3 color=#5FA83B edge=jagged amp=1", "BAND")
+        else:
+            m = _re_range.match(str(kw[key]).strip())
+            ok = bool(m)
+            a0 = b0 = 0
+            if ok:
+                a0, b0 = int(m.group(1)), int(m.group(2))
+                ok = 0 <= a0 <= b0 <= N - 1
+            if ok:
+                kw[key] = (a0, b0)
+            else:
+                doc.err(ln, f"band {key}={kw[key]!s} is not a pixel range inside 0..{N - 1}",
+                        f"band {key}=0..{N - 2} color=#hex", "BAND")
+        edge = str(kw.get("edge", "crisp")).lower()
+        if edge not in ("crisp", "jagged", "soft"):
+            doc.err(ln, f"edge={kw.get('edge')!s} must be crisp, jagged or soft",
+                    "edge=jagged amp=1", "BAND")
+        try:
+            amp = int(kw.get("amp", 1))
+            if not 0 <= amp <= 8:
+                raise ValueError
+            kw["amp"] = amp
+        except (TypeError, ValueError):
+            doc.err(ln, "band amp must be an integer 0..8",
+                    "edge=jagged amp=1", "BAND")
+    elif kind == "spot":
+        t = _tuple(kw.get("at"))
+        if t is None or len(t) != 2 or not (0 <= t[0] <= N - 1 and 0 <= t[1] <= N - 1):
+            doc.err(ln, "spot needs at=(x,y) inside the tile",
+                    f"spot at=({N // 2},{N // 2}) r=2 color=#hex", "SPOT")
+        else:
+            kw["at"] = (float(t[0]), float(t[1]))
+        try:
+            r = float(kw.get("r", 1))
+            if not 0.5 <= r <= N:
+                raise ValueError
+            kw["r"] = r
+        except (TypeError, ValueError):
+            doc.err(ln, "spot r must be 0.5..N pixels",
+                    "spot at=(8,8) r=2.5 color=#hex", "SPOT")
+        edge = str(kw.get("edge", "crisp")).lower()
+        if edge not in ("crisp", "soft"):
+            doc.err(ln, "spot edge must be crisp or soft",
+                    "spot at=(8,8) r=2 color=#hex edge=soft", "SPOT")
+    elif kind == "rect":
+        try:
+            x, y, w, h = (int(kw[k]) for k in ("x", "y", "w", "h"))
+            if not (0 <= x and 0 <= y and w >= 1 and h >= 1 and x + w <= N and y + h <= N):
+                raise ValueError
+            kw.update(x=x, y=y, w=w, h=h)
+        except (KeyError, TypeError, ValueError):
+            doc.err(ln, "rect needs x= y= w= h= as integers inside the tile",
+                    f"rect x=4 y=4 w=8 h=8 color=#hex  (0..{N - 1})", "RECT")
+    elif kind == "px":
+        t = _tuple(kw.get("at"))
+        if (t is None or len(t) != 2 or float(t[0]) != int(t[0])
+                or float(t[1]) != int(t[1])
+                or not (0 <= t[0] <= N - 1 and 0 <= t[1] <= N - 1)):
+            doc.err(ln, "px needs at=(x,y) as integer pixel coordinates",
+                    "px at=(3,4) color=#hex", "PX")
+        else:
+            kw["at"] = (int(t[0]), int(t[1]))
+    elif kind == "ramp":
+        raw = str(kw.get("stops", "")).strip()
+        chunks = _re_stop.findall(raw)
+        pairs, bad = [], []
+        for pos_s, hx in chunks:
+            pos = float(pos_s)
+            if not 0.0 <= pos <= 1.0 or not _re_hex6ish.match(hx):
+                bad.append(f"{pos_s}:{hx}")
+                continue
+            pairs.append((pos, parse_color(hx)))
+        if bad:
+            doc.err(ln, "ramp stops has bad entries: " + ", ".join(bad[:3]),
+                    "every stop is pos:#rrggbb with pos in 0..1", "RAMP")
+        if len(pairs) < 2 or any(pairs[i][0] >= pairs[i + 1][0]
+                                  for i in range(len(pairs) - 1)):
+            doc.err(ln, f"ramp needs >=2 stops with positions increasing 0..1 (got {raw[:48]!s})",
+                    "ramp stops=(0:#111418, 0.5:#3A3F45, 1:#C9D4DE) dir=v", "RAMP")
+        else:
+            kw["_stops"] = pairs
+        d = str(kw.get("dir", "v")).lower()
+        if d not in ("v", "h", "d"):
+            doc.err(ln, "ramp dir must be v (vertical), h (horizontal) or d (diagonal)",
+                    "ramp stops=(...) dir=d", "RAMP")
+
+
+import re as _re_mod
+_re_only_top = _re_mod.compile(r"^(top|bottom|left|right):\d+$")
+_re_only_axis = _re_mod.compile(r"^[xy]:-?\d+\.\.-?\d+$")
+_re_range = _re_mod.compile(r"^(-?\d+)\.\.(-?\d+)$")
+_re_stop = _re_mod.compile(r"([0-9.]+)\s*[:=]\s*(#[0-9a-fA-F]{3,8})")
+_re_hex6ish = _re_mod.compile(r"^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$")
+
+
 def parse_texture(text, doc=None):
     doc = doc or TexDoc()
     # strip sentinels / fences, like the 3D parser
@@ -505,10 +780,25 @@ def parse_texture(text, doc=None):
         if sm in text:
             text = text.replace(sm, pl); doc.repairs.append("normalized smart quotes")
 
+    _cur_face = [None]      # (2026.12.15-4) the current face section, None = base
     for ln, raw in enumerate(text.splitlines(), 1):
         line = _strip_comment(raw).strip()
         if not line: continue
         toks = _split_kv(line)
+        head = toks[0].lower()
+        # (2026.12.15-4) Tuple values may carry spaces after commas -
+        # `stops=(0:#111, 0.5:#456, 1:#789)` is one value, not four tokens.
+        # Re-join a token whose value opens a bracket but has not closed it.
+        joined = []
+        for t in toks:
+            if (joined and "=" in joined[-1]
+                    and not joined[-1].rstrip(" ").endswith(")")
+                    and ("(" in joined[-1].split("=", 1)[1]
+                        or "[" in joined[-1].split("=", 1)[1])):
+                joined[-1] = joined[-1] + t
+            else:
+                joined.append(t)
+        toks = joined
         head = toks[0].lower()
         words = [t for t in toks[1:] if "=" not in t]
         kw = {}
@@ -533,14 +823,39 @@ def parse_texture(text, doc=None):
             if "roughness" in kw: doc.roughness = float(kw["roughness"])
             continue
         if head in TEXTURE_LAYERS:
-            doc.layers.append(TexLayer(head, kw, ln))
+            # (2026.12.15-4) The spatial layers and only= are validated
+            # loudly HERE, at parse time, with the line number - this is
+            # also what the studio's live lint surface reads.
+            _v_texture_layer(doc, ln, head, kw)
+            target = doc.faces.setdefault(_cur_face[0], []) if _cur_face[0] else doc.layers
+            target.append(TexLayer(head, kw, ln))
             continue
-        alt = _suggest(head, list(TEXTURE_LAYERS) + ["texture", "material"])
+        if head == "face":
+            # (2026.12.15-4) A face section: layers after this line belong
+            # to that face's tile. `face all` returns to the base stack.
+            nm = (words[0].lower() if words else "")
+            canon = FACE_ALIASES.get(nm)
+            if canon is None:
+                doc.err(ln, f"face '{words[0] if words else ''}' is not a face",
+                        "face up | top | down | bottom | side | north/south/east/west | all",
+                        "FACE")
+            else:
+                _cur_face[0] = None if canon == "all" else canon
+                if _cur_face[0]:
+                    doc.faces.setdefault(_cur_face[0], [])   # an empty section is loud at the end
+            continue
+        alt = _suggest(head, list(TEXTURE_LAYERS) + ["texture", "material", "face"])
         doc.err(ln, f"unknown texture layer '{head}'",
                 f"did you mean '{alt}'?" if alt else
                 "layers: " + ", ".join(TEXTURE_LAYERS), "LAYER")
 
-    if not doc.layers and not doc.errors:
+    # (2026.12.15-4) A face section that never got a layer is a loud error,
+    # never a silently empty tile.
+    for f, ls in (doc.faces or {}).items():
+        if not ls:
+            doc.err(0, f"face {f} has no layers - nothing to paint for that face",
+                    f"face {f}\n  fill color=#hex  (then more layers)", "FACE")
+    if not doc.layers and not doc.faces and not doc.errors:
         doc.err(0, "texture has no layers - nothing to paint",
                 "start with a fill:  fill color=#808080", "EMPTY")
     return doc
@@ -586,6 +901,30 @@ def texture_report(doc, img=None, grid=True):
             if fix: L.append(f"          FIX: {fix}")
     L.append("")
     L.append(f"LAYERS ({len(doc.layers)}): " + " -> ".join(l.kind for l in doc.layers))
+    # (2026.12.15-4) THE FACE TILES - one stack per face of a block.
+    if doc.faces:
+        L.append("")
+        L.append(f"FACES ({len(doc.faces)}): " + ", ".join(
+            f"{f}({len(ls)} layers)" for f, ls in doc.faces.items()))
+        L.append("  Each face paints its own tile; a face does NOT inherit the base stack.")
+        for f, ls in doc.faces.items():
+            fimg = paint_face(doc, f) if not doc.errors else None
+            L.append("")
+            L.append(f"FACE {f.upper()} - layers: " + " -> ".join(l.kind for l in ls))
+            if fimg is not None:
+                fpal = palette_of(fimg)
+                L.append(f"  palette ({len(fpal)}): " + " ".join(hex_of(c) for c, _ in fpal[:8]))
+                step = max(1, doc.size // 32)
+                for y in range(0, doc.size, step):
+                    row = "  |"
+                    for x in range(0, doc.size, step):
+                        c = fimg.get(x, y)
+                        if c[3] == 0:
+                            row += " "
+                        else:
+                            lu = (0.299 * c[0] + 0.587 * c[1] + 0.114 * c[2]) / 255.0
+                            row += _RAMP[min(len(_RAMP) - 1, int(lu * (len(_RAMP) - 1) + 0.5))]
+                    L.append(row + "|")
     if img is not None:
         pal = palette_of(img)
         L.append("")
@@ -4387,29 +4726,77 @@ def prompt_texture(brief, runnable=False):
   then any number of layers, painted in order:
     fill     color=#rrggbb
     noise    dark=#rrggbbaa light=#rrggbbaa scale=<px> amount=0..1 [seed=N]
+             [only=<region>]   # grain confined to a region - see SPATIAL CONTROL
     gradient from=#.. to=#.. dir=v|h
+    ramp     stops=(0:#111418, 0.5:#3A3F45, 1:#C9D4DE) dir=v|h|d
+             # a real multi-stop ramp - three or more colours in one pass
     brick    color=#.. mortar=#.. w=<px> h=<px> line=1 [jitter=0..1]
     planks   color=#.. mortar=#.. h=<px> line=1
     checker  a=#.. b=#.. size=<px>
     stripes  a=#.. b=#.. size=<px> dir=v|h
-    scatter  color=#.. amount=0..1 size=1 [seed=N]      # specks: moss, rust, stars
-    veins    color=#.. scale=<px> amount=0..1 [seed=N]  # ore veins, cracks
-    dither   color=#rrggbbaa amount=0..1
+    scatter  color=#.. amount=0..1 size=1 [seed=N] [only=<region>]
+    veins    color=#.. scale=<px> amount=0..1 [seed=N] [only=<region>]
+    dither   color=#rrggbbaa amount=0..1 [only=<region>]
     bevel    light=#rrggbbaa dark=#rrggbbaa [width=1]    # fake raised edge
     outline  color=#.. [width=1]
+  SPATIAL CONTROL (2026.12.15-4) - put every boundary exactly where you
+  mean it, instead of hoping noise lands there:
+    band y=A..B color=#.. [edge=crisp|jagged|soft] [amp=1] [seed=N]
+             # a horizontal stripe over rows A..B inclusive; x=A..B is
+             vertical. jagged displaces the FAR edge by +/-amp pixels per
+             column (deterministic); soft mixes one 50/50 row at the edge.
+             THE grass-side move: dirt below, a jagged grass lip on top.
+    spot at=(x,y) r=<px> color=#.. [edge=crisp|soft]  # a disc at exact
+             coordinates - knots, rivets, ore clusters, eyes
+    rect x=A y=B w=W h=H color=#..  # an exact rectangle - plates, screens
+    px at=(x,y) color=#..           # one single pixel - the last 1% detail
+    only=<region> on noise/scatter/veins/dither, where a region is
+             top:R  bottom:R  left:C  right:C  y=a..b  x=a..b (pixels,
+             inclusive). scatter under only=y=5..15 never touches the top.
+  FACES (2026.12.15-4) - one texture, different tile per side of the block:
+    face up      # everything after this line paints the UP tile
+    face side    # the four lateral faces share ONE tile
+    face down
+    face all     # back to the base stack (rarely needed)
+    A face does NOT inherit the base stack - write each face complete.
+    A grass block: face up = grass top; face side = dirt with a jagged
+    grass band at the top edge; face down = plain dirt. Exports one PNG
+    + material per face (<name>_up.png, <name>_side.png, <name>_down.png).
   Colours are #rgb, #rrggbb, #rrggbbaa, or names (moss is not a name - use a hex).
-  An 8-digit hex ends in an alpha byte: #4a7a3a80 is half-transparent.""")
+  An 8-digit hex ends in an alpha byte: #4a7a3a80 is half-transparent.
+  A bad range, a bad only=, a bad stop list - each is an ERROR naming the
+  line, never a silently widened region.""")
     P.append("")
-    P.append("""WORKED EXAMPLE - mossy cobblestone
+    P.append("""WORKED EXAMPLE 1 - mossy cobblestone (single tile)
 <<<DESIGN
 texture "mossy_cobble" size=16 roughness=0.9
 fill color=#6b6b6b
 noise dark=#55555570 light=#88888870 scale=3 amount=0.6
 brick color=#6b6b6b mortar=#3f3f3f w=8 h=5 line=1 jitter=0.18
-scatter color=#4a7a3a amount=0.22 seed=3
+scatter color=#4a7a3a amount=0.22 seed=3 only=top:8
 bevel light=#9a9a9a50 dark=#40404060
 >>>
-Stone base, noisy grain, cobble courses, moss specks, a soft bevel for depth.""")
+Stone base, noisy grain, cobble courses, moss ONLY on the upper half, a bevel.""")
+    P.append("")
+    P.append("""WORKED EXAMPLE 2 - a grass block, different on every face
+<<<DESIGN
+texture "grass_block" size=16 roughness=0.95
+face up
+fill color=#5FA83B
+noise dark=#4C8A2F light=#72C24E scale=5 amount=0.4
+face side
+fill color=#7A5A3A
+noise dark=#6B4E32 light=#8A6B47 scale=6 amount=0.3
+band y=0..2 color=#5FA83B edge=jagged amp=1 seed=2
+scatter color=#4E7D32 amount=0.10 only=top:4
+face down
+fill color=#7A5A3A
+noise dark=#6B4E32 light=#8A6B47 scale=6 amount=0.3
+spot at=(8,8) r=1.5 color=#5C4530 edge=soft
+>>>
+UP: living grass. SIDE: dirt with a jagged grass lip hanging over the top
+edge and a few grass pixels caught just below it. DOWN: plain dirt with one
+soft pebble. Three tiles, one document, no guessing where anything lands.""")
     P.append("")
     P.append(_OUTPUT_CONTRACT)
     if runnable:
@@ -5216,6 +5603,21 @@ def preview_any(kind, doc, path, big=10):
         if kind == "texture":
             if doc.errors:
                 return None
+            # (2026.12.15-4) A faces texture previews as one strip: its
+            # faces side by side in canonical order (up | side | down), so
+            # the card shows every tile at once. Faceless stays as it was.
+            if doc.faces:
+                tiles = [paint_face(doc, f) for f in FACE_ORDER if f in doc.faces]
+                W = sum(t.w for t in tiles)
+                strip = Image(W, doc.size, (0, 0, 0, 0))
+                ox = 0
+                for t in tiles:
+                    for y in range(doc.size):
+                        for x in range(t.w):
+                            strip.put(x + ox, y, t.get(x, y))
+                    ox += t.w
+                strip.scale_nn(big).save_png(path)
+                return path
             paint(doc).scale_nn(big).save_png(path)
             return path
         if kind == "model":
@@ -5242,11 +5644,29 @@ def export_any(kind, doc, outdir, slug):
     if kind == "texture":
         if doc.errors:
             return made
-        alb = paint(doc)
-        alb.save_png(j(outdir, slug + ".png")); made.append(j(outdir, slug + ".png"))
-        alb.scale_nn(16).save_png(j(outdir, slug + "@16x.png")); made.append(j(outdir, slug + "@16x.png"))
-        material_map(doc, alb).save_png(j(outdir, slug + "_material.png"))
-        made.append(j(outdir, slug + "_material.png"))
+        # (2026.12.15-4) A faceless document exports exactly the files it
+        # always did, byte for byte. A faces document exports one PNG and
+        # one material per declared face instead of one misleading tile.
+        wrote_any = False
+        if doc.layers:
+            alb = paint(doc)
+            alb.save_png(j(outdir, slug + ".png")); made.append(j(outdir, slug + ".png"))
+            alb.scale_nn(16).save_png(j(outdir, slug + "@16x.png")); made.append(j(outdir, slug + "@16x.png"))
+            material_map(doc, alb).save_png(j(outdir, slug + "_material.png"))
+            made.append(j(outdir, slug + "_material.png"))
+            wrote_any = True
+        for f in FACE_ORDER:
+            if f not in (doc.faces or {}):
+                continue
+            falb = paint_face(doc, f)
+            fs = f"{slug}_{f}"
+            falb.save_png(j(outdir, fs + ".png")); made.append(j(outdir, fs + ".png"))
+            falb.scale_nn(16).save_png(j(outdir, fs + "@16x.png")); made.append(j(outdir, fs + "@16x.png"))
+            material_map(doc, falb).save_png(j(outdir, fs + "_material.png"))
+            made.append(j(outdir, fs + "_material.png"))
+            wrote_any = True
+        if not wrote_any:
+            return made
         with open(j(outdir, slug + ".recipe.json"), "w") as f:
             json.dump(recipe_json(doc), f, indent=2)
         made.append(j(outdir, slug + ".recipe.json"))

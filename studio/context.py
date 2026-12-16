@@ -183,6 +183,46 @@ def _deep_asset_state(storage, rows: list) -> list:
     return out
 
 
+def _manifest_rows(storage, cap=240):
+    """(2026.12.15-4) The compact whole-library manifest, one line per asset:
+
+        name | track | status | bounds | folder
+
+    This is the blind-guessing killer: the relay AI's feedback asked for an
+    upfront inventory by name ("the AI is forced to guess asset names and
+    invent discovery commands"). Live-built on every request, capped with
+    an explicit marker - never baked into a saved prompt (rule 5).
+    Bounds ride exactly as the compilers report them (voxel-space for
+    models/props/flora; the units line says 16 px = 1 m); a dash means no
+    compiling head. """
+    import re as _re
+    from studio.dsl import detect_kind_from_source
+    rows = []
+    try:
+        with storage._connect() as conn:
+            q = ("SELECT p.name, p.track, p.folder, c.status, c.bounds, c.dsl"
+                 " FROM projects p LEFT JOIN commits c ON c.id = p.head_commit_id")
+            for r in conn.execute(q).fetchall():
+                dsl = str(r["dsl"] or "")
+                kind = detect_kind_from_source(dsl) if dsl.strip() else ""
+                track = kind or (r["track"] or "auto")
+                rows.append("|".join(str(x or "-") for x in (
+                    r["name"], track,
+                    (r["status"] or "-"),
+                    (str(r["bounds"] or "").strip() or "-"),
+                    (r["folder"] or "").strip("/") or "-")))
+    except Exception:
+        return [], 0
+    rows.sort(key=str.lower)
+    total = len(rows)
+    shown = rows[:cap]
+    lines = ["name|track|status|bounds|folder"] + shown
+    if total > cap:
+        lines.append(f"(truncated at {cap} of {total} - page the rest with a"
+                     " query op per folder)")
+    return lines, total
+
+
 def build_context_package(storage, payload: dict) -> dict:
     """Assemble one strata.context.v1 package from the LIVE library."""
     from studio.http_api import BUILD_ID
@@ -252,6 +292,13 @@ def build_context_package(storage, payload: dict) -> dict:
     pkg["rules"]["geometryPolicy"]["mode"] = pol["mode"]
     pkg["rules"]["geometryPolicy"]["from"] = pol["fromLabel"]
     if stage == "entry":
+        # (2026.12.15-4) The manifest rides the ENTRY package too: the very
+        # first message the AI receives should already know every asset ID,
+        # so no discovery turn is spent guessing names.
+        mlines, mtotal = _manifest_rows(storage)
+        if mlines:
+            pkg["manifest"] = {"columns": "name|track|status|bounds|folder",
+                                "rows": mlines[1:], "total": mtotal}
         pkg["availableOperations"] = [
             {"op": op, "fields": v.get("fields", ""),
              "does": v.get("does", "")}
@@ -269,6 +316,14 @@ def build_context_package(storage, payload: dict) -> dict:
 
     # ---- task context: the scope's live state --------------------------
     rows, in_scope = _asset_rows(storage, scope, track)
+    # (2026.12.15-4) The whole-library manifest: the task stage is where a
+    # world-building AI lives, and it must know every placeable asset's
+    # name, track, status and footprint BEFORE planning, not after three
+    # failed find/size turns.
+    mlines, mtotal = _manifest_rows(storage)
+    if mlines:
+        pkg["manifest"] = {"columns": "name|track|status|bounds|folder",
+                            "rows": mlines[1:], "total": mtotal}
     pkg["library"] = {
         "matchingAssets": rows,
         "matchingTotal": in_scope,

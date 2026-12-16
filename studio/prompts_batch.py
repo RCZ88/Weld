@@ -217,7 +217,10 @@ def _slotmap_batch_example(assets: list, textures: list) -> str:
 
 
 
-def slotmap_prompt_batch(assets: list, textures: list, ask: str = "") -> str:
+def slotmap_prompt_batch(assets: list, textures: list, ask: str = "",
+                         include_textures: bool = True,
+                         include_colours: bool = True,
+                         scope: str = "") -> str:
     """One prompt covering several assets' colour bindings.
 
     Asking per asset meant one round trip per mob, and the answers drifted:
@@ -225,6 +228,13 @@ def slotmap_prompt_batch(assets: list, textures: list, ask: str = "") -> str:
     nothing in the conversation held them side by side. Listed together the
     shared colours are visible, so a batch can be made consistent on
     purpose rather than by luck.
+
+    include_textures / include_colours are the operator's two toggles:
+    the texture list and the per-asset colour lists are the big parts of
+    the prompt, and a round that already carries them (or does not need
+    them) can drop either half. Textures default ON - the AI cannot name
+    what it never saw. `scope` names the folder the texture list was
+    drawn from, so the prompt can say WHICH folder it speaks for.
     """
     n = len(assets)
     L = [f"Map textures onto {n} asset{'s' if n != 1 else ''}. "
@@ -292,13 +302,29 @@ def slotmap_prompt_batch(assets: list, textures: list, ask: str = "") -> str:
         for sl in a.get("slots") or []:
             hx = str(sl.get("hex", "")).upper()
             seen[hx] = seen.get(hx, 0) + 1
-    L.append("THE ASSETS AND THEIR COLOURS")
-    L.append("  Each asset below owns the colours indented under it. Do not")
-    L.append("  move a colour from one asset's block into another's.")
+    if include_colours:
+        L.append("THE ASSETS AND THEIR COLOURS")
+        L.append("  Each asset below owns the colours indented under it. Do not")
+        L.append("  move a colour from one asset's block into another's.")
+    else:
+        # The colours were left out on purpose (the operator's toggle): the
+        # round is about WHICH TEXTURES EXIST, or the colours are already
+        # in the chat. The AI is told how to get them rather than being
+        # left to invent hex codes.
+        L.append("THE ASSETS (their colours were left out of this prompt)")
+        L.append("  The reply still binds colours BY HEX, so the colour list")
+        L.append("  must come from somewhere real. Either it is already in")
+        L.append("  this chat, or read it: the plan inspect op returns each")
+        L.append("  asset's colour slots -")
+        L.append('  {"op":"inspect","assets":["<name>"]}  ->  slots: ["#1E222B", ...]')
+        L.append("  Never invent a hex code; one that is not the asset's is")
+        L.append("  dropped and that colour stays flat.")
     for a in shown:
         slots = a.get("slots") or []
         marker = "  (open)" if a.get("open") else ("  (selected)" if a.get("selected") else "")
         L.append(f'  {a["name"]}  ({a.get("kind", "model")}, {len(slots)} colour(s)){marker}')
+        if not include_colours:
+            continue
         if not slots:
             L.append("    no coloured parts in this revision")
         for sl in slots:
@@ -314,17 +340,31 @@ def slotmap_prompt_batch(assets: list, textures: list, ask: str = "") -> str:
         L.append('  if the plan needs one of them, the plan query op reads them:')
         L.append('  {"op":"query","what":"assets","folder":"...","limit":100}')
         L.append('  or the operator will ask again.')
-    L += ["", "TEXTURES YOU MAY NAME",
-          "  Exactly these names. One that is not here is dropped and the",
-          "  colour stays flat."]
-    if textures:
-        for t in textures:
-            tgt = (t.get("intent") or {}).get("target") or t.get("target") or "block"
-            dim = f'{t["w"]}x{t["h"]}' if t.get("w") else ""
-            src = "operator's own PNG" if t.get("source") == "imported" else "authored"
-            L.append(f'  {t["name"]}  (for {tgt}{", " + dim if dim else ""}, {src})')
+    if include_textures:
+        scope_bit = ""
+        if scope:
+            scope_bit = (f" — from the selected folder {scope}/ and everything"
+                         " under it")
+        L += ["", "TEXTURES YOU MAY NAME" + scope_bit,
+              "  Exactly these names. One that is not here is dropped and the",
+              "  colour stays flat."]
+        if textures:
+            for t in textures:
+                tgt = (t.get("intent") or {}).get("target") or t.get("target") or "block"
+                dim = f'{t["w"]}x{t["h"]}' if t.get("w") else ""
+                src = "operator's own PNG" if t.get("source") == "imported" else "authored"
+                L.append(f'  {t["name"]}  (for {tgt}{", " + dim if dim else ""}, {src})')
+        else:
+            L.append("  none are usable here yet.")
     else:
-        L.append("  none are usable here yet.")
+        # The texture list was left out on purpose (the operator's toggle):
+        # the AI must NOT guess names - it is told to ask for the list.
+        L += ["", "TEXTURES - THE LIST WAS LEFT OUT OF THIS PROMPT",
+              "  No texture names are carried here. NEVER invent one: a name",
+              "  that does not exist is dropped and the colour stays flat.",
+              "  Ask the operator to paste the texture list (their texture",
+              "  library's ASK THE AI carries it), or bind colours to null and",
+              "  name the textures you would want in a note after the JSON."]
     L += ["",
           "RULES",
           "  Prefer a texture declared for the surface you are putting it on,",

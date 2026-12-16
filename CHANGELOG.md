@@ -4,6 +4,411 @@ Versions are `YYYY.MM.DD-N` (N = subversion within the day). The same
 stamp shows in the UI header, `/api/health`, and `/api/changelog`, so
 "which build is running?" always has one answer.
 
+## 2026.12.16-1 — the ask row, the unmapped updater, the complete world view, and split-file copies
+
+### The problem this version is about
+
+The operator's round report, verbatim in essence:
+
+1. "the copy prompt for the texture mapping doesn't even show the list
+   of textures that is from the selected folder to search for, and it
+   should also give the colors that are used by the models so that it's
+   able to generate the proper mapping following the design... the color
+   thing and the showing the textures is optional, but the default
+   should be that it shows the textures from the selected folder. there
+   needs to be those two toggles."
+2. "there needs to be a feature to update the mapping for those that
+   hasn't yet been mapped to those textures. so for instance if we just
+   copied something into the folder and now it's all new and has not
+   been mapped yet, it should be able to be automatically mapped with a
+   button that updates them, and it should also give a prompt asking
+   whether we want to update the thing immediately."
+3. "the improvements on the world generation feature: it should have the
+   complete viewing, and the feature to split the response into multiple
+   files so that it's not too big a file. the automation feature should
+   be able to split the response from the system to give back to the AI
+   in the form of multiple txt files that have a maximum of X words or
+   characters, customizable from the settings."
+
+### 1. THE ASK ROW - the two toggles and the selected folder
+
+The texture-mapping prompt (`/api/slotmap/prompt`, every door that
+copies it) now says WHICH folder it speaks for and carries two operator
+toggles:
+
+* **THE FOLDER'S TEXTURES** (default ON): the prompt lists the textures
+  of the SELECTED folder - the texture library's own picker (`texScope`),
+  falling back to the open asset's sourcing scope. The section header
+  names the folder: "TEXTURES YOU MAY NAME - from the selected folder
+  `mobs/` and everything under it". Off: the AI is told the list was
+  left out and to ask for it rather than invent names (an invented name
+  is dropped and the colour stays flat).
+* **THE MODELS' COLOURS** (default ON): the per-asset colour slots -
+  what lets the AI follow the design. Off: a much smaller prompt; the
+  assets are listed by name and the AI is taught the `inspect` plan op
+  (`{"op":"inspect","assets":["<name>"]}` returns the colour slots) so a
+  reply still binds by real hex.
+
+The toggles live in the batch mapping modal's ask row with a folder
+picker (the same one the texture library uses - one voice across the
+studio), persist with the rest of the settings
+(`slotmapPromptTextures` / `slotmapPromptColours`), and every door -
+the shelf, the modal, the library's ASK THE AI - reads the same values.
+
+### 2. THE UPDATE-THE-UNMAPPED ROUND
+
+A model copied into a folder arrives with every colour flat. The
+folder's defaults and the siblings' own bindings already know what most
+of those colours MEAN, so the studio can bring the new asset into the
+design instead of waiting for a manual round:
+
+* `/api/slotmap/unmapped` (read-only): which models/props have colours
+  no binding covers (own meta or any scope default), and for each a
+  SUGGESTION - the texture the rest of the library binds that same
+  colour to (majority vote across scope defaults and asset bindings).
+  Also reports the textures nothing wears yet (the "just imported"
+  list).
+* `/api/slotmap/automap` (preview / apply): builds the same
+  strata.slotmap.v2 document the AI round would answer with - only the
+  colours that carry a suggestion - and runs it through the SAME
+  plan/apply machinery the paste door uses. A colour with no suggestion
+  stays flat and is reported, never guessed at.
+* The batch mapping modal shows the row ("N asset(s) with unmapped
+  colours - M can follow the mapping the library already agreed on")
+  with an UPDATE THE UNMAPPED button; the flow is preview -> confirm ->
+  write, the same gate every mapping door uses.
+* THE ASK: when something NEW lands unmapped - a texture import, an
+  intake round, a boot after assets arrived - the studio asks once,
+  "UPDATE THE UNMAPPED NOW?", and only when the unmapped set CHANGED
+  since the last ask (a signature is kept in the settings, so it never
+  nags on every boot). Answering yes runs the same previewed flow.
+
+### 3. THE COMPLETE VIEW - the world prompt carries the actual map
+
+The world prompt used to carry only per-material counts, so an AI asked
+to EXTEND a place could not see the place. The world panel gains a
+WORLD VIEW row (COMPACT / COMPLETE, persisted like ASSET LIST):
+
+* COMPLETE sends the block map with the prompt doc; the server builds a
+  layer-by-layer, run-length-encoded view ("y=0: z=0: x0-2 grass |
+  x3 stone", a non-cube form named after its material) with the
+  bounding box stated first and a 16,000-character cap - past the cap
+  the remaining rows are named and the AI is told to ask in bands, not
+  guess. A 20,000-block world costs about 16k characters.
+* The WHAT'S IN THE PROMPT manifest measures the view section like
+  every other section, so the cost is visible before the copy.
+* COMPACT is the default and behaves exactly as before.
+
+### 4. BIG COPIES, SPLIT INTO FILES
+
+One giant paste is its own failure mode - chat UIs truncate, clipboard
+writes die quietly, and the AI loses the tail. Every copy that goes
+back to the AI now goes through `copyBigTextForAi()`:
+
+* Under the setting's maximum: the ordinary clipboard copy, unchanged.
+* Over it: the text is cut into numbered `.txt` files
+  (`<label>_part01of04_<timestamp>.txt`), each with a "PART k OF n"
+  header, downloaded together, and part 1 ALSO lands on the clipboard
+  so the round can start immediately. Cuts never break a word, and
+  prefer a line boundary - the natural seam of these documents.
+* The settings (ENGINE & RELAY page, new card): SPLIT WHEN OVER THE
+  MAXIMUM (on by default), COUNT BY characters or words, MAXIMUM PER
+  FILE (default 20,000 characters). Persisted to the SQLite store with
+  the rest of the settings.
+* Wired into: the SESSION CONTEXT and the LATEST REPORT (the automation
+  loop's copy-backs), the CONTEXT PACKAGE (AI loop step 1), the page
+  reports and the relay prompt in the plan runner, and the world prompt
+  (where the COMPLETE view can make it big).
+
+## 2026.12.15-4 — the creator's round: spatial textures, per-face tiles, the live compiler, and leaner AI rounds
+
+### The problem this version is about
+
+The operator's round report, verbatim in essence:
+
+1. "the texture has always been like random and like the AI has no full
+   control of it. so like we need to make so that the AI is able or the
+   feature allows for the AI to customize where the color changes are
+   and like for example making a grass block texture where the texture
+   is sort of different for each side."
+2. "the ui of the code preview and the code editor is like really bad
+   since it doesn't have any vertical. it's being like tightly packed
+   there and it's not utilizing the space properly."
+3. "make a compiler maybe that can show the errors real time."
+4. The relay-AI feedback: blind guessing of asset names, 7,000+-character
+   `inspect` dumps, FAILs that never say why, and no way to keep CAD
+   boilerplate out of a prompt that does not need it.
+
+### 1. THE SPATIAL TEXTURE LAYERS - every boundary where the author says it is
+
+Four new texture layers put exact placement in the grammar (designbridge.py):
+
+* `band y=a..b` / `x=a..b` - a stripe over EXACT rows, with `edge=crisp |
+  jagged | soft` and `amp=N`: jagged displaces the far edge by +/-N
+  pixels per column, deterministic. The grass-side lip in one line.
+* `spot at=(x,y) r=R [edge=soft]` - a disc at exact coordinates.
+* `rect x= y= w= h=` - an exact rectangle. `px at=(x,y)` - one pixel.
+* `ramp stops=(0:#.., 0.5:#.., 1:#..) dir=v|h|d` - a real multi-stop ramp.
+* `only=<region>` on noise/scatter/veins/dither, where a region is
+  `top:R`, `bottom:R`, `left:C`, `right:C`, `y=a..b` or `x=a..b`.
+
+Every one of them is validated LOUDLY at parse time with the line number
+and a FIX - a bad range is an error, never a silently widened region.
+The multi-token tuple join (`stops=(0:#.., 0.5:#..)`) is handled by the
+parser, so spaced tuples are one value, not four tokens.
+
+### 2. FACES - one texture, a different tile per side of the block
+
+`face up` / `face side` / `face down` split a texture document into
+per-face stacks (aliases top/bottom/north/south/east/west/lateral all
+map in). A face does NOT inherit the base stack. A faces texture:
+
+* exports `<name>_up.png`, `<name>_side.png`, `<name>_down.png` (+ @16x
+  + materials) instead of one misleading tile; the recipe carries a
+  `faces` map (strictly additive - a faceless document is byte-identical
+  to before, and `--audit` stays 100%);
+* previews as one strip, its faces side by side (up | side | down);
+* serves each face at `/api/preview/<pid>/<cid>/<face>`;
+* binds PER FACE in the viewport: `applySlotTextures` buckets triangles
+  by colour AND signed-normal face class (+Y up, -Y down, else side), so
+  the grass box wears grass on top, the jagged lip on its sides, dirt
+  underneath. A face the document does not declare stays flat colour -
+  it never borrows another face's tile.
+
+The report paints every face back with its own palette and luminance
+preview, and `prompt_texture` + the texture GOTCHAS teach all of it,
+with a worked grass-block example.
+
+### 3. THE CODE SURFACE EARNS ITS VERTICAL
+
+One IDE metric set for every mounted editor (12.5px / 1.7 line / real
+padding), regardless of the caller's cramped utility classes; soft wrap
+ON in the overlay (the backdrop wraps exactly where the textarea wraps -
+  no horizontal squeeze in the narrow right rail); the read-only wells
+  are taller with their own scroll. The SOURCE tab is rebuilt around
+  the editor: live status on top, the editor in the prime space, the
+  committed HEAD below with a fold toggle (HEAD ▾ / HEAD ▸).
+
+### 4. THE LIVE COMPILER - errors while you type, from the only judge
+
+`POST /api/lint` runs the REAL compiler on a draft, in memory, pure
+(nothing saved), and returns its diagnostics with line numbers. The
+SOURCE tab wires it to the DIRECT EDITOR: a LIVE chip (PASS + bounds /
+  N errors / compiling / offline), a diagnostics panel (every error
+  with its FIX; click a row to jump to its line), and red rails on the
+  bad lines inside the editor itself. The botany editor gets the same
+  rails. Because it IS the compiler that will judge the commit, the
+  live view can never disagree with COMMIT EDIT.
+
+### 5. LEANER AI ROUNDS - the relay feedback, answered
+
+* **The context manifest**: every `strata.context.v1` package (entry and
+  task stages) now carries a compact whole-library manifest -
+  `name|track|status|bounds|folder`, one line per asset, capped with an
+  explicit marker. No more blind-guessing asset names or inventing
+  discovery commands; live-built per request, never baked.
+* **inspect**: source is OPT-IN (`"source": true`); a FAIL now carries
+  its ACTUAL error messages (`errorMessages`), never just a count.
+* **Feature chips**: `features: [...]` on any prompt payload gates the
+  optional modules - `anim_clips_events`, `lut_12_style_lock` (style
+  lock + slot bindings + texture catalogue),
+  `voxel_scale_anchors` (humanoid 16x34x12, block 16x16x16, door
+  16x32x8). ABSENT = today's behaviour; PRESENT = only the named
+  modules ride. The track grammar is NEVER a chip - one grammar per
+  track, never mixed. The PROMPTS tab carries the chips as toggles.
+
+### Verification (all green, fresh workspace)
+
+`verify_v34_creator_round.py` 34/34 (the grass block end to end: three
+face tiles at exact PNG dimensions, the per-face binding payload, lint
+on bad texture/model/structure, the manifest, inspect's opt-in source
+and errorMessages, chip on/off exactness) - `verify_all` 40/40 - e2e
+`.5-2` 41/41, `.5-3` 32/32, `.5-4` 16/16 - v32 40/40, v33 55/55 -
+world-expr 52/52, geometry policy, prompt ops, filing options, model
+prims, geometry - `--audit` 18/18 (byte-compat holds) -
+`patch_tailwind_fallback.py --check` 0 - browser-driven at
+1280/1366/1920/2560: zero console errors, the live chip judging a real
+draft (2 errors listed with FIX lines, red rails on both lines, click
+  jumps to the line), the per-face viewport binding (3 face-class
+  buckets, all mapped), chip toggles changing the compiled prompt, and
+  ZERO interactive overlaps at every width on boot and with the
+  SOURCE / PROMPTS / REPORT tabs open.
+
+## 2026.12.15-3 — the console earns its space: global popovers, generic lighting, the bindings studio, and IDE colour
+
+### The problem this version is about
+
+The operator's round report, verbatim in essence:
+
+1. "there's so much space on the bottom center console, which is just
+   the playing panel thing... the drag to scrub thing. It's too big...
+   if there's nothing that we need to put there, that's just empty
+   space, then we should just make it a bit smaller."
+2. "the dropdown just sinks behind the thing... it's on the container,
+   but it can't get out. It's behind the container, so nothing shows up
+   properly... The pop-up needs to be separate... globally, a free
+   absolute position."
+3. "there's the still lighting system that still shines on the textures
+   and we have no control of the lighting system because the view
+   setting... is replaced with the view texture settings... the lighting
+   and stuff should be able to be generic, so it should be available for
+   all of the types... maybe put it on the bottom."
+4. "on the use asset... it's very much too vertically tall... it doesn't
+   fit on the UI vertically. We need a scroll system, a proper scrolling
+   system. Especially if I select a folder... it's going to add more
+   height."
+5. "when I click the AI thing, it pops up, but it's... too in the back
+   of the layer... that pop-up is above the pop-up of the AI... the Z
+   layer needs to be way more on the front, in front of the studio
+   settings."
+6. "this scope bindings... I don't really understand anything... it's
+   just empty... there's some descriptions, but I don't really
+   understand" + "there's no buttons to copy a prompt or paste JSON...
+   the AI button for the scope bindings" + "the ability to select a
+   scope in which which texture to select out of, from like which
+   folder... because the AI is going to go blindly with all the textures
+   in different locations."
+7. "add a proper syntaxing coloring... the bone or like the model or
+   like the box would have a different syntax and a different color...
+   like JetBrains IDEs... not only the JSON but also the syntax that we
+   have over here on the design bridge."
+8. "there's the viewing, which is the angles, and then the other one
+   which turns on the structure mode... Those are two separate things."
+
+### A. The global popover layer — popovers that can never be clipped or buried (`94-poplayer.js`, new)
+
+The dock's VIEW dropdown was MOUNTED INSIDE the dock pill, and the pill
+is overflow-hidden on purpose - so the popover opened and half of it was
+clipped away: the sinking dropdown. The fix is architectural: ONE fixed,
+pointer-transparent host at the end of <body> (#db-pop-layer, z 460)
+whose panels are placed against their anchor's real screen rectangle
+when they open - viewport-clamped, flipping below when there is no room
+above, following resize, closing on outside pointerdown, Esc, AND the
+moment any modal opens over the console (an orphaned popover above a
+fresh modal is floating chrome). The panels keep every element id they
+always carried, so every existing wire survived the move untouched.
+
+### B. Three console doors, one job each — and the angles are no longer the surface
+
+The old single VIEW popover mixed two different questions, and the
+operator called it: the camera ANGLES and the SURFACE toggles "are two
+separate things." The dock's left end is three doors now:
+
+- VIEW - ISO / FRONT / SIDE / TOP + reset framing. Nothing else.
+- DISPLAY (new) - the surface: STRUCTURE (the bones), LIT, BORDERS,
+  MEASURE, ROTATE, FLOOR - six tiles in a grid, lit when on, a pick
+  closes the popover (a toggle is a decision).
+- LIGHT (new) - the sun (direction, height, sky, the source marker) and
+  the display's own illumination (exposure, sun power, the LIT lift and
+  curve). GENERIC: it shows for EVERY kind - a texture's display form is
+  lit by the same sun, and until now a texture on stage swapped the
+  lighting controls out for the shape picker and the sun shone with no
+  way to aim it. The left pod keeps only what is per-kind by nature (a
+  texture's display shape, a structure's interior), so a model or prop
+  hides the pod entirely and the left column gets its space back.
+
+### C. The playback rack, right-sized
+
+"if it's just used for dragging the thing, that's a waste of space."
+The rack keeps every behaviour - play, the clip chip door, the
+millisecond readouts, the draggable timeline with key ticks, speed, fx
+and sfx - in a tighter line: a smaller play button, tighter gaps and
+chips, the time labels a notch smaller, the speed icon and the fx/sfx
+keys yielding below their width thresholds. Measured 442px of scrubber
+where the -2 build carried 541-570 at the same viewport.
+
+### D. The z ladder, written down and enforced
+
+The AI menus opened BEHIND the settings page because the ctx menu sat
+at z 70 under a z 330 modal - and a second bug rode along: the ctx menu
+was NESTED INSIDE the blockplan modal's markup, so whenever that modal
+was hidden the menu inherited display:none and opened invisible. The
+menu is a top-level element now, and the whole ladder is explicit:
+windows stack to 390, boot overlay 400, the ASK dialog 420 (above the
+window stack, so a paste never opens behind a focused popup), the
+export menu 455, the popover layer 460, the context menu 480 (it opens
+FROM anything), toasts 500.
+
+### E. The START NEW ASSET modal scrolls
+
+Seven track cards, the folder preview that grows when a destination
+folder is chosen, and the brief overran every laptop screen with no
+scroll at all. The card is capped at 92vh now: the header and action
+row stay pinned, everything between scrolls (measured: 1112px of
+content in a 355px scroll host, capped at the viewport).
+
+### F. The texture bindings studio (`96-texbind.js`, new)
+
+The old door was a bare multiline ASK titled "SCOPE BINDINGS" - a
+storage key, one format line, an empty box. The studio is the same
+setting with its workings on the table:
+
+- WHAT IT DOES in plain words, with the worked example drawn in the
+  studio's own chips (a swatch, an arrow, a texture).
+- The bindings as ROWS: a colour picker per row and a texture dropdown -
+  no format syntax to remember. Rows add and remove with buttons.
+- WHERE THE TEXTURES COME FROM: the SOURCING picker - the new
+  texture_scope scoped setting, layered like everything else (folder
+  beats project beats studio). The AI is no longer "going blindly with
+  all the textures in different locations": the prompt's TEXTURES
+  AVAILABLE block is narrowed to the scope AND SAYS SO ("from
+  STRATA/tiles and below, the sourcing scope the operator set"), the
+  slot-binding pickers offer the same closed set, and an invalid folder
+  is refused loudly, never silently empty.
+- The AI round-trip inline: copy the prompt for slotBindings at THIS
+  scope, paste the reply, preview the exact change, apply - the same
+  per-section well the settings page carries, inside the studio.
+- db.settings.v1 grows the textureScope section, so the AI can set it
+  in a settings round too.
+
+### G. IDE colour on every code surface (`95-syntax.js`, new)
+
+JSON and the asset grammars, in the JetBrains palette the operator
+named: keys amber, strings green, numbers blue, keywords violet,
+booleans orange, punctuation grey, unknown characters red. One
+component upgrades a textarea in place - a coloured backdrop behind
+transparent-text input, metrics copied from the field's own computed
+style, so the caret, selection, undo and IME stay native. Mounted on
+every paste surface that takes code: the AI cassette, the style-lock
+JSON well, the block plan, pick-by-JSON, bulk rename, intake, the bulk
+results, the direct DSL editor, the botany spec, the plan relay, every
+AI paste well, and every askText door that names its grammar (the
+settings, world and slot-map paste doors). Fields inside closed modals
+mount on first focus, when their geometry is real. The read-only DSL
+well keeps its gutter and gains the full track vocabulary - bone and
+box and room and trunk are keywords now, not plain identifiers.
+
+### What was verified (by driving the real app)
+
+- All suites green on a fresh workspace: verify_all 40/40, e2e .5-2
+  41/41, .5-3 32/32, .5-4 16/16 (pinned to the -3 stamp), v28-v33, the
+  world-ops expression suite, the geometry policy, prompt ops, filing
+  options, `--audit` 4/4 revisions agree, the tailwind fallback --check
+  exits 0.
+- Browser-driven: boot paints with ZERO console errors; the three
+  console doors open through the global layer fully visible at every
+  width (never clipped by the pill), a toggle pick closes DISPLAY, the
+  LIGHT door names the sun's live state and its sliders drive it; a
+  TEXTURE on stage keeps the whole LIGHT panel (the old build swapped
+  it out) while the LIT lift/curve hide (no light data - a control
+  that does nothing for the thing on stage is not seen); the AI chip's
+  menu opens OVER the settings page (z 480 over 330) with every modal
+  present in the DOM; the bindings studio opens with its rows, the
+  sourcing picker and the AI well, saves a binding through the real
+  API, and the texture options narrow to the sourcing folder; the
+  prompt carries the narrowed TEXTURES AVAILABLE line; the new-asset
+  modal scrolls with header and footer pinned; the syntax editors
+  paint tokens on the cassette, the ask dialog and the jsonpick field;
+  the ctx menu is a top-level element (no longer nested inside the
+  blockplan modal).
+- Overlap scan at 1280/1366/1920/2560 on a fresh workspace, compared
+  against the SHIPPED -2 build on its own fresh workspace: every stage
+  improved by exactly one - the pre-existing "+ FORK <-> view-collapse"
+  collision is GONE (the STAGE pod shrank when the generic controls
+  moved to the dock). Nothing new overlaps; the remaining hits are the
+  same pre-existing patterns as -2 (instruction-apply vs the quick
+  chips, world-add-asset/world-undo vs the dock's right end).
+
 ## 2026.12.15-2 — the library navigator, the playback rack, and MULTI-EDIT
 
 ### The problem this version is about

@@ -178,8 +178,8 @@ RUNBOOK_OPS = {
         "read": True,
     },
     "inspect": {
-        "fields": "assets (names or ids), source? (default true)",
-        "does": "read asset definitions: the head revision's FULL source code, track, folder, colour slots, animation clips, bounds, compile errors. Read-only",
+        "fields": "assets (names or ids), source? (default false since 2026.12.15-4 - pass true to include the full DSL)",
+        "does": "read asset definitions: track, folder, colour slots, animation clips, bounds, compile status, and the ACTUAL error messages (never just a count - a FAIL says why). Source is opt-in so a wide inspect no longer dumps 7k characters of DSL per asset into the context. Read-only",
         "read": True,
     },
     "validate": {
@@ -860,10 +860,16 @@ def _clips_of(anim_json):
 def _check_inspect(storage, sim, step, title):
     """Read asset definitions - the source the AI never could see.
 
-    Given names (or ids), returns per asset: the head revision's FULL source
-    (unless source:false), its track, folder, head tag, compile status,
-    error text, colour slots, animation clips, bounds and dates. Read-only;
-    identical in preview and apply, because reading changes nothing.
+    Given names (or ids), returns per asset: the head revision's track,
+    folder, head tag, compile status, THE ACTUAL ERROR MESSAGES (a FAIL
+    says why, never just a count), colour slots, animation clips, bounds
+    and dates. Read-only; identical in preview and apply.
+
+    (2026.12.15-4) Source is OPT-IN ("source": true): the AI-relay
+    feedback's top friction item was an inspect that dumped 7,000+
+    characters of raw DSL per asset into the context while a FAIL never
+    said what was wrong. Now: error messages always ride along; the DSL
+    itself only on request.
     """
     names = step.get("assets")
     if isinstance(names, str):
@@ -872,7 +878,7 @@ def _check_inspect(storage, sim, step, title):
     if not names:
         return _mkrow("inspect", title, False,
                       'inspect needs "assets": ["name", ...] - the assets to read')
-    want_source = step.get("source", True)
+    want_source = step.get("source", False)
     entries, missing = [], []
     for nm in names[:24]:
         e = sim.resolve(nm)
@@ -898,6 +904,18 @@ def _check_inspect(storage, sim, step, title):
             "bounds": h.get("bounds") or "", "noGeometry": bool(h.get("no_geometry")),
             "updated": h.get("created_at") or "",
         }
+        # (2026.12.15-4) THE ERROR TEXT, not just a count. A FAIL that never
+        # says why forces a second read of thousands of DSL lines to guess
+        # at the bug - the single loudest relay complaint.
+        msgs = []
+        for ln in str(h.get("report") or "").splitlines():
+            s = ln.strip()
+            if s.startswith("[ERROR]"):
+                msgs.append(s[len("[ERROR]"):].strip())
+            if len(msgs) >= 8:
+                break
+        if msgs:
+            row["errorMessages"] = msgs
         if want_source:
             row["source"] = h.get("dsl") or ""
             row["sourceChars"] = len(row["source"])

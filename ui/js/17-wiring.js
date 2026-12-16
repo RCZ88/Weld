@@ -1049,6 +1049,13 @@
     document.getElementById('set-llm-model').value = s.llmModel || '';
     document.getElementById('set-llm-endpoint').value = s.llmEndpoint || '';
     document.getElementById('set-llm-apikey').value = s.llmApiKey || '';
+    // (2026.12.16-1) the big-copies split settings.
+    const spOn = document.getElementById('set-split-on');
+    const spUnit = document.getElementById('set-split-unit');
+    const spMax = document.getElementById('set-split-max');
+    if (spOn) spOn.checked = s.splitCopyOn !== false;
+    if (spUnit) spUnit.value = s.splitCopyUnit === 'words' ? 'words' : 'chars';
+    if (spMax) spMax.value = s.splitCopyMax || 20000;
     updateEngineBadge();
   }
   function openSettings() { fillSettings(); setModal.classList.remove('hidden'); setModal.classList.add('flex'); }
@@ -1066,6 +1073,10 @@
     }
   });
   document.getElementById('save-settings-btn').addEventListener('click', () => {
+    // The split settings save with the rest of the relay card; the
+    // maximum is clamped the same way copyBigTextForAi clamps it, so a
+    // typo can never make every copy split into confetti.
+    const spMax = Math.max(500, parseInt(document.getElementById('set-split-max').value, 10) || 20000);
     syncSettings({
       llmEnabled: document.getElementById('set-llm-enabled').checked,
       llmAutoCompile: document.getElementById('set-llm-autocompile').checked,
@@ -1073,6 +1084,9 @@
       llmModel: document.getElementById('set-llm-model').value.trim(),
       llmEndpoint: document.getElementById('set-llm-endpoint').value.trim(),
       llmApiKey: document.getElementById('set-llm-apikey').value.trim(),
+      splitCopyOn: document.getElementById('set-split-on').checked,
+      splitCopyUnit: document.getElementById('set-split-unit').value,
+      splitCopyMax: spMax,
     }, true);
     closeSettings();
     toast('SETTINGS SAVED', API.LIVE ? 'Written to the local SQLite store' : 'Session only — no server connected', API.LIVE ? 'ok' : 'warn');

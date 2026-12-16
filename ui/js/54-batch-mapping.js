@@ -28,6 +28,7 @@
   let bmScopeConfigs = [];              // [{scope,label,bind}]
   let bmTextures = [];                  // [{name,target,...}]
   let bmSlotsCache = {};                // id -> /api/slots result
+  let bmPaintAskToggles = null;         // set by bmDom(); repaints the ask row
 
   /* ------------------------------------------------------------------
    * DOM
@@ -61,6 +62,34 @@
           <select id="bm-single-pick" class="hidden bg-black/60 border border-white/[0.1] rounded-full px-2.5 py-1 font-mono text-[10px] text-zinc-200 max-w-[220px]"></select>
           <button id="bm-copy-prompt" class="px-3 py-1 rounded-full bg-white/[0.07] hover:bg-white/[0.16] border border-white/[0.12] font-mono text-[10px] font-semibold text-zinc-100 tactile-btn shrink-0" title="Copy the prompt that asks an AI for these mappings">COPY THE ASK</button>
         </div>
+        <!-- (2026.12.16-1) WHAT RIDES THE ASK - the operator's two toggles.
+             The prompt lists the SELECTED FOLDER's textures by default and
+             may drop the models' colour lists; both halves are the big
+             parts of the copy, and a round that already carries one of
+             them should not pay for it twice. The folder picker is the
+             same one the texture library uses (texScope), so the studio
+             asks in one voice. -->
+        <div class="flex items-center gap-2.5 px-5 py-2 border-b border-white/[0.08] shrink-0 flex-wrap" id="bm-ask-row">
+          <label class="flex items-center gap-1.5 cursor-pointer tactile-btn shrink-0" title="The prompt lists the textures of the selected folder (and everything under it). Off = the AI is told to ask for the list instead of inventing names.">
+            <input type="checkbox" id="bm-toggle-tex" class="accent-emerald-400"/>
+            <span class="font-mono text-[9.5px] font-semibold text-zinc-300">THE FOLDER'S TEXTURES</span>
+          </label>
+          <label class="flex items-center gap-1.5 cursor-pointer tactile-btn shrink-0" title="The prompt lists each asset's colour slots - what the AI needs to follow the design. Off = a much smaller prompt; the AI is taught the inspect op to read the colours itself.">
+            <input type="checkbox" id="bm-toggle-col" class="accent-emerald-400"/>
+            <span class="font-mono text-[9.5px] font-semibold text-zinc-300">THE MODELS' COLOURS</span>
+          </label>
+          <div class="flex-1 min-w-0"></div>
+          <label class="flex items-center gap-1.5 shrink-0 min-w-0" title="Which folder's textures ride the prompt - the same picker the texture library uses. An imported texture has no folder, so it rides every scope.">
+            <span class="font-mono text-[9px] text-zinc-500 uppercase shrink-0">textures from</span>
+            <select id="bm-scope-pick" class="bg-black/60 border border-white/[0.1] rounded-full px-2 py-0.5 font-mono text-[9.5px] text-zinc-200 max-w-[180px]"></select>
+          </label>
+        </div>
+        <!-- The update-the-unmapped row: filled by bmUnmappedBar(). Shown
+             only when something actually needs mapping, so the modal stays
+             quiet on a library that is already consistent. -->
+        <div class="hidden items-center gap-2 px-5 py-2 border-b border-white/[0.08] shrink-0 flex-wrap" id="bm-unmapped-wrap">
+          <div class="flex items-center gap-2 min-w-0 flex-1" id="bm-unmapped-row"></div>
+        </div>
         <div class="flex-1 min-h-0 overflow-y-auto px-5 py-3 flex flex-col gap-2" id="bm-body"></div>
         <div class="px-5 py-3 border-t border-white/[0.08] shrink-0 flex flex-col gap-2">
           <div class="flex gap-1.5 items-center flex-wrap">
@@ -86,6 +115,48 @@
         toast('PROMPT COPIED', 'Ask the AI, then paste its reply back here or in the mapping door.', 'ok');
       } catch (err) { toast('COPY FAILED', err.message, 'err'); }
     });
+    // The two toggles + the folder picker: they persist with the rest of
+    // the settings and every door (the shelf, the library's ASK THE AI)
+    // reads the same values.
+    const bmTexTgl = root.querySelector('#bm-toggle-tex');
+    const bmColTgl = root.querySelector('#bm-toggle-col');
+    const bmScope = root.querySelector('#bm-scope-pick');
+    const bmPaintToggles = () => {
+      const s = state.settings || {};
+      bmTexTgl.checked = s.slotmapPromptTextures !== false;
+      bmColTgl.checked = s.slotmapPromptColours !== false;
+      const cur = (typeof slotmapPromptScope === 'function') ? slotmapPromptScope() : '';
+      const opts = ['<option value="">THE WHOLE WORKSPACE</option>']
+        .concat((typeof texScopes === 'object' && texScopes ? texScopes : [])
+          .filter(sc => sc && sc.path)
+          .map(sc => `<option value="${escapeHtml(sc.path)}"${sc.path === cur ? ' selected' : ''}>${escapeHtml(sc.path)}/ (${sc.count})</option>`));
+      bmScope.innerHTML = opts.join('');
+      bmScope.value = cur;
+    };
+    bmTexTgl.addEventListener('change', () => {
+      syncSettings({ slotmapPromptTextures: bmTexTgl.checked });
+      toast('THE ASK: TEXTURES ' + (bmTexTgl.checked ? 'ON' : 'OFF'),
+        bmTexTgl.checked
+          ? 'The prompt lists the selected folder\'s textures.'
+          : 'The prompt tells the AI to ask for the list instead of inventing names.', 'ok');
+    });
+    bmColTgl.addEventListener('change', () => {
+      syncSettings({ slotmapPromptColours: bmColTgl.checked });
+      toast('THE ASK: COLOURS ' + (bmColTgl.checked ? 'ON' : 'OFF'),
+        bmColTgl.checked
+          ? 'The prompt lists each asset\'s colour slots.'
+          : 'A smaller prompt - the AI is taught the inspect op to read the colours itself.', 'ok');
+    });
+    bmScope.addEventListener('change', async () => {
+      // The same variable the texture library's picker sets, so the
+      // library, the slots panel and every prompt agree on one folder.
+      try { texScope = bmScope.value; } catch {}
+      await withBusy('READING THE SCOPE…', () => loadTextureList());
+      renderSlots();
+      if (typeof renderTexLib === 'function') renderTexLib();
+    });
+    bmPaintToggles();
+    bmPaintAskToggles = bmPaintToggles;   // repainted on every open
     root.querySelector('#bm-build').addEventListener('click', () => bmBuildJson());
     root.querySelector('#bm-apply').addEventListener('click', () => bmApply());
     return root;
@@ -127,9 +198,12 @@
         .filter(s => s.key === 'slot_bindings' && s.value && Object.keys(s.value).length)
         .map(s => ({ scope: s.scope, label: bmScopeLabel(s.scope), bind: s.value }));
     } catch { bmScopeConfigs = []; }
-    // Textures to offer, and each asset's current state, lazily.
+    // Textures to offer, and each asset's current state, lazily. The
+    // list follows the sourcing scope (96-texbind.js) so a batch mapping
+    // round offers the same closed set the prompts do.
     if (!state.textures || !state.textures.length) { try { await loadTextureList(); } catch {} }
-    bmTextures = state.textures || [];
+    bmTextures = (typeof texturesInScope === 'function')
+      ? texturesInScope(state.textures || []) : (state.textures || []);
   }
 
   async function bmSlotsFor(id) {
@@ -363,7 +437,9 @@
     body.innerHTML = '<div class="font-mono text-[10.5px] text-zinc-500 py-8 text-center">reading the workspace…</div>';
     await bmLoad();
     bmSlotsCache = {};
+    if (bmPaintAskToggles) bmPaintAskToggles();
     setBmMode('batch');
+    bmUnmappedBar();          // the UPDATE THE UNMAPPED row, checked quietly
   }
 
   function closeBatchMapping() {
@@ -371,6 +447,158 @@
     if (root) root.classList.add('hidden');
     bmOpen = false;
   }
+
+  /* =====================================================================
+   * (2026.12.16-1) THE UPDATE-THE-UNMAPPED ROUND.
+   *
+   * A model copied into a folder arrives with every colour flat. The
+   * folder's defaults and the siblings' own bindings already know what
+   * most of those colours mean, so the studio can bring the new asset
+   * INTO the design instead of waiting for a manual mapping round:
+   *
+   *   - /api/slotmap/unmapped says which assets have unmapped colours,
+   *     and what the library suggests for each (the binding the rest of
+   *     the design already agrees on - the majority vote).
+   *   - /api/slotmap/automap previews (and on confirm, writes) exactly
+   *     those suggested binds, through the same validated door a pasted
+   *     AI reply uses. A colour with no suggestion is reported, never
+   *     guessed at.
+   *   - When something NEW turns up unmapped (a fresh import, a copied
+   *     asset), the studio ASKS whether to update immediately - once per
+   *     change, not on every boot.
+   * =================================================================== */
+  let bmUnmappedBusy = false;
+
+  function bmUnmappedSignature(r) {
+    // What "already asked about this" means: the same assets with the
+    // same unmapped colours. Anything else is a change worth one ask.
+    return (r.totals && r.totals.assets) + '|'
+      + (r.totals && r.totals.unmappedColours) + '|'
+      + (r.assets || []).map(a => a.name).join(',');
+  }
+
+  /** The quiet check behind the modal's row and the ask-on-change prompt.
+   *  opts.ask: show the IMMEDIATELY? dialog when the unmapped set CHANGED. */
+  async function bmUnmappedCheck(opts) {
+    const o = opts || {};
+    if (!API.LIVE || bmUnmappedBusy) return null;
+    bmUnmappedBusy = true;
+    try {
+      const w = (typeof activeWorkspace === 'function') ? activeWorkspace() : null;
+      const r = await apiCall('/api/slotmap/unmapped', {
+        method: 'POST', body: JSON.stringify({ workspaceId: (w || {}).id || '' }),
+      }, true);
+      if (!r || !r.ok || !((r.assets || []).length)) return null;
+      if (o.ask) {
+        // Ask only when the update can actually do something: colours
+        // with a suggestion. Unmapped-with-no-suggestion is a COPY THE ASK
+        // round, not an auto-update, and nagging about it on every boot
+        // is noise.
+        const can = (r.totals && r.totals.suggestable) || 0;
+        if (can > 0) {
+          const sig = bmUnmappedSignature(r);
+          const s = state.settings || {};
+          if (s.unmappedAskedSig !== sig) {
+            syncSettings({ unmappedAskedSig: sig }, true);
+            bmAskUpdateNow(r);
+          }
+        }
+      }
+      return r;
+    } catch { return null; }
+    finally { bmUnmappedBusy = false; }
+  }
+
+  /** The modal's row: what is unmapped right now, and the button. */
+  async function bmUnmappedBar() {
+    const wrap = document.getElementById('bm-unmapped-wrap');
+    const host = document.getElementById('bm-unmapped-row');
+    if (!wrap || !host) return;
+    wrap.classList.add('hidden');
+    wrap.classList.remove('flex');
+    host.innerHTML = '<span class="font-mono text-[9px] text-zinc-600">checking for unmapped colours…</span>';
+    const r = await bmUnmappedCheck({ ask: false });
+    if (!r) return;          // quiet when nothing needs mapping
+    const t = r.totals || {};
+    const noSug = (t.unmappedColours || 0) - (t.suggestable || 0);
+    const can = (t.suggestable || 0) > 0;
+    host.innerHTML = `
+      <span class="material-symbols-outlined text-[13px] ${can ? 'text-amber-300' : 'text-zinc-500'} shrink-0">${can ? 'sync_problem' : 'info'}</span>
+      <span class="font-mono text-[9.5px] ${can ? 'text-amber-200' : 'text-zinc-400'} min-w-0 flex-1 leading-snug">
+        ${t.assets} asset(s) with unmapped colours${can ? ` — ${t.suggestable} can follow the mapping the library already agreed on${noSug ? `, ${noSug} with no suggestion yet` : ''}` : ' — none has a suggestion the library agrees on yet (COPY THE ASK names the round)'}
+      </span>
+      ${can ? '<button id="bm-unmapped-btn" class="px-2.5 py-1 rounded-full bg-amber-400/15 hover:bg-amber-400/25 border border-amber-400/35 font-mono text-[9px] font-bold text-amber-200 tactile-btn shrink-0">UPDATE THE UNMAPPED</button>' : ''}`;
+    wrap.classList.remove('hidden');
+    wrap.classList.add('flex');
+    const btn = host.querySelector('#bm-unmapped-btn');
+    if (btn) btn.addEventListener('click', () => bmUpdateFlow(r));
+  }
+
+  /** THE ASK: something new landed unmapped - update it immediately? */
+  function bmAskUpdateNow(r) {
+    const t = r.totals || {};
+    const names = (r.assets || []).slice(0, 6).map(a => a.name).join(', ')
+      + ((r.assets || []).length > 6 ? ` +${(r.assets || []).length - 6} more` : '');
+    const unused = (r.unusedTextures || []).length;
+    askConfirm({
+      title: 'UPDATE THE UNMAPPED NOW?',
+      body: `${t.assets} asset(s) have colours no texture is bound to (${names}).\n`
+        + `${t.suggestable} of those colours can follow the mapping the rest of the library already agreed on.\n`
+        + (unused ? `${unused} texture(s) are not worn by anything yet.\n` : '')
+        + '\nUpdate them immediately? You will see exactly what lands before anything is written.',
+      confirmLabel: 'UPDATE NOW',
+    }).then(yes => { if (yes) bmUpdateFlow(); });
+  }
+
+  /** Preview -> confirm -> write, the same gate every mapping door uses. */
+  async function bmUpdateFlow(cached) {
+    try {
+      const w = (typeof activeWorkspace === 'function') ? activeWorkspace() : null;
+      const prev = await withBusy('PLANNING THE UPDATE…', () => apiCall('/api/slotmap/automap', {
+        method: 'POST', body: JSON.stringify({ workspaceId: (w || {}).id || '', apply: false }),
+      }));
+      if (!prev || !prev.ok) { toast('NOTHING TO UPDATE',
+        (prev && prev.error) || 'Every colour either has a binding or no suggestion the library agrees on.', 'warn'); return; }
+      // The preview: what will land, per asset, so the confirm is informed.
+      const rows = (prev.assets || []).filter(a => (a.bound && Object.keys(a.bound).length) || (a.cleared || []).length);
+      if (!rows.length) { toast('NOTHING TO UPDATE',
+        'Every colour either has a binding or no suggestion the library agrees on.', 'warn'); return; }
+      const lines = rows.slice(0, 12).map(a => `
+        <div class="flex items-start gap-1.5">
+          <span class="material-symbols-outlined text-[11px] text-zinc-500 shrink-0 mt-0.5">texture</span>
+          <span class="font-mono text-[9.5px] text-zinc-300 leading-snug min-w-0">
+            <span class="text-zinc-100">${escapeHtml(a.name)}</span> —
+            ${Object.entries(a.bound || {}).slice(0, 4).map(([hx, tx]) =>
+              `<span class="text-emerald-300">${escapeHtml(hx)}</span>→${escapeHtml(tx)}`).join(' ')}
+            ${Object.keys(a.bound || {}).length > 4 ? ' +' + (Object.keys(a.bound).length - 4) : ''}
+          </span>
+        </div>`).join('');
+      const report = (prev.report && prev.report.totals) || {};
+      const noSug = Math.max(0, (report.unmappedColours || 0) - (report.suggestable || 0));
+      const okGo = await askConfirm({
+        title: `UPDATE ${rows.length} ASSET(S) — PREVIEWED`,
+        bodyHtml: `<div class="flex flex-col gap-1 max-h-64 overflow-y-auto">${lines}</div>
+          <div class="font-mono text-[9px] text-zinc-500 mt-1.5 leading-snug">
+            ${prev.textured || 0} colour(s) textured, following the mapping the library already agreed on.${noSug ? ` ${noSug} colour(s) have no suggestion yet - they stay flat and are worth an AI round (COPY THE ASK).` : ''}</div>`,
+        confirmLabel: 'APPLY THE UPDATE',
+      });
+      if (!okGo) return;
+      const res = await withBusy('UPDATING THE UNMAPPED…', () => apiCall('/api/slotmap/automap', {
+        method: 'POST', body: JSON.stringify({ workspaceId: (w || {}).id || '', apply: true }),
+      }));
+      if (!res || !res.ok) { toast('UPDATE REFUSED', (res && res.error) || 'See the preview.', 'err'); return; }
+      await loadTextureList();
+      renderSlots(); renderTexLib();
+      await rebuildStage();
+      const hit = (res.assets || []).filter(a =>
+        Object.keys(a.bound || {}).length || (a.cleared || []).length);
+      toast('UNMAPPED UPDATED',
+        `${res.textured || 0} colour(s) textured across ${hit.length} asset(s), following the established mapping.`, 'ok');
+      if (bmOpen) { bmSlotsCache = {}; await bmLoad(); setBmMode(bmMode); bmUnmappedBar(); }
+      syncSettings({ unmappedAskedSig: '' }, true);   // re-ask after the next change
+    } catch (err) { toast('UPDATE FAILED', err.message, 'err'); }
+  }
+  window.bmUnmappedCheck = bmUnmappedCheck;
 
   (function wireBatchMappingKeys() {
     window.addEventListener('keydown', e => {

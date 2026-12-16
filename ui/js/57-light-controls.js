@@ -61,40 +61,35 @@
     set('sb-sunpow', LIGHT_CFG.sunPower, 'sb-sunpow-label', v => (+v).toFixed(1) + '×');
     set('sb-litfloor', LIGHT_CFG.floor, 'sb-litfloor-label', v => (+v).toFixed(2));
     set('sb-litgamma', LIGHT_CFG.gamma, 'sb-litgamma-label', v => (+v).toFixed(1));
-    // Each slider shows only where it has something to configure:
-    //   - exposure is the display itself, always;
-    //   - sun power multiplies the SUN, which only the 3D kinds have;
+    // (2026.12.15-3) THE LIGHT PANEL IS THE DOCK'S, AND IT IS GENERIC.
+    // The sliders live in the LIGHT popover (94-poplayer.js), not the
+    // old collapsible BRIGHT row, so the open/close toggle is gone -
+    // showing the panel IS opening it. Visibility is per-question:
+    //   - exposure is the display itself: always;
+    //   - sun power multiplies the SUN, and the sun is generic now -
+    //     it lights a texture's display form exactly like a model, so
+    //     the slider shows whenever anything is on stage;
     //   - the LIT lift and curve shape the LIT mode's baked colours,
-    //     which only a structure with light data carries.
-    // The row hides, not just the label: a control that does nothing
-    // for the thing on stage is a control that should not be seen.
-    const kind = (state.mesh && state.mesh.kind) || '';
+    //     which only a structure with light data carries - they hide
+    //     for everything else (a control that does nothing for the
+    //     thing on stage is a control that should not be seen).
+    const hasMesh = !!(state.mesh && state.mesh.ok);
     const hasLight = !!(state.mesh && state.mesh.ok && state.mesh.light);
-    const is3D = kind === 'model' || kind === 'prop' || kind === 'structure';
-    const sunpow = document.getElementById('sb-sunpow');
-    [sunpow, document.getElementById('sb-litfloor'), document.getElementById('sb-litgamma')]
-      .forEach(el => {
-        if (!el || !el.parentElement) return;
-        const visible = el === sunpow ? is3D : hasLight;
-        el.parentElement.classList.toggle('hidden', !visible);
+    const sunpowRow = document.getElementById('sb-sunpow');
+    if (sunpowRow && sunpowRow.parentElement) {
+      sunpowRow.parentElement.classList.toggle('hidden', !hasMesh);
+    }
+    [['sb-litfloor', 'sb-litfloor-row'], ['sb-litgamma', 'sb-litgamma-row']]
+      .forEach(([id, rowId]) => {
+        const row = document.getElementById(rowId) || document.getElementById(id);
+        if (row) row.classList.toggle('hidden', !hasLight);
       });
-    const row = document.getElementById('sb-bright-row');
-    if (row) {
-      row.classList.toggle('hidden', !LIGHT_CFG.open);
-      row.classList.toggle('flex', !!LIGHT_CFG.open);
-    }
-    const btn = document.getElementById('sb-bright');
-    if (btn) {
-      btn.className = `px-2 py-1 rounded-full font-mono text-[10px] font-semibold border tactile-btn ${
-        LIGHT_CFG.open ? 'bg-white text-zinc-950 border-white'
-                       : 'bg-white/[0.05] text-zinc-300 border-white/[0.1]'}`;
-    }
   }
 
   (function wireBrightPanel() {
-    const btn = document.getElementById('sb-bright');
-    if (btn) btn.addEventListener('click', () =>
-      applyLightCfg({ open: !LIGHT_CFG.open }));
+    // (2026.12.15-3) The BRIGHT toggle button is gone: the sliders live
+    // in the dock's LIGHT popover, open by design when shown. What
+    // stays is the wiring of the four sliders and the reset.
     const drag = (id, key, parse) => {
       const inp = document.getElementById(id);
       if (!inp) return;
@@ -107,7 +102,7 @@
     drag('sb-litgamma', 'gamma', parseFloat);
     const reset = document.getElementById('sb-bright-reset');
     if (reset) reset.addEventListener('click', () => {
-      applyLightCfg({ ...LIGHT_CFG_DEFAULTS, open: LIGHT_CFG.open });
+      applyLightCfg({ ...LIGHT_CFG_DEFAULTS });
       toast('LIGHTING RESET', 'Exposure, sun power and the LIT display gain are back to their defaults.', 'ok');
     });
     paintLightCfg();

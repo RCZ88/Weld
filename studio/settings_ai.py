@@ -78,6 +78,17 @@ SETTINGS_SECTIONS = {
         "what": "Colour -> texture bindings ({\"#RRGGBB\": \"texture_name\"}) "
                 "every model and prop in the scope inherits.",
     },
+    # (2026.12.15-3) THE TEXTURE SOURCING SCOPE: which folder's textures
+    # are offered at all - "so the AI is not going to go blindly with all
+    # the textures in different locations." '' is the whole workspace.
+    "textureScope": {
+        "label": "texture sourcing",
+        "scopes": ["global", "dir:", "prj:"],
+        "kind": "text",
+        "what": "Which folder's textures the prompts and binding pickers "
+                "offer for assets in the scope: a folder path (with "
+                "everything under it) or \"\" for the whole workspace.",
+    },
     "blockshape": {
         "label": "block shape",
         "scopes": ["global", "dir:", "prj:"],
@@ -129,6 +140,7 @@ _SCOPED_KEYS = {
     "styleLock": ("_style_lock", "style_lock"),
     "animLock": ("anim_lock",),
     "slotBindings": ("slot_bindings",),
+    "textureScope": ("texture_scope",),
     "blockshape": ("blockshape", "block_shape"),
     "targetSize": ("target_size", "targetSize"),
     "style": ("style",),

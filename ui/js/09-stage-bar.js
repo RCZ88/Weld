@@ -54,46 +54,40 @@
   function renderStageBar() {
     const pod = document.getElementById('view-pod');
     if (!pod) return;
-    // A texture is flat art: no sun, no interior, no gizmo. But it does
-    // have one real question now - WHICH FORM the tile is judged on - so
-    // the pod shows for a texture with the shape picker and BORDERS only.
+    // (2026.12.15-3) THE POD IS PER-KIND NOW. The GENERIC view controls
+    // (camera angles, surface toggles, the sun and the display's
+    // illumination) moved to the bottom dock's three console doors, in
+    // #db-pop-layer - LIGHT is generic for every kind, textures
+    // included, which ended the "the lighting is replaced by the
+    // texture view settings" complaint. What still belongs BESIDE the
+    // asset is per-kind by nature: a texture's display SHAPE (what form
+    // the tile is judged on) and a structure's INTERIOR (zones, the
+    // cut, light levels, heat). A model, prop or flora shows neither,
+    // so the pod hides for them and the left column gets its space
+    // back.
     const kind = (state.mesh && state.mesh.kind) || '';
     const isTex = kind === 'texture' && state.mesh && state.mesh.ok;
-    const is3D = kind === 'model' || kind === 'prop' || kind === 'structure' || kind === 'flora';
-    const showPod = is3D || isTex;
+    const struct = kind === 'structure' && state.mesh && state.mesh.ok;
+    const showPod = isTex || struct;
     pod.classList.toggle('hidden', !showPod);
     pod.classList.toggle('flex', showPod);
-    document.getElementById('view-kind').textContent = isTex ? 'TEXTURE' : kind;
+    document.getElementById('view-kind').textContent =
+      isTex ? 'TEXTURE' : struct ? 'STRUCTURE' : kind;
     if (showPod) setViewFold(viewFolded);
-    // The sun/bright block belongs to the 3D kinds; a texture preview has
-    // no lighting configuration, so none of it shows.
-    const buttons = document.getElementById('sb-stage-buttons');
-    if (buttons) {
-      buttons.classList.toggle('hidden', isTex);
-      buttons.classList.toggle('flex', !isTex);
-    }
     if (typeof renderTextureShapeBar === 'function') renderTextureShapeBar();
     // The BRIGHT panel's rows are per-kind too (57-light-controls.js);
     // repaint it so its sliders match what is on stage.
     if (typeof paintLightCfg === 'function') paintLightCfg();
-    if (!showPod) return;
 
-    const inside = document.getElementById('view-interior');
-    const struct = kind === 'structure';
-    inside.classList.toggle('hidden', !struct);
-    inside.classList.toggle('flex', struct);
-
-    // The LIT toggle is a structure's own feature: only a build carries
-    // light levels. It used to sit in the camera bar for every kind and
-    // toast "needs a structure" when pressed - a setting with nothing to
-    // configure should not be on screen at all.
+    // --- THE DOCK'S GENERIC CONSOLE STATE (every kind, every render) --
+    // The DISPLAY and LIGHT doors carry state that must paint no matter
+    // what is on stage - a model hides the LIT tile, a texture keeps
+    // the whole LIGHT panel alive.
     const litBtn = document.getElementById('cam-lit');
     if (litBtn) {
       const hasLight = !!(state.mesh && state.mesh.ok && state.mesh.light);
       litBtn.classList.toggle('hidden', !hasLight);
-      litBtn.classList.toggle('flex', hasLight);
     }
-
     const mark = (id, on, tone) => {
       const b = document.getElementById(id);
       if (!b) return;
@@ -101,10 +95,17 @@
         on ? (tone || 'bg-white text-zinc-950 border-white')
            : 'bg-white/[0.05] text-zinc-300 border-white/[0.1]'}`;
     };
+    // The SUN and SOURCE pills live in the dock's LIGHT panel now; the
+    // mark() pill styling still fits them there.
     mark('sb-sun', sunOn, 'bg-sky-300 text-zinc-950 border-sky-300');
     mark('sb-gizmo', sunGizmo, 'bg-amber-200 text-zinc-950 border-amber-200');
-    mark('sb-edges', showEdges);
-    mark('sb-dims', showDims, 'bg-sky-300 text-zinc-950 border-sky-300');
+    // BORDERS and MEASURE are grid tiles in the DISPLAY panel: the pill
+    // restyle would clobber the tile classes, so their on-state rides
+    // the same is-on class markToggle uses.
+    ['sb-edges', 'sb-dims'].forEach(id => {
+      const b = document.getElementById(id);
+      if (b) b.classList.toggle('is-on', id === 'sb-dims' ? showDims : showEdges);
+    });
     const gz = document.getElementById('sb-gizmo');
     if (gz) {
       gz.disabled = !sunOn;
@@ -113,12 +114,24 @@
                        : 'Turn the sun on first';
     }
     const row = document.getElementById('sb-sun-row');
-    row.classList.toggle('hidden', !sunOn);
-    row.classList.toggle('flex', sunOn);
+    if (row) {
+      row.classList.toggle('hidden', !sunOn);
+      row.classList.toggle('flex', sunOn);
+    }
     document.getElementById('sb-azi-label').textContent = `${sunAzi}\u00b0`;
     document.getElementById('sb-ele-label').textContent = `${sunEle}\u00b0`;
     document.getElementById('sb-sky-label').textContent =
       skyLevel >= 85 ? 'day' : skyLevel >= 45 ? 'dusk' : skyLevel >= 15 ? 'night' : 'pitch';
+    // The LIGHT door's label names the live state, the way the VIEW
+    // door names the live angle.
+    const lightCur = document.getElementById('dock-light-current');
+    if (lightCur) lightCur.textContent = sunOn ? 'SUN ON' : 'SUN OFF';
+
+    if (!showPod) return;
+
+    const inside = document.getElementById('view-interior');
+    inside.classList.toggle('hidden', !struct);
+    inside.classList.toggle('flex', struct);
 
     if (!struct) return;
 

@@ -114,6 +114,7 @@
       inherited = `<div class="mt-2 pt-2 border-t border-white/[0.07] flex flex-col gap-1">
         <div class="font-mono text-[9px] text-zinc-500 uppercase tracking-wider">${escapeHtml(p.name)} inherits</div>`
         + line('bindings', 'slot_bindings', v => Object.entries(v || {}).map(([h, t]) => `${h}→${t}`).join(', ') || '—')
+        + line('textures from', 'texture_scope', v => v ? String(v) : 'the whole workspace')
         + line('block shape', 'blockshape', v => v && v.on ? 'ON' : 'OFF')
         + line('target size', 'target_size', v => `${v} voxels`)
         + line('style budget', 'style', v => `cx ${v.complexity}/5 · ${v.detail} · ${v.symmetry} · ${v.proportions}`)
@@ -128,10 +129,15 @@
         <div>
           <div class="flex items-center gap-1.5">
             <span class="font-mono text-[9.5px] text-zinc-400 uppercase tracking-wider">texture bindings</span>
-            <button type="button" class="font-mono text-[9px] text-zinc-500 hover:text-white underline tactile-btn" id="defaults-bind-edit">MAP…</button>
+            <button type="button" class="font-mono text-[9px] text-zinc-500 hover:text-white underline tactile-btn" id="defaults-bind-edit" title="Open the texture bindings studio: plain-words setup, colour → texture rows, the sourcing folder, and the AI round-trip">BINDINGS…</button>
             ${bindRow ? `<button type="button" class="font-mono text-[9px] text-zinc-600 hover:text-red-300 underline tactile-btn" id="defaults-bind-clear">CLEAR</button>` : ''}
           </div>
           <div class="flex flex-wrap gap-1 mt-1">${bindChips || '<span class="font-mono text-[9.5px] text-zinc-600">none set — assets bind their own</span>'}</div>
+          <!-- (2026.12.15-3) THE SOURCING SCOPE, one line: which folder's
+               textures are offered at all. The picker and its explanation
+               live in the bindings studio; the card shows the resolved
+               line so the default is visible where it is set. -->
+          <div class="font-mono text-[9px] text-zinc-600 mt-0.5">textures offered from: <span class="text-zinc-400" id="defaults-texscope-label">—</span></div>
         </div>
         <div>
           <div class="font-mono text-[9.5px] text-zinc-400 uppercase tracking-wider mb-1">block-shape default</div>
@@ -173,6 +179,15 @@
       </div>
       ${inherited}`;
 
+    // The sourcing line: the folder whose textures this scope offers
+    // (96-texbind.js owns the ladder; the card only reads it).
+    const srcLabel = host.querySelector('#defaults-texscope-label');
+    if (srcLabel) {
+      const v = (typeof texScopeAt === 'function')
+        ? texScopeAt(scopeDefaultsScope) : '';
+      srcLabel.textContent = v || 'the whole workspace';
+    }
+
     host.querySelectorAll('[data-defaults-scope]').forEach(b =>
       b.addEventListener('click', () => { scopeDefaultsScope = b.dataset.defaultsScope; renderScopedDefaults(); }));
     const scopeDropdown = host.querySelector('#defaults-scope-folder');
@@ -183,25 +198,16 @@
       renderScopedDefaults();
     });
     const mapBtn = host.querySelector('#defaults-bind-edit');
-    if (mapBtn) mapBtn.addEventListener('click', async () => {
-      const text = await askText({
-        title: 'SCOPE BINDINGS', label: 'colour → texture, one per line',
-        help: `Defaults for ${editing}. Format: #RRGGBB texture_name — a colour no asset under this scope carries is refused.`,
-        value: binds.map(([h, t]) => `${h} ${t}`).join('\n'), multiline: true, confirmLabel: 'SAVE',
+    if (mapBtn) mapBtn.addEventListener('click', () => {
+      // (2026.12.15-3) THE DESIGNED STUDIO (96-texbind.js): plain-words
+      // setup, colour + texture rows, the sourcing folder picker, the
+      // inline AI round-trip. The old bare-askText door is gone.
+      openTexBindModal({
+        scope: scopeDefaultsScope,
+        onSaved: async () => {
+          await loadScopedDefaults(); loadAssetMeta(); renderSlots(); rebuildStage();
+        },
       });
-      if (text === null) return;
-      const value = {};
-      String(text).split('\n').forEach(line => {
-        const m = line.trim().match(/^(#[0-9A-Fa-f]{6})\s+(\S+)$/);
-        if (m) value[m[1].toUpperCase()] = m[2];
-      });
-      try {
-        await apiCall('/api/scopes/set', {
-          method: 'POST', body: JSON.stringify({ scope: scopeDefaultsScope, key: 'slot_bindings', value }),
-        });
-        await loadScopedDefaults(); loadAssetMeta(); renderSlots(); rebuildStage();
-        toast('DEFAULTS SAVED', `${Object.keys(value).length} binding(s) for ${editing}`, 'ok');
-      } catch (err) { toast('SAVE FAILED', err.message, 'err'); }
     });
     const clearBtn = host.querySelector('#defaults-bind-clear');
     if (clearBtn) clearBtn.addEventListener('click', async () => {

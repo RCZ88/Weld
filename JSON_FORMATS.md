@@ -561,3 +561,31 @@ Example — one paste, three scopes:
 The companion engine-facing specs (the model/animation compile
 pipeline, and the stacking-grid GCD law) live in
 `COMPILATION_SYSTEM_SPEC.md` and `STACKING_GRID_SPEC.md`.
+
+## 11. The 2026.12.15-4 additions (SPECIFIED + SHIPPED)
+
+**POST /api/lint** — the live compiler. Body `{source}`; response
+`{ok: true (transport), status: "PASS"|"FAIL", kind, bounds,
+errors: [{severity, line, message, fix, code}], warnings}`. Pure: nothing
+is saved. The SOURCE tab's LIVE chip runs this as you type; it is the
+same compiler that will judge the commit, so the two can never disagree.
+
+**Texture faces** — `face up|side|down` sections in a texture document.
+Exports `<name>_<face>.png` + `@16x` + `_material.png` per face; the
+recipe carries a `faces` map. Served per face at
+`/api/preview/<pid>/<cid>/<face>`. Faceless documents are byte-identical
+to before. The spatial layers (`band`, `spot`, `rect`, `px`, `ramp`,
+`only=<region>`) are all documented in the texture grammar prompt.
+
+**inspect** — `source` is OPT-IN (`"source": true`); FAILs carry
+`errorMessages` (the actual `[ERROR]` lines, capped at 8).
+
+**Context manifest** — every `strata.context.v1` package (entry + task)
+carries `manifest: {columns: "name|track|status|bounds|folder", rows,
+total}`, live-built per request, capped at 240 with an explicit marker.
+
+**Feature chips** — any prompt payload may carry
+`features: ["anim_clips_events", "lut_12_style_lock",
+"voxel_scale_anchors"]`. ABSENT = today's behaviour; PRESENT = only the
+named modules ride. The track grammar is never a chip. The PROMPTS tab
+exposes them as toggles.

@@ -147,7 +147,7 @@ def static_suite():
     check("manual teaches the grain rule", "WHY TEXTURES TURN OUT GRAINY" in man, "")
 
     idx = read("ui/index.html")
-    check("build stamp is this round", "window.DB_BUILD = '2026.12.16-6'" in idx, "")
+    check("build stamp is this round", "window.DB_BUILD = '2026.12.16-7'" in idx, "")
 
     bad = []
     for f in sorted(os.listdir(os.path.join(ROOT, "ui", "js"))):
@@ -160,7 +160,7 @@ def static_suite():
     check("node --check all modules", not bad, bad)
 
     log = read("CHANGELOG.md")
-    check("changelog round present", "## 2026.12.16-6" in log[:5000], "")
+    check("changelog round present", "## 2026.12.16-6" in log[:30000], "")
 
 
 # ======================================================================
@@ -192,7 +192,7 @@ def live_suite():
         else:
             check("server boots", False, "no answer")
             return
-        check("server boots + stamp", h.get("build") == "2026.12.16-6", h.get("build"))
+        check("server boots + stamp", h.get("build") == "2026.12.16-7", h.get("build"))
 
         def by_name(r, name):
             for pid, p in (r.get("projects") or {}).items():

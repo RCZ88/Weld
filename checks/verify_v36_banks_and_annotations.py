@@ -133,7 +133,8 @@ def run_static_suite():
     idx = open(os.path.join(ROOT, "ui", "index.html")).read()
     check("101 module registered", "ui/js/101-source-annotations.js" in idx, "")
     check("build stamp bumped", "window.DB_BUILD = '2026.12.16-5'" in idx
-          or "window.DB_BUILD = '2026.12.16-6'" in idx, "")
+          or "window.DB_BUILD = '2026.12.16-6'" in idx
+          or "window.DB_BUILD = '2026.12.16-7'" in idx, "")
 
     stage = open(os.path.join(ROOT, "ui", "js", "05-stage-core.js")).read()
     check("stage: bank display branch", "buildBankDisplay(payload)" in stage, "")
@@ -156,8 +157,11 @@ def run_static_suite():
 
     card = open(os.path.join(ROOT, "ui", "js", "77-sfx-track.js")).read()
     check("cards: example row shared", "__bankExampleRow" in card, "")
-    card2 = open(os.path.join(ROOT, "ui", "js", "84-vfx-bank-card.js")).read()
-    check("vfx card uses the example row", "__bankExampleRow" in card2, "")
+    # (2026.12.16-7) the in-BUILD card retired into the BANK tab; the
+    # example/showcase row it carried lives in 102-bank-tab.js now.
+    bank_tab = open(os.path.join(ROOT, "ui", "js", "102-bank-tab.js")).read()
+    check("vfx card uses the example row",
+          "bankShowcaseRow" in bank_tab, "")
 
     bp = open(os.path.join(ROOT, "ui", "js", "10-blueprints.js")).read()
     check("blueprints calm for banks", "A SOUND BANK - heard on its card" in bp, "")
@@ -179,7 +183,7 @@ def run_static_suite():
     check("node --check 101", r.returncode == 0, r.stderr[:120])
 
     log = open(os.path.join(ROOT, "CHANGELOG.md")).read()
-    check("changelog round present", "## 2026.12.16-5" in log[:8000], "")
+    check("changelog round present", "## 2026.12.16-5" in log[:30000], "")
 
     # every JS module still parses
     bad = []

@@ -1272,7 +1272,57 @@ def _check_query(storage, sim, step, title):
                       f"{len(page)} of {len(tex)} texture(s)"
                       + (f" matching {search!r}" if search else ""), data=out)
 
-    # what == assets (the default)
+    # what == assets (the default). (2026.12.16-7) THE TEMPORAL
+    # OPERATORS: the plan's query op delegates to the SAME query_state the
+    # /api/query route serves, so modified_within_days, created_within_days,
+    # date_from, date_to, depth, kind lists and sort_by=updated_at_desc
+    # work identically in a plan step, a curl and the UI - one
+    # implementation, no drift. "Select and export everything I built in
+    # the past 3 days" is now a deterministic plan step.
+    try:
+        from studio.http_api import query_state
+        q = {k: v for k, v in {
+            "what": "assets", "folder": folder, "track": track,
+            "search": search, "order": order, "limit": limit,
+            "offset": offset,
+            "modified_within_days": step.get("modified_within_days",
+                                             step.get("modifiedWithinDays")),
+            "created_within_days": step.get("created_within_days",
+                                            step.get("createdWithinDays")),
+            "date_from": step.get("date_from", step.get("dateFrom")),
+            "date_to": step.get("date_to", step.get("dateTo")),
+            "depth": step.get("depth"),
+            "kind": step.get("kind") or step.get("kinds"),
+            "sort_by": step.get("sort_by", step.get("sortBy")),
+        }.items() if v not in (None, "")}
+        res = query_state(storage, q)
+        page = res.get("assets") or []
+        total = res.get("total") or len(page)
+        out.update({"assets": page, "total": total, "count": len(page),
+                    "filters": res.get("filters") or {}})
+        if res.get("next"):
+            out["next"] = {"op": "query", "what": "assets",
+                           "limit": limit, "offset": offset + len(page)}
+            if folder:
+                out["next"]["folder"] = folder
+            if search:
+                out["next"]["search"] = search
+        else:
+            out["next"] = None
+        detail = f"{len(page)} of {total} asset(s)"
+        if folder:
+            detail += f" in {folder}/"
+        if search:
+            detail += f" matching {search!r}"
+        mwd = step.get("modified_within_days") or step.get("modifiedWithinDays")
+        if mwd:
+            detail += f" modified within {mwd} day(s)"
+        if out["next"]:
+            detail += f" - next offset {offset + len(page)}"
+        return _mkrow("query", title, True, detail, data=out)
+    except Exception:
+        pass    # fall through to the classic read below
+
     pre = folder + "/" if folder else ""
     rows = []
     for e in sorted(sim.projects.values(), key=lambda x: x["name"].lower()):

@@ -97,7 +97,7 @@
             <button id="bm-apply" class="px-4 py-1.5 rounded-full bg-emerald-400/90 hover:bg-emerald-300 text-black font-mono text-[10.5px] font-bold tactile-btn" title="Preview against the real assets, then write">PREVIEW &amp; APPLY</button>
             <span class="font-mono text-[9.5px] text-zinc-500" id="bm-count"></span>
           </div>
-          <textarea id="bm-json" rows="5" spellcheck="false"
+          <textarea id="bm-json" rows="5" spellcheck="false" data-db-lang="json"
             class="ds-input w-full !p-2 font-mono !text-[10px] bg-black/40 border border-white/[0.1] rounded-xl !text-zinc-200 placeholder:text-zinc-600 focus:outline-none focus:border-white/25 resize-none"
             placeholder='The assembled JSON lands here — {"format":"strata.slotmap.v2","assets":[…]} — and can be edited by hand before applying.'></textarea>
         </div>
@@ -412,6 +412,11 @@
       }));
       if (!r.ok) { toast('MAPPING REFUSED', r.error || 'See the preview in the mapping door.', 'err'); return; }
       await loadTextureList();
+      // (2026.12.16-6) The slots payload rides along BEFORE the repaint:
+      // the card's effective bindings + sources must reflect what just
+      // landed, or the operator maps a batch and the card still tells the
+      // pre-apply story.
+      if (typeof loadSlots === 'function') { try { await loadSlots(); } catch {} }
       renderSlots(); renderTexLib();
       await rebuildStage();
       const hit = (r.assets || []).filter(a =>

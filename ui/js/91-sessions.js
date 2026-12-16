@@ -327,7 +327,7 @@
             <span class="font-mono text-[10.5px] font-bold text-amber-200 uppercase tracking-wide">Continue this session - paste the AI's next plan</span>
             <span class="font-mono text-[9px] text-zinc-500">it becomes round ${n + 1} of "${escapeHtml(s.title)}"</span>
           </div>
-          <textarea id="sess-next-plan" rows="6" spellcheck="false"
+          <textarea id="sess-next-plan" rows="6" spellcheck="false" data-db-lang="json"
             class="w-full rounded-xl recessed-well px-3 py-2.5 font-mono text-[10.5px] leading-relaxed text-white placeholder-zinc-600 resize-y"
             placeholder='{"format":"strata.plan.v2","taskGroupId":"${escapeHtml(s.id)}","session":{"status":"continue"},"steps":[ ... ]} - paste the AI&#39;s whole reply; fenced JSON is fine'></textarea>
           <div class="rounded-xl bg-black/30 border border-white/[0.06] px-3 py-2 min-h-[52px]" id="sess-next-preview">

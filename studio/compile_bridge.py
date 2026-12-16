@@ -103,8 +103,14 @@ except Exception:  # the Studio still runs without the structure track
 
 
 
-def compile_source(dsl: str, style: dict = None) -> CompileResult:
-    """Compile a revision with designbridge and read the real facts back out."""
+def compile_source(dsl: str, style: dict = None, library: dict = None) -> CompileResult:
+    """Compile a revision with designbridge and read the real facts back out.
+
+    (2026.12.16-5) `library` is the workspace's bank vocabulary
+    ({"fx": {...}, "sfx": {...}}) when the caller knows it - storage's
+    compile doors pass it so a model's events may reference effects that
+    live in bank assets, and the mesh payload can merge their numbers in.
+    """
     if db_core is None:
         raise RuntimeError(
             "designbridge.py was not importable, so nothing can be compiled. "
@@ -224,7 +230,7 @@ def compile_source(dsl: str, style: dict = None) -> CompileResult:
             f"{len(doc.cells)}C / {forms}F",
             f"{len(doc.materials)} materials", verdicts)
 
-    kind, doc = db_core.compile_any(body)
+    kind, doc = db_core.compile_any(body, library=library)
     report = db_core.report_any(kind, doc)
     errors, warnings = _diag_counts(doc)
     status = "PASS" if errors == 0 else "FAIL"

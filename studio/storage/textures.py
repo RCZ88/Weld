@@ -29,7 +29,8 @@ from studio.dsl import TRACK_ICONS, TRACK_KINDS, detect_kind_from_source
 from studio.extract import _looks_like_slotmap, extract_json_block
 from studio.palette import named_palette, palette_of
 from studio.prompts_batch import apply_slotmap, _norm_hex
-from studio.util import now_iso, png_dims
+from studio.storage.scopes import slot_binding_name, slot_binding_obj, slot_binding_plain
+from studio.util import now_iso, png_dims, png_decode_rgba
 
 # (2026.12.15-4) The face list a texture document declares, in canonical
 # order - the same aliases the compiler accepts.
@@ -48,6 +49,54 @@ def _faces_of(dsl: str) -> list:
             if canon:
                 found.add(canon)
     return [f for f in ("up", "side", "down") if f in found]
+
+
+def _derive_material_png(data: bytes) -> bytes:
+    """(2026.12.16-7) A material map from an imported PNG's own luminance.
+
+    Authored DSL textures emit <name>_material.png (RG = tangent-space
+    normal, B = metallic, A = roughness); imported PNGs arrived with NO
+    PBR channels. Deriving them: luminance is treated as a height field,
+    the normal comes from its gradient (a 3-tap central difference per
+    axis, 2x-strength), roughness falls as luma RISES (bright paint reads
+    as the polished surface, dark recesses as the rough ones), metallic
+    stays 0 - a derivation guessing metal would lie more than it helps.
+    Returns PNG bytes the same shape the DSL exporter writes.
+    """
+    got = png_decode_rgba(data)
+    if not got:
+        return b""
+    w, h, px = got
+
+    def luma(x, y):
+        i = (y % h) * w + (x % w)
+        r, g, b = px[i * 4], px[i * 4 + 1], px[i * 4 + 2]
+        return (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255.0
+
+    import zlib, struct as _s
+    raw = bytearray()
+    strength = 2.0
+    for y in range(h):
+        raw.append(0)
+        for x in range(w):
+            dx = (luma(x + 1, y) - luma(x - 1, y)) * strength
+            dy = (luma(x, y + 1) - luma(x, y - 1)) * strength
+            # tangent-space normal = normalize(-dx, -dy, 1), packed to 0..255
+            ln = (dx * dx + dy * dy + 1.0) ** 0.5
+            nx = int(round((-dx / ln * 0.5 + 0.5) * 255))
+            ny = int(round((-dy / ln * 0.5 + 0.5) * 255))
+            l = luma(x, y)
+            rough = int(round(max(0.05, min(1.0, 1.0 - l * 0.75)) * 255))
+            raw += bytes((max(0, min(255, nx)), max(0, min(255, ny)),
+                          0, rough))
+
+    def chunk(tag, blob):
+        return (_s.pack(">I", len(blob)) + tag + blob
+                + _s.pack(">I", zlib.crc32(tag + blob) & 0xffffffff))
+
+    ihdr = _s.pack(">IIBBBBB", w, h, 8, 6, 0, 0, 0)
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", ihdr)
+            + chunk(b"IDAT", zlib.compress(bytes(raw), 9)) + chunk(b"IEND", b""))
 
 
 class TextureMixin:
@@ -98,10 +147,19 @@ class TextureMixin:
                                          for f in faces}
                 out.append(entry)
         for it in self.list_imported_textures():
-            out.append({"name": it["name"], "folder": "", "id": it["id"],
+            out.append({"name": it["name"],
+                        "folder": it.get("folder") or "", "id": it["id"],
                         "head": "", "colors": [], "source": "imported",
                         "target": it.get("target") or "any",
                         "w": it["w"], "h": it["h"],
+                        # (2026.12.16-7) PBR pair availability, so binding
+                        # doors can badge a texture as carrying its own
+                        # material/emissive maps instead of auto-derived ones.
+                        "material": "given" if it.get("hasMaterial") else
+                                    ("derived" if it.get("derivedMaterial") else "none"),
+                        "emissive": bool(it.get("hasEmissive")),
+                        "materialUrl": f"/api/imported/{it['id']}_material.png",
+                        "emissiveUrl": f"/api/imported/{it['id']}_emissive.png",
                         "url": f"/api/imported/{it['id']}.png"})
         out.sort(key=lambda t: t["name"].lower())
         return out
@@ -188,14 +246,23 @@ class TextureMixin:
             return ""
         by_name = {t["name"]: t for t in self.list_textures()}
         slots = []
-        for hx, name in sorted(binds.items()):
+        for hx, v in sorted(binds.items()):
+            # (2026.12.16-7) a binding may carry projection/PBR overrides
+            # alongside its name - the sidecar ships the whole object so
+            # the engine applies the same projection the viewport does.
+            obj = slot_binding_obj(v)
+            name = obj.get("tex") or ""
             t = by_name.get(name) or {}
-            slots.append({
+            row = {
                 "color": hx,
                 "texture": name,
                 "textureAsset": t.get("id", ""),
                 "target": (self.texture_intent(t["id"]) if t.get("id") else {}).get("target", ""),
-            })
+            }
+            for k in ("projection", "scale", "metallic", "roughness", "emissive"):
+                if obj.get(k) is not None:
+                    row[k] = obj[k]
+            slots.append(row)
         proj = self.get_bootstrap_state()["projects"].get(project_id) or {}
         return json.dumps({
             "format": "strata.materials.v1",
@@ -253,7 +320,19 @@ class TextureMixin:
     # No grammar change, because the binding never lived in the document.
     # ---------------------------------------------------------------
     def import_texture(self, name: str, data: bytes, target: str = "any",
-                       note: str = "") -> dict:
+                       note: str = "", folder: str = "",
+                       material_png: bytes = None, emissive_png: bytes = None) -> dict:
+        """(2026.12.16-7) The AI's own door into the texture library.
+
+        import_texture(name, folder, image_base64, target="model"|"block",
+        material_png?, emissive_png?) - an AI image generator (or the
+        operator's own file) registers straight into the library without
+        a manual drop. When the PBR pair is omitted the material map is
+        AUTO-DERVED from the image's own luminance - height normals from
+        the luma gradient, roughness from the luma - so every imported
+        PNG ships a material map the engine can read, and an explicit
+        _material.png / _emissive.png always wins over the derivation.
+        """
         name = (name or "").strip().strip('"\'')
         if not name:
             return {"ok": False, "error": "A texture needs a name to be bound by."}
@@ -267,6 +346,16 @@ class TextureMixin:
         w, h = dims
         if w > 1024 or h > 1024:
             return {"ok": False, "error": f"{w}x{h} is too large; 1024 is the cap."}
+        folder = (folder or "").strip().strip("/")
+        derived = b""
+        if material_png is None:
+            derived = _derive_material_png(data)
+        mat = (material_png if material_png is not None else derived) or b""
+        if mat and not png_dims(mat):
+            return {"ok": False, "error": "The material map is not a PNG."}
+        if emissive_png and not png_dims(emissive_png):
+            return {"ok": False, "error": "The emissive map is not a PNG."}
+        self._ensure_imported_texture_cols()
         with self._connect() as conn:
             clash = conn.execute(
                 "SELECT 1 FROM projects WHERE lower(name)=? LIMIT 1", (name.lower(),)
@@ -282,47 +371,79 @@ class TextureMixin:
                 # Re-importing the same name replaces the bytes, so a fixed
                 # export lands everywhere it is already bound.
                 conn.execute(
-                    "UPDATE imported_textures SET png=?,w=?,h=?,target=?,note=?,created_at=? WHERE id=?",
-                    (sqlite3.Binary(data), w, h, target, note, now, row["id"]))
+                    "UPDATE imported_textures SET png=?,w=?,h=?,target=?,note=?,folder=?,"
+                    "material=?,emissive=?,created_at=? WHERE id=?",
+                    (sqlite3.Binary(data), w, h, target, note, folder,
+                     sqlite3.Binary(mat) if mat else None,
+                     sqlite3.Binary(emissive_png) if emissive_png else None,
+                     now, row["id"]))
                 tid = row["id"]
                 replaced = True
             else:
                 tid = "itex_" + uuid.uuid4().hex[:10]
                 conn.execute(
-                    "INSERT INTO imported_textures (id,name,png,w,h,target,note,created_at)"
-                    " VALUES (?,?,?,?,?,?,?,?)",
-                    (tid, name, sqlite3.Binary(data), w, h, target, note, now))
+                    "INSERT INTO imported_textures (id,name,png,w,h,target,note,folder,"
+                    "material,emissive,created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+                    (tid, name, sqlite3.Binary(data), w, h, target, note, folder,
+                     sqlite3.Binary(mat) if mat else None,
+                     sqlite3.Binary(emissive_png) if emissive_png else None, now))
                 replaced = False
             conn.commit()
         tiles = (w == h and w in (16, 32, 64, 128, 256))
         return {"ok": True, "id": tid, "name": name, "w": w, "h": h,
-                "replaced": replaced, "target": target,
+                "replaced": replaced, "target": target, "folder": folder,
+                "materialMap": "given" if material_png is not None
+                               else ("derived" if derived else "none"),
+                "emissiveMap": bool(emissive_png),
                 "warning": "" if tiles else
                 (f"{w}x{h} is not a square power of two, so it will not tile "
                  "cleanly on a block face. Fine for a model panel.")}
 
+    def _ensure_imported_texture_cols(self):
+        """(2026.12.16-7) folder + material/emissive columns, migrated in
+        place on first use so existing workspaces gain them without a
+        rebuild."""
+        with self._connect() as conn:
+            have = {r["name"] for r in conn.execute(
+                "PRAGMA table_info(imported_textures)").fetchall()}
+            for col, decl in (("folder", "TEXT NOT NULL DEFAULT ''"),
+                              ("material", "BLOB"), ("emissive", "BLOB")):
+                if col not in have:
+                    conn.execute(
+                        f"ALTER TABLE imported_textures ADD COLUMN {col} {decl}")
+            conn.commit()
+
 
 
     def list_imported_textures(self) -> list:
+        self._ensure_imported_texture_cols()
         with self._connect() as conn:
             try:
                 rows = conn.execute(
-                    "SELECT id,name,w,h,target,note,created_at FROM imported_textures"
-                    " ORDER BY name").fetchall()
+                    "SELECT id,name,w,h,target,note,folder,created_at,"
+                    "material IS NOT NULL AS hasMaterial,"
+                    "emissive IS NOT NULL AS hasEmissive "
+                    "FROM imported_textures ORDER BY name").fetchall()
             except Exception:
                 return []
         return [dict(r) for r in rows]
 
 
 
-    def imported_png(self, tid: str) -> bytes | None:
+    def imported_png(self, tid: str, which: str = "") -> bytes | None:
+        """The imported PNG - '' the albedo, 'material'/'emissive' its PBR
+        pair (2026.12.16-7)."""
+        col = {"": "png", "material": "material", "emissive": "emissive"}.get(which)
+        if not col:
+            return None
+        self._ensure_imported_texture_cols()
         with self._connect() as conn:
             try:
                 row = conn.execute(
-                    "SELECT png FROM imported_textures WHERE id=?", (tid,)).fetchone()
+                    f"SELECT {col} AS b FROM imported_textures WHERE id=?", (tid,)).fetchone()
             except Exception:
                 return None
-        return bytes(row["png"]) if row else None
+        return bytes(row["b"]) if row and row["b"] else None
 
 
 
@@ -429,10 +550,12 @@ class TextureMixin:
             scope_rows = {}
         for _sc, keys in (scope_rows or {}).items():
             for hx, tex in ((keys or {}).get("slot_bindings") or {}).items():
-                vote(_norm_hex(hx), tex)
+                # (2026.12.16-7) bindings may be rich objects - the vote
+                # counts by TEXTURE NAME, not by the whole object.
+                vote(_norm_hex(hx), slot_binding_name(tex))
         for t in targets:
             for hx, tex in (t.get("bindings") or {}).items():
-                vote(_norm_hex(hx), tex)
+                vote(_norm_hex(hx), slot_binding_name(tex))
 
         def suggestion_for(hx):
             top, best = "", 0
@@ -1024,7 +1147,16 @@ class TextureMixin:
         dsl = (commit["dsl"] or "").strip()
         if not dsl:
             return {"kind": "", "slots": [], "error": ""}
-        result = compile_source(dsl)
+        # (2026.12.16-7) The workspace's bank vocabulary rides this compile
+        # too - a model whose events reference cues that live in bank assets
+        # compiled fine through every authoring door, then read as "does not
+        # compile, so it has no slots" HERE because this one path forgot the
+        # library. One contract, every compile door.
+        try:
+            _libs = self._library_compile_map()
+        except Exception:
+            _libs = None
+        result = compile_source(dsl, library=_libs)
         if not result.ok:
             return {"kind": result.kind or "", "slots": [],
                     "error": "This revision does not compile, so it has no slots yet."}
@@ -1105,9 +1237,46 @@ class TextureMixin:
         for sl in slots:
             sl["name"] = names.get(sl["hex"], "")
         own = self.get_meta(project_id, "slot_bindings") or {}
+        effective = self.resolved_slot_bindings(project_id)
+        # (2026.12.16-6) WHERE each binding came from. The slots card used
+        # to show only the asset's OWN bindings, so a folder or studio
+        # default - the one actually applying - read as "flat colour" and
+        # the whole mapping looked broken. The scope ladder is walked per
+        # colour, most specific win, and the label says which scope that is.
+        sources = {}
+        try:
+            own_upper = {str(k).upper() for k in own}
+            rows = {}
+            with self._connect() as conn:
+                for r in conn.execute(
+                        "SELECT scope, value FROM scope_settings WHERE key=?",
+                        ("slot_bindings",)).fetchall():
+                    try:
+                        v = json.loads(r["value"] or "{}")
+                    except Exception:
+                        continue
+                    if isinstance(v, dict) and v:
+                        rows[r["scope"] or ""] = {str(k).upper() for k in v}
+            ladder = list(self.scopes_for_asset(project_id))   # general -> specific
+            for hx in effective:
+                h = str(hx).upper()
+                if h in own_upper:
+                    sources[h] = "this asset"
+                    continue
+                winner = ""
+                for sc in ladder:                # LAST match in the ladder wins
+                    if h in (rows.get(sc) or set()):
+                        winner = sc
+                if not winner:
+                    sources[h] = "studio default"
+                else:
+                    sources[h] = self.lock_label(winner) if winner else "studio default"
+        except Exception:
+            sources = {}
         out = {"ok": True, "kind": hit["kind"], "slots": slots,
                "bindings": own,
-               "effectiveBindings": self.resolved_slot_bindings(project_id),
+               "effectiveBindings": effective,
+               "bindingSources": sources,
                "scope": self.resolved_settings(project_id).get("slot_bindings", {})}
         if hit.get("error"):
             out["error"] = hit["error"]
@@ -1115,7 +1284,7 @@ class TextureMixin:
 
 
 
-    def usable_textures(self, target: str = "", scope: str = "",
+    def usable_textures(self, target: str = "", scope="",
                         strict: bool = False) -> list:
         """Every texture that could be bound, marked with whether it fits.
 
@@ -1131,11 +1300,20 @@ class TextureMixin:
         strict=True where only fitting ones are wanted.
 
         `scope` limits the search by folder: "" or "all" is everything, a
-        path is that folder and everything under it.
+        path is that folder and everything under it. (2026.12.16-6) It may
+        also be a LIST of paths - a texture is offered when its folder sits
+        under ANY of them, so a batch that spans several folders sees every
+        relevant catalogue at once.
         """
-        want = (scope or "").strip().strip("/")
-        if want.lower() in ("", "all", "*"):
-            want = ""
+        if isinstance(scope, (list, tuple)):
+            wants = []
+            for one in scope:
+                w = str(one or "").strip().strip("/")
+                if w and w.lower() not in ("", "all", "*") and w not in wants:
+                    wants.append(w)
+        else:
+            w = str(scope or "").strip().strip("/")
+            wants = [] if w.lower() in ("", "all", "*") else [w]
         out = []
         for t in self.list_textures():
             pid = t.get("id") or t.get("projectId") or ""
@@ -1151,7 +1329,8 @@ class TextureMixin:
             if strict and not fits:
                 continue
             folder = t.get("folder") or ""
-            if want and not (folder == want or folder.startswith(want + "/")):
+            if wants and not any(folder == w or folder.startswith(w + "/")
+                                 for w in wants):
                 # An imported texture has no folder, so it belongs to every
                 # scope: it was added to the workspace, not filed in it.
                 if t.get("source") != "imported":

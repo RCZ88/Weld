@@ -1167,6 +1167,7 @@
       { label: 'View prompt history', kbd: '', icon: 'history', run: () => switchRightTab('history') },
       { label: 'Texture library — groups, palettes, import your own PNG', kbd: '', icon: 'texture', run: openTexLib },
       { label: 'All prompts — copy any, or paste a reply to its door', kbd: 'P', icon: 'forum', run: () => openPromptPalette() },
+      { label: 'THE MANUAL PACKER — many manuals, one prompt (one-way: moving items, styles, animations, nothing comes back)', kbd: '', icon: 'library_books', run: () => openManualPacker() },
       { label: 'Toggle 2D blueprints', kbd: '', icon: 'square_foot', run: toggleOrtho },
       { label: 'Reset the 3D view', kbd: 'F', icon: 'recenter', run: () => document.getElementById('cam-reset').click() },
       { label: 'Toggle the floor grid', kbd: 'G', icon: 'grid_on', run: () => document.getElementById('cam-floor').click() },

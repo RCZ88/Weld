@@ -228,6 +228,19 @@
         : `<span class="material-symbols-outlined text-[15px]">${escapeHtml(item.icon || 'view_in_ar')}</span>`;
       const trackLabel = item.track === 'auto' ? `auto · ${eff}` : item.track;
       const fresh = isFresh(item.id);
+      // (2026.12.16-7) THE AUDIOVISUAL BADGES - the model's complete
+      // footprint at a glance: bones, clips, fx, sfx (the commit's own
+      // compiled counts, no extra fetch). A model with effects to fire
+      // should not look identical to one without.
+      const av = (head.params && head.params.av) || null;
+      const avBadges = av && (av.clips || av.fx || av.sfx)
+        ? `<span class="flex items-center gap-1 mt-0.5">
+            ${av.bones ? `<span class="font-mono text-[8px] px-1 py-px rounded bg-white/[0.06] text-zinc-400 border border-white/[0.07]" title="${av.bones} bones">${av.bones}B</span>` : ''}
+            ${av.clips ? `<span class="font-mono text-[8px] px-1 py-px rounded bg-emerald-400/10 text-emerald-300/90 border border-emerald-400/20" title="${av.clips} animation clips">${av.clips} CLIP${av.clips === 1 ? '' : 'S'}</span>` : ''}
+            ${av.fx ? `<span class="font-mono text-[8px] px-1 py-px rounded bg-amber-400/10 text-amber-300/90 border border-amber-400/20" title="${av.fx} fx definitions">${av.fx} FX</span>` : ''}
+            ${av.sfx ? `<span class="font-mono text-[8px] px-1 py-px rounded bg-sky-400/10 text-sky-300/90 border border-sky-400/20" title="${av.sfx} sfx cues">${av.sfx} SFX</span>` : ''}
+           </span>`
+        : '';
       return `
         <div class="proj-card group relative flex items-center justify-between gap-1 p-2.5 rounded-xl glass-card-item ${active ? 'glass-card-active' : ''} ${(depth || 0) > 0 ? 'nested-card' : ''} ${fresh ? 'just-in' : ''} cursor-pointer tactile-btn" data-proj="${escapeHtml(item.id)}" data-depth="${depth || 0}">
           ${fresh ? '<span class="just-in-dot">NEW</span>' : ''}
@@ -244,6 +257,7 @@
             <div class="flex flex-col min-w-0">
               <span class="font-mono text-xs font-semibold ${active ? 'text-white' : 'text-zinc-300'} truncate">${escapeHtml(item.name)}</span>
               <span class="font-mono text-[9.5px] text-zinc-400 uppercase tracking-wide truncate">${escapeHtml(trackLabel)} · ${escapeHtml(head.struct || '—')}</span>
+              ${avBadges}
             </div>
             ${typeof dateChipFor === 'function' ? dateChipFor(item) : ''}
           </div>
@@ -491,6 +505,9 @@
     // The VFX track's own card - the effect list with live mini previews
     // and STAGE buttons - paints the same way (84-vfx-bank-card.js).
     if (window.__renderVfxCard) { try { window.__renderVfxCard(); } catch {} }
+    // (2026.12.16-7) THE AUDIOVISUAL DRAWER - the open model's complete
+    // fx/sfx footprint with one-click auditions (106 module renders it).
+    if (window.__renderAvDrawer) { try { window.__renderAvDrawer(); } catch {} }
 
     slot.querySelectorAll('[data-more]').forEach(b => b.addEventListener('click', e => {
       e.stopPropagation();

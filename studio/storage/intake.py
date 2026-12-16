@@ -549,6 +549,37 @@ class IntakeMixin:
         if len(docs) > 24:
             raise ValueError(f"{len(docs)} documents is more than one intake should carry. Keep it under 24.")
 
+        # (2026.12.16-7) MIXED BATCHES, IN DEPENDENCY ORDER. A paste may
+        # carry "3 models + 4 structures + 2 textures + 1 vfxbank + 1
+        # soundbank" - the compiler must not fail on the mix, and the
+        # ORDER matters: textures first (banks and models reference them),
+        # then the banks (a model's fx=/sfx= resolve against them), then
+        # the geometry, and a strata.slotmap.v2 JSON LAST (it binds onto
+        # the models that just compiled). Classes sort, names keep order.
+        from studio.extract import _looks_like_slotmap as _is_slotmap
+        from studio.dsl import detect_kind_from_source as _dk
+        _CLASS_ORDER = {"texture": 0, "sfx": 1, "vfx": 1, "model": 2,
+                        "prop": 2, "structure": 2, "flora": 2}
+        slotmap_docs, dsl_docs = [], []
+        for pos, d in enumerate(docs):
+            t = d.strip()
+            if t.startswith("{"):
+                try:
+                    import json as _json
+                    got = _json.loads(t)
+                except Exception:
+                    got = None
+                if isinstance(got, dict) and (
+                        str(got.get("format") or "").startswith("strata.slotmap")
+                        or _is_slotmap(got)):
+                    slotmap_docs.append(d)
+                    continue
+            dsl_docs.append((pos, d))
+        # Stable within a class: original paste position, not name, so
+        # "versions" mode keeps its paste order semantics per asset.
+        dsl_docs.sort(key=lambda pd: (_CLASS_ORDER.get(_dk(pd[1]) or "model", 2), pd[0]))
+        docs = [d for _pos, d in dsl_docs]
+
         with self._connect() as conn:
             rows = conn.execute("SELECT id, name FROM projects").fetchall()
         by_name = {}
@@ -564,6 +595,8 @@ class IntakeMixin:
             collisions = []
             for i, doc in enumerate(docs, 1):
                 name = document_name(doc)
+                if doc.strip().startswith("{"):
+                    continue      # (2026.12.16-7) a slotmap JSON binds, it never collides
                 pid = by_name.get(name, "")
                 if not pid:
                     continue
@@ -761,6 +794,36 @@ class IntakeMixin:
             made = [r["projectId"] for r in results if r.get("projectId")]
             if made:
                 self.stamp_batch(made, batch_id, folder, payload.get("batchLabel") or "")
+        # (2026.12.16-7) THE SLOTMAP TAIL: strata.slotmap.v2 JSON blocks
+        # in the same paste bind AFTER the models they name exist. Each
+        # block is applied through the batch-mapping door, so preview,
+        # validation and the slots card all behave exactly as if it had
+        # been pasted there.
+        for sm in slotmap_docs:
+            try:
+                sm_res = self.apply_slotmap_batch(
+                    {"apply": True, "note": "from a mixed batch intake"}, sm)
+                results.append({
+                    "index": len(results) + 1, "name": "slotmap.v2",
+                    "projectId": "", "kind": "slotmap", "route": "slotmap",
+                    "tag": "", "status": "PASS" if sm_res.get("ok") else "FAIL",
+                    "errors": 0 if sm_res.get("ok") else 1,
+                    "error": "" if sm_res.get("ok") else str(sm_res.get("error"))[:200],
+                    "textured": sm_res.get("textured", 0),
+                })
+            except Exception as exc:
+                results.append({
+                    "index": len(results) + 1, "name": "slotmap.v2",
+                    "projectId": "", "kind": "slotmap", "route": "slotmap",
+                    "tag": "", "status": "FAIL", "errors": 1,
+                    "error": str(exc)[:200],
+                })
+        # (2026.12.16-7) THE TYPE COUNTS, for the horizontal batch summary
+        # bar: one number per kind, in dependency order, ALL included.
+        _tc = {}
+        for r in results:
+            k = str(r.get("kind") or "model")
+            _tc[k] = _tc.get(k, 0) + 1
         made = [r["projectId"] for r in results if r.get("projectId")]
         # A signed answer stamps every asset it filed - the same provenance
         # machinery plans use, so SOURCES answers 'which AI made this' for
@@ -800,6 +863,7 @@ class IntakeMixin:
             pass
         boot = self.get_bootstrap_state(full_ids=made or (target and [target]) or [])
         boot["intake"] = results
+        boot["typeCounts"] = _tc
         boot["batchFolder"] = folder if batch_id else ""
         boot["cleanedLines"] = cleaned_lines
         if ai_sig:

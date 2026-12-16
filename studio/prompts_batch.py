@@ -161,8 +161,14 @@ def apply_slotmap(payload, slots: list, textures: list, all_names=None,
             cleared.append(hx)
             entries.append(row)
             continue
-        tex = str(raw_tex).strip()
+        # (2026.12.16-7) THE VALUE MAY BE AN OBJECT - tex plus projection/
+        # scale/metallic/roughness/emissive (strata.slotmap.v2 per-slot UV
+        # projection controls). The name is what validates; the whole
+        # object is what gets stored.
+        from studio.storage.scopes import slot_binding_obj, slot_binding_name
+        tex = slot_binding_name(raw_tex)
         row["texture"] = tex
+        bind_val = raw_tex if isinstance(raw_tex, (dict, str)) else tex
         if tex not in usable:
             row["reason"] = f"there is no texture called '{tex}'"
             entries.append(row)
@@ -176,7 +182,12 @@ def apply_slotmap(payload, slots: list, textures: list, all_names=None,
             notes.append(f"{hx}: '{tex}' is declared for {declared}, not {kind} - bound "
                          "anyway, but it may not tile cleanly.")
         row["state"] = "bound"
-        set_to[hx] = tex
+        # (2026.12.16-7) the rich object rides through when there is one;
+        # a plain string stays a plain string.
+        from studio.storage.scopes import slot_binding_plain
+        set_to[hx] = slot_binding_plain(bind_val)
+        if isinstance(bind_val, dict):
+            row["projection"] = slot_binding_obj(bind_val).get("projection", "")
         entries.append(row)
     return {"ok": True, "bind": set_to, "clear": cleared, "notes": notes,
             "entries": entries}

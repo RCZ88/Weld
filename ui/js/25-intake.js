@@ -429,7 +429,7 @@
           : { by: aiModel || 'unknown AI', chat: aiChat, note: 'pasted intake round' },
       });
       if (boot === null) { toast('INTAKE CANCELLED', 'Nothing was written.', 'warn'); return; }
-      renderIntakeResults(boot.intake || []);
+      renderIntakeResults(boot.intake || [], boot.typeCounts || null);
       const rows = boot.intake || [];
       const pass = rows.filter(r => r.status === 'PASS').length;
       const failed = rows.filter(r => r.status !== 'PASS').length;
@@ -452,12 +452,55 @@
   });
 
   /** The receipt: every document, where it went, and whether it compiled.
-   *  A batch operation that reports only a total is not auditable. */
-  function renderIntakeResults(rows) {
+   *  A batch operation that reports only a total is not auditable.
+   *
+   *  (2026.12.16-7) THE HORIZONTAL TYPE-BREAKDOWN BAR rides the top of
+   *  the receipt: a mixed batch ("3 models + 4 structures + 2 textures +
+   *  1 vfxbank + 1 soundbank") used to render as one tall wall of cards
+   *  that pushed everything off-screen. Two compact rows now - type
+   *  counter pills (ALL · MODELS 3 · STRUCTURES 4 · ...) and the asset
+   *  names grouped inline by type with PASS/FAIL dots, clickable to
+   *  inspect - capped at 112px so a 20-document batch never grows the
+   *  modal past the screen. The full per-document receipt stays below
+   *  it, as auditable as ever. */
+  function renderIntakeResults(rows, typeCounts) {
     const box = document.getElementById('intake-results');
     if (!rows.length) { box.classList.add('hidden'); return; }
     box.classList.remove('hidden'); box.classList.add('flex');
-    box.innerHTML = rows.map(r => {
+    // --- the type-breakdown ribbon ---
+    const tc = typeCounts || {};
+    const order = ['texture', 'sfx', 'vfx', 'model', 'prop', 'structure', 'flora', 'slotmap'];
+    const LABEL = { texture: 'TEXTURES', sfx: 'SFX', vfx: 'VFX', model: 'MODELS',
+                    prop: 'PROPS', structure: 'STRUCTURES', flora: 'FLORA',
+                    slotmap: 'SLOTMAPS' };
+    const kinds = order.filter(k => tc[k]);
+    const total = rows.length;
+    const pill = (label, n, active, dot) => `
+      <button data-ib-pill="${active ? '' : 'x'}" class="px-2 py-0.5 rounded-full font-mono text-[8.5px] font-bold tactile-btn border whitespace-nowrap ${
+        active ? 'bg-white/15 text-white border-white/25' : 'bg-white/[0.04] text-zinc-400 border-white/10 hover:text-zinc-200'}">
+        ${label}${n != null ? ` ${n}` : ''}${dot || ''}</button>`;
+    const chips = kinds.map(k => {
+      const group = rows.filter(r => r.kind === k);
+      return `<div class="flex items-center gap-1 min-w-0">
+        <span class="font-mono text-[8px] text-zinc-600 uppercase shrink-0">${LABEL[k] || k}:</span>
+        ${group.map(r => `
+          <button data-ib-chip="${escapeHtml(r.projectId || '')}" title="${escapeHtml(r.name)} · ${escapeHtml(r.kind)} · ${escapeHtml(r.status)}${r.error ? ' · ' + escapeHtml(r.error) : ''} — click to inspect"
+            class="px-1.5 py-px rounded-full font-mono text-[8.5px] border whitespace-nowrap tactile-btn ${
+              r.status === 'PASS' ? 'bg-emerald-400/10 text-emerald-300/90 border-emerald-400/20'
+                                  : 'bg-red-400/10 text-red-300/90 border-red-400/25'}">
+            ${r.status === 'PASS' ? '●' : '✕'} ${escapeHtml(r.name)}</button>`).join('')}
+      </div>`;
+    }).join('');
+    const ribbon = `
+      <div class="flex flex-col gap-1.5 rounded-xl bg-white/[0.03] border border-white/[0.07] p-2 max-h-[112px] overflow-hidden">
+        <div class="flex items-center gap-1 flex-wrap">
+          ${pill('ALL', total, true)}
+          ${kinds.map(k => pill(LABEL[k] || k.toUpperCase(), tc[k], false)).join('')}
+        </div>
+        <div class="flex items-center gap-2 flex-wrap overflow-x-auto db-scroll pb-0.5">${chips}</div>
+      </div>`;
+    // --- the full receipt ---
+    box.innerHTML = ribbon + rows.map(r => {
       const ok = r.status === 'PASS';
       const routeLabel = r.route === 'replace' ? `REPLACED ${r.tag} of ${r.projectId}`
         : r.route === 'version' ? `${r.tag} of ${r.projectId}`
@@ -473,6 +516,18 @@
           <span class="font-mono text-[9.5px] font-semibold shrink-0 ${ok ? 'text-emerald-300' : 'text-red-300'}">${ok ? 'PASS' : `${r.errors} ERR`}</span>
         </div>`;
     }).join('');
+    // a chip is a door to the asset it filed
+    box.querySelectorAll('[data-ib-chip]').forEach(b =>
+      b.addEventListener('click', () => {
+        const pid = b.dataset.ibChip;
+        if (!pid) return;
+        closeIntake();
+        if (typeof openAsset === 'function') openAsset(pid);
+      }));
+    box.querySelectorAll('[data-ib-pill]').forEach(b =>
+      b.addEventListener('click', () => {
+        toast('THE RECEIPT BELOW', 'Every document, where it went, and whether it compiled - the pills summarise it.', 'ok');
+      }));
   }
 
 

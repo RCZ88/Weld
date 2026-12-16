@@ -61,7 +61,7 @@
             <button id="bc-apply" class="px-4 py-1.5 rounded-full bg-emerald-400/90 hover:bg-emerald-300 text-black font-mono text-[10.5px] font-bold tactile-btn tactile-btn" title="Apply what the preview approved">APPLY</button>
             <span class="font-mono text-[9.5px] text-zinc-500" id="bc-count"></span>
           </div>
-          <textarea id="bc-json" rows="5" spellcheck="false"
+          <textarea id="bc-json" rows="5" spellcheck="false" data-db-lang="json"
             class="ds-input w-full !p-2 font-mono !text-[10px] bg-black/40 border border-white/[0.1] rounded-xl !text-zinc-200 placeholder:text-zinc-600 focus:outline-none focus:border-white/25 resize-none"
             placeholder='Paste the AI’s answer here — {"format":"strata.customize.v1","target":{…},"customize":{…}} — one object, every section optional.'></textarea>
         </div>

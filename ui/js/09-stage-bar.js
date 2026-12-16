@@ -372,6 +372,12 @@
     // (2026.12.5-3) Placed scene actors play their own clip outside a
     // timeline too - the clip picker sets it, this tick animates it.
     if (window.__sceneTick) { try { sceneMoved = window.__sceneTick(dt) || 0; } catch {} }
+    // (2026.12.16-5) the bank display (waveform totem / emitter ring)
+    // animates through the same loop - its return counts as activity so
+    // the idle throttle never freezes a pulsing bank.
+    if (window.__bankDisplayTick) {
+      try { if (window.__bankDisplayTick(dt)) stageLastActivity = now; } catch {}
+    }
     const vfxActive = !!(window.VFX && VFX.active);
     if (window.VFX) { try { VFX.tick(dt); } catch {} }
     if (autoRotate) { orb.az += dt * 0.45; applyCamera(); }

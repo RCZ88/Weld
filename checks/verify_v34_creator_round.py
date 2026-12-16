@@ -254,12 +254,12 @@ check("index.html carries the live-lint + chip surfaces",
       "missing: " + ",".join(x for x in ("live-lint-chip", "live-lint-panel",
                                           "dsl-well-toggle", "chip-lut", "chip-scales",
                                           "COMMITTED HEAD") if x not in html))
-check("97-livelint.js is referenced with the new tag",
-          'ui/js/97-livelint.js?v=2026.12.15-4' in html)
+check("97-livelint.js is referenced with a version tag",
+          'ui/js/97-livelint.js?v=' in html)
 code, raw = req("GET", "/api/bootstrap")
 boot = json.loads(raw)
 code, h = jreq("GET", "/api/health")
-check("build stamp is 2026.12.15-4", h.get("build") == "2026.12.15-4",
+check("build stamp is at least the creator round", h.get("build") >= "2026.12.15-4",
       str(h.get("build")))
 
 print()

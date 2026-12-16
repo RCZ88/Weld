@@ -60,7 +60,9 @@
     for (const sc of texScopeLadder(scope)) {
       const hit = rows.find(r => r.key === 'texture_scope' && r.scope === sc);
       if (hit && hit.value !== null && hit.value !== '' && hit.value !== {}) {
-        return String(hit.value || '');
+        // (2026.12.16-6) The scope may be a LIST of folders - return it
+        // as-is; callers that want one string use texScopeLabel().
+        return Array.isArray(hit.value) ? hit.value : String(hit.value || '');
       }
     }
     return '';
@@ -74,7 +76,7 @@
     const res = (typeof scopeDefaultsResolved === 'object')
       ? scopeDefaultsResolved : null;
     const v = res && res.texture_scope && res.texture_scope.value;
-    if (v !== null && v !== undefined && v !== '') return String(v);
+    if (v !== null && v !== undefined && v !== '') return v;   // list OR string
     const p = (typeof getActiveProject === 'function') ? getActiveProject() : null;
     if (p && p.folder) {
       const walked = texScopeAt('dir:' + p.folder);
@@ -82,6 +84,13 @@
     }
     return '';
   }
+
+  /** The scope as a plain label, whatever shape it is. */
+  function texScopeLabel(v) {
+    if (Array.isArray(v)) return v.length ? v.join(' + ') : 'the whole workspace';
+    return v ? String(v) : 'the whole workspace';
+  }
+  window.texScopeLabel = texScopeLabel;
   window.textureScopeForActive = textureScopeForActive;
 
   /* Filter a texture list to the sourcing scope: the folder and
@@ -91,10 +100,16 @@
   function texturesInScope(list) {
     const scope = textureScopeForActive();
     if (!scope) return list || [];
-    const want = String(scope).replace(/\/+$/, '');
+    // (2026.12.16-6) A LIST of folders: a texture is in scope when its
+    // folder sits under ANY of them - one catalogue for a batch that
+    // spans several folders.
+    const wants = (Array.isArray(scope) ? scope : [scope])
+      .map(w => String(w || '').replace(/\/+$/, ''))
+      .filter(Boolean);
+    if (!wants.length) return list || [];
     return (list || []).filter(t => {
       const f = (t && t.folder) || '';
-      return !f || f === want || f.startsWith(want + '/');
+      return !f || wants.some(w => f === w || f.startsWith(w + '/'));
     });
   }
   window.texturesInScope = texturesInScope;
@@ -182,11 +197,8 @@
 
     function paint() {
       const srcNow = texScopeAt(scope);
-      const srcLabel = srcNow ? srcNow : 'the whole workspace';
-      const folderOpts = ['<option value="">THE WHOLE WORKSPACE</option>']
-        .concat(texFolders.map(f =>
-          `<option value="${escapeHtml(f.path)}"${f.path === srcNow ? ' selected' : ''}>`
-          + `${escapeHtml(f.path)} (${f.count})</option>`)).join('');
+      const srcSel = Array.isArray(srcNow) ? srcNow : (srcNow ? [srcNow] : []);
+      const srcLabel = texScopeLabel(srcNow);
 
       body.innerHTML = `
         <!-- WHAT THIS IS, in plain words. The old door was a title, a
@@ -207,21 +219,45 @@
           </div>
         </div>
 
-        <!-- WHERE THE TEXTURES COME FROM: the sourcing scope. -->
+        <!-- WHERE THE TEXTURES COME FROM: the sourcing scope. (2026.12.16-6)
+             MULTI-FOLDER: every folder is a toggleable chip - a batch that
+             spans STRATA/Textures AND STRATA/Armor/S2/Textures sees both
+             catalogues at once. No chips on = the whole workspace. -->
         <div class="rounded-xl border border-white/[0.09] bg-white/[0.02] p-3 flex flex-col gap-1.5">
           <div class="flex items-center gap-2">
             <span class="material-symbols-outlined text-[14px] text-zinc-400">folder_open</span>
             <span class="font-mono text-[10px] font-bold text-zinc-200 uppercase tracking-wide">Offer textures from</span>
-            <span class="font-mono text-[9px] text-zinc-500">the AI and the pickers only see this folder</span>
+            <span class="font-mono text-[9px] text-zinc-500">toggle folders - several at once is the point</span>
+          </div>
+          <div class="flex flex-wrap gap-1.5" id="texbind-src-chips">
+            <button class="px-2.5 py-1 rounded-full border font-mono text-[9px] tactile-btn ${srcSel.length === 0 ? 'bg-white/[0.18] text-white border-white/30' : 'bg-black/40 text-zinc-400 border-white/[0.1] hover:bg-white/[0.1]'}" data-tb-src="">THE WHOLE WORKSPACE</button>
+            ${texFolders.filter(f => f && f.path).map(f => `
+              <button class="px-2.5 py-1 rounded-full border font-mono text-[9px] tactile-btn ${srcSel.includes(f.path) ? 'bg-sky-400/20 text-sky-200 border-sky-400/40' : 'bg-black/40 text-zinc-400 border-white/[0.1] hover:bg-white/[0.1]'}" data-tb-src="${escapeHtml(f.path)}" title="${escapeHtml(f.path)} and everything under it">
+                ${escapeHtml(f.path)} <span class="opacity-60">${f.count}</span>
+              </button>`).join('')}
           </div>
           <div class="flex items-center gap-2">
-            <select id="texbind-src" class="flex-1 min-w-0 bg-black/50 border border-white/[0.12] rounded-lg px-2 py-1.5 font-mono text-[10px] text-zinc-200 focus:outline-none">${folderOpts}</select>
-            <button class="px-3 py-1.5 rounded-full bg-white/[0.08] hover:bg-white/[0.16] border border-white/[0.12] font-mono text-[9.5px] font-semibold text-zinc-100 tactile-btn shrink-0" id="texbind-src-save">SET</button>
+            <div class="flex-1 font-mono text-[9px] text-zinc-600 leading-snug">
+              Currently: <span class="text-zinc-400">${escapeHtml(srcLabel)}</span> · ${textures.length} texture(s) offered ·
+              the setting layers like everything else (folder beats project beats studio)
+            </div>
+            <button class="px-3 py-1.5 rounded-full bg-white/[0.08] hover:bg-white/[0.16] border border-white/[0.12] font-mono text-[9.5px] font-semibold text-zinc-100 tactile-btn shrink-0" id="texbind-src-save">SAVE SCOPE</button>
           </div>
-          <div class="font-mono text-[9px] text-zinc-600 leading-snug">
-            Currently: <span class="text-zinc-400">${escapeHtml(srcLabel)}</span> · ${textures.length} texture(s) offered ·
-            the setting layers like everything else (folder beats project beats studio)
+        </div>
+
+        <!-- (2026.12.16-6) THE COLOURS ON THE OPEN ASSET, as one-click
+             chips. The #1 reason a binding "never applies" is that the
+             bound hex is not a colour the model actually wears - and the
+             only way to know those colours used to be reading the DSL.
+             They are offered HERE, so binding the right colour is a
+             click, not a guess. -->
+        <div class="rounded-xl border border-white/[0.09] bg-white/[0.02] p-3 flex flex-col gap-1.5">
+          <div class="flex items-center gap-2">
+            <span class="material-symbols-outlined text-[14px] text-zinc-400">palette</span>
+            <span class="font-mono text-[10px] font-bold text-zinc-200 uppercase tracking-wide">Colours on this asset</span>
+            <span class="font-mono text-[9px] text-zinc-500">click one to bind it below - the model wears exactly these</span>
           </div>
+          <div class="flex flex-wrap gap-1.5" id="texbind-wear"></div>
         </div>
 
         <!-- THE BINDINGS AS ROWS -->
@@ -291,19 +327,71 @@
         if (last) last.focus();
       });
 
-      // The sourcing scope: saved the moment it is SET (it is its own
-      // scoped setting, and the picker below should immediately narrow).
+      // The worn-colour chips: the asset on stage's own colours, straight
+      // from the slots payload (hex + palette name + box count).
+      const wearHost = body.querySelector('#texbind-wear');
+      if (wearHost) {
+        const worn = ((typeof state !== 'undefined' && state.slotInfo
+                       && state.slotInfo.slots) || []).slice(0, 12);
+        wearHost.innerHTML = worn.length
+          ? worn.map(sl => `
+            <button class="flex items-center gap-1.5 px-2 py-1 rounded-full bg-black/40 hover:bg-white/[0.12] border border-white/[0.1] font-mono text-[9.5px] text-zinc-200 tactile-btn" data-tb-wear="${escapeHtml(sl.hex)}" title="Bind ${escapeHtml(sl.hex)} - ${escapeHtml(sl.name || 'this colour')} (${sl.count} box/es on the asset)">
+              <span class="w-3 h-3 rounded-sm border border-white/25" style="background:${escapeHtml(sl.hex)}"></span>
+              ${escapeHtml(sl.hex)}<span class="text-zinc-500">×${sl.count}</span>
+            </button>`).join('')
+          : '<span class="font-mono text-[9px] text-zinc-600">no model on stage, or it has no colours yet - the chips appear when a modelled asset is open</span>';
+        wearHost.querySelectorAll('[data-tb-wear]').forEach(ch =>
+          ch.addEventListener('click', () => {
+            const hx = ch.dataset.tbWear.toUpperCase();
+            const hit = binds.findIndex(b => b[0].toUpperCase() === hx);
+            if (hit >= 0) {
+              toast('ALREADY BOUND', `${hx} is in the list below`, 'ok');
+              const row = rowsHost.querySelector(`[data-tb-row="${hit}"]`);
+              if (row) row.scrollIntoView({ block: 'center', behavior: 'smooth' });
+              return;
+            }
+            binds.push([hx, '']);
+            paintRows();
+            const last = rowsHost.querySelector(`[data-tb-row="${binds.length - 1}"]`);
+            if (last) last.scrollIntoView({ block: 'center', behavior: 'smooth' });
+          }));
+      }
+
+      // (2026.12.16-6) The sourcing scope is a MULTI-FOLDER LIST: chips
+      // toggle folders in and out of the selection; SAVE writes the list.
+      let srcPicked = srcSel.slice();
+      body.querySelectorAll('[data-tb-src]').forEach(ch =>
+        ch.addEventListener('click', () => {
+          const v = ch.dataset.tbSrc || '';
+          if (!v) srcPicked = [];                       // the whole workspace
+          else {
+            const i = srcPicked.indexOf(v);
+            if (i >= 0) srcPicked.splice(i, 1);
+            else srcPicked.push(v);
+          }
+          // repaint chip states in place (no full repaint: paint() would
+          // rebuild the DOM out from under this handler's siblings)
+          body.querySelectorAll('[data-tb-src]').forEach(c2 => {
+            const on = c2.dataset.tbSrc
+              ? srcPicked.includes(c2.dataset.tbSrc)
+              : srcPicked.length === 0;
+            c2.className = `px-2.5 py-1 rounded-full border font-mono text-[9px] tactile-btn ${
+              on ? (c2.dataset.tbSrc ? 'bg-sky-400/20 text-sky-200 border-sky-400/40'
+                                    : 'bg-white/[0.18] text-white border-white/30')
+                 : 'bg-black/40 text-zinc-400 border-white/[0.1] hover:bg-white/[0.1]'}`;
+          });
+        }));
       body.querySelector('#texbind-src-save').addEventListener('click', async () => {
-        const v = body.querySelector('#texbind-src').value;
         try {
           await apiCall('/api/scopes/set', {
             method: 'POST',
-            body: JSON.stringify({ scope, key: 'texture_scope', value: v }),
+            body: JSON.stringify({ scope, key: 'texture_scope', value: srcPicked }),
           });
           if (typeof loadScopedDefaults === 'function') await loadScopedDefaults();
           toast('TEXTURE SOURCING SET',
-            v ? `${scopeLabel} now offers textures from ${v} and below.`
-               : `${scopeLabel} now offers textures from the whole workspace.`, 'ok');
+            srcPicked.length
+              ? `${scopeLabel} now offers textures from ${srcPicked.join(' + ')} (and below).`
+              : `${scopeLabel} now offers textures from the whole workspace.`, 'ok');
           await loadTextures();
           if (typeof o.onSaved === 'function') { try { await o.onSaved(); } catch {} }
         } catch (err) { toast('COULD NOT SET THE SCOPE', err.message, 'err'); }

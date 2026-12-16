@@ -53,7 +53,7 @@
         <div class="px-5 py-3 border-t border-white/[0.08] shrink-0 flex flex-col gap-2">
           <div class="font-mono text-[9.5px] text-zinc-500 uppercase tracking-wider">PASTED AN AI REPLY? DROP IT HERE</div>
           <div class="flex gap-1.5 items-stretch">
-            <textarea id="prompt-palette-paste" rows="2" spellcheck="false"
+            <textarea id="prompt-palette-paste" rows="2" spellcheck="false" data-db-lang="json"
               placeholder='{"assets":[{"asset":"…","bind":{"#RRGGBB":"texture"}}]} — or a plan, zones, a document… the junk around it is fine'
               class="ds-input flex-1 min-w-0 !p-2 font-mono !text-[10px] bg-black/40 border border-white/[0.1] rounded-xl !text-zinc-200 placeholder:text-zinc-600 focus:outline-none focus:border-white/25 resize-none"></textarea>
             <button id="prompt-palette-detect" class="px-4 rounded-xl bg-white hover:bg-zinc-100 text-zinc-950 font-mono text-[10.5px] font-bold tactile-btn shrink-0" title="Work out what this reply is and open the door it belongs to">RECOGNISE</button>

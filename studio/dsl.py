@@ -40,6 +40,21 @@ SENTINEL_RE = re.compile(r"<<<\s*DESIGN\b(.*?)(?:>>>|$)", re.S | re.I)
 
 FENCE_RE = re.compile(r"```[ \t]*[A-Za-z0-9_+-]*[ \t]*\r?\n(.*?)(?:\r?\n[ \t]*```|$)", re.S)
 
+# (2026.12.16-5) A fence whose first line IS the declaration: the old
+# FENCE_RE treats everything before the newline as a language tag, so
+# ```vfxbank foundry_fx example=press  never matched (the tag pattern
+# stops at the first space) and the declaration line was LOST - the bank
+# arrived as bare fx statements with no name and no example. This
+# pattern captures the first line; when it names its track it IS the
+# document's opening line and rides along with the body.
+FENCE_FULL_RE = re.compile(r"```[ \t]*([^\n]*)\r?\n(.*?)\r?\n[ \t]*```", re.S)
+
+# The words that can OPEN a document. Used to decide whether a fence's
+# first line is a declaration (keep it) or a language tag (drop it), and
+# where a fenceless carve should start - a DECLARATION beats a statement.
+_DECL_KEYWORDS = ("model", "texture", "design", "structure", "flora",
+                  "soundbank", "vfxbank", "vfx", "sfx", "prop", "fx")
+
 
 MARKER_RE = re.compile(r"(?:^|\n)[ \t]*(?:BEGIN[_ ]DESIGN|DESIGN[_ ]START)[ \t]*\r?\n(.*?)"
                        r"(?:\n[ \t]*(?:END[_ ]DESIGN|DESIGN[_ ]END)|$)", re.S | re.I)
@@ -52,9 +67,12 @@ MARKER_RE = re.compile(r"(?:^|\n)[ \t]*(?:BEGIN[_ ]DESIGN|DESIGN[_ ]START)[ \t]*
 # flora, a sound bank or a vfx bank used to fall through the carver and
 # arrive at the compiler wrapped in the model's closing prose, which
 # read as syntax errors. One extraction grammar, all tracks, no
-# door-dependent behaviour.
+# door-dependent behaviour. (2026.12.16-5) `fx` joins the list: an AI
+# that answers with bare `fx <name> <kind>` lines and no vfxbank
+# declaration is still a vfx bank, and used to fall through to the model
+# grammar as "unknown statement 'fx'".
 TOP_KEYWORDS = ("model", "texture", "design", "structure", "flora",
-                "soundbank", "vfxbank")
+                "soundbank", "vfxbank", "fx", "sfx", "vfx")
 
 
 # Every statement the five grammars allow. Used to decide where the source
@@ -62,6 +80,10 @@ TOP_KEYWORDS = ("model", "texture", "design", "structure", "flora",
 BODY_KEYWORDS = (
     "model", "texture", "design", "bone", "box", "animation", "key", "event",
     "fx", "sfx", "note", "soundbank", "vfxbank", "vfx",
+    # (2026.12.16-7) the banks' new statements: showcase (which rig a bank
+    # plays on) and group/layer (compound cues). Without them the cleaner
+    # treated a bank's own lines as prose and DROPPED them on intake.
+    "showcase", "group", "layer", "example",
     "cyl", "tube", "sphere", "cone", "pyramid", "wedge", "hexagon", "ngon",
     "prism", "dome", "socket", "spin", "shake",
     "profile", "solid", "assembly", "part", "fill", "noise", "gradient",
@@ -93,15 +115,28 @@ def _carve_bare_source(text: str) -> str:
 
     Starts at the first top-level keyword and keeps going while the lines
     still look like statements, so a trailing "Hope that helps!" is dropped
-    without taking any of the source with it.
+    without taking any of the source with it. (2026.12.16-5) A DECLARATION
+    line (model x, soundbank y) is preferred as the start over a bare
+    statement (fx ... / sfx ...): a fenced bank whose fence line was not
+    recognized used to make the carve start INSIDE the document, eating
+    the declaration, the name and the example= with it.
     """
     lines = text.splitlines()
     start = None
     for i, raw in enumerate(lines):
         line = raw.strip()
-        if line and line.split()[0].lower().strip('"') in TOP_KEYWORDS:
+        if not line or line.startswith(("```", "#", "//")):
+            continue
+        head = line.split()[0].lower().strip('"')
+        if head in _DECL_KEYWORDS and not line.startswith("```"):
             start = i
             break
+    if start is None:
+        for i, raw in enumerate(lines):
+            line = raw.strip()
+            if line and line.split()[0].lower().strip('"') in TOP_KEYWORDS:
+                start = i
+                break
     if start is None:
         return ""
     out, misses = [], 0
@@ -145,6 +180,15 @@ def strip_sentinels(text: str) -> str:
     raw = text.replace("\r\n", "\n")
 
     candidates = []
+    for m in FENCE_FULL_RE.finditer(raw):
+        first, body = (m.group(1) or "").strip(), (m.group(2) or "")
+        # A first line that names its track is the DECLARATION, not a tag -
+        # it belongs to the document ("```model press" carries "model press").
+        fw = first.split()[0].lower().strip('"') if first else ""
+        if fw in _DECL_KEYWORDS:
+            candidates.append(first + "\n" + body)
+        else:
+            candidates.append(body)
     for m in FENCE_RE.finditer(raw):
         candidates.append(m.group(1))
     for m in SENTINEL_RE.finditer(raw):
@@ -178,12 +222,27 @@ def strip_sentinels(text: str) -> str:
 
 
 _DOC_START_RE = re.compile(
-    r"^(model|texture|design|structure|flora|soundbank|sfx|vfxbank|vfx)\s+[\"\w]")
+    r"^(model|texture|design|structure|flora|soundbank|sfx|vfxbank|vfx|fx)\s+[\"\w]")
 
 
 _DOC_NAME_RE = re.compile(
-    r"^(?:model|texture|design|structure|flora|soundbank|sfx|vfxbank|vfx)\s+\"?([A-Za-z0-9_\-]+)\"?")
+    r"^(?:model|texture|design|structure|flora|soundbank|sfx|vfxbank|vfx|fx)\s+\"?([A-Za-z0-9_\-]+)\"?")
 
+
+
+def _is_json_block(block: str) -> bool:
+    """(2026.12.16-7) A fenced block that is a JSON object - the slotmap
+    answer shape. Kept by the splitter so the intake can route it to the
+    batch-mapping door; anything else that starts with a brace still has
+    to parse as an object to count."""
+    t = (block or "").strip()
+    if not t.startswith("{") or not t.endswith("}"):
+        return False
+    try:
+        import json as _json
+        return isinstance(_json.loads(t), dict)
+    except Exception:
+        return False
 
 
 def _is_source(block: str) -> bool:
@@ -216,6 +275,8 @@ CLEAN_STATEMENTS = frozenset(BODY_KEYWORDS) | {
     "sfx", "light",
     # the banks' own statements ride along in BODY_KEYWORDS now
     "soundbank", "vfxbank", "vfx", "fx", "note",
+    # (2026.12.16-7) showcase / group / layer / example, same contract
+    "showcase", "group", "layer", "example",
 }
 
 
@@ -260,15 +321,40 @@ def split_documents(text: str) -> list:
         return []
 
     docs = []
-    fenced = re.findall(r"```[a-zA-Z0-9_\-]*\n(.*?)```", text, re.S)
-    for block in fenced:
+    # (2026.12.16-7) THE FENCE LINE MAY CARRY THE DECLARATION -
+    # "```texture rust_plate" names the document the way "```json" names a
+    # language. The old pattern stopped at the tag ([a-z0-9_-]*\n), so a
+    # fenced batch where every block names its document ("3 models + 4
+    # structures + 2 textures + 1 vfxbank + 1 soundbank" pasted as five
+    # named fences) matched NO fence at all: the splitter fell through to
+    # the fenceless carve, mangled the documents together and named the
+    # batch after its first statement. The declaration line is kept as
+    # the document's own first line (FENCE_FULL_RE's contract); a bare
+    # tag stays a tag.
+    for m in re.finditer(r"```[ \t]*([^\n]*)\r?\n(.*?)(?:\r?\n[ \t]*)?```", text, re.S):
+        first, body = (m.group(1) or "").strip(), m.group(2) or ""
+        fw = first.split()[0].lower().strip('"') if first else ""
+        if fw in _DECL_KEYWORDS:
+            block = (first + "\n" + body).strip("\n").rstrip()
+        else:
+            block = body.strip("\n").rstrip()
         inner = SENTINEL_RE.search(block)
         if inner:
-            block = inner.group(1)
-        if _is_source(block):
-            docs.append(block.strip("\n").rstrip())
+            block = inner.group(1).strip("\n").rstrip()
+        # (2026.12.16-7) a fenced JSON block is a slotmap answer, not a
+        # design document - the intake routes it to the batch-mapping
+        # door after the models it names have compiled.
+        if _is_source(block) or _is_json_block(block):
+            docs.append(block)
     if docs:
         return docs
+
+    # (2026.12.16-7) A fenceless slotmap JSON block still needs to reach
+    # the intake as its own document: {"format": "strata.slotmap.v2"...}
+    # opens with a brace, not a keyword, and the old fenceless walk would
+    # drop it. JSON blocks that mention the slotmap format are kept.
+    for m in re.finditer(r"(?:^|\n)[ \t]*(\{[^{}]*\"format\"[^{}]*strata\.slotmap[^{}]*\}(?:.|\n)*?\n\})", text):
+        docs.append(m.group(1).strip())
 
     # No fences. Legacy sentinels next, then raw declarations.
     sent = re.findall(r"<<<\s*DESIGN.*?>>>(.*?)<<<\s*/?\s*DESIGN\s*>>>", text, re.S)
@@ -310,14 +396,15 @@ TRACK_ICONS = {
 
 # The grammar names its track with the first keyword of the document, and the
 # prop grammar spells that keyword `design`, not `prop` - so the map is not
-# the identity it looks like it should be.
-_KIND_DECL_RE = re.compile(r"^(model|prop|texture|design|structure|flora|soundbank|sfx|vfxbank|vfx)\b")
+# the identity it looks like it should be. (2026.12.16-5) `fx` declares a
+# vfx bank exactly like `vfxbank` does - the two spellings are one track.
+_KIND_DECL_RE = re.compile(r"^(model|prop|texture|design|structure|flora|soundbank|sfx|vfxbank|vfx|fx)\b")
 
 
 _DECL_TO_KIND = {"model": "model", "prop": "prop", "texture": "texture",
                  "design": "prop", "structure": "structure", "flora": "flora",
                  "soundbank": "sfx", "sfx": "sfx",
-                 "vfxbank": "vfx", "vfx": "vfx"}
+                 "vfxbank": "vfx", "vfx": "vfx", "fx": "vfx"}
 
 
 
@@ -333,6 +420,13 @@ _KIND_HINTS = {
     "vfx": ("vfx", "effect", "effects", "particle", "particles", "explosion",
             "shockwave", "spark", "sparks", "smoke", "flash", "muzzle flash",
             "aura", "beam", "debris", "trail", "burst"),
+    # (2026.12.16-5) SFX finally has hints of its own. It never did, so the
+    # brief "a whoosh sound effect" scored vfx ("effect" is a vfx hint and
+    # nothing outweighed it) and "a sound bank of factory cues" scored
+    # nothing at all. Sound vocabulary is its own track now.
+    "sfx": ("sfx", "sound", "audio", "sound effect", "sound bank", "sound design",
+            "whoosh", "boom", "thump", "chime", "cue", "cues", "hiss", "beep",
+            "hum", "clang", "alarm", "footstep", "ambience", "jingle"),
     "structure": ("building", "structure", "ruin", "ruins", "hall", "tower",
                   "bunker", "bridge", "room", "architecture", "wall section",
                   "foundry hall", "shrine", "outpost", "station", "aqueduct",
@@ -446,7 +540,7 @@ _KIND_SIGNATURES = (
     ("prop", re.compile(r"^(?:solid|profile|extrude|revolve|loft|hole)\b")),
     ("texture", re.compile(r"^(?:layer|texture|tile)\b")),
     ("sfx", re.compile(r"^(?:sfx|cue)\b")),
-    ("vfx", re.compile(r"^(?:vfx|effect)\b")),
+    ("vfx", re.compile(r"^(?:vfx|fx|effect)\b")),
 )
 
 
@@ -510,8 +604,15 @@ _SIGNATURE_ORDER = [k for k, _rx in _KIND_SIGNATURES]
 
 
 def guess_kind_from_text(text: str) -> str:
-    """Guess a track from a brief, for an AUTO asset with no source yet."""
-    t = (text or "").lower()
+    """Guess a track from a brief, for an AUTO asset with no source yet.
+
+    (2026.12.16-5) "sound effect" is resolved BEFORE scoring: the phrase
+    contains the vfx hint word "effect", so every sound brief that used
+    the word scored vfx. The phrase becomes an unambiguous sfx token
+    first, then the ordinary vocabulary decides.
+    """
+    t = (text or "").lower().replace("sound effects", "sfx_token") \
+                      .replace("sound effect", "sfx_token")
     best, score = "", 0
     for kind, words in _KIND_HINTS.items():
         hits = sum(1 for w in words if w in t)

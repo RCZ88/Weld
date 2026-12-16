@@ -329,7 +329,17 @@ class ProjectMixin:
             starter = given + "\n" if given else \
                 STARTER_SOURCES.get(seed_kind, STARTER_SOURCES["model"]).replace("__NAME__", pid)
             try:
-                res = compile_source(starter)
+                # (2026.12.16-7) The workspace's bank vocabulary rides this
+                # compile too: a NEW asset from an intake may reference fx=/sfx=
+                # cues that live in bank assets filed in the same paste (the
+                # dependency-ordered batch puts the banks in first), and the
+                # edit route already accepted them - a new asset failing on
+                # the same document was the two doors disagreeing.
+                try:
+                    _lib = self._library_compile_map()
+                except Exception:
+                    _lib = None
+                res = compile_source(starter, library=_lib)
                 status, report = res.status, res.report
                 errors, bounds, struct, anim = res.errors, res.bounds, res.struct, res.anim
             except Exception as exc:
@@ -337,13 +347,20 @@ class ProjectMixin:
                 bounds, struct, anim = "-", "-", "static"
                 report = f"STATUS: FAIL\n\nERRORS\n  [ERROR] input: {exc}\n"
 
+            # (2026.12.16-7) the audiovisual counts ride the first commit
+            # too, so a card badges the same on day one.
+            try:
+                from studio.storage.compile import _av_counts
+                _av = _av_counts(res)
+            except Exception:
+                _av = {}
             init_commit = {
                 "id": cid, "tag": "v1", "branch": "main", "parentId": None, "mergeParentId": None,
                 "time": now_hhmm(), "status": status,
                 "note": (payload.get("note") or f"Intake - {brief[:72]}") if given
                         else f"Starter {track} - brief: {brief[:80]}",
                 "bounds": bounds, "struct": struct, "anim": anim, "errors": errors,
-                "params": {},
+                "params": _av,
                 "report": report,
                 "dsl": starter,
                 "thumbnail": "",
@@ -351,10 +368,13 @@ class ProjectMixin:
             conn.execute(
                 """INSERT INTO commits (id, project_id, seq, tag, branch, parent_id, merge_parent_id,
                                         time, status, note, bounds, struct, anim, errors, params_json, report, dsl, thumbnail, created_at)
-                   VALUES (?, ?, 1, ?, 'main', NULL, NULL, ?, ?, ?, ?, ?, ?, ?, '{}', ?, ?, '', ?)""",
+                   VALUES (?, ?, 1, ?, 'main', NULL, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?)""",
                 (
                     cid, pid, init_commit["tag"], init_commit["time"], status,
                     init_commit["note"], bounds, struct, anim, errors,
+                    # (2026.12.16-7) the audiovisual counts ride the first
+                    # commit - the insert used to hardcode '{}' here.
+                    json.dumps(init_commit.get("params") or {}),
                     report, starter, ts,
                 ),
             )

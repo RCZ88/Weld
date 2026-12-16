@@ -439,7 +439,7 @@
                 <span class="material-symbols-outlined text-[12px] align-middle mr-0.5">play_arrow</span>RUN IT
               </button>
             </div>
-            <textarea id="plan-studio-paste" rows="5" spellcheck="false"
+            <textarea id="plan-studio-paste" rows="5" spellcheck="false" data-db-lang="json"
               class="w-full px-3 py-2 rounded-xl recessed-well font-mono text-[10.5px] leading-relaxed text-white placeholder-zinc-500 resize-none"
               placeholder='{"format":"strata.plan.v2","steps":[ ... ]} — paste the AI&#39;s reply; every step is checked against the real studio while you type'></textarea>
             <div class="flex items-center gap-1.5 flex-wrap">

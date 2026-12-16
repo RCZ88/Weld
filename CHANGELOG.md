@@ -4,6 +4,799 @@ Versions are `YYYY.MM.DD-N` (N = subversion within the day). The same
 stamp shows in the UI header, `/api/health`, and `/api/changelog`, so
 "which build is running?" always has one answer.
 
+## 2026.12.16-7 — the architecture round: the stage routes by what the asset IS, the folder becomes a scope, and time becomes a filter
+
+### The problem this version is about
+
+The operator's requests, verbatim in substance:
+
+> "The center viewport falls back to Model Mode whenever
+> asset.kind !== 'structure'. Because arc_overlord_fx has zero geometry
+> boxes, Three.js renders an empty bounding-box wireframe... Switch the
+> center viewport renderer by asset track: model / prop -> Mesh
+> Viewport, structure -> Cell Grid Viewport, vfxbank -> Live 3D Particle
+> Stage, soundbank -> Audio Waveform & Cue Lab."
+
+> "The VFX BANK panel is mounted inside the bottom of the BUILD
+> inspector tab below AIM AT ONE PART, leaving ~120px of height so 9 of
+> 10 effects are clipped off-screen. Extract VFX BANK and SOUND BANK
+> out of BUILD into a dedicated, full-height, internally scrollable Bank
+> Inspector tab."
+
+> "Sound effects not playing... Web Audio AudioContext initializes in
+> suspended state... Hovering animation clips hijacks the main model...
+> Promote Shape & Quality Controls directly into the Top Navigation Bar
+> with COMPLEXITY: 5 (Max) as the default."
+
+And the three systems that had no home at all:
+
+> "When pasting or importing multiple documents in AUTO mode (e.g., 3
+> models + 4 structures + 2 textures + 1 vfxbank + 1 soundbank), the
+> compiler must neither fail on mixed grammars nor render a tall
+> vertical wall of cards."
+
+> "Isolating this [folder-wide batch work] into a dedicated top-level
+> Studio view gives you deterministic control over recursion depth and
+> per-category fulfillment."
+
+> "'Select and export everything I built in the past 3 days'... every
+> asset revision needs first-class timestamp metadata... Extend query
+> and select / download JSON operations so both the user and AI can
+> filter temporally."
+
+Plus the grammar the combat brief demanded - jagged lightning, tapered
+slash waves, layered impacts, and a compiler that reports what effects
+actually DO.
+
+### What was actually happening
+
+A bank on stage was drawn by the model path's failure machinery, its
+controls were the model's controls, and its cue list lived in the last
+120 pixels of the BUILD tab. Audio worked only after the browser's
+first gesture happened to land before a PLAY. Hovering a clip row
+overwrote the main stage's clip mid-inspection. The shape budget
+defaulted to complexity 3 and lived three clicks deep in SETUP. A mixed
+paste of five asset kinds mangled together when every fence NAMED its
+document (the splitter's fence pattern stopped at the first space, so
+"```texture rust_plate" matched no fence at all and the whole batch fell
+to the fenceless carve). Folder-wide work had no door: no recursion
+depth, no audit, no compile order. "What did I build this week" had no
+answer that didn't mean reading the tree by eye. And the fx grammar had
+no bolt, no ribbon, no layers with millisecond offsets, no over-lifetime
+curves - a heavy electric impact was three separate triggers and a
+rigid laser rod.
+
+### What was built
+
+* **THE STAGE ROUTES BY WHAT THE ASSET IS.** A vfxbank on stage gets a
+  dark studio backdrop (#111418) so additive particles read at true
+  luminance; a soundbank keeps its waveform totem - and the bank's own
+  SHOWCASE rig loads when the document names one (2026.12.16-5's
+  example=, grown up). The dock's model console (VIEW / DISPLAY /
+  LIGHT) hides for banks and a TRANSPORT BAR takes its place: play /
+  pause / loop, 0.25x slow motion for impact timing, the SHOWCASE HOST
+  PICKER (which model, which socket or bone, which clip - the bank's
+  own directive, overridable live), TRIGGER ON ANIM EVENT, and the
+  ACTIVE STAGE STACK of pinned cues fired together on one beat. The
+  demo poses the host rig through the clip and fires the bank's cues at
+  the event frames - the same engines the events use.
+* **THE BANK TAB.** vfxbank and soundbank left BUILD entirely: a
+  full-height, internally scrollable right-dock tab with a fixed header
+  (PLAY ALL SEQ, PLAY STACKED, the JSON/WAV export, prefix filter
+  pills) and one expandable card per cue - play, loop, + STAGE pinning,
+  inline parameter sliders, and the fx mini previews riding 84's shared
+  rAF loop. Compound groups render as their own cards with their layers
+  and millisecond offsets. The tab auto-selects when a bank is open.
+* **THE AUDIO ENGINE IS A SINGLETON.** One shared AudioContext, resumed
+  on the session's first pointerdown or keydown - before any cue needs
+  it - so the first PLAY is heard, not sacrificed to the autoplay
+  policy. And the scrubber now fires the events it crosses: dragging to
+  the hit frame lands the hit, exactly like a video player.
+* **THE CLIP HOVER IS DETACHED.** Hovering a clip row used to overwrite
+  the main stage's clip mid-pose. The preview is its own floating card
+  now - a 240x240 renderer with a cloned rig looping the hovered clip,
+  its events ticked on its own timeline, muted by default with a
+  one-click audition toggle. The main viewport's clip, pose and camera
+  are never touched.
+* **THE QUALITY STRIP IS IN THE BAR.** CX 1-5 (default 5 - the full
+  96-part budget, up from the old default of 3) and the WT watertight
+  toggle, in the header, synced to the folder's resolved shape scope;
+  hover says WHICH scope governs the number, and clicking writes the
+  folder's own scope. The studio-wide style default is complexity 5.
+* **MIXED BATCHES, IN DEPENDENCY ORDER.** The document splitter now
+  reads a fence that NAMES its document ("```texture rust_plate" was
+  invisible to the old pattern - the tag stopped at the first space, so
+  a five-fence batch fell through to the fenceless carve and arrived
+  mangled, named after its first statement). Named fences, JSON fences
+  (a strata.slotmap.v2 block rides the same paste) and bare
+  declarations all split correctly; the batch compiles textures first,
+  then banks, then geometry, then the slotmap binds onto the models
+  that just compiled; and the receipt carries a horizontal type ribbon
+  (ALL - TEXTURES 2 - VFX 1 - ... plus grouped PASS/FAIL name chips,
+  click-to-inspect, capped at 112px) above the full per-document list.
+* **SCOPE & BATCH.** A dedicated top-level view (the header's SCOPE
+  door): folder picker, recursion depth (THIS FOLDER / +1 / +2 / ALL
+  SUBFOLDERS) with a live matched count, and four isolated sub-tabs -
+  SLOTMAPS (the batch bind, previewed per asset), ANIMATIONS (the
+  required-clips matrix), VFX & SFX (the policy audit: required
+  triggers, palette, particle caps, gain headroom, showcase links,
+  broken event references) and STYLE & BUDGET (complexity/part
+  ceilings) - plus COMPILE SCOPE: every asset under the folder
+  re-verified in dependency order, in place, with the audit's verdicts
+  attached. The scope system itself gained shape_controls,
+  required_animations (the anim_lock's clear alias), vfx_policy and
+  sfx_policy as scoped keys, deep-merged up the closest-scope ladder.
+* **TIME IS A FILTER.** The query doors (GET, POST, the plan's query op
+  - one implementation) accept modified_within_days,
+  created_within_days, date_from, date_to, folder + depth, kind lists
+  and sort_by=updated_at_desc. "Everything I built in the past 3 days"
+  is one call or one deterministic plan step. The MCP tool set gained
+  query_assets and import_texture. And the HIST tab opens with an
+  ACTIVITY CALENDAR: a 7-column month grid with kind-coloured dots and
+  counts, TODAY / 24H / 3D / 7D quick pills, click-and-drag day ranges,
+  and the matching assets as grouped chips with SELECT RANGE, EXPORT
+  ZIP and SEND TO SCOPE.
+* **THE GRAMMAR THE COMBAT BRIEF DEMANDED.** `showcase <model> [bone=]
+  [socket=] [anim=] [loop=]` on both banks (validated against the real
+  model - a socket it does not have is reported with the real list).
+  `bolt` (jagged midpoint-displaced lightning: segments, jitter,
+  branch, flicker) and `ribbon` (a tapered continuous slash wave:
+  width_start/width_end, texture=). Over-lifetime curves -
+  `ramp=(0:#FFFFFF, 0.35:#1CE8FF, 1:#1E3A8A)`, `size_curve=(0:0.4,
+  0.15:1.3, 1:0.0)`, `drag=`, `hitstop_freeze=`. Compound groups:
+  `group impact_arc_overload` + `layer flash ... delay=0.01` - one cue,
+  layered, with millisecond choreography, on both banks, riding the
+  payloads and the exported manifests. The model track's events fire
+  group names with fx=/sfx= like any other cue.
+* **THE COMPILER REPORTS WHAT EFFECTS DO.** Every fx in a bank report
+  carries telemetry: peak particle count, farthest reach in stage
+  units, peak luma, a 5-frame ASCII filmstrip and an overlap warning
+  when the effect outruns a 96-unit arena. Every sfx cue carries
+  peak/RMS dBFS, a clipping PASS/FAIL and a 20-character amplitude
+  envelope, measured from the same synth the WAV export renders. An AI
+  that cannot see the stage can still tell that speed=150 overshoots.
+* **IMAGE-AS-TEXTURE, THE AI'S OWN DOOR.** import_texture (API and MCP
+  tool) takes name, folder, image_base64, target and OPTIONAL
+  material/emissive PNGs; when the material map is omitted it is
+  AUTO-DERIVED from the image's own luminance (height normals from the
+  luma gradient, roughness from the luma), so every imported PNG ships
+  a PBR pair - and an explicit pair always wins. A pure-stdlib PNG
+  decoder reads the pixels (RGB/RGBA/gray/palette, all five filters).
+  Slot bindings may now be OBJECTS - `{"tex": "arc_blade_steel",
+  "projection": "triplanar", "scale": 1.0, "metallic": 0.8}` - through
+  strata.slotmap.v2, the bind modal and every scoped default; the mesh
+  payload and the materials sidecar carry the projection and PBR
+  overrides to the engine.
+* **THE MODEL'S AUDIOVISUAL FOOTPRINT, ON THE CARD.** Every model
+  commit carries its compiled counts, and the library cards badge
+  `6B - 2 CLIPS - 3 FX - 1 SFX`. The payload carries an audiovisual
+  manifest - every fx and sfx the model can fire, inline AND bank, each
+  with its clip, timestamp and socket - and the BUILD tab gains an FX &
+  SFX drawer with one-click auditions (the bolt fires the effect at its
+  socket, the speaker plays the cue).
+* **THE PROMPTS TEACH ALL OF IT.** Both bank manuals carry the showcase
+  directive, the group/layer choreography, the new kinds, the curves
+  and how to read telemetry; model prompts state the shape budget in
+  force (complexity 5 of 5 unless the folder clamps it) and banks in a
+  scoped folder are told the vfx/sfx policy they must satisfy - the
+  same ladder the audit judges against, so the prompt and the verdict
+  can never disagree.
+
+### Verified
+
+* `node --check` on every touched module in `ui/js/` - clean.
+* `checks/verify_v38_banks_scope_temporal.py`: 63 assertions - the
+  grammar suite (showcase, groups, bolt/ribbon, curves, error cases),
+  telemetry, the payload/export round trips (showcase resolved against
+  a real model with socket fit checks, groups in vfx.json/sfx.json, the
+  audiovisual manifest, rich slot bindings end to end), the scope
+  ladder and audit, COMPILE SCOPE, the temporal operators, the fence
+  splitter and the static wiring of every new surface.
+* `checks/verify_all.py` (40), plus the prior rounds' suites re-run
+  against the new build: v35 error-center/controls, v36 banks/
+  annotations, v37 texture round - all green (two stale expectations
+  updated to the new contracts: the bank card's home is the BANK tab,
+  the build stamp is this round).
+* Live server walk over HTTP: mixed five-kind batch intake in
+  dependency order with the slotmap tail, showcase payload + groups,
+  scope audit + compile, temporal query, shape-controls ladder,
+  imported texture with derived material map served back as PNG.
+
+## 2026.12.16-6 — the texture round: mapping that tells the truth, and paint that goes where you say
+
+### The problem this version is about
+
+The operator's requests, verbatim in substance:
+
+> "WHY IS IT THAT THE MAPPING OF THE TEXTURE IS NOT WORKING PROPERLY?
+> It doesn't show any logs or show any progress or show what maps to
+> which and so on? The UI doesn't show what it applies to, and then
+> there's no error, no logs... and the model itself, even with all 3
+> different ways to map the texture, it still doesn't have yet to be
+> applied to the mob I have selected. That needs a fix."
+
+And the four upgrades, planned together:
+
+> per-layer metallic=, roughness=, emissive= overrides... a 16x16 ASCII
+> pixel-grid block... toroidal/periodic noise (wrap=true)... multi-folder
+> texture scope in MAP TEXTURES... plus WHY TEXTURES LOOK GRAINY (never
+> use noise or veins on mechanical, armour or mob plating).
+
+### What was actually happening
+
+The slot pipeline worked, and that was the problem: it worked SILENTLY.
+applySlotTextures filled a trace array nothing ever read. The slots card
+showed only the ASSET'S OWN bindings, so a folder-level binding - the
+one actually applying - read as "flat colour" on the card while the
+stage textured away under it. A binding whose hex did not match any
+colour the model wore (the #1 reason "all 3 ways never apply") produced
+exactly nothing. A binding whose texture had been renamed or deleted
+vanished server-side with a `continue`. The binding modal made you GUESS
+hexes with a colour picker, when the model's own colours were one API
+call away. And on the compiler side: metallic/roughness were tile-wide
+scalars with no per-pixel override and no emissive channel at all;
+painting a real 16x16 icon took dozens of px lines; noise and veins
+sampled an unwrapped lattice, so tiles showed grid seams at the edges;
+and texture_scope offered exactly ONE folder's catalogue.
+
+### What was built
+
+* **THE MAPPING SAYS WHAT IT DOES.** Every stage build now reports:
+  a TEXTURES ON toast ("1 of 2 part(s) textured · abyss_plate · 1
+  binding(s) dropped") when textures applied, and - the case the
+  operator was owed - when bindings exist but NONE matched, the error
+  center opens with the full answer: THE MODEL WEARS (#292F34 x1 body,
+  #B89B5E x1 claw), THE BINDINGS NAME (each hex -> texture), and the fix
+  (bind a colour the model actually wears). No more silent nothing.
+* **THE SLOTS CARD TELLS THE WHOLE STORY.** Each colour row now shows
+  the EFFECTIVE binding (the asset's own, else the folder ladder, else
+  the studio) with a source chip - OWN / FOLDER STRATA/ARMOR/S2 / STUDIO
+  DEFAULT - plus the texture name and its preview thumbnail. Bindings
+  whose colour the model does not wear get their own amber section
+  ("2 BINDING(S) MATCH NO COLOUR ON THIS ASSET"); bindings pointing at
+  a missing texture get a red section with the reason. What maps to
+  which, where each one came from, and why anything is not applying -
+  all on one card.
+* **DROPPED BINDINGS ARE REPORTED, NOT SWALLOWED.** The mesh payload
+  carries slotDrops: [{hex, name, reason}] for every binding whose
+  texture no longer exists - the card shows them, and they ride the
+  apply report.
+* **BIND FROM THE MODEL'S OWN COLOURS.** The TEXTURE BINDINGS modal
+  gains a COLOURS ON THIS ASSET row: the open model's colours as
+  one-click chips (#292F34 x1, #B89B5E x1) - click one to add a binding
+  with THAT hex. The wrong-hex mistake, the root of "it never applies",
+  is now a click away from impossible. The batch mapping door refreshes
+  the slots payload after APPLY, so the card reflects what just landed.
+* **PER-LAYER PBR: metallic=, roughness=, emissive= on rect, spot,
+  band, px and grid.** The header scalars stay as tile-wide defaults;
+  each spatial layer may override per pixel, painting parallel mask
+  images that material_map() reads instead of the flat values - matte
+  iron (#5a5f66, roughness 0.8) with polished brass rivets
+  (metallic=1.0, roughness=0.25) and a glowing cyan filament
+  (emissive=0.9) in ONE tile. Emissive exports as its own
+  <name>_emissive.png (the material map's RG=normal/B=metallic/A=
+  roughness has no room for it). Ranges validated loudly at parse time.
+* **THE ASCII GRID: legend + grid.** `legend .=#292F34 r=#B89B5E
+  c=#1CE8FF` followed by `grid` and 16 rows of 16 characters paints
+  every pixel deterministically in 17 lines - a space leaves the pixel
+  as-is so grids compose over the layers beneath. Rows share the grid
+  statement's indentation (the DSL's layout, not its pixels); a wrong
+  width, a missing row, or a symbol the legend never defined is an
+  error naming the line, never a silently skipped pixel. Per-symbol
+  painting with grid-level PBR overrides.
+* **TOROIDAL NOISE: wrap=true on noise and veins.** The lattice resamples
+  with an integer period that divides the tile, wrapping mod M, so pixel
+  N lands exactly on lattice point 0 - moss, bark, chitin and concrete
+  tile edge-to-edge with no grid seam. Plain unwrapped sampling is the
+  default and unchanged; wrap on a non-noise layer is a loud error.
+* **MULTI-FOLDER TEXTURE SCOPE.** texture_scope accepts a LIST of
+  folders (a bare string still works, becoming the one-entry list): the
+  sourcing picker in the bindings modal is now a chip grid - toggle
+  several folders on at once, SAVE writes the list, and usable_textures
+  offers every texture under ANY of them. A MAP TEXTURES batch spanning
+  STRATA/Textures and STRATA/Armor/S2/Textures sees both catalogues.
+  Every entry is still validated against the real folder tree.
+* **THE MANUAL TEACHES THE GRAIN RULE.** prompt_texture now carries
+  "WHY TEXTURES TURN OUT GRAINY": noise and veins are unwrapped lattice
+  noise, which reads as muddy pixel static on a 16x16 tile and seams at
+  the edges - so NEVER on mechanical, armour or mob plating; build clean
+  pixel art from fill + ramp + staggered brick/rect seams + crisp spot
+  rivets + hand-placed px highlights, and use wrap=true when an organic
+  surface genuinely needs noise. The new grammar (grid, per-layer PBR,
+  wrap) rides the same manual with worked shapes.
+
+### Verified
+
+* `node --check` on every module in `ui/js/` - clean.
+* `checks/verify_v37_texture_round.py`: 54 assertions - the compiler
+  suite (grid parse/paint/error cases, per-pixel material map values,
+  emissive mask, torus continuity AND the plain-noise non-wrap
+  regression guard, misuse errors), the static wiring (report, sources,
+  chips, drops, multi-folder, manual), and the live walk (own + folder +
+  studio bindings resolving with named sources, the mesh payload
+  carrying the slot texture, slotDrops on a ghost binding, list scopes
+  accepted and bad folders refused, a grid texture compiling end-to-end).
+* Browser evidence (`docs/round_2026_12_16_6_*.png`): the mob on stage
+  with its body textured from a FOLDER-level binding and the TEXTURES ON
+  toast; the slots card showing both colours with source chips, the
+  unmatched-binding section and the dropped-binding section; the bind
+  modal with the worn-colour chips and the multi-folder sourcing chips.
+
+## 2026.12.16-5 — the banks come out of hiding: identity, examples, and the explained source
+
+### The problem this version is about
+
+The operator's requests, verbatim in substance:
+
+> "I don't even know that it's a sound effect, first of all... if it's
+> part of a model, the syntax of the sound effects instead of belonging
+> to the model, it shouldn't give the error, right? It should have its
+> proper stuff and it's supposed to show that it IS a sound effect and
+> it shouldn't show the 3D thing, but it should show something
+> representing that it is a sound effect or a visual effect... how is it
+> that the syntax that the AI is able to generate is able to attach an
+> example, a model to use to display the visual effects... the syntax is
+> able to allow the AI to select which model from the existing models
+> that we have to make as the example."
+
+And on the source view:
+
+> "instead of just showing the source... each of the source components
+> show up showing each of the different components. Like this part of
+> the code, this line is to shape the blocks of this part of the
+> thing... hover on top of it or default have it closed, but if we open
+> it, we're able to see the different lines of code and what it
+> translates to... we're able to see the visual effects that is
+> attached... this animation of attack is using this sort of visual
+> effects... just a decorative purpose to be able to understand the code
+> a bit more."
+
+Plus, plainly: "the parsing of the vfx/sfx whilst being on the same
+line as the model should be handled better... the automatic type
+detection should be improved and be tested so that it works most of the
+time if not all of the time properly, handling different cases."
+
+### What was actually happening
+
+* A COMPILING bank drew the failure marker on the 3D stage - a dark
+  wireframe cube where geometry should be - and the blueprint strip said
+  "This revision has no displayable geometry" in amber. A perfect sound
+  bank read as a broken asset. "I don't even know that it's a sound
+  effect" - because the studio drew it as a failure.
+* The sfx track's declaration was strict in a way its own sibling was
+  not: `vfxbank x` AND `vfx x` both declared a bank, but `sfx x` errored
+  twice ("sfx needs a name and a voice" + "no soundbank declaration"),
+  and a bank with no declaration line at all DIED even when every cue
+  under it was perfect. Bare `fx ...` statements with no declaration
+  didn't even detect as vfx - they fell to the model grammar as
+  "unknown statement 'fx'".
+* A fence whose first line IS the declaration (` ```vfxbank foundry_fx
+  example=press `) never matched the fence extractor - the tag pattern
+  stops at the first space - so the declaration line was LOST on
+  intake and the bank arrived nameless and example-less. Models only
+  survived this because their parser tolerates prose.
+* `guess_kind_from_text` had NO sfx vocabulary at all, so the brief "a
+  whoosh sound effect" scored vfx (the word "effect" is a vfx hint) and
+  "a sound bank of factory cues" scored nothing. AUTO routing sent
+  sound work to the wrong grammar.
+* A `key` with no bone target crashed the whole compiler with
+  AttributeError ('NoneType' has no 'lower') instead of a diagnostic.
+* A model's event could only fire fx/sfx defined in its OWN document -
+  the banks existed as assets, but "this animation of attack is using
+  this sort of visual effects" was impossible: the reference errored as
+  unknown.
+* The source was code and nothing but code. Which line shapes which
+  part, which event fires which effect, which cue a clip uses - all of
+  it lived only in the reader's head.
+
+### What was built
+
+* **BANKS GET A STAGE DISPLAY, NOT A FAILURE.** A compiling sfx/vfx
+  asset on stage is now one of: THE EXAMPLE MODEL - `example=<model>`
+  on the declaration (or an `example <model>` line in the body) names
+  an existing model asset, the stage loads THAT mesh and the bank plays
+  against it; or THE STAND-IN - a waveform TOTEM for sound (nine
+  cyan bars that idle-bob and JUMP when a cue plays, on a dark slab)
+  and an EMITTER for effects (a spinning amber ring, a glowing core on
+  a plinth that flares when an effect fires). The bank card says which
+  model the example resolved to - or says in amber that the name
+  matches no asset. The blueprint strip says what the asset IS instead
+  of complaining it has no triangles. A real failure still shows the
+  failure marker; a bank never does again.
+* **THE DECLARATIONS ARE LENIENT NOW, BOTH TRACKS SYMMETRICALLY.**
+  `soundbank x`, `sfx x` (one bare word after the keyword - mirrors
+  `vfx x`), `vfxbank x`, `vfx x`, `fx x`: all declare. A bank with NO
+  declaration line is named after its first cue/effect with a warning,
+  not killed with an error. Quoted example names keep their spaces
+  (`example="steam engine"`). The fence extractor understands a
+  declaration riding the fence's first line, so `example=` and the bank
+  name survive intake.
+* **AUTO TYPE DETECTION: sfx vocabulary exists, and it is tested.**
+  `fx` joins the declaration keywords (a bare `fx x ring` document IS a
+  vfx bank); the sfx signature matches `sfx`/`cue` lines; and the brief
+  guesser has sfx hints of its own with "sound effect" resolved BEFORE
+  scoring so the vfx hint word "effect" can never steal a sound brief.
+  The regression suite walks 23 shapes: every declaration spelling,
+  bare-statement banks, example params and statements, models with
+  inline sfx/fx, cross-asset references, and the brief guesses.
+* **MODELS REUSE THE WORKSPACE'S BANKS.** compile_source now takes the
+  workspace's bank vocabulary (storage collects every bank asset's
+  resolved fx/sfx on each compile), so an event's `fx=slam_shock` may
+  name an effect that lives in a BANK ASSET - it compiles, and the mesh
+  payload MERGES the bank's own numbers in (with fxSources/sfxSources
+  provenance saying which bank each name came from). The viewport fires
+  the real thing. A typo still errors; a bank name never does. The
+  /api/prompt route tells the model AI which effects and cues exist
+  ("prefer an existing one over re-inventing it") and tells bank AIs
+  the workspace's model names so example= names a real asset.
+* **THE EXPLAINED SOURCE** (`ui/js/101-source-annotations.js`). The
+  committed HEAD well gains a SOURCE / EXPLAINED toggle (persisted).
+  EXPLAINED keeps the full colouring and adds, per line: a small type
+  badge, a hover tooltip, and a click-to-open translation - parameters
+  in plain numbers ("8 × 12 × 4 px", "90° left (Y)", "t=0.3s"), and
+  cross-references: an event's row names the fx and sfx it fires and
+  WHICH BANK they came from; an effect's row says which clip's event
+  fires it (or that nothing does); a bank's declaration row carries its
+  example model. Default: CLOSED, exactly as asked; EXPAND ALL /
+  COLLAPSE ALL for the impatient. Purely decorative - nothing in the
+  compile path reads it.
+* **THE KEYFRAME CRASH IS A DIAGNOSTIC.** `key t=0.2 rot=(0,90,0)` with
+  no bone now says "keyframe has no bone - say which joint it moves"
+  with a fix example, instead of dying with AttributeError; the
+  suggester is None-safe everywhere.
+* **THE STAGE REBUILD IS RE-ENTRANT.** The bank display awaits a second
+  fetch (the example model), so two overlapping rebuilds could
+  interleave and drop a stale display onto a new asset's stage. Every
+  rebuild owns a generation number; an await that resolves after a
+  newer rebuild started simply stops.
+
+### Verified
+
+* `node --check` on every module in `ui/js/` - clean, including the new
+  101 module.
+* `checks/verify_v36_banks_and_annotations.py`: 23 parser/detection
+  assertions (declaration spellings, example capture, brief guesses,
+  the keyframe diagnostic, library-resolved fx refs), a live server
+  boot, and the 15-step end-to-end walk (create model, compile bank
+  with example, example resolution in the mesh payload, cross-asset fx
+  compile + merged defs + provenance, prompt vocabulary, lint).
+* Browser evidence (`docs/round_2026_12_16_5_*.png`): the press model
+  on stage as foundry_fx's example (no warning panel); the emitter
+  stand-in for an example-less bank; the waveform totem for a sound
+  bank (mid-pulse); the EXPLAINED source with cross-referenced
+  annotations open.
+
+## 2026.12.16-4 — the error center, and every error becomes usable
+
+### The problem this version is about
+
+The operator's requests, verbatim in substance:
+
+> "the error handling, it's kind of good but at the same time really
+> bad... there is the error notification showing what the error is,
+> but it is ineffective in the sense that I am unable to use it... I'm
+> unable to even select it with my mouse... there's no copy button...
+> It just shows up for 5 seconds. It's just like a decoration. But in
+> reality those errors are key to making sure that the AI on the next
+> iteration is able to fix that... it needs its own dedicated panel in
+> which it shows, it doesn't go away until the user clicks a button to
+> minimize it... and it has a button to copy it... I needed so that
+> this is applied to ALL error handling, so none should just be that
+> notifications... I'm able to copy it and then I'm able to direct back
+> to where the error is coming from and I'm able to put the response,
+> the fixed response on there... a history of errors... where is it
+> coming from and how am I able to fix it."
+
+Plus, in the same breath: the source editor "is not utilizing the Y
+axis properly", a dim/shadow look struck the wrong areas (the COMMITTED
+one may read dim, the editable one must be bright, and pasting a
+settings reply must never inherit the dim), the colouring "doesn't
+cover all of the inputs", the tab system "sometimes just doesn't go
+onto the list of tabs properly" (folder settings especially) and "if
+it's even possible, just save it - I want to refresh and those tabs
+stay open", the history is "very messy" (a paste glyph rendering as
+literal text, no grouping, no filters), the changelog "is just one
+whole long text" instead of versions you can pick and fold, the
+controls need a place where "E does what" and can be changed, and the
+scene stage "can't release" a grabbed item that "keeps going far away"
+(no arena), with no way to rotate and a save/timeline view leaking raw
+JSON ("this value equals 16").
+
+### What was actually happening
+
+Errors died as 3.2-second toasts: unselectable, uncopiable, forgettable
+- and window.onerror / unhandledrejection never surfaced at all. The
+settings appliers reported into the same void. The source editor's
+syntax mount replaced the flexible textarea with a block wrapper, so
+the editor stopped growing with its rail; a highlighter failure would
+have left transparent glyphs (invisible text) instead of a fallback;
+and several JSON paste surfaces (batch customize, batch mapping, plan
+paste, batch-fix answer, session plans, prompt palette) were never
+mounted at all. Tabs: only MINIMIZED tabs survived a reload, the
+settings tab re-opened the bare relay dialog instead of the settings
+PAGE at its scope, several runtime windows had no safe opener (so a
+restored chip died as TAB UNAVAILABLE), and the chip title fallback
+grabbed whatever bold text came first - the "text tab". History was one
+flat undifferentiated list with a broken glyph. The changelog poured
+230 KB through one markdown pass. Scene drags began on pointerDOWN with
+no threshold, no per-event bound, no arena and no way to let go. The
+timeline rendered step targets with JSON.stringify.
+
+### What was built
+
+* **THE ERROR CENTER** (`ui/js/99-error-center.js` - the new tail module
+  before boot). A docked drawer, bottom-right, above the dock: an error
+  SLIDES IT OPEN and it STAYS OPEN until the operator minimizes it. No
+  timer kills an error again. Every entry carries: the full detail in a
+  SELECTABLE monospace block, WHEN, WHERE (the surface it surfaced on,
+  captured from the topmost open window), and doors - COPY (title +
+  time + source + detail, formatted for an AI), GO TO SOURCE (reopens
+  the window it came from), PASTE A FIX (surfaces that round-trip
+  provide their own door; the settings AI wells re-open themselves,
+  scroll into view and focus the paste box), DISMISS (explicit, per
+  entry, into HISTORY). History keeps the last 100 in localStorage and
+  is searchable; every history entry can still be copied or revisited.
+  COPY ALL hands over every visible error at once. MUTE stops the
+  auto-open (errors still land; the badge still counts).
+* **COVERAGE IS TOTAL BY CONSTRUCTION.** `toast(..., 'err')` is wrapped,
+  so every error site the studio already has feeds the center with zero
+  per-caller work; 'warn' notes land in history silently;
+  window.onerror and unhandledrejection land too. Duplicate bursts
+  collapse into one entry with a count. The settings whole-document
+  applier and the inline AI paste wells upgrade their reports with real
+  sources (`settings · animLock @ dir:mobs`), a GO TO SOURCE that
+  reopens the settings page at that scope, and a PASTE A FIX that
+  reveals their own well - "the paste is still in the box, untouched".
+* **THE SOURCE EDITOR USES ITS COLUMN.** A wrap that replaced a
+  flexible textarea now carries `db-stretch` (flex: 1 1 auto + the
+  textarea back to flex), so the SOURCE editor grows with the rail
+  instead of sitting 220px above empty space; small paste wells are
+  untouched. The VISIBILITY GUARANTEE: a highlighter failure now falls
+  back to escaped plain text - the worst case is monochrome code the
+  operator can read, never invisible text. The COMMITTED HEAD well reads
+  dim by design (grey tokens, muted gutter, dashed divider) while the
+  working draft stays bright - dim means "view only", exactly the
+  semantic the operator asked for. Six more paste surfaces are mounted
+  (`data-db-lang="json"`): batch customize, batch mapping, plan paste,
+  batch-fix answer, session next-plan, prompt palette.
+* **TABS THAT SURVIVE AND COME BACK.** Tabs that were simply OPEN when
+  the page closed now return after a reload as dormant chips in the bar
+  (one click restores each; never a wall of auto-opened modals) - the
+  preference is the settings page's new RESTORE TABS toggle. The
+  settings tab re-opens through `openSettingsTab`, which lands on the
+  settings PAGE at the scope the operator last edited. Five runtime
+  windows gained safe openers (versions, action matrix, history log,
+  import ledger, batch workshop) plus CONTROLS, so a restored chip can
+  no longer die as TAB UNAVAILABLE. The title fallback prefers a real
+  heading, then a `*-title` element, capped at 30 chars - no more
+  unnamed "text tabs"; four runtime windows gained proper chip names.
+* **THE TIDY JOURNAL.** History rows are grouped by day (TODAY /
+  YESTERDAY / the date), every row carries a colour-coded kind chip and
+  a matching left rail, and a filter row narrows by text, by kind
+  (multi-toggle chips) and by applied/undone. The intake row's broken
+  `paste` glyph (rendered as literal text) is now `content_paste`.
+* **THE CHANGELOG AS VERSIONS.** The markdown is cut on its `##`
+  headings: one collapsible card per version, a chip strip to pick one
+  (ALL expands everything), the CURRENT BUILD highlighted, tagged
+  "THIS BUILD" and expanded first. Quote lines render as quotes.
+* **THE CONTROLS PANEL** (`ui/js/100-controls.js`): every key and mouse
+  gesture on one page, grouped (GLOBAL / LIBRARY / SCENE MODE /
+  VIEWPORT / TEXT), searchable - and the scene keys are REMAPPABLE
+  (REBIND: press a key, it stores and works at once; RESET restores).
+  Bindings live in `designbridge.keys.v1`; `dbKeyFor()` is the one
+  reader. Reachable from the command palette and the scene panel's
+  "all controls" link; it joins the window system as a tab like every
+  popup.
+* **THE SCENE STAGE RELEASE CONTRACT.** A click SELECTS; the drag starts
+  only after 6px of movement, so nothing teleports onto the cursor.
+  One pointer event can move an item at most 30 units, so a
+  grazing-angle raycast can never fling it ("it keeps going far away").
+  The ARENA: a settable radius (default 150, persisted per browser,
+  input + SET in the scene panel) with a visible amber boundary ring on
+  the floor; drags, nudges and typed positions all clamp to it.
+  Clicking empty floor releases the selection; ESC releases the drag or
+  drops the selection. Rotation exists where you are: Q/E turn the
+  selected item (Shift = 5°), plus ↺/↻ buttons beside the
+  turn field; arrows nudge; +/- scale; DEL removes - all documented in
+  CONTROLS, all remappable.
+* **MULTI-PLACE in the scene picker**: MULTI ticks cards (green check
+  badges), the bar counts them, PLACE ALL drops every ticked asset in
+  one go - "loading multiple models at the same time" as a picker mode
+  instead of a click-per-asset marathon.
+* **THE JSON LEAK FIXED.** A timeline step aimed at a single number used
+  to read `to {"value":16} over 2s`; the detail renderer now says
+  `to 16` (or `to 4, 0, 9` for a vector) - no raw JSON in the
+  operator's face.
+
+### Verified
+
+* `node --check` on every module in `ui/js/` - clean, including the two
+  new ones.
+* `checks/verify_v35_error_center_and_controls.py` walks the wiring:
+  module registration in index.html, the toast wrap, the drawer's doors,
+  the tab restore path, the arena clamp, the remap store, and the
+  build-stamp / BUILD_ID / CHANGELOG-head triple match, plus a live
+  server boot and health check.
+* Browser evidence (`docs/`, `download/round_2026_12_16_4_evidence/`):
+  the drawer open with entries + COPY / GO TO SOURCE / DISMISS and
+  selectable detail; the GO TO SOURCE door reopening the settings page;
+  the versioned changelog with its chip strip; the grouped, filtered
+  history; the CONTROLS panel; the scene stage's arena + MULTI picker
+  with ticked cards; the restored-tab chips after a reload; the source
+  editor filling its column.
+
+## 2026.12.16-3 — the manual packer (many manuals, one prompt, one way)
+
+### The problem this version is about
+
+The operator's request, verbatim in substance:
+
+> "Make sure we have the feature to copy the prompts for anything
+> related to the GENERATION of something - so the prompt can be given
+> to an AI so it generates the correct syntax. It should be PURELY for
+> guiding how to create the model or how to create texture and stuff.
+> This should be SEPARATE from the main edit and input cassette thing
+> on the left panel - its own prompt panel where you can select a bunch
+> of things to include, like manuals for multiple things, combined into
+> ONE prompt that includes everything requested. We assume the user's
+> AI already knows the context, so the system shouldn't expect anything
+> in return. And make sure there's a prompt and JSON for the MOVING of
+> items - searching 'moving' or 'move' finds nothing related to the
+> cut/copy-by-JSON feature."
+
+### What was actually happening
+
+Every prompt surface in the studio was a ROUND TRIP: the shelf copies a
+prompt, the AI answers, and the answer goes back through a paste door.
+There was no way to say "here is the reference material, full stop" to
+an AI chat that already has the context. And the complaint about
+"move"/"moving" was accurate: the clipboard feature (Ctrl+C / Ctrl+X /
+Ctrl+V for assets and folders - where cut+paste MOVES and copy+paste
+duplicates, plus the `/api/assets/move`, `/api/assets/copy` and
+`/api/folders/move` JSON endpoints) existed since 2026.12.5-2, but no
+prompt anywhere taught it, and no prompt surface matched those search
+words.
+
+### What was built
+
+* **THE MANUAL PACKER** (`ui/js/98-prompt-panel.js`, its own modal -
+  deliberately NOT part of the left slab's build loop or the input
+  cassette). Tick the manuals to combine - each is a row, so STYLES and
+  ANIMATIONS are included or left out exactly as asked - plus an
+  optional operator note that rides at the very end. ONE combined
+  prompt comes out, with a live `N manual(s) · X chars · ~Y tokens`
+  count, a READ preview, and one big COPY button.
+* **ONE-WAY BY DESIGN.** The panel has no reply box and no paste door;
+  its header says so (`ONE-WAY · NOTHING COMES BACK`), the copied
+  prompt's own header tells the receiving AI the same, and no code path
+  accepts an answer to it.
+* **THE MANUAL REGISTRY** (`studio/prompt_manuals.py`): 16 context-free
+  manuals in 4 groups - FOUNDATIONS (system briefing, brief writing,
+  lighting & units, feature briefing), ASSET GRAMMARS (models, props,
+  textures, structures, flora & botany, sound banks, vfx), MOTION &
+  LOOK (animations & clips, styles & locks), THE LIBRARY & WORLDS
+  (MOVING/CUT/COPY, world ops, every-JSON tools). Every text is re-used
+  from the same single sources the round-trip prompts use - the world
+  vocabulary was split into `world_vocab_block()` so there is still
+  exactly one copy of it - so a manual can never drift from the real
+  prompt.
+* **THE MOVING MANUAL, closing the search gap.** A complete reference
+  for moving items: the keyboard contract (cut+paste = move,
+  copy+paste = duplicate, folders whole, Ctrl+Z undoes), the three JSON
+  endpoints with their exact request/reply shapes, and the plan ops
+  (`folder`, `move`, `copy`, `move_folder`, `rename`) an AI answers
+  with. Its keywords - move, moving, relocate, reorganize, transfer,
+  cut, copy, paste, clipboard - make it findable by the words the
+  operator actually typed.
+* **THREE DOORS, ALL LEADING OUT.** The PROMPTS tab card (violet, next
+  to the shelf), a shelf row whose text names "moving items (cut /
+  copy / move by JSON)" so the shelf's own search matches "move" and
+  "moving", and a command-palette entry. The selection and note persist
+  in localStorage; ticking a row repaints that row only, so the scroll
+  position never jumps (the 12.16-2 lesson).
+* **API**: `GET /api/manuals` (the registry with honest per-manual
+  sizes), `POST /api/manuals/build` (ids + note -> one prompt, with a
+  section manifest and the char/token counts).
+
+### Verified
+
+* `python -m py_compile` clean on the touched modules; `node --check`
+  clean on the touched JS.
+* Live server: `/api/manuals` lists 16 manuals; `/api/manuals/build`
+  combines in registry order, includes the moving JSON endpoints
+  verbatim, and rejects an empty selection with a 400.
+* Browser: the panel opens from all three doors, "move" and "moving"
+  in its filter find the moving manual, styles/animation tick in and
+  out, the combined prompt copies, and the shelf search matches the
+  packer row for "move"/"moving".
+* The full cache-bust chain bumped together (`?v=2026.12.16-3` on every
+  script and the stylesheet, `DB_BUILD`, the header build stamp), per
+  the 12.16-2 rule.
+
+## 2026.12.16-2 — the clip picker keeps the wheel (scroll and click, fixed)
+
+### The problem this version is about
+
+The operator's report, verbatim:
+
+> "IM UNABLE TO SCROLL TO THE LIST OF ANIMATIONS BECAUSE IT'S NOT
+> FOCUSED ON THEM — THE SCROLL FUCKING ZOOMS IN AND OUT. Make sure that
+> when I open the popup thing it should be able to interact with the
+> scroll properly and click properly."
+
+### What was actually happening
+
+The clip picker (`82-clip-picker.js`, the popup behind every animation
+door: the dock's clip chip, the scene actor's picker, the world's
+placed-asset picker) opened fine — and then committed suicide on the
+first wheel tick:
+
+1. The popup's root is its own scroll container
+   (`overflow-y-auto`, `max-h 62vh`), so wheeling over the rows
+   scrolled the list one notch. So far, correct.
+2. But `scroll` events don't bubble — and the picker had registered
+   its "the page moved, close so the popup doesn't drift" listener on
+   `window` with **capture: true**, which sees scroll events from
+   EVERY element, including the popup itself. One notch of list
+   scrolling = "the page moved" = the popup closed itself, instantly.
+3. The popup had opened upward from the dock chip, so it was sitting
+   over the 3D viewport. The moment it closed, the cursor was over the
+   bare stage — and every further wheel tick hit the viewport's zoom
+   handler. Scroll the list → popup vanishes → camera zooms in and
+   out. Nothing was "focused on the animations" because the list kept
+   destroying itself, and clicks died with it (the popup was gone
+   before there was anything left to click).
+
+### The fix (three layers, one promise: the open popup owns the wheel)
+
+* **THE SELF-SCROLL GUARD** (`82-clip-picker.js`). The capture-phase
+  scroll listener stays — a scroll of the page or of the panel an
+  anchor lives in still closes the popup (a fixed popup whose chip
+  scrolled away is litter) — but a scroll whose target is INSIDE the
+  popup is the list being used, and it is ignored. Scrolling the list
+  can no longer close the list.
+* **THE POPUP TAKES FOCUS ON OPEN** (`82-clip-picker.js`). The root
+  gets `tabIndex=-1` and focus when the picker opens, so the wheel AND
+  the keyboard (arrows, PgUp/PgDn, Home/End) drive the clip list —
+  input ownership without a focus ring. This is the literal "it's not
+  focused on them" complaint, answered.
+* **OVERSCROLL CONTAINMENT** (`studio.css`, `#clip-picker-pop`).
+  `overscroll-behavior: contain` means a wheel that runs past the top
+  or the bottom of the list stops there; the scroll never chains to
+  whatever sits under the popup, so the stage behind it never sees a
+  single tick of it.
+
+### The belt-and-braces behind it
+
+* **ONLY THE STAGE'S OWN SURFACE ZOOMS** (`05-stage-core.js`). The
+  viewport's wheel handler now zooms only when the wheel actually
+  started on the bare viewport or its canvas — a wheel that started on
+  any overlay mounted inside the stage (now or in any future round)
+  belongs to that overlay, not the camera. The clip picker lives
+  outside the viewport so this guard is not what fixes it — it is the
+  promise that the class of bug cannot come back through the front
+  door.
+* **CACHE BUSTING, ALL THE WAY** (`ui/index.html`). Every `<script>`
+  tag and the stylesheet now carry `?v=2026.12.16-2`. The 12.16-1
+  round shipped edited JS files under the old `?v=2026.12.15-4`
+  query, which meant a browser could serve the previous round's cached
+  JS for a freshly unzipped bundle — exactly the "I'm reading about a
+  fix that isn't in my page" trap the build-stamp tooltip warns about.
+  The whole chain bumps together from now on.
+
+### Verified
+
+* Wheel over the open popup: the list scrolls, the popup stays open,
+  the camera does not move (`e.defaultPrevented` false for a wheel
+  dispatched on the popup; the viewport handler never runs).
+* Wheel on the bare viewport: zoom still works exactly as before
+  (`e.defaultPrevented` true from the viewport's own handler).
+* Scroll of a panel that is NOT the popup (the old close-on-drift
+  behaviour): the popup still closes — the guard only exempts the
+  popup's own list.
+* Click a row: the clip is picked, the chip names it, the popup
+  closes. Escape and outside-pointerdown still close it.
+
 ## 2026.12.16-1 — the ask row, the unmapped updater, the complete world view, and split-file copies
 
 ### The problem this version is about

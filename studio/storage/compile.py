@@ -30,6 +30,24 @@ from studio.styles import check_style, check_unknown_keys, normalize_style, styl
 from studio.util import now_hhmm, now_iso, safe_slug
 
 
+def _av_counts(result) -> dict:
+    """(2026.12.16-7) {av: {bones, clips, fx, sfx}} off the compiled doc -
+    the numbers the model cards badge. Non-model tracks get an empty dict
+    and the cards simply show nothing."""
+    try:
+        doc = getattr(result, "doc", None)
+        if getattr(result, "kind", "") not in ("model", "prop") or doc is None:
+            return {}
+        bones = getattr(doc, "bones", None) or {}
+        anims = getattr(doc, "anims", None) or {}
+        fx = getattr(doc, "fx", None) or {}
+        sfx = getattr(doc, "sfx", None) or {}
+        return {"av": {"bones": len(bones), "clips": len(anims),
+                       "fx": len(fx), "sfx": len(sfx)}}
+    except Exception:
+        return {}
+
+
 class CompileMixin:
     """The compile + save doors."""
     """Compile + commit pipeline and artifacts."""
@@ -98,8 +116,14 @@ class CompileMixin:
         stamped with a hardcoded "compiled cleanly" report. compile_source()
         strips the sentinels itself and always runs the real compiler, so a
         broken design now says so and carries the real diagnostics.
+        (2026.12.16-5) The workspace's bank vocabulary rides along, so a
+        model's events may reference fx/sfx that live in bank assets.
         """
-        return compile_source(dsl, style)
+        try:
+            library = self._library_compile_map()
+        except Exception:
+            library = None
+        return compile_source(dsl, style, library=library)
 
 
 
@@ -506,7 +530,10 @@ document arrives, so a document that fails here fails there too.
                 "time": now_hhmm(), "status": status, "note": note,
                 "bounds": bounds, "struct": struct,
                 "anim": anim, "errors": errors,
-                "params": {}, "report": report, "dsl": dsl, "thumbnail": thumb_url,
+                # (2026.12.16-7) THE AUDIOVISUAL COUNTS ride the commit's
+                # params, so the library cards can badge BONES / CLIPS / FX /
+                # SFX without fetching a mesh payload per row.
+                "params": _av_counts(result), "report": report, "dsl": dsl, "thumbnail": thumb_url,
             }
 
             conn.execute(
@@ -516,7 +543,12 @@ document arrives, so a document that fails here fails there too.
                 (
                     new_id, project_id, seq, tag, target_branch, proj["head_commit_id"],
                     commit_obj["time"], status, note, commit_obj["bounds"], commit_obj["struct"],
-                    commit_obj["anim"], errors, "{}", report, dsl, thumb_url, ts,
+                    # (2026.12.16-7) the audiovisual counts ride every
+                    # commit - this insert hardcoded "{}" like the first-
+                    # commit one did.
+                    commit_obj["anim"], errors,
+                    json.dumps(commit_obj.get("params") or {}),
+                    report, dsl, thumb_url, ts,
                 ),
             )
             conn.execute(

@@ -10,6 +10,41 @@
 'use strict';
 
   /* =====================================================================
+   * (2026.12.16-7) THE STUDIO AUDIO ENGINE - one shared AudioContext.
+   *
+   * "Web Audio AudioContext initializes in suspended state" - browsers
+   * only let audio start after a user gesture, and the old code created
+   * its context lazily at PLAY time, so the FIRST cue of a session (the
+   * one that proved the bank worked) was routinely swallowed. The
+   * context is a singleton now, RESUMED ON THE FIRST POINTERDOWN OR
+   * KEYDOWN of the session, before any cue tries to use it - so the
+   * first PLAY is heard, not lost. Everything below (blips, cues, the
+   * bank transport) reads the same ctx.
+   * ===================================================================== */
+  window.StudioAudio = (() => {
+    let ctx = null;
+    function ensure() {
+      try {
+        if (!ctx) {
+          const AC = window.AudioContext || window.webkitAudioContext;
+          if (!AC) return null;
+          ctx = new AC();
+        }
+        if (ctx.state === 'suspended') ctx.resume();
+      } catch { ctx = null; }
+      return ctx;
+    }
+    // The unlock: the first gesture anywhere in the studio warms the
+    // context, so the first cue is never the sacrificed one.
+    const unlock = () => { ensure();
+      window.removeEventListener('pointerdown', unlock);
+      window.removeEventListener('keydown', unlock); };
+    window.addEventListener('pointerdown', unlock);
+    window.addEventListener('keydown', unlock);
+    return { ensure, get ctx() { return ctx; } };
+  })();
+
+  /* =====================================================================
    * THE FX ENGINE
    *
    * The DSL describes effects by intent - "a ring of dust, sandy, half a
@@ -175,6 +210,9 @@
      * The compiler validated the numbers; these turn them into motion.
      * Sizes are in stage units (~voxels), speeds in units/second. */
     function spawnFx(def, pos, dirOverride) {
+      // (2026.12.16-5) the vfx emitter on stage flares when an effect
+      // fires - stage clicks, PLAY ALL and events all pass here.
+      if (window.__fxPulse) { try { window.__fxPulse(def); } catch {} }
       if (!fxOn) return;
       init();
       if (!inited) return;
@@ -429,7 +467,8 @@
     function blip(type) {
       if (!sfxOn) return;
       try {
-        actx = actx || new (window.AudioContext || window.webkitAudioContext)();
+        actx = window.StudioAudio ? StudioAudio.ensure() : actx;
+        if (!actx) return;
         if (actx.state === 'suspended') actx.resume();
         const cfg = BLIP[type] || [500, 'sine', 0.06, 0.045];
         const o = actx.createOscillator(), g = actx.createGain();
@@ -521,7 +560,8 @@
     function playCue(type, name, speed) {
       if (!sfxOn) return;
       try {
-        actx = actx || new (window.AudioContext || window.webkitAudioContext)();
+        actx = window.StudioAudio ? StudioAudio.ensure() : actx;
+        if (!actx) return;
         if (actx.state === 'suspended') actx.resume();
         const nm = String(name || '').toLowerCase();
         // A CUSTOM cue (authored with the sfx statement) beats the
@@ -546,9 +586,12 @@
      * No audio files, no loading, no licensing - numbers to sound. */
     function playSfxDef(def, speed) {
       if (!sfxOn || !def) return;
+      // (2026.12.16-5) the sfx totem on stage jumps when a cue plays -
+      // the bank's own display reacts to its own sound.
+      if (window.__bankPulse) { try { window.__bankPulse(def); } catch {} }
       try {
-        actx = actx || new (window.AudioContext || window.webkitAudioContext)();
-        if (actx.state === 'suspended') actx.resume();
+        actx = window.StudioAudio ? StudioAudio.ensure() : actx;
+        if (!actx) return;
         const sp = Math.max(0.25, Math.min(4, +speed || 1));
         const d = def || {};
         const dur = Math.max(0.01, Math.min(4, (+d.dur || 0.2) / sp));

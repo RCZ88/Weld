@@ -35,6 +35,13 @@ studio/
     artdir.py             palettes and scoped style locks
     meta.py               per-asset meta, block plan, animation merges
     exports.py            exports, zips, mesh json, LLM relay
+    scopebatch.py         (2026.12.16-7) the SCOPE & BATCH audits + the
+                          dependency-ordered folder compile
+  telemetry.py            (2026.12.16-7) compile telemetry: fx filmstrips
+                          + particle/luma ceilings, sfx dBFS + envelopes
+  vfxbank.py / soundbank.py
+                          the bank grammars: showcase directives, compound
+                          groups + layers, bolt/ribbon, the shared params
   http_api.py             every /api route + static file serving
 ```
 
@@ -61,7 +68,15 @@ stage (`05`–`09`), library views (`15`, `38`–`44`), the runbook door
 system with a recipe per fx kind, camera shake for `camera` events,
 synthesized cue blips for `sfx` events, and the fired-event log. It speaks
 through the global `VFX`; the playback engine in `05-stage-core.js` fires
-events as the playhead crosses them and renders the scrubber markers.
+events as the playhead crosses them (scrub crossings included) and renders
+the scrubber markers. `window.StudioAudio` (same file) is the singleton
+AudioContext, resumed on the session's first gesture.
+
+The 2026.12.16-7 modules: `102-bank-tab.js` (the BANK tab, the transport
+bar, the showcase demo, the audiovisual drawer), `103-clip-hover.js` (the
+detached clip mini-preview), `104-scope-batch.js` (the SCOPE & BATCH
+view), `105-history-calendar.js` (the HIST activity calendar),
+`106-quality-strip.js` (the header's CX/WT strip).
 
 ## Endpoints worth knowing
 
@@ -75,9 +90,16 @@ Everything the UI calls is in `http_api.py`. The newer ones:
 | `POST /api/slotmap/prompt` | the colour→texture prompt — always the multi-asset v2 shape, scoped by the ask |
 | `POST /api/slotmap/preview` / `apply` | validate (or write) colour bindings, one asset or many |
 | `POST /api/jsonpick/prompt` | which-assets-to-export JSON prompt (built server-side now) |
+| `GET /api/manuals` | (2026.12.16-3) the Manual Packer's registry: every context-free reference manual (incl. MOVING/CUT/COPY) with its honest size, grouped for the panel |
+| `POST /api/manuals/build` | (2026.12.16-3) combine the ticked manuals + an optional operator note into ONE one-way prompt — no door accepts a reply to it |
 | `POST /api/animate/prompt` | the clips-only prompt: real bones, existing clips and fx, the combat syntax (events, eases, fx kinds) |
 | `POST /api/animate/apply` | merge clips (+ events + fx lines) into the head revision, geometry untouched |
 | `GET /api/export/<pid>/<cid>/cues` | the event cue sheet (`_cues.json`) for audio banks and gameplay code |
+| `GET /api/shape/controls?folder=` | (2026.12.16-7) the resolved shape budget for a folder + the scope ladder that produced it (the header quality strip) |
+| `POST /api/scope/audit` | (2026.12.16-7) the four folder audits (slotmaps / animations / vfx & sfx policy / style budget) for a folder + depth — read only |
+| `POST /api/scope/compile` | (2026.12.16-7) COMPILE SCOPE: every asset under the folder re-verified in dependency order (textures -> banks -> geometry), in place |
+| `POST /api/textures/import` | (2026.12.16-7) the AI's texture door: name + folder + base64 PNG (+ optional material/emissive PNGs); the material map auto-derives from luminance when omitted |
+| `GET /api/query` | (2026.12.16-7) the temporal operators: `modified_within_days`, `created_within_days`, `date_from/to`, `folder`+`depth`, `kind` lists, `sort_by=updated_at_desc` |
 
 ## Regeneration checks
 

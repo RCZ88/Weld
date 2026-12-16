@@ -96,6 +96,89 @@
   }
 
   let slotTrace = [];
+  /* (2026.12.16-6) THE APPLY REPORT. applySlotTextures used to work in
+   * total silence: it filled a trace array nobody read, so when a binding
+   * did not match any colour the model actually wears, the stage just
+   * stayed flat and NOTHING said why - "it doesn't show any logs or show
+   * any progress or show what maps to which". The report answers all
+   * three: how many colours are bound, how many triangles got textured,
+   * and - the case that matters - when bindings exist but NONE matched,
+   * it says the model's real colours out loud so the fix is obvious. */
+  function slotApplyReport() {
+    const m = state.mesh || {};
+    const st = m.slotTextures || {};
+    const drops = m.slotDrops || [];
+    const boundKeys = Object.keys(st);
+    const parts = slotTrace.filter(t => t && t.part);
+    const mappedParts = parts.filter(t => (t.mapped || 0) > 0);
+    const totalMats = parts.reduce((n, t) => n + (t.mapped || 0), 0);
+    // The colours the model actually wears, from the vertex colours the
+    // trace's parts carried: read them off the payload's groups? The
+    // payload has no colour list, but /api/slots does - the report hands
+    // the caller enough to explain itself, and slotInfo carries the rest.
+    return {
+      hasBindings: boundKeys.length > 0,
+      bindings: boundKeys,
+      drops,
+      parts: parts.length,
+      mappedParts: mappedParts.length,
+      texturedMaterials: totalMats,
+      applied: totalMats > 0,
+      trace: slotTrace.slice(),
+    };
+  }
+  window.slotApplyReport = slotApplyReport;
+
+  /** The report, SAID OUT LOUD. Called after every stage build so the
+   *  operator sees what the mapping did - a quiet ok toast when textures
+   *  applied, an error-center entry when bindings exist but matched
+   *  nothing (the actual reason "it never applies": the bound hex is not
+   *  a colour the model wears). */
+  function reportSlotApply() {
+    const r = slotApplyReport();
+    if (!r.hasBindings) return r;                    // nothing bound - nothing to say
+    if (r.applied) {
+      const names = r.bindings.map(h => (state.mesh.slotTextures[h] || {}).name)
+        .filter(Boolean);
+      toast('TEXTURES ON',
+        `${r.mappedParts} of ${r.parts} part(s) textured · ${names.slice(0, 4).join(', ')}`
+        + (names.length > 4 ? ` +${names.length - 4}` : '')
+        + (r.drops.length ? ` · ${r.drops.length} binding(s) dropped` : ''), 'ok');
+      return r;
+    }
+    // Bindings exist, nothing applied. THE answer the operator was owed.
+    const slots = (state.slotInfo && state.slotInfo.slots) || [];
+    const wears = slots.slice(0, 6).map(sl => `${sl.hex} (${sl.count} box/es)`)
+      .join(', ') || 'see the TEXTURE MAP card';
+    const boundList = r.bindings.map(h => {
+      const drop = r.drops.find(d => d.hex === h);
+      return drop ? `${h} → '${drop.name}' (texture missing!)`
+                  : `${h} → ${(state.mesh.slotTextures[h] || {}).name || '?'}`;
+    }).join(' · ');
+    const detail =
+      `${r.bindings.length} texture binding(s) exist, but NONE of this model's colours match them - ` +
+      `so nothing was textured.\n\n` +
+      `THE MODEL WEARS: ${wears}\n` +
+      `THE BINDINGS NAME: ${boundList}\n\n` +
+      `THE FIX: bind one of the colours the model actually wears - open the TEXTURE BINDINGS ` +
+      `modal (its COLOURS ON THIS ASSET row offers them as one-click chips), or set the model's ` +
+      `box colours to the bound hexes.`;
+    // Straight into the error center (which opens itself): the toast
+    // wrapper would push a SECOND, thinner entry - one entry with the
+    // whole answer is the contract.
+    if (window.errorCenter) {
+      try {
+        window.errorCenter.report({
+          title: 'TEXTURES DID NOT APPLY',
+          detail,
+          source: 'texture bindings',
+        });
+      } catch {}
+    }
+    return r;
+  }
+  window.reportSlotApply = reportSlotApply;
+
   function applySlotTextures() {
     slotTrace = [];
     if (!HAS3D || !assetRoot) { slotTrace.push({ stop: 'no3d', HAS3D, root: !!assetRoot }); return; }

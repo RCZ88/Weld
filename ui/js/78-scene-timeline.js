@@ -427,8 +427,19 @@
 
   function sceneTLStepDetail(s) {
     switch (s.do) {
-      case 'move': case 'rotY': case 'scale':
-        return `to ${JSON.stringify(s.to)} over ${s.dur || 0}s ${s.ease || 'smooth'}`;
+      /* (2026.12.16-4) `to` used to be printed with JSON.stringify, so a
+       * step aimed at a single number read as: to {"value":16} over 2s —
+       * raw JSON leaking into the operator's face. Now it reads like a
+       * sentence: "to 16", "to 4, 0, 9", whatever the step actually says. */
+      case 'move': case 'rotY': case 'scale': {
+        const t = s.to;
+        const val = (t && typeof t === 'object')
+          ? (t.value !== undefined ? String(t.value)
+            : ['x', 'y', 'z'].map(a => t[a]).filter(v => v !== undefined).join(', ')
+              || JSON.stringify(t))
+          : String(t);
+        return `to ${val} over ${s.dur || 0}s ${s.ease || 'smooth'}`;
+      }
       case 'clip': return `clip "${s.clip}"`;
       case 'fx': return Array.isArray(s.at) ? `at ${s.at.join(',')}` : `at ${s.at}`;
       case 'sfx': return `"${s.name}"`;

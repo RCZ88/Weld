@@ -160,7 +160,65 @@
 
   /* ------------------------------------------------------------------ *
    * Selection + drag on the floor
+   * ------------------------------------------------------------------ *
+   * (2026.12.16-4) THE RELEASE CONTRACT. The old drag started the
+   * instant an item was clicked and followed the pointer forever -
+   * "when I click on something, it stays on my mouse pointer and I am
+   * unable to release it", and one grazing-angle raycast swept it
+   * hundreds of units away. Now:
+   *   - a click SELECTS; the drag begins only after the pointer moves
+   *     6px while held, so nothing teleports onto the cursor;
+   *   - one pointer event can move the item at most SCENE_MAX_STEP
+   *     units, so a bad raycast can never fling it;
+   *   - the item is clamped to the ARENA (a settable radius with a
+   *     visible boundary ring), so nothing can be dragged to infinity;
+   *   - clicking EMPTY FLOOR releases the selection (Esc does too),
+   *   - Esc also drops an in-flight drag where it is.
    * ------------------------------------------------------------------ */
+  const SCENE_DRAG_THRESHOLD = 6;    // px the pointer must travel to start a drag
+  const SCENE_MAX_STEP = 30;         // units one pointer event may move an item
+
+  /* THE ARENA - "we can set a limit on how big the arena is for us to
+   * place these models so that they don't go too far." A radius in
+   * stage units, remembered per browser; a ring on the floor shows it. */
+  let sceneArenaRing = null;
+  function sceneArenaRadius() {
+    try {
+      return Math.max(20, parseFloat(localStorage.getItem('designbridge.scene.arena')) || 150);
+    } catch { return 150; }
+  }
+  function setSceneArenaRadius(v) {
+    const lim = Math.max(20, Math.min(2000, parseFloat(v) || 150));
+    try { localStorage.setItem('designbridge.scene.arena', String(lim)); } catch {}
+    rebuildSceneArenaRing();
+    return lim;
+  }
+  function sceneClampToArena(obj) {
+    if (!obj) return;
+    const lim = sceneArenaRadius();
+    obj.position.x = THREE.MathUtils.clamp(obj.position.x, -lim, lim);
+    obj.position.z = THREE.MathUtils.clamp(obj.position.z, -lim, lim);
+  }
+  function rebuildSceneArenaRing() {
+    if (!sceneRoot) return;
+    if (sceneArenaRing) {
+      sceneRoot.remove(sceneArenaRing);
+      if (sceneArenaRing.geometry) sceneArenaRing.geometry.dispose();
+      if (sceneArenaRing.material) sceneArenaRing.material.dispose();
+      sceneArenaRing = null;
+    }
+    const lim = sceneArenaRadius();
+    // A dashed-looking boundary: two thin rings, the outer amber, so it
+    // reads as "the edge of the work area", not an asset's selection ring.
+    const geo = new THREE.RingGeometry(lim - 0.7, lim, 160);
+    const mat = new THREE.MeshBasicMaterial({
+      color: 0xf59e0b, transparent: true, opacity: 0.4, side: THREE.DoubleSide });
+    sceneArenaRing = new THREE.Mesh(geo, mat);
+    sceneArenaRing.rotation.x = -Math.PI / 2;
+    sceneArenaRing.position.y = 0.03;
+    sceneRoot.add(sceneArenaRing);
+  }
+
   function selectSceneItem(i) {
     sceneSelIdx = i;
     sceneItems.forEach((it, idx) => {
@@ -168,6 +226,70 @@
       it.ring.material.color.setHex(idx === i ? 0x10b981 : 0x64748b);
     });
     renderScenePanel();
+  }
+
+  function sceneReleaseSelection() {
+    if (sceneDrag) sceneDrag = null;      // an in-flight drag drops here
+    if (sceneSelIdx !== -1) selectSceneItem(-1);
+  }
+
+  /* THE SCENE KEYS - rotate, nudge, scale, delete, release. Remappable
+   * through the CONTROLS panel (100-controls.js stores the overrides;
+   * the defaults hold when it has not loaded). */
+  function dbSceneKey(action) {
+    try { return (window.dbKeyFor && window.dbKeyFor(action)) || ''; } catch { return ''; }
+  }
+  function wireSceneKeys() {
+    window.addEventListener('keydown', ev => {
+      if (!sceneModeOn || !sceneItems.length) return;
+      if (typeof typing === 'function' && typing(ev.target)) return;
+      if (ev.ctrlKey || ev.metaKey || ev.altKey) return;
+      const it = sceneItems[sceneSelIdx];
+      const key = (ev.key || '').toLowerCase();
+      const step = ev.shiftKey ? 5 : 1;
+      const rotateBy = (deg) => {
+        if (!it) return;
+        it.grp.rotation.y = THREE.MathUtils.degToRad(
+          THREE.MathUtils.radToDeg(it.grp.rotation.y) + deg);
+        sceneUpdateReadouts();
+      };
+      if (key === 'escape') {
+        ev.preventDefault();
+        sceneReleaseSelection();
+        return;
+      }
+      if (!it) return;
+      const kL = dbSceneKey('scene.rotateL') || 'q';
+      const kR = dbSceneKey('scene.rotateR') || 'e';
+      const kUp = dbSceneKey('scene.scaleUp') || '+';
+      const kDn = dbSceneKey('scene.scaleDown') || '-';
+      if (key === kL) { ev.preventDefault(); rotateBy(ev.shiftKey ? -5 : -15); }
+      else if (key === kR) { ev.preventDefault(); rotateBy(ev.shiftKey ? 5 : 15); }
+      else if (key === kUp || key === 'equal' || key === '=') {
+        ev.preventDefault();
+        it.grp.scale.multiplyScalar(1.1); sceneUpdateReadouts(); frameScene();
+      }
+      else if (key === kDn || key === '-') {
+        ev.preventDefault();
+        it.grp.scale.multiplyScalar(Math.max(0.05, 1 / 1.1)); sceneUpdateReadouts(); frameScene();
+      }
+      else if (key === 'delete' || key === 'backspace') {
+        ev.preventDefault();
+        removeSceneItem(sceneSelIdx);
+      }
+      else if (key.startsWith('arrow')) {
+        ev.preventDefault();
+        const d = {
+          arrowleft: [-step, 0], arrowright: [step, 0],
+          arrowup: [0, -step], arrowdown: [0, step],
+        }[key];
+        if (d) {
+          it.grp.position.x += d[0]; it.grp.position.z += d[1];
+          sceneClampToArena(it.grp);
+          sceneUpdateReadouts();
+        }
+      }
+    });
   }
 
   function sceneRaycastFloor(ev) {
@@ -206,12 +328,25 @@
       const hit = scenePick(ev);
       if (hit >= 0) {
         selectSceneItem(hit);
-        sceneDrag = { idx: hit, off: null };
-        el.setPointerCapture(ev.pointerId);
+        sceneDrag = { idx: hit, off: null, sx: ev.clientX, sy: ev.clientY, moved: false };
+        // (2026.12.16-4) A stale or synthetic pointer id throws
+        // NotFoundError and would kill the whole handler - the drag
+        // works without capture, so capture is best-effort.
+        try { el.setPointerCapture(ev.pointerId); } catch {}
+      } else if (sceneSelIdx !== -1) {
+        // Clicking empty floor RELEASES the selection - the affordance
+        // the stage never had (Esc releases too).
+        sceneReleaseSelection();
       }
     });
     el.addEventListener('pointermove', ev => {
       if (!sceneModeOn || !sceneDrag) return;
+      // A press that stays put is a selection, not a drag.
+      if (!sceneDrag.moved) {
+        if (Math.hypot(ev.clientX - sceneDrag.sx, ev.clientY - sceneDrag.sy)
+            < SCENE_DRAG_THRESHOLD) return;
+        sceneDrag.moved = true;
+      }
       const floor = sceneRaycastFloor(ev);
       if (!floor) return;
       const it = sceneItems[sceneDrag.idx];
@@ -219,8 +354,15 @@
       if (!sceneDrag.off) {
         sceneDrag.off = { x: floor.x - it.grp.position.x, z: floor.z - it.grp.position.z };
       }
-      it.grp.position.x = Math.round((floor.x - sceneDrag.off.x) * 10) / 10;
-      it.grp.position.z = Math.round((floor.z - sceneDrag.off.z) * 10) / 10;
+      let nx = floor.x - sceneDrag.off.x, nz = floor.z - sceneDrag.off.z;
+      // One event, one bounded step: a grazing camera ray used to turn a
+      // 2px twitch into a 300-unit sweep ("it keeps going far away").
+      const prev = it.grp.position;
+      nx = THREE.MathUtils.clamp(nx, prev.x - SCENE_MAX_STEP, prev.x + SCENE_MAX_STEP);
+      nz = THREE.MathUtils.clamp(nz, prev.z - SCENE_MAX_STEP, prev.z + SCENE_MAX_STEP);
+      it.grp.position.x = Math.round(nx * 10) / 10;
+      it.grp.position.z = Math.round(nz * 10) / 10;
+      sceneClampToArena(it.grp);
       // (2026.12.6-3) A DRAG NO LONGER REBUILDS THE WHOLE PANEL PER
       // POINTERMOVE. The old full renderScenePanel() per move rebuilt
       // every item card, every input and every listener 60+ times a
@@ -302,7 +444,11 @@
         </div>
         ${sel ? `<div class="grid grid-cols-3 gap-1">
           ${['x', 'y', 'z'].map((ax, k) => `<input class="scene-pos bg-black/50 border border-white/[0.1] rounded-md px-1.5 py-0.5 font-mono text-[9.5px] text-zinc-200 focus:ring-0" data-scene-pos="${k}" value="${Math.round(p[ax === 'x' ? 'x' : ax === 'y' ? 'y' : 'z'] * 10) / 10}" placeholder="${ax}"/>`).join('')}
-          <input class="scene-rot bg-black/50 border border-white/[0.1] rounded-md px-1.5 py-0.5 font-mono text-[9.5px] text-zinc-200 focus:ring-0" data-scene-rot="1" value="${Math.round(THREE.MathUtils.radToDeg(r) * 10) / 10}" placeholder="turn°"/>
+          <div class="flex gap-0.5">
+            <button class="flex-1 px-0.5 rounded-md bg-white/[0.07] hover:bg-white/[0.16] border border-white/[0.1] font-mono text-[9px] text-zinc-200 tactile-btn" data-scene-rot-l="${i}" title="Turn 15° counter-clockwise (Q; Shift = 5°)">↺</button>
+            <input class="scene-rot bg-black/50 border border-white/[0.1] rounded-md px-1.5 py-0.5 font-mono text-[9.5px] text-zinc-200 focus:ring-0 w-10 min-w-0" data-scene-rot="1" value="${Math.round(THREE.MathUtils.radToDeg(r) * 10) / 10}" placeholder="turn°"/>
+            <button class="flex-1 px-0.5 rounded-md bg-white/[0.07] hover:bg-white/[0.16] border border-white/[0.1] font-mono text-[9px] text-zinc-200 tactile-btn" data-scene-rot-r="${i}" title="Turn 15° clockwise (E; Shift = 5°)">↻</button>
+          </div>
           <input class="scene-scale bg-black/50 border border-white/[0.1] rounded-md px-1.5 py-0.5 font-mono text-[9.5px] text-zinc-200 focus:ring-0" data-scene-scale="1" value="${Math.round(s * 1000) / 1000}" placeholder="scale"/>
           <button class="px-1 rounded-md bg-white/[0.07] hover:bg-white/[0.16] border border-white/[0.1] font-mono text-[9px] text-zinc-200 tactile-btn" data-scene-dup="${i}" title="Duplicate">DUP</button>
         </div>
@@ -334,11 +480,26 @@
       }));
     const it = sceneItems[sceneSelIdx];
     if (it) {
+      host.querySelectorAll('[data-scene-rot-l]').forEach(b =>
+        b.addEventListener('click', () => {
+          it.grp.rotation.y = THREE.MathUtils.degToRad(
+            THREE.MathUtils.radToDeg(it.grp.rotation.y) - (b.shiftKey ? 5 : 15));
+          renderScenePanel();
+        }));
+      host.querySelectorAll('[data-scene-rot-r]').forEach(b =>
+        b.addEventListener('click', () => {
+          it.grp.rotation.y = THREE.MathUtils.degToRad(
+            THREE.MathUtils.radToDeg(it.grp.rotation.y) + (b.shiftKey ? 5 : 15));
+          renderScenePanel();
+        }));
       host.querySelectorAll('[data-scene-pos]').forEach(inp =>
         inp.addEventListener('change', () => {
           const v = parseFloat(inp.value);
           if (isNaN(v)) return;
-          it.grp.position.setComponent(Number(inp.dataset.scenePos), v);
+          it.grp.position.setComponent(Number(inp.dataset.scenePos),
+            inp.dataset.scenePos === '0' || inp.dataset.scenePos === '2'
+              ? THREE.MathUtils.clamp(v, -sceneArenaRadius(), sceneArenaRadius()) : v);
+          sceneClampToArena(it.grp);
           frameScene();
         }));
       const rot = host.querySelector('[data-scene-rot]');
@@ -482,11 +643,30 @@
       <div class="pt-1.5 border-t border-white/[0.08] flex items-center gap-1.5">
         <button id="scene-save" class="flex-1 px-2.5 py-1.5 rounded-xl bg-emerald-400/15 hover:bg-emerald-400/25 border border-emerald-400/30 font-mono text-[10px] font-bold text-emerald-200 tactile-btn">SAVE SCENE</button>
       </div>
+      <div class="flex items-center gap-1.5">
+        <span class="font-mono text-[8.5px] text-zinc-500 shrink-0" title="Nothing can be placed or dragged beyond this radius - the amber ring on the floor is the edge">ARENA RADIUS</span>
+        <input id="scene-arena-input" type="number" min="20" max="2000" step="10"
+          class="w-16 bg-black/50 border border-white/[0.1] rounded-md px-1.5 py-0.5 font-mono text-[9.5px] text-zinc-200 focus:outline-none"/>
+        <button id="scene-arena-set" class="px-2 py-0.5 rounded-full bg-white/[0.07] hover:bg-white/[0.16] border border-white/[0.1] font-mono text-[8.5px] font-semibold text-zinc-200 tactile-btn">SET</button>
+      </div>
+      <div class="font-mono text-[8px] text-zinc-600 leading-snug">
+        click = select · drag = move (within the arena) · Q/E turn · arrows nudge · +/- scale · Esc or click the floor = release · Del removes · <button id="scene-controls-link" class="underline hover:text-zinc-300">all controls</button>
+      </div>
       <div id="scene-saved" class="flex flex-col max-h-36 overflow-y-auto pr-0.5"></div>`;
     // The slab, not the body: same dock as AUTOMATE.
     (document.getElementById('right-slab-content') || document.body).appendChild(panel);
     panel.querySelector('#scene-exit').addEventListener('click', () => setSceneMode(false));
     panel.querySelector('#scene-save').addEventListener('click', saveCurrentScene);
+    // (2026.12.16-4) the ARENA: set the radius, clamp everything in.
+    panel.querySelector('#scene-arena-set').addEventListener('click', () => {
+      const v = setSceneArenaRadius(panel.querySelector('#scene-arena-input').value);
+      sceneItems.forEach(it2 => sceneClampToArena(it2.grp));
+      renderScenePanel();
+      toast('ARENA SET', `Everything stays inside ±${v} units - the amber ring is the edge.`, 'ok');
+    });
+    panel.querySelector('#scene-controls-link').addEventListener('click', () => {
+      if (typeof openControls === 'function') openControls();
+    });
     panel.querySelector('#scene-add').addEventListener('click', () => openSceneAssetPicker());
     panel.querySelector('#scene-add-sel').addEventListener('click', async () => {
       const sel = (state.selection || []).filter(id => state.projects[id]);
@@ -531,6 +711,7 @@
               <div class="font-mono text-[9.5px] text-zinc-400">click a card to put it on the stage · its current head revision</div>
             </div>
             <div class="flex items-center gap-1" id="scene-pick-tracks"></div>
+            <button id="scene-pick-multi" class="px-2.5 py-1 rounded-full font-mono text-[9.5px] font-bold border tactile-btn bg-white/[0.05] text-zinc-300 border-white/[0.12] hover:bg-white/[0.12] shrink-0" title="Multi-place: tick several assets, then PLACE ALL at once">MULTI</button>
             <input id="scene-pick-search" placeholder="filter by name or folder…" spellcheck="false"
               class="w-40 bg-black/50 border border-white/[0.1] rounded-full px-3 py-1 font-mono text-[10px] text-zinc-200 placeholder:text-zinc-600 focus:outline-none focus:border-white/25"/>
             <button id="scene-pick-close" class="w-6 h-6 rounded-full bg-white/[0.06] hover:bg-white/[0.15] border border-white/10 flex items-center justify-center text-zinc-400 hover:text-white tactile-btn shrink-0" title="Close (Esc)">
@@ -539,6 +720,13 @@
           </div>
           <div id="scene-pick-grid" class="flex-1 min-h-0 overflow-y-auto p-4 grid gap-2.5"
                style="grid-template-columns: repeat(auto-fill, minmax(128px, 1fr));"></div>
+          <div id="scene-pick-multi-bar" class="hidden items-center gap-2 px-4 py-2.5 border-t border-white/[0.08] shrink-0 bg-black/40">
+            <span class="material-symbols-outlined text-[13px] text-emerald-300 shrink-0">playlist_add_check</span>
+            <span class="font-mono text-[10px] text-zinc-200" id="scene-pick-multi-count">0 ticked</span>
+            <span class="flex-1"></span>
+            <button id="scene-pick-multi-clear" class="px-2.5 py-1 rounded-full bg-white/[0.06] hover:bg-white/[0.14] border border-white/[0.12] font-mono text-[9px] font-semibold text-zinc-300 tactile-btn">CLEAR</button>
+            <button id="scene-pick-multi-place" class="px-3.5 py-1 rounded-full bg-emerald-400/90 hover:bg-emerald-300 text-zinc-950 font-mono text-[9.5px] font-bold tactile-btn disabled:opacity-40" disabled>PLACE ALL</button>
+          </div>
         </div>`;
       document.body.appendChild(root);
       root.addEventListener('click', e => { if (e.target === root) root.classList.add('hidden'); });
@@ -574,9 +762,54 @@
     let shown = PICKER_PAGE;
     let trackFilter = '';
 
+    /* (2026.12.16-4) MULTI-PLACE: loading several models at once is a
+     * picker mode, not a click-per-asset marathon. MULTI ticks cards
+     * (they highlight), the bar counts them, PLACE ALL drops every
+     * ticked asset onto the stage in one go. */
+    const multiBar = root.querySelector('#scene-pick-multi-bar');
+    const multiBtn = root.querySelector('#scene-pick-multi');
+    const multiCount = root.querySelector('#scene-pick-multi-count');
+    const multiPlace = root.querySelector('#scene-pick-multi-place');
+    let multiOn = false;
+    const multiPicked = new Set();
+    function paintMultiBar() {
+      multiBar.classList.toggle('hidden', !multiOn);
+      multiBar.classList.toggle('flex', multiOn);
+      multiBtn.classList.toggle('bg-emerald-400/20', multiOn);
+      multiBtn.classList.toggle('text-emerald-200', multiOn);
+      multiBtn.classList.toggle('border-emerald-400/40', multiOn);
+      multiCount.textContent = `${multiPicked.size} ticked`;
+      multiPlace.disabled = !multiPicked.size;
+    }
+    multiBtn.addEventListener('click', () => {
+      multiOn = !multiOn;
+      if (!multiOn) multiPicked.clear();
+      paintMultiBar();
+      paintScenePicker(null, false, false);
+    });
+    root.querySelector('#scene-pick-multi-clear').addEventListener('click', () => {
+      multiPicked.clear();
+      paintMultiBar();
+      paintScenePicker(null, false, false);
+    });
+    multiPlace.addEventListener('click', async () => {
+      const ids = [...multiPicked];
+      root.classList.add('hidden');
+      multiOn = false; multiPicked.clear(); paintMultiBar();
+      for (const pid of ids) await addAssetToScene(pid);
+      if (ids.length) toast('PLACED ' + ids.length, 'Tick MULTI again to place another batch.', 'ok');
+    });
+
     function wirePicks(grid) {
       grid.querySelectorAll('[data-scene-pick]').forEach(b =>
         b.addEventListener('click', () => {
+          if (multiOn) {
+            const pid = b.dataset.scenePick;
+            if (multiPicked.has(pid)) { multiPicked.delete(pid); b.classList.remove('scene-pick-picked'); }
+            else { multiPicked.add(pid); b.classList.add('scene-pick-picked'); }
+            paintMultiBar();
+            return;
+          }
           root.classList.add('hidden');
           // The world builder borrows this picker: when its flag is armed,
           // the choice lands in the world instead of the scene.
@@ -648,6 +881,7 @@
     paintScenePicker('', null, true);
     const search = root.querySelector('#scene-pick-search');
     search.value = '';
+    multiOn = false; multiPicked.clear(); paintMultiBar();
     setTimeout(() => search.focus(), 50);
   }
 
@@ -655,11 +889,20 @@
    * mode is also reachable from the command palette and the panel's EXIT. */
 
   /* Fresh scene lists whenever the panel opens; leaving scene mode
-   * disarms a world-pick that never happened. */
+   * disarms a world-pick that never happened. (2026.12.16-4) entering
+   * scene mode also draws the ARENA boundary and wires the keyboard
+   * controls (turn / nudge / scale / delete / release). */
   const _origSetSceneMode = setSceneMode;
+  let _sceneKeysWired = false;
   setSceneMode = function (on) {
     _origSetSceneMode(on);
-    if (on) { renderScenePanel(); renderSceneList(); }
+    if (on) {
+      renderScenePanel(); renderSceneList();
+      rebuildSceneArenaRing();
+      const ai = document.getElementById('scene-arena-input');
+      if (ai) ai.value = sceneArenaRadius();
+      if (!_sceneKeysWired) { wireSceneKeys(); _sceneKeysWired = true; }
+    }
     else { window._worldPickerArmed = false; }
   };
 

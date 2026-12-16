@@ -124,6 +124,14 @@
       }).then(r => r.prompt || r.brief),
       backLabel: 'PASTE THE JSON',
       back: () => openRename('assets') },
+    // (2026.12.16-3) THE PACKER ROW - the door to the one-way side. Its
+    // `what` names moving items (cut / copy / move by JSON) on purpose:
+    // "move" and "moving" used to match nothing in this search, and the
+    // clipboard feature they describe is real. This row is the way in.
+    { id: 'packer', step: 17, kind: 'once', title: 'THE MANUAL PACKER (MANY MANUALS, ONE PROMPT)',
+      what: 'Tick the manuals to combine - model, texture, animations, styles, world ops, moving items (cut / copy / move by JSON) - into ONE prompt for an AI that already has the context. One-way: nothing comes back, no paste door.',
+      when: 'When the AI should know several syntaxes at once, or you are setting up your own chat and only want the reference out.',
+      goto: () => openManualPacker() },
   ];
 
   /* The shelf grew past thirteen rows, and the one you want is never the
@@ -149,10 +157,10 @@
   ];
   const ROLE_SHELF = {
     artist: ['context', 'features', 'briefguide', 'asset', 'slotmap', 'animate', 'selfcheck'],
-    automation: ['context', 'features', 'tools', 'runbook', 'world', 'slotmap', 'jsonpick', 'rename'],
+    automation: ['context', 'features', 'tools', 'runbook', 'world', 'slotmap', 'jsonpick', 'rename', 'packer'],
     texture: ['context', 'asset', 'slotmap', 'blockshapes'],
     worldbuilder: ['context', 'features', 'lighting', 'blockplan', 'zones', 'asset', 'world'],
-    coder: ['context', 'features', 'tools', 'runbook', 'jsonpick', 'world'],
+    coder: ['context', 'features', 'tools', 'runbook', 'jsonpick', 'world', 'packer'],
   };
 
   function roleBriefingRow() {
@@ -206,7 +214,7 @@
   }
 
   const SHELF_GROUPS = [
-    { title: 'SET UP ONCE PER CHAT', match: p => ['context', 'briefguide', 'lighting', 'selfcheck'].includes(p.id) },
+    { title: 'SET UP ONCE PER CHAT', match: p => ['context', 'briefguide', 'lighting', 'selfcheck', 'packer'].includes(p.id) },
     { title: 'PER ASSET, EVERY ROUND', match: p => ['blockplan', 'zones', 'asset', 'animate', 'slotmap'].includes(p.id) },
     { title: 'BATCHES & THE WHOLE LIBRARY', match: p => ['runbook', 'jsonpick', 'blockshapes', 'rename'].includes(p.id) },
   ];

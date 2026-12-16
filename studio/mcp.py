@@ -184,6 +184,42 @@ TOOLS = [
         }, "required": ["asset", "format"]},
     },
     {
+        "name": "import_texture",
+        "description": "Register a PNG into the texture library without a manual file drop - "
+                       "the AI image generator's own door. Optional material/emissive PNGs ride "
+                       "along; when the material map is omitted it is AUTO-DERIVED from the "
+                       "image's luminance (height normals + roughness), so every imported PNG "
+                       "ships a PBR pair.",
+        "inputSchema": {"type": "object", "properties": {
+            "name": {"type": "string", "description": "the name bindings reference (letters, digits, _ or -)"},
+            "image_base64": {"type": "string", "description": "the PNG, base64 (a data: URL prefix is tolerated)"},
+            "folder": {"type": "string", "description": "the library folder it belongs to"},
+            "target": {"type": "string", "enum": ["model", "block", "prop", "any"]},
+            "material_map_base64": {"type": "string", "description": "optional _material.png (RG=normal, B=metallic, A=roughness)"},
+            "emissive_map_base64": {"type": "string", "description": "optional _emissive.png"},
+        }, "required": ["name", "image_base64"]},
+    },
+    {
+        "name": "query_assets",
+        "description": "The library read with the temporal operators: folder + depth, kind lists, "
+                       "search, and date filters (modified_within_days, created_within_days, "
+                       "date_from, date_to, sort_by=updated_at_desc). 'Everything I built in the "
+                       "past 3 days' is one call.",
+        "inputSchema": {"type": "object", "properties": {
+            "folder": {"type": "string"},
+            "depth": {"type": "number", "description": "levels under the folder (0 = the folder itself)"},
+            "kind": {"type": "string", "description": "comma-separated tracks"},
+            "search": {"type": "string"},
+            "modified_within_days": {"type": "number"},
+            "created_within_days": {"type": "number"},
+            "date_from": {"type": "string", "description": "YYYY-MM-DD"},
+            "date_to": {"type": "string", "description": "YYYY-MM-DD"},
+            "sort_by": {"type": "string", "enum": ["updated_at_desc", "created_asc"]},
+            "limit": {"type": "number"},
+            "offset": {"type": "number"},
+        }},
+    },
+    {
         "name": "animate_prompt",
         "description": "The animation prompt for a model asset's current revision: its real bones, "
                        "pivots, existing clips/fx, and the full motion syntax (rot/pos/scale keys, "
@@ -382,6 +418,30 @@ def _tool_export(args):
     return f"Wrote {len(data)} bytes to {path}"
 
 
+def _tool_import_texture(args):
+    r = _call("POST", "/api/textures/import", {
+        "name": args["name"],
+        "png": args["image_base64"],
+        "folder": args.get("folder") or "",
+        "target": args.get("target") or "any",
+        "material": args.get("material_map_base64") or "",
+        "emissive": args.get("emissive_map_base64") or "",
+    })
+    return json.dumps(r, indent=2)[:4000]
+
+
+def _tool_query_assets(args):
+    import urllib.parse as _u
+    q = {k: v for k, v in args.items() if v not in (None, "")}
+    r = _call("GET", "/api/query?" + _u.urlencode(q))
+    rows = r.get("assets") or []
+    head = (f"{r.get('count', len(rows))} of {r.get('total', '?')} asset(s)"
+            + (f" filters={r.get('filters')}" if r.get("filters") else ""))
+    return head + "\n" + "\n".join(
+        f"{a.get('name')} [{a.get('track')}] {a.get('folder') or '(unfiled)'} "
+        f"updated {str(a.get('updated') or '')[:10]}" for a in rows)
+
+
 def _tool_animate_prompt(args):
     r = _call("POST", "/api/animate/prompt", {
         "projectId": _pid_of(args["asset"]),
@@ -421,6 +481,8 @@ HANDLERS = {
     "slotmap": _tool_slotmap,
     "scopes": _tool_scopes,
     "list_textures": _tool_list_textures,
+    "import_texture": _tool_import_texture,
+    "query_assets": _tool_query_assets,
     "export_asset": _tool_export,
     "animate_prompt": _tool_animate_prompt,
     "animate_apply": _tool_animate_apply,

@@ -179,6 +179,15 @@
 
     const wrap = document.createElement('div');
     wrap.className = 'db-code';
+    // (2026.12.16-4) A textarea that was the FLEXIBLE child of its column
+    // (the SOURCE tab's editor) loses that role the moment this wrap
+    // replaces it - the wrap is a plain block, so the editor stopped
+    // growing with the rail and the column kept its space to itself.
+    // Marking the wrap db-stretch restores the growth, without touching
+    // the small fixed-size paste wells.
+    if (ta.classList.contains('flex-1') || ta.classList.contains('h-full')) {
+      wrap.classList.add('db-stretch');
+    }
     ta.parentNode.insertBefore(wrap, ta);
     wrap.appendChild(ta);
 
@@ -190,7 +199,15 @@
     wrap.appendChild(back);
 
     const paint = () => {
-      const html = dbHighlight(ta.value, ta.dataset.dbLang);
+      // (2026.12.16-4) THE VISIBILITY GUARANTEE. The editor's own glyphs
+      // are transparent (the colour lives in the backdrop); if the
+      // highlighter ever threw, the backdrop stayed empty and the field
+      // looked like a dimmed, empty box with invisible text. A grammar
+      // failure now falls back to plain escaped text - the worst case is
+      // monochrome code the operator can read, never code they cannot.
+      let html;
+      try { html = dbHighlight(ta.value, ta.dataset.dbLang); }
+      catch { html = escapeHtml(String(ta.value || '')); }
       const errs = (ta._dbCode && ta._dbCode.errors) || null;
       if (!errs || !errs.size) {
         // The trailing space keeps the backdrop as tall as the textarea

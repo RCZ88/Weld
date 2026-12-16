@@ -51,7 +51,7 @@ SCRIPT_DIR = Path(__file__).resolve().parent.parent
 # shows it in the header (#build-stamp) and /api/health reports it, so
 # "which build is running?" always has a one-glance answer. Keep it in
 # sync with the stamp in ui/index.html when you bump it.
-BUILD_ID = "2026.12.16-1"
+BUILD_ID = "2026.12.16-7"
 
 
 
@@ -147,6 +147,46 @@ def query_state(storage: StudioStorage, params: dict) -> dict:
     search = one("search", one("q_name", "")).strip()   # substring of the name
     limit = _int("limit", 100, 1, 500)
     offset = _int("offset", 0, 0, 10_000_000)
+    # (2026.12.16-7) THE TEMPORAL OPERATORS. "select and export everything
+    # I built in the past 3 days" needs more than after/before spelled
+    # out: modified_within_days / created_within_days compute the cutoff,
+    # date_from / date_to are after/before's clearer names, depth makes
+    # folder mean "this folder and N levels under it", kind accepts a
+    # list, and sort_by=updated_at_desc orders by the freshest touch.
+    import datetime as _dt
+    date_from = one("date_from").strip() or one("dateFrom").strip()
+    date_to = one("date_to").strip() or one("dateTo").strip()
+    if date_from and not after:
+        after = date_from
+    if date_to and not before:
+        before = date_to
+    def _days_cutoff(v):
+        try:
+            n = int(v)
+        except (TypeError, ValueError):
+            return ""
+        return (_dt.date.today() - _dt.timedelta(days=n)).isoformat()
+    mwd = one("modified_within_days") or one("modifiedWithinDays")
+    cwd = one("created_within_days") or one("createdWithinDays")
+    if mwd:
+        after = _days_cutoff(mwd) or after
+    if cwd:
+        day_from = _days_cutoff(cwd)
+        # created_within_days filters on the CREATED stamp; the asset row
+        # filter below reads it through _created_ok.
+        after = day_from or after
+    depth = one("depth")
+    try:
+        depth = max(0, min(99, int(depth))) if str(depth).strip() else 99
+    except (TypeError, ValueError):
+        depth = 99
+    kind_q = one("kind") or one("kinds")
+    kinds = [k.strip().lower() for k in str(kind_q or "").split(",") if k.strip()]
+    if track and track != "any" and not kinds:
+        kinds = [track]
+    sort_by = one("sort_by") or one("sortBy") or ""
+    if not order and sort_by:
+        order = "newest" if "desc" in sort_by else ("oldest" if "asc" in sort_by else order)
 
     # An agent may send the whole question as one JSON blob:
     #   /api/query?q={"what":"assets","folder":"mobs","limit":50}
@@ -166,6 +206,28 @@ def query_state(storage: StudioStorage, params: dict) -> dict:
                 search = str(blob.get("search") or search).strip()
                 limit = max(1, min(500, int(blob.get("limit") or limit)))
                 offset = max(0, int(blob.get("offset") or 0))
+                # (2026.12.16-7) the temporal operators ride the JSON blob
+                # too - the AI's one-blob questions work both verbs.
+                if blob.get("date_from") and not after:
+                    after = str(blob.get("date_from"))
+                if blob.get("date_to") and not before:
+                    before = str(blob.get("date_to"))
+                mwd = blob.get("modified_within_days") or blob.get("modifiedWithinDays")
+                if mwd:
+                    after = _days_cutoff(mwd) or after
+                if blob.get("depth") is not None:
+                    try:
+                        depth = max(0, min(99, int(blob.get("depth"))))
+                    except (TypeError, ValueError):
+                        depth = 99
+                kb = blob.get("kind") or blob.get("kinds")
+                if kb:
+                    kinds = [str(k).strip().lower() for k in
+                             (kb if isinstance(kb, (list, tuple)) else str(kb).split(","))
+                             if str(k).strip()]
+                sb = blob.get("sort_by") or blob.get("sortBy")
+                if sb and not order:
+                    order = "newest" if "desc" in str(sb) else ("oldest" if "asc" in str(sb) else order)
         except Exception:
             pass
 
@@ -200,9 +262,22 @@ def query_state(storage: StudioStorage, params: dict) -> dict:
         rows = []
         for pid, p in projects.items():
             r = _asset_row(pid, p)
-            if folder and not (r["folder"] == folder or r["folder"].startswith(folder + "/")):
-                continue
-            if track and track != "any" and r["track"].lower() != track:
+            if folder:
+                in_f = (r["folder"] == folder
+                        or r["folder"].startswith(folder + "/"))
+                if not in_f:
+                    continue
+                # (2026.12.16-7) depth=N: only N levels UNDER the folder
+                # (0 = the folder itself, no subfolders).
+                if r["folder"] != folder and depth < 99:
+                    rest = r["folder"][len(folder) + 1:] if r["folder"].startswith(folder + "/") else ""
+                    if rest.count("/") + 1 > depth:
+                        continue
+            # (2026.12.16-7) AUTO always passes a kind filter: an AUTO
+            # asset's real track lives in its document, not its row, and
+            # excluding it here would hide most of a batch-filed library
+            # from "kind": ["model", "vfx"] questions.
+            if kinds and r["track"].lower() not in kinds and r["track"].lower() != "auto":
                 continue
             if name and name.lower() not in r["name"].lower():
                 continue
@@ -210,12 +285,15 @@ def query_state(storage: StudioStorage, params: dict) -> dict:
                 continue
             # Date selection: created stamps answer "what did I make
             # that day"; updated stamps answer "what is fresh right now".
-            stamp = r["created"] if day else (r["updated"] or r["created"])
+            stamp = r["created"] if (day or cwd) else (r["updated"] or r["created"])
             if not _date_ok(stamp):
                 continue
             rows.append(r)
         if order in ("newest", "oldest"):
-            key = lambda r: (r.get("created") or "")
+            # (2026.12.16-7) sort_by=updated_at_desc orders by the FRESH
+            # touch; the default newest/oldest stays on creation order.
+            key = (lambda r: (r.get("updated") or r.get("created") or "")
+                   if sort_by else (lambda r: (r.get("created") or "")))
             rows.sort(key=key, reverse=(order == "newest"))
         else:
             rows.sort(key=lambda r: (r["folder"], r["name"].lower()))
@@ -238,7 +316,10 @@ def query_state(storage: StudioStorage, params: dict) -> dict:
             out["next"] = None
         out["filters"] = {k: v for k, v in (("after", after), ("before", before),
                                              ("day", day), ("order", order),
-                                             ("search", search)) if v}
+                                             ("search", search),
+                                             ("depth", depth if folder else None),
+                                             ("kinds", ",".join(kinds) if kinds else None),
+                                             ("sort_by", sort_by or None)) if v}
 
     elif what in ("catalog", "summary"):
         # The library at a glance: counts, not names. This is the compact
@@ -789,6 +870,22 @@ def make_handler(storage: StudioStorage, html_path: Path):
                     return self._send_json({"ok": True,
                                             "groups": storage.list_texgroups()})
 
+                if path == "/api/shape/controls":
+                    # (2026.12.16-7) The resolved shape budget for one
+                    # folder + the ladder that produced it, for the header's
+                    # quality strip: which CX level is in force, and which
+                    # scope is governing it.
+                    from urllib.parse import parse_qs as _pq
+                    qs = _pq(parsed.query)
+                    folder = (qs.get("folder") or [""])[0].strip().strip("/")
+                    chain = storage.defaults_chain_for_folder(folder).get("shape_controls") or {}
+                    return self._send_json({
+                        "ok": True,
+                        "shape": storage.shape_controls_for_folder(folder),
+                        "ladder": chain.get("ladder") or [],
+                        "winner": chain.get("winnerLabel") or "studio default",
+                    })
+
                 if path == "/api/changelog":
                     # The version history, from the bundle's CHANGELOG.md.
                     # The same stamp as the UI header and /api/health, so
@@ -878,6 +975,17 @@ def make_handler(storage: StudioStorage, html_path: Path):
                     return self._send_json({"ok": True, "prompt": txt,
                                              "length": len(txt)})
 
+                # (2026.12.16-3) THE MANUAL PACKER - the one-way side of the
+                # prompt system. Every other prompt on the shelf expects an
+                # answer pasted back into a door; the packer combines the
+                # reference manuals the operator ticks into ONE prompt for
+                # an AI that already has the context, and nothing is
+                # expected back. GET lists the registry (with honest sizes);
+                # the build itself is POST because it assembles.
+                if path == "/api/manuals":
+                    from studio.prompt_manuals import manuals_list
+                    return self._send_json(manuals_list())
+
                 if path.startswith("/ui/"):
                     # The Studio UI now lives as real files under ui/ (index.html
                     # + css/ + js/). Served straight from disk next to the
@@ -941,9 +1049,17 @@ def make_handler(storage: StudioStorage, html_path: Path):
 
                 if path.startswith("/api/imported/"):
                     tid = unquote(path.rsplit("/", 1)[-1])
+                    which = ""
+                    # (2026.12.16-7) the PBR pair rides the same route:
+                    # <id>.png (albedo), <id>_material.png, <id>_emissive.png
+                    for suffix, kind in (("_material.png", "material"),
+                                         ("_emissive.png", "emissive")):
+                        if tid.endswith(suffix):
+                            tid, which = tid[:-len(suffix)], kind
+                            break
                     if tid.endswith(".png"):
                         tid = tid[:-4]
-                    raw = storage.imported_png(tid)
+                    raw = storage.imported_png(tid, which)
                     if raw:
                         return self._send_bytes(raw, "image/png", 200,
                                                 {"Cache-Control": "no-store"})
@@ -1638,6 +1754,23 @@ def make_handler(storage: StudioStorage, html_path: Path):
                     from studio.customize import apply_customize
                     out = apply_customize(storage, body)
                     return self._send_json(out)
+                if path == "/api/scope/audit":
+                    # (2026.12.16-7) THE SCOPE & BATCH AUDIT - the four
+                    # fulfillment categories for one folder + depth, read
+                    # only: slotmaps, animations, vfx & sfx, style budget.
+                    return self._send_json(storage.scope_batch_audit({
+                        "folder": body.get("folder") or "",
+                        "depth": body.get("depth", 0),
+                    }))
+
+                if path == "/api/scope/compile":
+                    # (2026.12.16-7) COMPILE SCOPE - every asset under the
+                    # folder (to depth) re-verified in dependency order.
+                    return self._send_json(storage.compile_folder_scope({
+                        "folder": body.get("folder") or "",
+                        "depth": body.get("depth", 0),
+                    }))
+
                 if path == "/api/scopes/clear":
                     return self._send_json(storage.clear_scope_setting(
                         body.get("scope") or "", body.get("key") or ""))
@@ -1875,6 +2008,19 @@ def make_handler(storage: StudioStorage, html_path: Path):
                     txt = jsonpick_prompt(storage)
                     return self._send_json({"ok": True, "prompt": txt, "length": len(txt)})
 
+                if path == "/api/manuals/build":
+                    # (2026.12.16-3) The Manual Packer's assembler: the ticked
+                    # manuals + an optional operator note -> ONE prompt.
+                    # One-way by contract: no door anywhere accepts a reply
+                    # to it.
+                    from studio.prompt_manuals import build_manual_prompt
+                    try:
+                        res = build_manual_prompt(body.get("ids") or [],
+                                                  str(body.get("note") or ""))
+                    except ValueError as exc:
+                        return self._send_json({"ok": False, "error": str(exc)}, 400)
+                    return self._send_json(res)
+
                 if path == "/api/runbook/prompt":
                     # The one prompt that turns an AI loose on the whole
                     # studio: a numbered plan of operations, pasted back once.
@@ -2024,9 +2170,14 @@ def make_handler(storage: StudioStorage, html_path: Path):
                     pid = (body.get("projectId") or "").strip()
                     binds = storage.get_meta(pid, "slot_bindings") or {}
                     hx = str(body.get("hex") or "").upper()
-                    tex = str(body.get("texture") or "")
+                    tex = body.get("texture") or ""
+                    # (2026.12.16-7) THE BINDING MAY BE AN OBJECT: tex plus
+                    # projection/scale/metallic/roughness/emissive - the
+                    # per-slot UV projection controls. A plain string is
+                    # still a plain binding, byte for byte.
+                    from studio.storage.scopes import slot_binding_plain
                     if tex:
-                        binds[hx] = tex
+                        binds[hx] = slot_binding_plain(tex)
                     else:
                         binds.pop(hx, None)
                     storage.set_meta(pid, "slot_bindings", binds)
@@ -2039,6 +2190,20 @@ def make_handler(storage: StudioStorage, html_path: Path):
                 if path == "/api/textures/import":
                     # The PNG arrives base64 so it rides the same JSON POST
                     # path as everything else - no multipart parser needed.
+                    # (2026.12.16-7) THE AI'S OWN DOOR: folder=, material=/
+                    # emissive= (base64 PNGs, optional) - the same call an
+                    # import_texture MCP tool makes, so an AI image
+                    # generator registers straight into the library.
+                    def _b64_png(key):
+                        b64 = body.get(key) or ""
+                        if not b64:
+                            return None
+                        if "," in b64[:64] and b64.lstrip().startswith("data:"):
+                            b64 = b64.split(",", 1)[1]
+                        try:
+                            return base64.b64decode(b64, validate=False)
+                        except Exception:
+                            return None
                     b64 = body.get("png") or ""
                     if "," in b64[:64] and b64.lstrip().startswith("data:"):
                         b64 = b64.split(",", 1)[1]
@@ -2050,17 +2215,24 @@ def make_handler(storage: StudioStorage, html_path: Path):
                     return self._send_json(storage.import_texture(
                         body.get("name") or "", raw,
                         (body.get("target") or "any").strip(),
-                        body.get("note") or ""))
+                        body.get("note") or "",
+                        body.get("folder") or "",
+                        _b64_png("material"),
+                        _b64_png("emissive")))
 
                 if path == "/api/textures/imported/delete":
                     return self._send_json(storage.delete_imported_texture(
                         (body.get("id") or "").strip()))
 
                 if path == "/api/textures/usable":
+                    # (2026.12.16-6) The scope may be a LIST of folders -
+                    # pass it through untouched (str or list, the storage
+                    # layer accepts both).
                     return self._send_json({"ok": True,
                         "textures": storage.usable_textures(
                             (body.get("target") or "").strip(),
-                            (body.get("scope") or "").strip(),
+                            body.get("scope") if isinstance(body.get("scope"), list)
+                            else (body.get("scope") or "").strip(),
                             bool(body.get("strict"))),
                         "scopes": storage.texture_scopes()})
 
@@ -2327,6 +2499,18 @@ def make_handler(storage: StudioStorage, html_path: Path):
                     # the workspace's own texture assets ride along.
                     if "textures" not in body:
                         body["textures"] = storage.list_textures()
+                    # (2026.12.16-5) THE BANK VOCABULARY RIDES ALONG TOO.
+                    # A model's events may fire fx=/sfx= that live in bank
+                    # assets - the AI can only pick real names if it is told
+                    # them; and a bank's example=<model> can only name a real
+                    # model if it sees the workspace's model list.
+                    try:
+                        _libs = storage.library_bank_defs()
+                        body["_bankFx"] = {n: v["bank"] for n, v in _libs.get("fx", {}).items()}
+                        body["_bankSfx"] = {n: v["bank"] for n, v in _libs.get("sfx", {}).items()}
+                        body["_modelNames"] = [m["name"] for m in _libs.get("models", [])]
+                    except Exception:
+                        pass
                     # The prompt states the real folder tree and where this
                     # asset lives, so replies can file things somewhere that
                     # exists instead of inventing paths.
@@ -2341,6 +2525,18 @@ def make_handler(storage: StudioStorage, html_path: Path):
                         # and let the prompt state the required set + each
                         # description. The compile report judges the answer
                         # against the same lock - one round, finished asset.
+                        # (2026.12.16-7) THE FOLDER'S POLICIES + SHAPE
+                        # BUDGET ride the prompt: a bank in a scope with a
+                        # vfx/sfx policy is told the required triggers, the
+                        # palette and the ceilings it must satisfy, and every
+                        # model is told the complexity default in force (5 of
+                        # 5 unless the folder clamps it).
+                        try:
+                            body["_vfxPolicy"] = storage.vfx_policy_for_folder(body["_openFolder"])
+                            body["_sfxPolicy"] = storage.sfx_policy_for_folder(body["_openFolder"])
+                            body["_shapeControls"] = storage.shape_controls_for_folder(body["_openFolder"])
+                        except Exception:
+                            pass
                         try:
                             alock = storage.resolved_anim_lock(pid)
                         except Exception:

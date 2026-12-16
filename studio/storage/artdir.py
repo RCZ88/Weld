@@ -127,9 +127,12 @@ class ArtDirMixin:
             if slot_info.get("kind") not in ("model", "prop"):
                 continue
             binds = self.resolved_slot_bindings(pid)
+            # (2026.12.16-7) bindings may be rich objects; the mapping
+            # plan names the TEXTURE.
+            from studio.storage.scopes import slot_binding_name as _sbn
             rows = [{"hex": s.get("hex"), "count": s.get("count", 0),
                      "name": s.get("name") or "",
-                     "texture": binds.get(str(s.get("hex") or "").upper(), "")}
+                     "texture": _sbn(binds.get(str(s.get("hex") or "").upper(), ""))}
                     for s in slots]
             mappings.append({"id": pid, "name": p["name"],
                              "kind": slot_info.get("kind") or "model",

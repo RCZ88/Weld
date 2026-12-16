@@ -36,7 +36,11 @@ from urllib.parse import unquote, urlparse
 # ======================================================================
 
 STYLE_DEFAULTS = {
-    "complexity": 3,        # 1..5  overall budget
+    # (2026.12.16-7) 5 OF 5 BY DEFAULT - "Default complexity is 5 of 5
+    # unless overridden by the active folder's scope." A folder (or the
+    # header's quality strip) clamps it per scope; the studio-wide default
+    # is the full budget.
+    "complexity": 5,        # 1..5  overall budget
     "symmetry": "none",     # none | mirror-x | mirror-z | radial
     "proportions": "mixed",  # cubic | mixed | elongated
     "detail": "medium",     # low | medium | high  (guidance only)
@@ -229,7 +233,7 @@ def normalize_style(raw) -> dict:
     try:
         s["complexity"] = max(1, min(5, int(s["complexity"])))
     except Exception:
-        s["complexity"] = 3
+        s["complexity"] = 5
     if s["symmetry"] not in ("none", "mirror-x", "mirror-z", "radial"):
         # Same story as proportions: the shape controls say x/y/xy, the
         # budget text says mirror-x/mirror-z/radial. Translate, don't drop.

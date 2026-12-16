@@ -255,6 +255,40 @@ def _fbm(x, y, seed, scale, octaves=3):
     return v / tot
 
 
+# (2026.12.16-6) TOROIDAL / PERIODIC NOISE. The plain lattice samples at
+# absolute coordinates, so pixel x=15 and pixel x=0 see unrelated lattice
+# points - a tile made of it shows a hard grid seam where the edges meet.
+# wrap=true resamples on a lattice whose period divides the tile: each
+# octave uses M = round(N / cell) cells across, lattice indices wrap mod
+# M, and pixel N lands exactly on lattice point 0 again - seamless
+# edge-to-edge tiling for organic surfaces (chitin, bark, moss, concrete).
+def _vnoise_mod(x, y, seed, M, N):
+    """Value noise on a lattice that repeats every M cells across an N-wide
+    tile - the torus. M >= 1; M == 1 is a flat constant (legal, useless)."""
+    fx, fy = x * M / N, y * M / N
+    ix, iy = math.floor(fx), math.floor(fy)
+    tx, ty = fx - ix, fy - iy
+    sx, sy = tx * tx * (3 - 2 * tx), ty * ty * (3 - 2 * ty)
+    def g(cx, cy): return _hash01(cx % M, cy % M, seed)
+    x0, y0 = ix % M, iy % M
+    x1, y1 = (x0 + 1) % M, (y0 + 1) % M
+    a = g(x0, y0) + sx * (g(x1, y0) - g(x0, y0))
+    b = g(x0, y1) + sx * (g(x1, y1) - g(x0, y1))
+    return a + sy * (b - a)
+
+
+def _fbm_wrap(x, y, seed, scale, octaves, N):
+    """_fbm's toroidal twin: every octave's lattice wraps at the tile edge,
+    so the noise tiles perfectly. The per-octave cell count is rounded to
+    an integer number of cells across (a fractional count cannot wrap)."""
+    v, amp, tot, sc = 0.0, 1.0, 0.0, float(scale)
+    for o in range(octaves):
+        M = max(1, int(round(N / sc)))
+        v += amp * _vnoise_mod(x, y, seed + o * 37, M, N)
+        tot += amp; amp *= 0.5; sc *= 0.5
+    return v / tot
+
+
 TEXTURE_LAYERS = ("fill", "noise", "gradient", "brick", "planks", "checker",
                   "scatter", "veins", "bevel", "outline", "dither", "border", "stripes",
                   # (2026.12.15-4) THE SPATIAL LAYERS - exact placement, not
@@ -333,8 +367,44 @@ def _only_keep(a, N):
 def _run_layers(img, layers, doc, seedbase):
     """Run one layer stack into an Image (2026.12.15-4: shared by the base
     stack and every face stack; the per-layer math is unchanged for the
-    layers that existed before this round)."""
+    layers that existed before this round).
+
+    (2026.12.16-6) THE PBR MASKS RIDE ALONG. A spatial layer that carries
+    metallic=/roughness=/emissive= paints its values into parallel mask
+    images, created lazily and initialised to the document's header
+    defaults; material_map() reads them per pixel instead of the flat
+    scalars, and the emissive mask becomes _emissive.png on export. The
+    masks are returned THROUGH THE DOC (doc._pbr) so every existing call
+    site - paint, paint_face, the exporter, the self-check - keeps its
+    signature."""
     N = doc.size
+    pbr = None
+    emi_any = [False]
+
+    def ensure_pbr():
+        nonlocal pbr
+        if pbr is None:
+            pbr = {
+                "met": Image(N, N, (int(max(0, min(1, doc.metallic)) * 255),) * 3 + (255,)),
+                "rgh": Image(N, N, (int(max(0, min(1, doc.roughness)) * 255),) * 3 + (255,)),
+                "emi": Image(N, N, (0, 0, 0, 255)),
+            }
+        return pbr
+
+    def paint_pbr(x, y, a):
+        """One pixel of the per-layer PBR overrides (only the ones the
+        layer actually declares - unmentioned channels keep the base)."""
+        if "metallic" in a:
+            ensure_pbr()["met"].put(x, y, (int(a["metallic"] * 255),) * 3 + (255,), blend=False)
+        if "roughness" in a:
+            ensure_pbr()["rgh"].put(x, y, (int(a["roughness"] * 255),) * 3 + (255,), blend=False)
+        if "emissive" in a:
+            ensure_pbr()["emi"].put(x, y, (int(a["emissive"] * 255),) * 3 + (255,), blend=False)
+            emi_any[0] = True
+
+    def layer_has_pbr(a):
+        return ("metallic" in a or "roughness" in a or "emissive" in a)
+
     for layer in layers:
         k, a = layer.kind, layer.args
         seed = seedbase + int(a.get("seed", 0))
@@ -346,11 +416,13 @@ def _run_layers(img, layers, doc, seedbase):
             hi = parse_color(a.get("light", a.get("b", "#ffffff40")))
             scale = float(a.get("scale", 4)); oct = int(a.get("octaves", 3))
             amt = float(a.get("amount", a.get("contrast", 0.5)))
+            wrap = str(a.get("wrap", "")).lower() in ("true", "1", "yes", "on")
             for y in range(N):
                 for x in range(N):
                     if keep and not keep(x, y):
                         continue
-                    t = _fbm(x, y, seed, max(1.0, scale), oct)
+                    t = (_fbm_wrap(x, y, seed, max(1.0, scale), oct, N) if wrap
+                         else _fbm(x, y, seed, max(1.0, scale), oct))
                     t = 0.5 + (t - 0.5) * amt * 2
                     c = mix(lo, hi, max(0.0, min(1.0, t)))
                     img.put(x, y, c)
@@ -408,11 +480,13 @@ def _run_layers(img, layers, doc, seedbase):
         elif k == "veins":
             col = parse_color(a.get("color", "#d0a030"))
             scale = float(a.get("scale", 5)); thr = float(a.get("amount", 0.12))
+            wrap = str(a.get("wrap", "")).lower() in ("true", "1", "yes", "on")
             for y in range(N):
                 for x in range(N):
                     if keep and not keep(x, y):
                         continue
-                    n = _fbm(x, y, seed, scale, 2)
+                    n = (_fbm_wrap(x, y, seed, scale, 2, N) if wrap
+                         else _fbm(x, y, seed, scale, 2))
                     if abs(n - 0.5) < thr:
                         img.put(x, y, col)
         elif k == "dither":
@@ -455,6 +529,7 @@ def _run_layers(img, layers, doc, seedbase):
                 else:
                     d = 0
                 hi = b0 + d
+                pbr_on = layer_has_pbr(a)
                 for i in range(a0, hi + 1):
                     if i < 0 or i >= N:
                         continue
@@ -464,17 +539,22 @@ def _run_layers(img, layers, doc, seedbase):
                         img.put(x, y, mix(prev, col, 0.5))
                     else:
                         img.put(x, y, col)
+                    if pbr_on:
+                        paint_pbr(x, y, a)
         elif k == "spot":
             col = parse_color(a.get("color", "#ffffff"))
             cx, cy = a.get("at")
             r = float(a.get("r", 1) or 1)
             soft = str(a.get("edge", "crisp")).lower() == "soft"
             r2 = r * r
+            pbr_on = layer_has_pbr(a)
             for y in range(N):
                 for x in range(N):
                     d2 = (x - cx) ** 2 + (y - cy) ** 2
                     if d2 <= r2:
                         img.put(x, y, col)
+                        if pbr_on:
+                            paint_pbr(x, y, a)
                     elif soft and d2 <= (r + 1.0) ** 2:
                         # one-pixel falloff ring at 50/50
                         prev = img.get(x, y)
@@ -483,13 +563,18 @@ def _run_layers(img, layers, doc, seedbase):
             col = parse_color(a.get("color", "#ffffff"))
             x0, y0 = a.get("x"), a.get("y")
             w, h = a.get("w"), a.get("h")
+            pbr_on = layer_has_pbr(a)
             for y in range(y0, y0 + h):
                 for x in range(x0, x0 + w):
                     img.put(x, y, col)
+                    if pbr_on:
+                        paint_pbr(x, y, a)
         elif k == "px":
             col = parse_color(a.get("color", "#ffffff"))
             x0, y0 = a.get("at")
             img.put(x0, y0, col)
+            if layer_has_pbr(a):
+                paint_pbr(x0, y0, a)
         elif k == "ramp":
             stops = a.get("_stops")
             d = str(a.get("dir", "v")).lower()
@@ -514,6 +599,27 @@ def _run_layers(img, layers, doc, seedbase):
                                 c = mix(c0s, c1s, u)
                                 break
                     img.put(x, y, c)
+        elif k == "grid":
+            # (2026.12.16-6) THE ASCII GRID - one character per pixel, the
+            # legend names the colours. A space means "leave the pixel
+            # alone" so grids compose over whatever is beneath them.
+            legend = a.get("legend") or {}
+            rows = a.get("rows") or []
+            pbr_on = layer_has_pbr(a)
+            for y, row in enumerate(rows):
+                if y >= N:
+                    break
+                for x, ch in enumerate(row):
+                    if x >= N or ch == " " or ch not in legend:
+                        continue
+                    img.put(x, y, parse_color(legend[ch]))
+                    if pbr_on:
+                        paint_pbr(x, y, a)
+    # Hand the masks (if any) to the caller through the doc: material_map
+    # and the exporter read doc._pbr, and paint_face overwrites it so a
+    # face's material map sees THAT face's masks.
+    doc._pbr = pbr
+    doc._emi_any = emi_any[0]
     return img
 
 
@@ -538,11 +644,19 @@ def paint_face(doc, face):
 
 def material_map(doc, albedo):
     """Build the RG=normal, B=metallic, A=roughness tile from a height estimate
-    (luminance as a cheap heightfield) plus the declared metallic/roughness."""
+    (luminance as a cheap heightfield) plus the declared metallic/roughness.
+
+    (2026.12.16-6) PER-PIXEL PBR: when the paint run left masks on the doc
+    (doc._pbr, set by _run_layers for spatial layers carrying metallic=/
+    roughness=), those override the header scalars per pixel - matte iron
+    with polished brass rivets in one tile. The masks travel through the
+    doc because paint()/paint_face() set them right before this is called,
+    so every existing call site keeps its signature."""
     N = doc.size
     mat = Image(N, N, (128, 128, 0, 0))
     met = int(max(0, min(255, doc.metallic * 255)))
     rgh = int(max(0, min(255, doc.roughness * 255)))
+    pbr = getattr(doc, "_pbr", None)
 
     def lum(x, y):
         c = albedo.get(x % N, y % N)
@@ -555,8 +669,24 @@ def material_map(doc, albedo):
             L = math.sqrt(nx * nx + ny * ny + nz * nz) or 1.0
             r = int((nx / L * 0.5 + 0.5) * 255)
             g = int((ny / L * 0.5 + 0.5) * 255)
-            mat.put(x, y, (r, g, met, rgh), blend=False)
+            m, rg = met, rgh
+            if pbr is not None:
+                m = pbr["met"].get(x, y)[0]
+                rg = pbr["rgh"].get(x, y)[0]
+            mat.put(x, y, (r, g, m, rg), blend=False)
     return mat
+
+
+def emissive_map(doc):
+    """(2026.12.16-6) The emissive mask as a greyscale tile, or None when
+    nothing in the document glows. Exported as <name>_emissive.png - the
+    channel the material map has no room for (RG=normal, B=metallic,
+    A=roughness), so glowing filaments get their own file and the engine
+    adds it on top of the albedo."""
+    pbr = getattr(doc, "_pbr", None)
+    if pbr is None or not getattr(doc, "_emi_any", False):
+        return None
+    return pbr["emi"]
 
 
 def palette_of(img):
@@ -647,15 +777,44 @@ def _suggest(word, opts):
                 cur.append(min(prev[j + 1] + 1, cur[j] + 1, prev[j] + (ca != cb)))
             prev = cur
         return prev[-1]
-    best = min(opts, key=lambda o: lev(word.lower(), o.lower()))
-    return best if lev(word.lower(), best.lower()) <= 2 else None
+    # (2026.12.16-5) A key with no bone at all used to land here as None
+    # and crash the compiler with AttributeError - an honest diagnostic is
+    # worth more than a stack trace.
+    word = str(word or "").strip().lower()
+    if not word or not opts:
+        return None
+    best = min(opts, key=lambda o: lev(word, o.lower()))
+    return best if lev(word, best.lower()) <= 2 else None
+
+
+# (2026.12.16-6) The layers that may carry per-pixel PBR overrides. The
+# header's metallic=/roughness= stay global defaults; these layers can
+# shine their own values into exactly the pixels they paint, so matte
+# iron and polished brass and glowing filaments coexist in one tile.
+_PBR_LAYERS = ("rect", "spot", "band", "px", "grid")
 
 
 def _v_texture_layer(doc, ln, kind, kw):
     """(2026.12.15-4) Loud validation for the spatial layers and the only=
     modifier. A typo is an error with the fix in the message - never a
-    silently widened region (rule: silent approximation is a bug)."""
+    silently widened region (rule: silent approximation is a bug).
+    (2026.12.16-6) Also validates wrap= (noise/veins only) and the
+    per-layer PBR overrides (rect/spot/band/px/grid)."""
     N = doc.size
+    if "wrap" in kw and kind not in ("noise", "veins"):
+        doc.err(ln, f"'{kind}' does not take wrap=",
+                "wrap=true works on noise and veins (seamless tiling)", "WRAP")
+    if kind in _PBR_LAYERS:
+        for pk in ("metallic", "roughness", "emissive"):
+            if pk in kw:
+                try:
+                    v = float(kw[pk])
+                    if not 0.0 <= v <= 1.0:
+                        raise ValueError
+                    kw[pk] = v
+                except (TypeError, ValueError):
+                    doc.err(ln, f"{kind} {pk}={kw[pk]!s} is not 0..1",
+                            f"{pk}=0.6", "PBR")
     if "only" in kw:
         if kind not in ("noise", "scatter", "veins", "dither"):
             doc.err(ln, f"'{kind}' does not take only=",
@@ -781,9 +940,36 @@ def parse_texture(text, doc=None):
             text = text.replace(sm, pl); doc.repairs.append("normalized smart quotes")
 
     _cur_face = [None]      # (2026.12.15-4) the current face section, None = base
+    # (2026.12.16-6) THE ASCII GRID'S PARSE STATE. `grid` opens a block of
+    # N pixel-row lines; while _grid_pending > 0 every line is a ROW, not a
+    # statement. The legend is document-wide: symbols defined once serve
+    # every grid.
+    _legend = {}
+    _grid_pending = 0
+    _grid_layer = None
+    _grid_blocks = []
+    _grid_indent = ""
     for ln, raw in enumerate(text.splitlines(), 1):
         line = _strip_comment(raw).strip()
         if not line: continue
+        # A grid block eats exactly N row lines. A row is rstripped and
+        # must be exactly N chars - anything else is the loud error, never
+        # a silently truncated row. Blank lines never count as rows.
+        if _grid_pending > 0:
+            row = raw.rstrip("\r\n")
+            if _grid_indent and row.startswith(_grid_indent):
+                row = row[len(_grid_indent):]
+            if not row.strip():
+                continue
+            if len(row) != doc.size:
+                doc.err(ln, f"grid row {doc.size - _grid_pending + 1} is {len(row)} char(s), "
+                        f"the tile is {doc.size} wide",
+                        f"every row is exactly {doc.size} characters (pad with spaces)", "GRID")
+                _grid_pending -= 1
+                continue
+            _grid_layer.args.setdefault("rows", []).append(row)
+            _grid_pending -= 1
+            continue
         toks = _split_kv(line)
         head = toks[0].lower()
         # (2026.12.15-4) Tuple values may carry spaces after commas -
@@ -830,6 +1016,53 @@ def parse_texture(text, doc=None):
             target = doc.faces.setdefault(_cur_face[0], []) if _cur_face[0] else doc.layers
             target.append(TexLayer(head, kw, ln))
             continue
+        if head == "legend":
+            # (2026.12.16-6) `legend .=#292F34 r=#B89B5E c=#1CE8FF` - each
+            # token is <symbol>=<colour>. One legend serves every grid in
+            # the document; redefining a symbol is last-write-wins, the
+            # same rule every palette in the studio follows.
+            for t in toks[1:]:
+                if "=" not in t:
+                    doc.err(ln, f"legend entry '{t}' has no =",
+                            'legend .=#292F34 r=#B89B5E', "LEGEND"); continue
+                sym, col = t.split("=", 1)
+                sym = sym.strip()
+                if len(sym) != 1:
+                    doc.err(ln, f"legend symbol '{sym}' must be ONE character",
+                            'legend .=#292F34 r=#B89B5E', "LEGEND"); continue
+                if sym == " ":
+                    doc.err(ln, "a space cannot be a legend symbol (it means 'leave the pixel alone')",
+                            "use a visible character, e.g. . or _", "LEGEND"); continue
+                try:
+                    parse_color(col.strip())
+                except Exception:
+                    doc.err(ln, f"legend colour '{col.strip()}' is not a colour",
+                            "legend r=#B89B5E", "LEGEND"); continue
+                _legend[sym] = col.strip()
+            continue
+        if head == "grid" or head == "pixels":
+            # (2026.12.16-6) THE ASCII GRID BLOCK. The statement opens a
+            # block of N row lines (consumed by the pending-rows branch at
+            # the top of the loop); optional metallic=/roughness=/emissive=
+            # on this line paint the PBR masks over every grid pixel.
+            if _grid_pending > 0:
+                doc.err(ln, "a grid block is already open - finish its rows first",
+                        f"the open grid still needs {_grid_pending} row(s)", "GRID")
+                continue
+            _v_texture_layer(doc, ln, "grid", kw)
+            layer = TexLayer("grid", dict(kw), ln)
+            layer.args["legend"] = dict(_legend)
+            target = doc.faces.setdefault(_cur_face[0], []) if _cur_face[0] else doc.layers
+            target.append(layer)
+            _grid_blocks.append(layer)
+            _grid_layer = layer
+            _grid_pending = doc.size
+            # The rows under the statement usually share its indentation -
+            # that indent is DSL layout, not pixels, so it comes off each
+            # row (flush-left grids work exactly as they are).
+            _grid_indent = (raw[:len(raw) - len(raw.lstrip())]
+                            if raw[:1] in (" ", "\t") else "")
+            continue
         if head == "face":
             # (2026.12.15-4) A face section: layers after this line belong
             # to that face's tile. `face all` returns to the base stack.
@@ -855,6 +1088,25 @@ def parse_texture(text, doc=None):
         if not ls:
             doc.err(0, f"face {f} has no layers - nothing to paint for that face",
                     f"face {f}\n  fill color=#hex  (then more layers)", "FACE")
+    # (2026.12.16-6) Grid blocks: enough rows, every symbol known. A symbol
+    # the legend never defined is an error naming the symbol - never a
+    # silently skipped pixel.
+    if _grid_pending > 0:
+        doc.err(0, f"a grid block is missing {_grid_pending} row(s)",
+                f"a grid needs exactly {doc.size} rows of {doc.size} characters", "GRID")
+    for layer in _grid_blocks:
+        rows = layer.args.get("rows") or []
+        legend = layer.args.get("legend") or {}
+        unknown = sorted({ch for row in rows for ch in row
+                          if ch != " " and ch not in legend})
+        if unknown:
+            doc.err(layer.line,
+                    "grid uses symbol(s) " + " ".join(repr(u) for u in unknown)
+                    + " the legend never defined",
+                    "add them:  legend " + " ".join(f"{u}=#RRGGBB" for u in unknown), "GRID")
+        if not legend:
+            doc.err(layer.line, "grid has no legend - define the symbols first",
+                    'legend .=#292F34 r=#B89B5E', "GRID")
     if not doc.layers and not doc.faces and not doc.errors:
         doc.err(0, "texture has no layers - nothing to paint",
                 "start with a fill:  fill color=#808080", "EMPTY")
@@ -1075,10 +1327,21 @@ FX_KINDS = {
     "projectile": "a moving glowing shot that carries its own trail",
     "aura":       "particles orbiting the bone - charge-ups and buffs",
     "debris":     "heavy chunks that fall with gravity",
+    # (2026.12.16-7) THE TWO MISSING COMBAT PRIMITIVES. "beam is a rigid
+    # laser rod; spark is flying dots. Neither reads as erratic, branching
+    # high-voltage lightning" - bolt is the jagged midpoint-displaced arc,
+    # ribbon is the continuous tapered slash wave a greatsword swing is.
+    "bolt":       "jagged lightning: midpoint-displaced segments, branches, flicker",
+    "ribbon":     "a continuous tapered trail mesh - slash waves and arcs",
 }
 
 FX_PARAMS = ("color", "color2", "size", "count", "life", "speed", "spread",
-             "gravity", "up", "dir", "width", "radius", "fade")
+             "gravity", "up", "dir", "width", "radius", "fade",
+             # (2026.12.16-7) bolt/ribbon shaping + over-lifetime curves.
+             # ramp/size_curve take stop-lists: ramp=(0:#FFF,0.35:#1CE8FF,1:#1E3A8A).
+             "segments", "jitter", "branch", "flicker",
+             "width_start", "width_end", "uv_scroll", "texture",
+             "drag", "ramp", "size_curve", "hitstop_freeze", "delay")
 
 FX_DEFAULTS = {
     "spark":      {"color": "#ffd34d", "color2": "#ff7a1a", "size": 1.6, "count": 14, "life": 0.30, "speed": 60, "spread": 25, "gravity": 60},
@@ -1092,6 +1355,55 @@ FX_DEFAULTS = {
     "projectile": {"color": "#fca5a5", "color2": "#fef08a", "size": 2.2, "count": 1, "life": 0.90, "speed": 90},
     "aura":       {"color": "#a78bfa", "size": 1.6, "count": 12, "life": 0.80, "speed": 8},
     "debris":     {"color": "#a8a29e", "size": 2.2, "count": 9, "life": 0.80, "speed": 40, "gravity": 140},
+    "bolt":       {"color": "#1CE8FF", "color2": "#FFFFFF", "size": 1.1, "count": 1, "life": 0.18,
+                   "segments": 7, "jitter": 2.4, "branch": 1, "flicker": 30, "speed": 0, "width": 10},
+    "ribbon":     {"color": "#e0f2fe", "color2": "#7dd3fc", "size": 2.2, "count": 1, "life": 0.24,
+                   "width_start": 3.0, "width_end": 0.4, "speed": 0},
+}
+
+# (2026.12.16-7) Over-lifetime stop-list params. A stop is `t:value` and a
+# param is a parenthesised comma list of them:
+#   ramp=(0:#FFFFFF, 0.35:#1CE8FF, 1:#1E3A8A)
+#   size_curve=(0:0.4, 0.15:1.3, 1:0.0)
+# The t stops need not start at 0 or end at 1 - the renderer clamps to the
+# first/last stop exactly like a keyframe track. Returns (stops, error).
+def parse_fx_stops(value, color=False):
+    stops = []
+    for m in re.finditer(r"([0-9]*\.?[0-9]+)\s*:\s*([^,()\s]+)", str(value or "")):
+        t, v = float(m.group(1)), m.group(2)
+        if color:
+            # parse_color() DEFAULTS rather than failing, so a stop colour
+            # is validated by shape: #rgb / #rrggbb / #rrggbbaa (or a name
+            # from its small table). Anything else is a loud error, never
+            # a silent black.
+            sv = str(v).strip().lower()
+            named = sv in ("black", "white", "red", "green", "blue", "yellow",
+                           "orange", "purple", "brown", "gray", "grey", "cyan",
+                           "magenta", "pink", "lime", "navy", "teal", "olive",
+                           "maroon", "silver", "gold", "tan")
+            hexed = re.fullmatch(r"#?(?:[0-9a-f]{3}|[0-9a-f]{6}|[0-9a-f]{8})", sv)
+            if not (named or hexed):
+                return None, f"stop colour '{v}' is not a #rrggbb"
+            v = hex_of(parse_color(sv))
+        else:
+            try:
+                v = float(v)
+            except ValueError:
+                return None, f"stop value '{v}' is not a number"
+        stops.append([round(t, 4), v])
+    if not stops:
+        return None, "no `t:value` stops found"
+    stops.sort(key=lambda s: s[0])
+    return stops, ""
+
+# The numeric params shared by the model track's fx statement and the bank
+# grammars, with their clamps. Anything not here needs its own branch.
+FX_NUM_CLAMPS = {
+    "size": (0.05, 64), "life": (0.02, 6), "speed": (0, 400), "spread": (0, 90),
+    "gravity": (-400, 400), "up": (-200, 200), "width": (0, 200), "radius": (0, 400),
+    "segments": (3, 16), "jitter": (0, 8), "branch": (0, 3), "flicker": (0, 120),
+    "width_start": (0, 64), "width_end": (0, 64), "uv_scroll": (-16, 16),
+    "drag": (0, 1), "delay": (0, 2),
 }
 
 
@@ -1974,7 +2286,18 @@ def _time(v):
     return float(v)
 
 
-def parse_model(text, doc=None):
+def parse_model(text, doc=None, library=None):
+    """Parse a model document.
+
+    (2026.12.16-5) `library` is the workspace's bank vocabulary when the
+    studio compiles - {"fx": {name: resolved}, "sfx": {name: resolved}}.
+    An event's fx=/sfx= may name an effect that lives in a BANK ASSET
+    instead of this document ("this animation of attack is using this
+    sort of visual effects" - the cross-asset reuse the operator asked
+    for); with the library in hand the reference resolves instead of
+    erroring, and the mesh payload merges the bank's own numbers in so
+    the viewport fires the real thing.
+    """
     doc = doc or ModelDoc()
     if "<<<DESIGN" in text:
         text = text.split("<<<DESIGN", 1)[1].split(">>>", 1)[0]
@@ -2288,6 +2611,9 @@ def parse_model(text, doc=None):
                 bone = bone or head
             if not bone and words:
                 bone = words[0]
+            if bone is None:
+                doc.err(ln, "keyframe has no bone - say which joint it moves",
+                        "key bone=body t=0.2 rot=(0,90,0)", "REF"); continue
             if bone not in doc.bones:
                 from_sg = _suggest_m(bone, list(doc.bones))
                 doc.err(ln, f"keyframe targets unknown bone '{bone}'",
@@ -2478,7 +2804,34 @@ def parse_model(text, doc=None):
                         bad = True
                 elif k == "fade":
                     params[k] = str(v).lower() in ("true", "yes", "1", "on")
-                elif k in ("size", "life", "speed", "spread", "gravity", "up", "width", "radius"):
+                elif k == "hitstop_freeze":
+                    # (2026.12.16-7) freezes particle decay during combat
+                    # hitstop frames - a feel parameter, not a number.
+                    params[k] = str(v).lower() in ("true", "yes", "1", "on")
+                elif k in ("ramp", "size_curve"):
+                    # (2026.12.16-7) over-lifetime stop lists.
+                    stops, err = parse_fx_stops(v, color=(k == "ramp"))
+                    if err:
+                        doc.err(ln, f"fx {k}={v}: {err}",
+                                f"{k}=(0:0.4, 0.15:1.3, 1:0.0)" if k == "size_curve"
+                                else "ramp=(0:#FFFFFF, 0.5:#1CE8FF, 1:#1E3A8A)", "NUM")
+                        bad = True
+                    else:
+                        params[k] = stops
+                elif k == "texture":
+                    # ribbon: the imported PNG or authored texture the slash
+                    # wave UV-scrolls. A name, validated like every other
+                    # reference name in the DSL.
+                    t = str(v).strip().strip('"\'')
+                    if not re.fullmatch(r"[A-Za-z0-9_\-]{1,48}", t):
+                        doc.err(ln, f"fx texture={v} is not a texture name",
+                                "texture=arc_slash_png", "NAME")
+                        bad = True
+                    else:
+                        params[k] = t
+                elif k in ("size", "life", "speed", "spread", "gravity", "up", "width", "radius",
+                           "segments", "jitter", "branch", "flicker", "width_start",
+                           "width_end", "uv_scroll", "drag", "delay"):
                     try:
                         params[k] = float(v)
                     except ValueError:
@@ -2525,7 +2878,7 @@ def parse_model(text, doc=None):
             if fxref is None:
                 continue
             fxref = str(fxref)
-            if fxref not in doc.fx:
+            if fxref not in doc.fx and fxref not in (library or {}).get("fx", {}):
                 alt = _suggest_m(fxref, list(doc.fx))
                 doc.err(ev.line, f"event '{ev.name}' references unknown fx '{fxref}'",
                         f"did you mean '{alt}'?" if alt else
@@ -2544,6 +2897,8 @@ def parse_model(text, doc=None):
                 ref = ev.params.get("sfx")
                 if ref is None or str(ref) in doc.sfx:
                     continue
+                if str(ref) in (library or {}).get("sfx", {}):
+                    continue     # a bank asset defines it - not a typo
                 doc.warn(ev.line, f"event '{ev.name}' cues sfx '{ref}' which this"
                          " document does not define",
                          "it will fall back to the engine's bank voice - define"
@@ -4719,7 +5074,15 @@ def prompt_texture(brief, runnable=False):
   4. DEPTH. bevel or an outline to fake edges and read at 16px.
   5. MATERIAL MAP. metallic (0 = non-metal, 1 = metal) and roughness (0 = mirror,
      1 = matte) go on the texture line; the compiler derives the normal map.
-  Keep the palette tight - 6 to 16 colours reads as clean pixel-art.""")
+  Keep the palette tight - 6 to 16 colours reads as clean pixel-art.
+  WHY TEXTURES TURN OUT GRAINY - and the rule that prevents it: noise and
+  veins are unwrapped lattice noise, which on a 16x16 tile reads as muddy
+  pixel static and shows a grid seam at the tile edges. So: NEVER use noise
+  or veins on mechanical, armour or mob plating. Build clean pixel art from
+  fill + ramp + staggered brick/rect seams + crisp spot rivets + hand-placed
+  px specular highlights and rust flecks - and when an organic surface
+  (chitin, bark, concrete, moss) genuinely needs noise, say wrap=true so it
+  tiles without the seam.""")
     P.append("")
     P.append("""THE LANGUAGE (one statement per line, '#' starts a comment)
   texture "<name>" size=16 [metallic=0..1] [roughness=0..1]
@@ -4753,6 +5116,27 @@ def prompt_texture(brief, runnable=False):
     only=<region> on noise/scatter/veins/dither, where a region is
              top:R  bottom:R  left:C  right:C  y=a..b  x=a..b (pixels,
              inclusive). scatter under only=y=5..15 never touches the top.
+  SEAMLESS TILING (2026.12.16-6) - organic surfaces that must tile:
+    noise ... wrap=true    # toroidal lattice: pixel 15 meets pixel 0 with
+    veins ... wrap=true    # NO seam - moss, bark, chitin, concrete tile
+                           # edge-to-edge. Without wrap, keep noise away
+                           from the tile edges or the grid seams show.
+  PER-LAYER PBR (2026.12.16-6) - matte iron with polished brass rivets and
+  glowing filaments in ONE tile. The header metallic=/roughness= are the
+  tile-wide defaults; rect, spot, band, px and grid may override them per
+  pixel, and emissive= paints a glow mask exported as <name>_emissive.png:
+    rect x=2 y=2 w=3 h=3 color=#B89B5E metallic=1.0 roughness=0.25
+    spot at=(10,10) r=2 color=#1CE8FF emissive=0.9
+    band y=13..15 color=#3A3F45 roughness=0.9
+  THE ASCII GRID (2026.12.16-6) - paint every single pixel deterministically
+  in 17 lines. The legend names each symbol's colour; the grid block is
+  then one line per row, one character per pixel. A space leaves the pixel
+  as it was (grids compose over the layers below):
+    legend .=#292F34 r=#B89B5E c=#1CE8FF
+    grid
+    ................
+    ..rrrr....cc....
+    (16 rows of 16 characters, exactly)
   FACES (2026.12.15-4) - one texture, different tile per side of the block:
     face up      # everything after this line paints the UP tile
     face side    # the four lateral faces share ONE tile
@@ -4928,6 +5312,11 @@ animation "slam" loop=false
   event camera "shake" t=0.36 strength=0.5
   event sfx "boom" t=0.36 sfx="sfx_slam_heavy"
 >>>
+An event's fx=/sfx= may also name an effect that lives in one of the
+workspace's BANK ASSETS (a vfxbank or soundbank you can see in the
+studio) instead of this document: the studio resolves the name against
+every bank. When a prompt lists the workspace's effects and cues, prefer
+reusing one of those over re-defining it here.
 The wind-up key (t=0, ease=in_back) curves the rise to the overhead pose;
 the strike key (t=0.25, ease=out_back) curves the snap down and overshoots
 past it for free. The hold at t=0.42 is a cheap hit-stop. The hit lands at
@@ -4983,10 +5372,48 @@ def prompt_sfx(brief, runnable=False):
     P.append("THE BRIEF\n  " + brief.strip())
     P.append("")
     P.append("THE DOCUMENT")
-    P.append("  soundbank <name>_bank")
+    P.append("  soundbank <name>_bank [example=<model>]")
     P.append("    sfx <cue_name> <voice> [params]")
     P.append("    note \"what this bank is for\"       # optional, one line")
     P.append("  # comments with #, blank lines, nothing else.")
+    P.append("")
+    P.append("DECLARATIONS ARE LENIENT - both of these compile:")
+    P.append("  soundbank foundry_bank        # the canonical form")
+    P.append("  sfx foundry_bank              # the same thing, vfx-style")
+    P.append("A bank with no declaration line at all still compiles (it is named")
+    P.append("after its first cue, with a warning) - but write the declaration.")
+    P.append("")
+    P.append("THE DISPLAY MODEL - example=<model name> on the declaration (or an")
+    P.append("  example <model> line in the body) says which EXISTING model asset")
+    P.append("  this bank is heard against: the stage loads that model and pulses")
+    P.append("  it while the cues play. The prompt lists the workspace's model")
+    P.append("  names when any exist - pick a real one; a name that does not exist")
+    P.append("  is reported as missing, not guessed. No example = the stage shows")
+    P.append("  the bank's own waveform display instead.")
+    P.append("")
+    P.append("THE SHOWCASE DIRECTIVE (2026.12.16-7) - example= grew up:")
+    P.append("  showcase <model_name> [bone=<bone>] [socket=<socket>] [anim=<clip>] [loop=true|false]")
+    P.append("  Says which rig the bank belongs on, WHERE on the rig (a socket or")
+    P.append("  bone), and WHICH CLIP demonstrates it - the studio's transport bar")
+    P.append("  plays that clip and fires the bank's cues at its event frames.")
+    P.append("  Always include a showcase when a compatible model exists; a socket")
+    P.append("  or bone that model does not have is reported with the real list.")
+    P.append("")
+    P.append("COMPOUND GROUPS (2026.12.16-7) - a heavy impact is one cue, not three:")
+    P.append("  group hit_arc_heavy")
+    P.append("    layer thump  wave=triangle freq=140 freq2=28 dur=0.18 gain=0.75 delay=0.00")
+    P.append("    layer slash  wave=saw freq=2600 freq2=220 dur=0.14 gain=0.55 noise=0.75 delay=0.00")
+    P.append("    layer laser  wave=square freq=4400 freq2=180 dur=0.16 gain=0.60 noise=0.65 tune=6 delay=0.02")
+    P.append("  Every layer is a full cue recipe plus delay= (seconds, the")
+    P.append("  millisecond choreography); the group is the name a model's event")
+    P.append("  fires with sfx=<group_name>. Layer lines name their voice (layer")
+    P.append("  thump ...) or a name and a voice (layer sub_thump thump ...).")
+    P.append("")
+    P.append("TELEMETRY - the compile report measures every cue from the same")
+    P.append("  synth the WAV export renders: peak/RMS dBFS, a clipping PASS/FAIL")
+    P.append("  and an ASCII amplitude envelope. Read it - a cue that clips or")
+    P.append("  hides at -40 dBFS is a cue to re-tune, and the report says so in")
+    P.append("  numbers you can act on.")
     P.append("")
     P.append("THE VOICES - each is a recipe; you tune the numbers")
     for v, desc in SFX_VOICES.items():
@@ -5011,6 +5438,12 @@ def prompt_sfx(brief, runnable=False):
              "machinery - long\n  dur), step_* (footsteps: vary with a second cue, "
              "not with random fields).\n  A cue name is forever: it is what models "
              "reference in events (sfx=<name>) and\n  what world ops cue.")
+    P.append("")
+    P.append("REUSE - a model's event may cue one of these by name (sfx=<cue_name>)")
+    P.append("  even though its own document does not define it: the studio resolves")
+    P.append("  the name against every bank in the workspace. Models are told this")
+    P.append("  bank's cue names in their own prompts, so the names you choose here")
+    P.append("  are the names other assets will fire.")
     P.append("")
     P.append("CRAFT")
     P.append("  - A bank is a SET, not a pile: one per machine/zone/character, "
@@ -5058,10 +5491,69 @@ def prompt_vfx(brief, runnable=False):
     P.append("THE BRIEF\n  " + brief.strip())
     P.append("")
     P.append("THE DOCUMENT")
-    P.append("  vfxbank <name>_fx")
+    P.append("  vfxbank <name>_fx [example=<model>]")
     P.append("    fx <effect_name> <kind> [params]")
     P.append("    note \"what this bank is for\"       # optional, one line")
     P.append("  # comments with #, blank lines, nothing else.")
+    P.append("")
+    P.append("DECLARATIONS ARE LENIENT - all of these compile:")
+    P.append("  vfxbank foundry_fx        # the canonical form")
+    P.append("  vfx foundry_fx            # the same thing")
+    P.append("  fx foundry_fx             # also the same thing")
+    P.append("A bank with no declaration line at all still compiles (it is named")
+    P.append("after its first effect, with a warning) - but write the declaration.")
+    P.append("")
+    P.append("THE DISPLAY MODEL - example=<model name> on the declaration (or an")
+    P.append("  example <model> line in the body) says which EXISTING model asset")
+    P.append("  these effects are shown ON: the stage loads that model and fires")
+    P.append("  the bank's effects against it. The prompt lists the workspace's")
+    P.append("  model names when any exist - pick a real one; a name that does not")
+    P.append("  exist is reported as missing, not guessed. No example = the stage")
+    P.append("  shows the bank's emitter display and fires the effects there.")
+    P.append("")
+    P.append("THE SHOWCASE DIRECTIVE (2026.12.16-7) - example= grew up:")
+    P.append("  showcase <model_name> [bone=<bone>] [socket=<socket>] [anim=<clip>] [loop=true|false]")
+    P.append("  Says which rig the bank belongs on, WHERE on the rig (a socket or")
+    P.append("  bone), and WHICH CLIP demonstrates it - the studio's VFX stage")
+    P.append("  mounts that model and the transport bar plays the clip, firing the")
+    P.append("  bank's cues at its event frames. Always include a showcase when a")
+    P.append("  compatible model exists; a socket or bone that model does not have")
+    P.append("  is reported with the model's real list.")
+    P.append("")
+    P.append("TWO NEW KINDS (2026.12.16-7) - the combat shapes beam and spark")
+    P.append("  could never make:")
+    P.append("  bolt    jagged branching lightning. segments=3..16 (the jag's")
+    P.append("          steps), jitter=0..8 (how far each step displaces),")
+    P.append("          branch=0..3 (side arcs), flicker=0..120 Hz, width= (the")
+    P.append("          arc's reach). A rigid rod is a beam; ERRATIC is a bolt.")
+    P.append("  ribbon  a continuous tapered slash wave - the greatsword crescent.")
+    P.append("          width_start= / width_end= taper it, texture=<imported png>")
+    P.append("          UV-scrolls a slash texture along it.")
+    P.append("")
+    P.append("OVER-LIFETIME CURVES (2026.12.16-7) - linear colour->colour2 and")
+    P.append("  binary fade=true were never enough for taste:")
+    P.append("  ramp=(0:#FFFFFF, 0.35:#1CE8FF, 1:#1E3A8A)      a 3-stop colour ramp")
+    P.append("  size_curve=(0:0.4, 0.15:1.3, 1:0.0)           grow then die")
+    P.append("  drag=0..1      air resistance - sparks burst fast and HANG")
+    P.append("  hitstop_freeze=true    particle decay pauses during combat hitstop")
+    P.append("")
+    P.append("COMPOUND GROUPS (2026.12.16-7) - a heavy impact is layers on one beat:")
+    P.append("  group impact_arc_overload")
+    P.append("    layer flash  color=#FFFFFF size=7.0 life=0.10 delay=0.00")
+    P.append("    layer bolt   color=#1CE8FF segments=7 jitter=2.4 count=4 life=0.18 delay=0.01")
+    P.append("    layer spark  color=#FFFFFF count=28 speed=80 spread=60 life=0.30 delay=0.02")
+    P.append("    layer ring   color=#1CE8FF count=36 speed=45 life=0.45 delay=0.03")
+    P.append("  Every layer is a full fx recipe (any kind, any curve) plus delay=;")
+    P.append("  the group is the name a model's event fires with fx=<group_name>.")
+    P.append("  Layer lines name their kind (layer bolt ...) or a name and a kind")
+    P.append("  (layer main_bolt bolt ...).")
+    P.append("")
+    P.append("TELEMETRY - the compile report simulates every effect and reports")
+    P.append("  peak particle count, the farthest reach in stage units, peak")
+    P.append("  luma and a 5-frame ASCII filmstrip, plus an overlap warning when")
+    P.append("  the effect outruns a 96-unit arena. Read it: speed=150 that")
+    P.append("  overshoots the arena and size=9 that whites out the frame are")
+    P.append("  visible THERE, in numbers, without ever opening the stage.")
     P.append("")
     P.append("THE KINDS - each is a motion recipe; you tune the numbers")
     for k, desc in FX_KINDS.items():
@@ -5088,6 +5580,12 @@ def prompt_vfx(brief, runnable=False):
     P.append("  death_* (debris + burst), muzzle_* (weapon fire), trail_* (swings).")
     P.append("  An effect name is forever: it is what models reference in events")
     P.append("  (fx=<name>) and what world ops fire.")
+    P.append("")
+    P.append("REUSE - a model's event may fire one of these by name (fx=<effect_name>)")
+    P.append("  even though its own document does not define it: the studio resolves")
+    P.append("  the name against every bank in the workspace. Models are told this")
+    P.append("  bank's effect names in their own prompts, so the names you choose")
+    P.append("  here are the names other assets will fire.")
     P.append("")
     P.append("CRAFT")
     P.append("  - A bank is a SET, not a pile: one per machine/zone/character,")
@@ -5579,13 +6077,16 @@ def kind_of(text):
     return "prop"
 
 
-def compile_any(text):
-    """Compile any of the three source kinds; returns (kind, doc)."""
+def compile_any(text, library=None):
+    """Compile any of the three source kinds; returns (kind, doc).
+
+    (2026.12.16-5) `library` carries the workspace's bank fx/sfx names so
+    a model's events can reference effects that live in bank assets."""
     k = kind_of(text)
     if k == "texture":
         return k, parse_texture(text)
     if k == "model":
-        return k, parse_model(text)
+        return k, parse_model(text, library=library)
     return k, compile_text(text)
 
 
@@ -5654,6 +6155,10 @@ def export_any(kind, doc, outdir, slug):
             alb.scale_nn(16).save_png(j(outdir, slug + "@16x.png")); made.append(j(outdir, slug + "@16x.png"))
             material_map(doc, alb).save_png(j(outdir, slug + "_material.png"))
             made.append(j(outdir, slug + "_material.png"))
+            emi = emissive_map(doc)
+            if emi is not None:
+                emi.save_png(j(outdir, slug + "_emissive.png"))
+                made.append(j(outdir, slug + "_emissive.png"))
             wrote_any = True
         for f in FACE_ORDER:
             if f not in (doc.faces or {}):
@@ -5664,6 +6169,10 @@ def export_any(kind, doc, outdir, slug):
             falb.scale_nn(16).save_png(j(outdir, fs + "@16x.png")); made.append(j(outdir, fs + "@16x.png"))
             material_map(doc, falb).save_png(j(outdir, fs + "_material.png"))
             made.append(j(outdir, fs + "_material.png"))
+            femi = emissive_map(doc)
+            if femi is not None:
+                femi.save_png(j(outdir, fs + "_emissive.png"))
+                made.append(j(outdir, fs + "_emissive.png"))
             wrote_any = True
         if not wrote_any:
             return made

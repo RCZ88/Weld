@@ -756,6 +756,58 @@ def build_engineered_prompt(payload):
     where = " ".join(part for part in (name, f"({tag})" if tag else "", f"on {branch}" if branch else "") if part)
     extra = []
 
+    # (2026.12.16-7) THE FOLDER'S OWN POLICIES. A bank in a scoped folder
+    # is told the vfx/sfx policy it must satisfy (required trigger
+    # prefixes, the palette, particle/gain ceilings, the default showcase
+    # model); every model is told the shape budget in force - complexity
+    # 5 of 5 unless the folder clamps it. The audit in SCOPE & BATCH
+    # judges against the same ladder, so the prompt and the verdict can
+    # never disagree.
+    _shape = payload.get("_shapeControls") or {}
+    if _shape:
+        extra.append(
+            "SHAPE & QUALITY BUDGET (" + (_shape.get("_from") or "folder scope") + ")\n"
+            f"  Default complexity is {_shape.get('default_complexity', 5)} of 5"
+            f" (up to {_shape.get('max_parts', 96)} parts,"
+            f" {'watertight required' if _shape.get('require_watertight', True) else 'watertight off'}).\n"
+            "  Complexity 5 budget: full multi-joint articulation, sub-assemblies,"
+            " sockets, crisp surface detailing - readable trim without 1-voxel clutter.")
+    if kind == "vfx":
+        _vp = payload.get("_vfxPolicy") or {}
+        if _vp:
+            L = ["VFX POLICY (" + (_vp.get("_from") or "folder scope") + ") - REQUIRED"]
+            if _vp.get("description"):
+                L.append("  " + _vp["description"])
+            if _vp.get("required_triggers"):
+                L.append("  The bank must cover these trigger prefixes: "
+                         + ", ".join(_vp["required_triggers"]))
+            if _vp.get("palette_allow"):
+                L.append("  Colours stay on the scope palette: "
+                         + ", ".join(_vp["palette_allow"]))
+            if _vp.get("max_particles_per_fx"):
+                L.append(f"  Max {_vp['max_particles_per_fx']} particles per effect.")
+            if _vp.get("default_showcase_model"):
+                L.append("  Name the showcase model: "
+                         + _vp["default_showcase_model"]
+                         + " (a real asset in this workspace).")
+            extra.append("\n".join(L))
+    if kind == "sfx":
+        _sp = payload.get("_sfxPolicy") or {}
+        if _sp:
+            L = ["SFX POLICY (" + (_sp.get("_from") or "folder scope") + ") - REQUIRED"]
+            if _sp.get("description"):
+                L.append("  " + _sp["description"])
+            if _sp.get("required_cues"):
+                L.append("  The bank must cover these cue prefixes: "
+                         + ", ".join(_sp["required_cues"]))
+            if _sp.get("regular_gain_range"):
+                rng = _sp["regular_gain_range"]
+                L.append(f"  Regular cues keep gain in {rng[0]:.2f}..{rng[1]:.2f};"
+                         f"{' booms may reach ' + format(_sp['boom_max_gain'], '.2f') if _sp.get('boom_max_gain') is not None else ''}")
+            if _sp.get("impact_max_dur"):
+                L.append(f"  Impact cues stay under {_sp['impact_max_dur']:.2f}s.")
+            extra.append("\n".join(L))
+
     prec = precedence_block(instruction or "", style_lock, dsl)
     if prec:
         extra.append(prec)
@@ -783,6 +835,43 @@ def build_engineered_prompt(payload):
         if chip("lut_12_style_lock"):
             extra.append(textures_block(payload.get("textures") or [],
                                            str(payload.get("textureScope") or "")))
+    # (2026.12.16-5) THE WORKSPACE'S OWN EFFECTS AND SOUNDS. A model's
+    # events may fire fx=/sfx= that live in BANK ASSETS - "this animation
+    # of attack is using this sort of visual effects" only works when the
+    # AI knows which effects exist. The same block teaches a bank prompt
+    # the model names, so example=<model> names an asset that exists.
+    _bank_fx = payload.get("_bankFx") or {}
+    _bank_sfx = payload.get("_bankSfx") or {}
+    _models = payload.get("_modelNames") or []
+    if kind in ("model", "prop") and (_bank_fx or _bank_sfx):
+        _lines = ["THE WORKSPACE'S OWN EFFECTS & SOUNDS - reuse before you invent"]
+        if _bank_fx:
+            _lines.append("  fx= (visual effects, from bank assets - fire by name in events):")
+            by_bank = {}
+            for nm, bank in _bank_fx.items():
+                by_bank.setdefault(bank, []).append(nm)
+            for bank, names in sorted(by_bank.items()):
+                _lines.append(f"    bank '{bank}': " + ", ".join(sorted(names)))
+        if _bank_sfx:
+            _lines.append("  sfx= (sound cues, from bank assets - cue by name in events):")
+            by_bank = {}
+            for nm, bank in _bank_sfx.items():
+                by_bank.setdefault(bank, []).append(nm)
+            for bank, names in sorted(by_bank.items()):
+                _lines.append(f"    bank '{bank}': " + ", ".join(sorted(names)))
+        _lines.append("  An event may fire any of these by name even though this document")
+        _lines.append("  does not define them - the studio resolves the name against the")
+        _lines.append("  workspace's banks. Prefer an existing one over re-inventing it.")
+        extra.append("\n".join(_lines))
+    if kind in ("sfx", "vfx") and _models:
+        extra.append(
+            "THE WORKSPACE'S MODEL ASSETS - the display model\n"
+            "  example=<model name> on the declaration line says which EXISTING model\n"
+            "  this bank is shown on (the stage loads that model and plays the bank\n"
+            "  against it). Pick a real name from this list:\n    "
+            + ", ".join(_models[:40])
+            + ("\n  ... and " + str(len(_models) - 40) + " more" if len(_models) > 40 else "")
+        )
     if kind == "structure" and payload.get("botany"):
         # (2026.12.6-6) THE BOTANICAL ROUND: the model authors the SPEC
         # (a species profile), not raw cell fills - the studio expands it
@@ -882,7 +971,7 @@ def build_engineered_prompt(payload):
     # caller's wantClips was left over from an earlier round.
     if (payload.get("wantClips") or chip("anim_clips_events")) \
             and chip("anim_clips_events") and kind == "model":
-        lvl = int(payload.get("complexity") or (payload.get("style") or {}).get("complexity") or 3)
+        lvl = int(payload.get("complexity") or (payload.get("style") or {}).get("complexity") or 5)
         extra.append(clips_block(payload.get("clips") or [], lvl))
         # The folder's animation lock turns "some clips" into a contract:
         # every required clip by name, each with the description the folder
@@ -1228,7 +1317,7 @@ def build_batch_prompt(payload):
     lock_clips = anim_lock.get("clips") or []
     want_clips = bool(payload.get("wantClips")) or bool(lock_clips)
     if want_clips and "model" in kinds:
-        lvl = int((style or {}).get("complexity") or 3)
+        lvl = int((style or {}).get("complexity") or 5)
         P.append("")
         P.append(clips_block([c["name"] for c in lock_clips], lvl))
         if lock_clips:
@@ -1985,6 +2074,236 @@ def _same_block(a, b) -> bool:
         and (a.get("ori") or 0) == (b.get("ori") or 0)
 
 
+def world_vocab_block(size=(2000, 128, 2000)) -> list:
+    """The db.world.ops.v1 vocabulary: the whole op language - blocks,
+    assets, lighting, groups, control ops, forms, materials, rules,
+    budget - as prompt lines.
+
+    (2026.12.16-3) Split out of world_prompt so the Manual Packer can
+    ship the world grammar as a standalone reference section. The
+    round-trip prompt passes the world's real canvas size; a reference
+    copy carries the default. The text is otherwise identical, so there
+    is still exactly one copy of the vocabulary.
+    """
+    L = [
+    "WORLD BUILDER - the studio's scene language, answered as ONE json block.",
+    "",
+    "A world is a big canvas of blocks (the Core 12 forms) with placed",
+    "library assets on top, saved by name. You never write the block map",
+    "itself - you write OPERATIONS, and the studio applies them to the",
+    "named world and saves the result. Applying IS saving: the world on",
+    "disk is the world after your ops.",
+    "",
+    "Answer with exactly this shape and nothing else:",
+    "",
+    "{",
+    '  "format": "db.world.ops.v1",',
+    '  "world": "riverside camp",        // the world to build in (made if new)',
+    f'  "size": [{size[0]}, {size[1]}, {size[2]}],  // optional: resize the canvas, up to 2048x512x2048',
+    '  "sun": {"az": 45, "el": 55, "sky": 1.0, "exposure": 1.15},   // optional',
+    '  "materials": {"mossy_wall": "#5A7A4A"},   // optional: name -> hex colour',
+    '  "ops": [',
+    '    {"op": "let",   "var": "$h",  "value": 4},                     // CONTROL: set a variable',
+    '    {"op": "for",   "var": "$i",  "from": 0, "to": 7, "body": [           // CONTROL: a loop',
+    '      {"op": "place", "at": ["$i", 1, "$h"], "block": {"form": "cube", "mat": "planks"}}',
+    '    ]},',
+    '    {"op": "fill",  "from": [0,0,0],  "to": [63,0,63],  "block": {"form": "cube", "mat": "grass", "tex": "moss_lawn"}},',
+    '    {"op": "place", "at": [10,1,10],  "block": {"form": "stair", "mat": "stone", "ori": 3}},',
+    '    {"op": "erase", "at": [11,1,10]},',
+    '    {"op": "erase", "from": [4,1,4], "to": [8,3,8]},',
+    '    {"op": "paint", "at": [10,1,11], "mat": "planks", "tex": "oak_planks"},',
+    '    {"op": "texture", "mat": "grass", "tex": "moss_lawn"},   // material-wide, repaints every grass block',
+    '    {"op": "asset", "name": "watchtower", "at": [20,1,20], "rotY": 90, "scale": 1, "anim": "idle", "animSpeed": 1},',
+    '    {"op": "unasset", "name": "watchtower"},',
+    '    {"op": "sun", "az": 300, "el": 20, "sky": 0.6, "exposure": 1.3},   // sunset, mid-build',
+    '    {"op": "light.set", "az": 300, "el": 20, "sky": 0.6},   // the sun, under its lighting name',
+    '    {"op": "light.zone", "name": "forge_lamp", "at": [20,4,20], "radius": 10, "color": "#FFB56B", "intensity": 1.6, "anim": "flicker", "speed": 1.4},',
+    '    {"op": "light.zone", "name": "arena", "at": [32,6,32], "radius": 18, "color": "#9AD0FF", "intensity": 1.1, "anim": "pulse", "speed": 0.8, "size": 2.5},   // a BIG lamp: more visible, reaches farther, falls off softer',
+    '    {"op": "light.zone", "name": "forge_lamp", "off": true},   // remove a zone',
+    '    {"op": "light.scenario", "name": "dusk_raid", "save": true},   // snapshot the current sun+zones under a name',
+    '    {"op": "light.scenario", "name": "dusk_raid"},   // switch to it - sun AND zones, like a game mode',
+    '    {"op": "light.scenario", "name": "dusk_raid", "off": true},   // delete the definition',
+    '    {"op": "group", "name": "canopy", "from": [18,6,18], "to": [22,9,22]},',
+    '    {"op": "anim", "group": "canopy", "kind": "wind", "amp": 0.15, "speed": 1.2},',
+    '    {"op": "anim", "group": "canopy", "kind": "none"},   // stop it again',
+    '    {"op": "sfx",  "name": "boom",   "at": [20,1,20]},',
+    '    {"op": "vfx",  "name": "burst",  "at": [20,1,20], "scale": 2},',
+    '    {"op": "projectile", "name": "arrow", "from": [0,2,0], "to": [20,1,20], "speed": 90},',
+    '    {"op": "camera", "strength": 0.4},',
+    '    {"op": "clear"}',
+    "  ]",
+    "}",
+    "",
+    "OPS",
+    "  place    one block at [x,y,z]. block = form + mat + optional ori",
+    "           + optional tex (the texture it is PLACED with) + optional",
+    "           yoff - the FLUSH-STACK LIFT, snapped to the stacking",
+    "           grid: the GCD of the forms' heights (0.25 of a block",
+    "           here), so quarters 0 / 0.25 / 0.5 / 0.75. A cube with",
+    "           yoff=0.5 sits flush on a slab below it; a slab on a",
+    "           plate at yoff=0.25. When placing BESIDE a raised block",
+    "           (same cell row), give the neighbour's yoff too, so the",
+    "           row stays flush instead of dropping to the floor.",
+    "  fill     every cell in the from..to box (inclusive); block as above.",
+    "  erase    one cell (at) or a box (from..to).",
+    "  paint    repaint blocks that already exist - at, a box, or",
+    "           group=<name>. mat and/or tex; tex=null strips to flat colour.",
+    "           This is the only retroactive change; a placed block keeps",
+    "           what it was placed with until you paint it.",
+    "  texture  bind a texture to a MATERIAL - every block of that material,",
+    "           existing and future, wears it. tex omitted/empty unbinds.",
+    "  clear    wipe every block (assets stay).",
+    "  asset    place a library asset at [x,y,z], rotY degrees, scale,",
+    "           anim = a clip that asset has (it plays in the world),",
+    "           animSpeed to pace it. Re-placing at the same spot moves it.",
+    "           THE NAME IS CHECKED EXACTLY: an id, the exact asset",
+    "           name, or a user alias - never a fuzzy match, never a",
+    "           wildcard, NEVER a random library asset. A name that",
+    "           misses fails the WHOLE paste with did-you-mean",
+    "           suggestions, so ask for a folder's name page instead of",
+    "           guessing. One paste places at most 250 assets (raise",
+    "           deliberately with \"assetCap\": N in the document header)",
+    "           - a loop that stamps asset ops dies at the budget line.",
+    "  unasset  remove a placed asset by name (exact, same rule).",
+    "  sun      the light rig, mid-build: az (0..359 around), el (height",
+    "           0..90), sky (day strength 0.1..4), exposure (display gain",
+    "           0.2..3). Any subset; the rest keep their values.",
+    "  light.set      the same sun fields as 'sun', named for lighting rounds.",
+    "  light.zone     a LOCAL light, placed and named like an asset:",
+    "           at [x,y,z], radius (reach, 1..64), color, intensity",
+    "           (0..4), anim = none | pulse | flicker | breathe | spin,",
+    "           speed (0.1..8), markerSize (0.5..10, default 1.75 - how",
+    "           BIG the zone's 3D marker reads in the viewport, separate",
+    "           from brightness and reach), size (0.25..8, default 1 - the",
+    "           lamp's PHYSICAL size: a size-2 lamp is twice the bulb and",
+    "           its light reaches farther and falls off softer, at the",
+    "           same power - this is how a light is made BIG and VISIBLE).",
+    "           off=true removes it by name.",
+    "           Re-placing a name moves it. These are the lights the",
+    "           operator can also place by hand in the LIGHTING card -",
+    "           same list, both sides.",
+    "  light.scenario  a named MODE combining sun + every zone + what",
+    "           everything was PLAYING (placed asset clips, group anims):",
+    "           save=true snapshots the CURRENT full rig under the name;",
+    "           a bare name switches to it (sun AND zones AND anims change",
+    "           together); off=true deletes it; clear=true deactivates.",
+    "           Scenarios are how a world carries dawn / storm /",
+    "           molten_night as one switch. (world.scenario is an alias.)",
+    "  group    name a box region of the canvas (from..to). Groups are what",
+    "           animate - a tree's canopy, a lantern, one wall segment.",
+    "  anim     give a group motion, or stop it (kind=none):",
+    "             wind    sway about the base - trees, banners, kelp",
+    "             bob     float up and down - lanterns, drones, buoys",
+    "             spin    turn about the vertical axis - turbines, signs",
+    "             pulse   breathe a scale - cores, hearts, power plants",
+    "             explode push every block away from the group centre -",
+    "                     the exploded diagram view, or the blast, by degree",
+    "           amp/speed/phase tune it (amp 0..2, speed 0..4).",
+    "  sfx      play a sound cue (named like the studio's sfx bank) - once,",
+    "           a moment, not saved.",
+    "  vfx      spawn a particle effect (spark, burst, ring, flash, smoke,",
+    "           trail, muzzle, beam, aura, debris) - once, not saved.",
+    "  projectile  a shot from one point toward another (or dir + speed) -",
+    "           once, not saved.",
+    "  camera   shake the camera (strength 0..1) - once, not saved.",
+    "",
+    "CONTROL OPS - write it once, stamp it many times. A wall of 40",
+    "  identical rows is one loop, not 40 pasted ops. Variables start with",
+    "  $; arithmetic (+ - * / % and parentheses) works anywhere a number",
+    "  does - in at/from/to and inside nested blocks:",
+    "  The expression language knows numbers, $variables, + - * / % ( ),",
+    "  comparisons, and/or/not, and these functions ONLY: round floor ceil",
+    "  abs min max sqrt sin cos tan. Trig is in DEGREES (0..360 - the",
+    "  sun's convention, and 0..359 loop steps), so a round tower is",
+    '  "10+round(cos($a)*5)" with $a stepping 0..359. Any other text in an',
+    "  expression (Math.round, ^, other functions) FAILS THE WHOLE PASTE",
+    "  with the offending characters named - nothing is skipped silently.",
+    "  Coordinates round to the NEAREST cell (10.6 -> 11). A let may set",
+    "  plain text (a material name) as well as a number.",
+    '  let      {"op":"let","var":"$h","value":4} - set a variable (a number,',
+    '           "$other+1", or plain text like "brick").',
+    '  for      {"op":"for","var":"$i","from":0,"to":7,"step":1,"body":[...]}',
+    "           - runs body with $i = from, from+step, ... to (inclusive).",
+    "           step omitted is 1; negative counts down. Loops nest.",
+    '  while    {"op":"while","cond":"$i < 10","body":[...]} - while a',
+    "           condition holds. The body MUST change a variable the",
+    "           condition reads, or the loop never ends (capped at 10000",
+    "           passes, then it fails with that reason).",
+    '  if       {"op":"if","cond":"$i % 2 == 0","then":[...],"else":[...]} -',
+    "           pick a branch. else is optional.",
+    '  repeat   {"op":"repeat","times":4,"body":[...]} - a loop with no',
+    "           counter.",
+    "  Conditions: ==  !=  <  <=  >  >=  and  or  not. Values are numbers,",
+    '  $variables, arithmetic on them ("$i*2+1"), and the functions',
+    "  above (min($a,$b), round($x/2)).",
+    "",
+    "FORMS (the Core 12) - cube, slab_half, plate_quarter, stair, slope_45,",
+    "  slope_corner, chamfer_edge, column, girder, corbel_arch,",
+    "  channel_trough, trim_edge. ori rotates the form (0..11 or 0..23",
+    "  depending on the form; 0 is upright, 1-3 are the 90-degree turns).",
+    "",
+    "MATERIALS are names bound to colours. Built in: grass, dirt, stone,",
+    "  sand, wood, planks, brick, metal, glass, snow, water, lamp, slate,",
+    "  moss. Declare your own in the document's \"materials\" - a custom",
+    "  name used WITHOUT being declared renders the DEFAULT GREY, and the",
+    "  compiled preview card flags every undeclared name with its block",
+    "  count BEFORE anything is applied. Declare it or pass \"color\" on the",
+    "  op; never let a colour you meant be defaulted.",
+    "  Textures: a block may carry tex=<texture name> when placed, and the",
+    "  texture op binds one to a whole material. Ask for the texture round",
+    "  (db.world.tex.v1) if you want to see what exists; ops keep using",
+    "  material NAMES either way.",
+    "",
+    "RULES",
+    "  - 1 unit = 1 block = 1 metre. y=0 is the ground. Build UP.",
+    "  - Stay inside the canvas: 0..size-1 on every axis. The canvas can",
+    "    be resized with the size field (up to 2048 x 512 x 2048; a fresh",
+    "    canvas is 2000 x 128 x 2000) - say the new size once at the top",
+    "    when a build does not fit. Big canvas ≠ fill it all: the world",
+    "    carries at most 160000 blocks, so fill only where something",
+    "    stands, or lay ground in strips.",
+    "  - A fill is capped at 160000 cells; split bigger terrain into",
+    "    strips (from..to bands, one band per op or per loop pass).",
+    "  - Stacked walls: fill the outline box with cube, then erase the",
+    "    interior - two ops instead of thousands of places.",
+    "  - Terrain reads better with 2-3 materials mixed by column parity.",
+    "",
+    "BUDGET AND STOP - the guardrails. A reply that never ends is a",
+    "  reply that never runs:",
+    "  - Keep a reply under ~400 real ops (loops count as the ops they",
+    "    expand to). A build that needs more: build the FOUNDATION in this",
+    "    reply, say 'reply DONE - say continue for the next stage', and",
+    "    stop. The world is saved after every apply, so stages compose.",
+    "  - NEVER write the same shape twice by hand - that is what for and",
+    "    repeat exist for. If you feel yourself repeating a line, you are",
+    "    already past the point where a loop is the answer.",
+    "  - A while loop MUST change a variable its condition reads (a let",
+    "    inside the body). If it cannot, use for with a fixed range.",
+    "  - NEVER loop over all assets or invent unrequested asset",
+    "    placements. Place ONLY the assets the operator named or you",
+    "    proposed in your plan - a for loop that stamps asset ops over",
+    "    the catalog is exactly what the 250-asset budget exists to kill.",
+    "  - Output the json ONCE. No reprises, no second copy, no 'here it",
+    "    is again'. After the closing brace, stop.",
+    "",
+    "SELF-CHECK - verify before you ship. The studio ships a checker:",
+    "  python checks/self_check_world.py <your-json-file>",
+    "  It dry-runs your document against the real studio (nothing is",
+    "  written): every op is validated, loops are expanded and counted,",
+    "  unknown assets and out-of-bounds cells are listed, the exact",
+    "  block varieties and asset counts are reported, and a top-down",
+    "  footprint of what the world would look like is printed. The",
+    "  studio's own paste door shows the same numbers (a compiled",
+    "  preview card) before anything is applied, and a batch over",
+    "  10000 blocks needs an explicit confirmation. The human runs the",
+    "  runs it on your file and pastes the report back; fix what it",
+    "  flags, then hand the ops over. Use it whenever the build is large,",
+    "  uses loops, or the operator asks for the self-check.",
+
+    ]
+    return L
+
+
 def world_prompt(storage, world: dict = None, assetMode: str = "staged",
                  nameLimit: int = 60, sections: dict = None) -> str:
     """Teach db.world.ops.v1 - with the world as it stands, all of it.
@@ -2134,221 +2453,7 @@ def world_prompt(storage, world: dict = None, assetMode: str = "staged",
             motion = f' - {a.get("kind")} amp {a.get("amp")} speed {a.get("speed")}' if a else ""
             state.append(f"    {g}: box {spec.get('box')}{motion}")
 
-    L = [
-        "WORLD BUILDER - the studio's scene language, answered as ONE json block.",
-        "",
-        "A world is a big canvas of blocks (the Core 12 forms) with placed",
-        "library assets on top, saved by name. You never write the block map",
-        "itself - you write OPERATIONS, and the studio applies them to the",
-        "named world and saves the result. Applying IS saving: the world on",
-        "disk is the world after your ops.",
-        "",
-        "Answer with exactly this shape and nothing else:",
-        "",
-        "{",
-        '  "format": "db.world.ops.v1",',
-        '  "world": "riverside camp",        // the world to build in (made if new)',
-        f'  "size": [{size[0]}, {size[1]}, {size[2]}],  // optional: resize the canvas, up to 2048x512x2048',
-        '  "sun": {"az": 45, "el": 55, "sky": 1.0, "exposure": 1.15},   // optional',
-        '  "materials": {"mossy_wall": "#5A7A4A"},   // optional: name -> hex colour',
-        '  "ops": [',
-        '    {"op": "let",   "var": "$h",  "value": 4},                     // CONTROL: set a variable',
-        '    {"op": "for",   "var": "$i",  "from": 0, "to": 7, "body": [           // CONTROL: a loop',
-        '      {"op": "place", "at": ["$i", 1, "$h"], "block": {"form": "cube", "mat": "planks"}}',
-        '    ]},',
-        '    {"op": "fill",  "from": [0,0,0],  "to": [63,0,63],  "block": {"form": "cube", "mat": "grass", "tex": "moss_lawn"}},',
-        '    {"op": "place", "at": [10,1,10],  "block": {"form": "stair", "mat": "stone", "ori": 3}},',
-        '    {"op": "erase", "at": [11,1,10]},',
-        '    {"op": "erase", "from": [4,1,4], "to": [8,3,8]},',
-        '    {"op": "paint", "at": [10,1,11], "mat": "planks", "tex": "oak_planks"},',
-        '    {"op": "texture", "mat": "grass", "tex": "moss_lawn"},   // material-wide, repaints every grass block',
-        '    {"op": "asset", "name": "watchtower", "at": [20,1,20], "rotY": 90, "scale": 1, "anim": "idle", "animSpeed": 1},',
-        '    {"op": "unasset", "name": "watchtower"},',
-        '    {"op": "sun", "az": 300, "el": 20, "sky": 0.6, "exposure": 1.3},   // sunset, mid-build',
-        '    {"op": "light.set", "az": 300, "el": 20, "sky": 0.6},   // the sun, under its lighting name',
-        '    {"op": "light.zone", "name": "forge_lamp", "at": [20,4,20], "radius": 10, "color": "#FFB56B", "intensity": 1.6, "anim": "flicker", "speed": 1.4},',
-        '    {"op": "light.zone", "name": "arena", "at": [32,6,32], "radius": 18, "color": "#9AD0FF", "intensity": 1.1, "anim": "pulse", "speed": 0.8, "size": 2.5},   // a BIG lamp: more visible, reaches farther, falls off softer',
-        '    {"op": "light.zone", "name": "forge_lamp", "off": true},   // remove a zone',
-        '    {"op": "light.scenario", "name": "dusk_raid", "save": true},   // snapshot the current sun+zones under a name',
-        '    {"op": "light.scenario", "name": "dusk_raid"},   // switch to it - sun AND zones, like a game mode',
-        '    {"op": "light.scenario", "name": "dusk_raid", "off": true},   // delete the definition',
-        '    {"op": "group", "name": "canopy", "from": [18,6,18], "to": [22,9,22]},',
-        '    {"op": "anim", "group": "canopy", "kind": "wind", "amp": 0.15, "speed": 1.2},',
-        '    {"op": "anim", "group": "canopy", "kind": "none"},   // stop it again',
-        '    {"op": "sfx",  "name": "boom",   "at": [20,1,20]},',
-        '    {"op": "vfx",  "name": "burst",  "at": [20,1,20], "scale": 2},',
-        '    {"op": "projectile", "name": "arrow", "from": [0,2,0], "to": [20,1,20], "speed": 90},',
-        '    {"op": "camera", "strength": 0.4},',
-        '    {"op": "clear"}',
-        "  ]",
-        "}",
-        "",
-        "OPS",
-        "  place    one block at [x,y,z]. block = form + mat + optional ori",
-        "           + optional tex (the texture it is PLACED with) + optional",
-        "           yoff - the FLUSH-STACK LIFT, snapped to the stacking",
-        "           grid: the GCD of the forms' heights (0.25 of a block",
-        "           here), so quarters 0 / 0.25 / 0.5 / 0.75. A cube with",
-        "           yoff=0.5 sits flush on a slab below it; a slab on a",
-        "           plate at yoff=0.25. When placing BESIDE a raised block",
-        "           (same cell row), give the neighbour's yoff too, so the",
-        "           row stays flush instead of dropping to the floor.",
-        "  fill     every cell in the from..to box (inclusive); block as above.",
-        "  erase    one cell (at) or a box (from..to).",
-        "  paint    repaint blocks that already exist - at, a box, or",
-        "           group=<name>. mat and/or tex; tex=null strips to flat colour.",
-        "           This is the only retroactive change; a placed block keeps",
-        "           what it was placed with until you paint it.",
-        "  texture  bind a texture to a MATERIAL - every block of that material,",
-        "           existing and future, wears it. tex omitted/empty unbinds.",
-        "  clear    wipe every block (assets stay).",
-        "  asset    place a library asset at [x,y,z], rotY degrees, scale,",
-        "           anim = a clip that asset has (it plays in the world),",
-        "           animSpeed to pace it. Re-placing at the same spot moves it.",
-        "           THE NAME IS CHECKED EXACTLY: an id, the exact asset",
-        "           name, or a user alias - never a fuzzy match, never a",
-        "           wildcard, NEVER a random library asset. A name that",
-        "           misses fails the WHOLE paste with did-you-mean",
-        "           suggestions, so ask for a folder's name page instead of",
-        "           guessing. One paste places at most 250 assets (raise",
-        "           deliberately with \"assetCap\": N in the document header)",
-        "           - a loop that stamps asset ops dies at the budget line.",
-        "  unasset  remove a placed asset by name (exact, same rule).",
-        "  sun      the light rig, mid-build: az (0..359 around), el (height",
-        "           0..90), sky (day strength 0.1..4), exposure (display gain",
-        "           0.2..3). Any subset; the rest keep their values.",
-        "  light.set      the same sun fields as 'sun', named for lighting rounds.",
-        "  light.zone     a LOCAL light, placed and named like an asset:",
-        "           at [x,y,z], radius (reach, 1..64), color, intensity",
-        "           (0..4), anim = none | pulse | flicker | breathe | spin,",
-        "           speed (0.1..8), markerSize (0.5..10, default 1.75 - how",
-        "           BIG the zone's 3D marker reads in the viewport, separate",
-        "           from brightness and reach), size (0.25..8, default 1 - the",
-        "           lamp's PHYSICAL size: a size-2 lamp is twice the bulb and",
-        "           its light reaches farther and falls off softer, at the",
-        "           same power - this is how a light is made BIG and VISIBLE).",
-        "           off=true removes it by name.",
-        "           Re-placing a name moves it. These are the lights the",
-        "           operator can also place by hand in the LIGHTING card -",
-        "           same list, both sides.",
-        "  light.scenario  a named MODE combining sun + every zone + what",
-        "           everything was PLAYING (placed asset clips, group anims):",
-        "           save=true snapshots the CURRENT full rig under the name;",
-        "           a bare name switches to it (sun AND zones AND anims change",
-        "           together); off=true deletes it; clear=true deactivates.",
-        "           Scenarios are how a world carries dawn / storm /",
-        "           molten_night as one switch. (world.scenario is an alias.)",
-        "  group    name a box region of the canvas (from..to). Groups are what",
-        "           animate - a tree's canopy, a lantern, one wall segment.",
-        "  anim     give a group motion, or stop it (kind=none):",
-        "             wind    sway about the base - trees, banners, kelp",
-        "             bob     float up and down - lanterns, drones, buoys",
-        "             spin    turn about the vertical axis - turbines, signs",
-        "             pulse   breathe a scale - cores, hearts, power plants",
-        "             explode push every block away from the group centre -",
-        "                     the exploded diagram view, or the blast, by degree",
-        "           amp/speed/phase tune it (amp 0..2, speed 0..4).",
-        "  sfx      play a sound cue (named like the studio's sfx bank) - once,",
-        "           a moment, not saved.",
-        "  vfx      spawn a particle effect (spark, burst, ring, flash, smoke,",
-        "           trail, muzzle, beam, aura, debris) - once, not saved.",
-        "  projectile  a shot from one point toward another (or dir + speed) -",
-        "           once, not saved.",
-        "  camera   shake the camera (strength 0..1) - once, not saved.",
-        "",
-        "CONTROL OPS - write it once, stamp it many times. A wall of 40",
-        "  identical rows is one loop, not 40 pasted ops. Variables start with",
-        "  $; arithmetic (+ - * / % and parentheses) works anywhere a number",
-        "  does - in at/from/to and inside nested blocks:",
-        "  The expression language knows numbers, $variables, + - * / % ( ),",
-        "  comparisons, and/or/not, and these functions ONLY: round floor ceil",
-        "  abs min max sqrt sin cos tan. Trig is in DEGREES (0..360 - the",
-        "  sun's convention, and 0..359 loop steps), so a round tower is",
-        '  "10+round(cos($a)*5)" with $a stepping 0..359. Any other text in an',
-        "  expression (Math.round, ^, other functions) FAILS THE WHOLE PASTE",
-        "  with the offending characters named - nothing is skipped silently.",
-        "  Coordinates round to the NEAREST cell (10.6 -> 11). A let may set",
-        "  plain text (a material name) as well as a number.",
-        '  let      {"op":"let","var":"$h","value":4} - set a variable (a number,',
-        '           "$other+1", or plain text like "brick").',
-        '  for      {"op":"for","var":"$i","from":0,"to":7,"step":1,"body":[...]}',
-        "           - runs body with $i = from, from+step, ... to (inclusive).",
-        "           step omitted is 1; negative counts down. Loops nest.",
-        '  while    {"op":"while","cond":"$i < 10","body":[...]} - while a',
-        "           condition holds. The body MUST change a variable the",
-        "           condition reads, or the loop never ends (capped at 10000",
-        "           passes, then it fails with that reason).",
-        '  if       {"op":"if","cond":"$i % 2 == 0","then":[...],"else":[...]} -',
-        "           pick a branch. else is optional.",
-        '  repeat   {"op":"repeat","times":4,"body":[...]} - a loop with no',
-        "           counter.",
-        "  Conditions: ==  !=  <  <=  >  >=  and  or  not. Values are numbers,",
-        '  $variables, arithmetic on them ("$i*2+1"), and the functions',
-        "  above (min($a,$b), round($x/2)).",
-        "",
-        "FORMS (the Core 12) - cube, slab_half, plate_quarter, stair, slope_45,",
-        "  slope_corner, chamfer_edge, column, girder, corbel_arch,",
-        "  channel_trough, trim_edge. ori rotates the form (0..11 or 0..23",
-        "  depending on the form; 0 is upright, 1-3 are the 90-degree turns).",
-        "",
-        "MATERIALS are names bound to colours. Built in: grass, dirt, stone,",
-        "  sand, wood, planks, brick, metal, glass, snow, water, lamp, slate,",
-        "  moss. Declare your own in the document's \"materials\" - a custom",
-        "  name used WITHOUT being declared renders the DEFAULT GREY, and the",
-        "  compiled preview card flags every undeclared name with its block",
-        "  count BEFORE anything is applied. Declare it or pass \"color\" on the",
-        "  op; never let a colour you meant be defaulted.",
-        "  Textures: a block may carry tex=<texture name> when placed, and the",
-        "  texture op binds one to a whole material. Ask for the texture round",
-        "  (db.world.tex.v1) if you want to see what exists; ops keep using",
-        "  material NAMES either way.",
-        "",
-        "RULES",
-        "  - 1 unit = 1 block = 1 metre. y=0 is the ground. Build UP.",
-        "  - Stay inside the canvas: 0..size-1 on every axis. The canvas can",
-        "    be resized with the size field (up to 2048 x 512 x 2048; a fresh",
-        "    canvas is 2000 x 128 x 2000) - say the new size once at the top",
-        "    when a build does not fit. Big canvas ≠ fill it all: the world",
-        "    carries at most 160000 blocks, so fill only where something",
-        "    stands, or lay ground in strips.",
-        "  - A fill is capped at 160000 cells; split bigger terrain into",
-        "    strips (from..to bands, one band per op or per loop pass).",
-        "  - Stacked walls: fill the outline box with cube, then erase the",
-        "    interior - two ops instead of thousands of places.",
-        "  - Terrain reads better with 2-3 materials mixed by column parity.",
-        "",
-        "BUDGET AND STOP - the guardrails. A reply that never ends is a",
-        "  reply that never runs:",
-        "  - Keep a reply under ~400 real ops (loops count as the ops they",
-        "    expand to). A build that needs more: build the FOUNDATION in this",
-        "    reply, say 'reply DONE - say continue for the next stage', and",
-        "    stop. The world is saved after every apply, so stages compose.",
-        "  - NEVER write the same shape twice by hand - that is what for and",
-        "    repeat exist for. If you feel yourself repeating a line, you are",
-        "    already past the point where a loop is the answer.",
-        "  - A while loop MUST change a variable its condition reads (a let",
-        "    inside the body). If it cannot, use for with a fixed range.",
-        "  - NEVER loop over all assets or invent unrequested asset",
-        "    placements. Place ONLY the assets the operator named or you",
-        "    proposed in your plan - a for loop that stamps asset ops over",
-        "    the catalog is exactly what the 250-asset budget exists to kill.",
-        "  - Output the json ONCE. No reprises, no second copy, no 'here it",
-        "    is again'. After the closing brace, stop.",
-        "",
-        "SELF-CHECK - verify before you ship. The studio ships a checker:",
-        "  python checks/self_check_world.py <your-json-file>",
-        "  It dry-runs your document against the real studio (nothing is",
-        "  written): every op is validated, loops are expanded and counted,",
-        "  unknown assets and out-of-bounds cells are listed, the exact",
-        "  block varieties and asset counts are reported, and a top-down",
-        "  footprint of what the world would look like is printed. The",
-        "  studio's own paste door shows the same numbers (a compiled",
-        "  preview card) before anything is applied, and a batch over",
-        "  10000 blocks needs an explicit confirmation. The human runs the",
-        "  runs it on your file and pastes the report back; fix what it",
-        "  flags, then hand the ops over. Use it whenever the build is large,",
-        "  uses loops, or the operator asks for the self-check.",
-    ]
+    L = world_vocab_block(size)
     sec_state = ["THE WORLD AS IT STANDS" + (f" - {name}" if name else "")] + state
     # (2026.12.16-1) THE COMPLETE VIEW: when the client sends the actual
     # block map (worldView=complete), the prompt carries it - layer by

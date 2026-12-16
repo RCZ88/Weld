@@ -35,16 +35,35 @@ def _slot_payload(storage, project_id, kind):
     oxidized copper" to a textured surface on screen. The client generates
     planar UVs from world position, which is exact for axis-aligned voxel
     faces and good enough for a swept solid.
+
+    (2026.12.16-7) A binding may be a rich object - {tex, projection,
+    scale, metallic, roughness, emissive} - and the projection/scale ride
+    the payload so the viewport can honour them (triplanar on long beams
+    instead of one stretched projection). Plain-name bindings, which is
+    every binding authored before this round, read exactly as before.
     """
     try:
+        from studio.storage.scopes import slot_binding_obj
         binds = storage.resolved_slot_bindings(project_id)
         if not binds:
             return {}
         by_name = {t["name"]: t for t in storage.list_textures()}
-        out = {}
-        for hx, name in binds.items():
+        out, drops = {}, []
+        for hx, v in binds.items():
+            obj = slot_binding_obj(v)
+            name = obj.get("tex") or ""
+            if not name:
+                continue
             t = by_name.get(name)
             if not t:
+                # (2026.12.16-6) A binding whose texture no longer exists
+                # used to vanish silently - the operator bound a name, the
+                # mesh payload said nothing, and "why isn't it applying"
+                # had no answer. The drop is now REPORTED so the slots
+                # card and the error center can say it out loud.
+                drops.append({"hex": str(hx).upper(), "name": name,
+                              "reason": "no texture with this name exists "
+                                        "(renamed or deleted?)"})
                 continue
             entry = {
                 "name": name,
@@ -53,13 +72,20 @@ def _slot_payload(storage, project_id, kind):
                 # block), a structure measures in cells (one to the block).
                 "tile": 16.0 if kind in ("model", "prop") else 1.0,
             }
-            # (2026.12.15-4) A faces texture binds PER FACE: the viewport
+            # (2026.12.16-7) the projection/PBR overrides, when present.
+            for k in ("projection", "scale", "metallic", "roughness", "emissive"):
+                if obj.get(k) is not None:
+                    entry[k] = obj[k]
+            # (2026.12.16-6) A faces texture binds PER FACE: the viewport
             # paints up/side/down triangles with their own tile. A texture
             # without faces is exactly the whole-mesh tile it always was.
             if t.get("faces") and t.get("faceUrls"):
                 entry["faces"] = {f: t["faceUrls"][f] for f in t["faces"]}
             out[hx.upper()] = entry
-        return {"slotTextures": out}
+        payload = {"slotTextures": out}
+        if drops:
+            payload["slotDrops"] = drops
+        return payload
     except Exception:
         return {}
 

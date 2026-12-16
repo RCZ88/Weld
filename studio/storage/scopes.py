@@ -26,6 +26,7 @@ can never disagree about what covers an asset.
 """
 
 import json
+import re
 import uuid
 
 from studio.util import now_iso
@@ -95,6 +96,35 @@ SCOPE_KEYS = {
         "kind": "object",
         "what": "per-track export format mapping (model/prop/texture/structure/flora/sfx/vfx -> format)",
     },
+    # (2026.12.16-7) THE SHAPE BUDGET, SCOPED AND DEEP-MERGED. The style
+    # lock says what things should look like; this says the NUMBERS the
+    # shape controls and the compile judge: default complexity (5 of 5
+    # unless the folder clamps it), the part ceiling, watertightness.
+    "shape_controls": {
+        "kind": "object",
+        "what": "shape budget for scope: default_complexity (default 5), max_complexity, max_parts, require_watertight, voxel_scale",
+    },
+    # (2026.12.16-7) THE REQUIRED-ANIMATION ALIAS: the anim_lock's clearer
+    # name in the scope JSON - "required_animations" is what the folder
+    # settings modal and the scope docs call it.
+    "required_animations": {
+        "kind": "object",
+        "what": "required animation clips (name + description each) for models in scope (alias of anim_lock)",
+    },
+    # (2026.12.16-7) THE VFX POLICY: what effects in this part of the tree
+    # must satisfy - required trigger prefixes (impact_*, step_*), the
+    # palette effects may use, the particle ceiling, the default showcase
+    # model for the folder.
+    "vfx_policy": {
+        "kind": "object",
+        "what": "vfx rules for scope: description, required_triggers, palette_allow, max_particles_per_fx, default_showcase_model",
+    },
+    # (2026.12.16-7) THE SFX POLICY: the same contract for sound - required
+    # cue prefixes, gain headroom, the impact duration ceiling.
+    "sfx_policy": {
+        "kind": "object",
+        "what": "sfx rules for scope: description, required_cues, regular_gain_range, boom_max_gain, impact_max_dur",
+    },
 }
 
 # The six real tracks and the formats each can honestly produce. The
@@ -124,6 +154,161 @@ def _clean_model_geometry(value):
     "any" opens it."""
     v = str(value or "").strip().lower()
     return "any" if v == "any" else "boxes"
+
+
+# (2026.12.16-7) PER-SLOT OBJECT BINDINGS. A binding value used to be a
+# bare texture name; strata.slotmap.v2 and every binding door now accept
+# an object that also says HOW the texture is projected onto the slot:
+#
+#   "#292F34": {"tex": "arc_blade_steel", "projection": "triplanar",
+#               "scale": 1.0, "metallic": 0.8, "roughness": 0.35,
+#               "emissive": 0.0}
+#
+# A plain string still works (it is {"tex": string}). These helpers are
+# the ONE normalisation every reader goes through, so a half-remembered
+# shape ("texture" instead of "tex", "plane" instead of "planar") folds
+# to the canonical form instead of wedging the payload.
+_SLOT_PROJECTIONS = ("triplanar", "box", "uv", "planar")
+_SLOT_NUMS = {"scale": (0.05, 16.0), "metallic": (0.0, 1.0),
+              "roughness": (0.0, 1.0), "emissive": (0.0, 4.0)}
+
+
+def slot_binding_obj(v):
+    """One binding value as the canonical object {tex, projection?, ...}."""
+    if isinstance(v, dict):
+        tex = str(v.get("tex") or v.get("texture") or v.get("name") or "").strip()
+        out = {"tex": tex}
+        p = str(v.get("projection") or "").strip().lower()
+        if p in _SLOT_PROJECTIONS:
+            out["projection"] = p
+        for k, (lo, hi) in _SLOT_NUMS.items():
+            if v.get(k) is None:
+                continue
+            try:
+                out[k] = round(max(lo, min(hi, float(v.get(k)))), 4)
+            except (TypeError, ValueError):
+                pass
+        return out
+    return {"tex": str(v or "").strip()}
+
+
+def slot_binding_name(v):
+    """Just the texture name out of either binding shape."""
+    return slot_binding_obj(v).get("tex") or ""
+
+
+def slot_binding_plain(v):
+    """Store form: the bare name when there is nothing more to say (the
+    exact bytes every pre-object consumer wrote), the object when the
+    slot carries projection/PBR overrides."""
+    obj = slot_binding_obj(v)
+    extras = {k: val for k, val in obj.items() if k != "tex"}
+    return obj["tex"] if (not extras and isinstance(v, (str, int))) else obj
+
+
+# (2026.12.16-7) THE SHAPE BUDGET'S OWN DEFAULTS - "Default complexity is
+# 5 of 5 unless overridden by the active folder's scope". A folder that
+# sets nothing inherits these; a folder that sets one field keeps the
+# rest (deep merge per key, closest scope wins).
+SHAPE_CONTROLS_DEFAULTS = {
+    "default_complexity": 5, "max_complexity": 5, "max_parts": 96,
+    "require_watertight": True, "voxel_scale": 16,
+}
+
+
+def _clean_shape_controls(value):
+    """Normalise a scoped shape budget: only the known keys, only sane
+    numbers. Nothing a caller might paste survives as a broken budget."""
+    if not isinstance(value, dict):
+        return None
+    out = {}
+    for k in ("default_complexity", "max_complexity"):
+        if value.get(k) is not None:
+            try:
+                out[k] = max(1, min(5, int(value[k])))
+            except (TypeError, ValueError):
+                pass
+    if value.get("max_parts") is not None:
+        try:
+            out["max_parts"] = max(1, min(4096, int(value["max_parts"])))
+        except (TypeError, ValueError):
+            pass
+    if value.get("require_watertight") is not None:
+        out["require_watertight"] = bool(value["require_watertight"])
+    if value.get("voxel_scale") is not None:
+        try:
+            out["voxel_scale"] = max(1, min(64, int(value["voxel_scale"])))
+        except (TypeError, ValueError):
+            pass
+    if value.get("description"):
+        out["description"] = str(value["description"])[:600]
+    return out or None
+
+
+def _clean_hex_palette(v):
+    """A list of #rrggbb strings, uppercased, deduped."""
+    out = []
+    for item in (v if isinstance(v, (list, tuple)) else [v]):
+        m = re.match(r"^#?([0-9a-fA-F]{6})$", str(item or "").strip())
+        if m and "#" + m.group(1).upper() not in out:
+            out.append("#" + m.group(1).upper())
+    return out
+
+
+def _clean_vfx_policy(value):
+    if not isinstance(value, dict):
+        return None
+    out = {}
+    if value.get("description"):
+        out["description"] = str(value["description"])[:900]
+    if value.get("required_triggers") is not None:
+        trig = [str(t).strip() for t in
+                (value["required_triggers"] if isinstance(value["required_triggers"], (list, tuple))
+                 else [value["required_triggers"]]) if str(t).strip()]
+        out["required_triggers"] = trig
+    if value.get("palette_allow") is not None:
+        out["palette_allow"] = _clean_hex_palette(value["palette_allow"])
+    if value.get("max_particles_per_fx") is not None:
+        try:
+            out["max_particles_per_fx"] = max(1, min(4096,
+                int(value["max_particles_per_fx"])))
+        except (TypeError, ValueError):
+            pass
+    if value.get("default_showcase_model"):
+        out["default_showcase_model"] = str(value["default_showcase_model"])[:80]
+    return out or None
+
+
+def _clean_sfx_policy(value):
+    if not isinstance(value, dict):
+        return None
+    out = {}
+    if value.get("description"):
+        out["description"] = str(value["description"])[:900]
+    if value.get("required_cues") is not None:
+        cues = [str(t).strip() for t in
+                (value["required_cues"] if isinstance(value["required_cues"], (list, tuple))
+                 else [value["required_cues"]]) if str(t).strip()]
+        out["required_cues"] = cues
+    if value.get("regular_gain_range") is not None:
+        rng = value["regular_gain_range"]
+        if isinstance(rng, (list, tuple)) and len(rng) == 2:
+            try:
+                out["regular_gain_range"] = [max(0.0, min(1.0, float(rng[0]))),
+                                             max(0.0, min(1.0, float(rng[1])))]
+            except (TypeError, ValueError):
+                pass
+    if value.get("boom_max_gain") is not None:
+        try:
+            out["boom_max_gain"] = max(0.0, min(1.0, float(value["boom_max_gain"])))
+        except (TypeError, ValueError):
+            pass
+    if value.get("impact_max_dur") is not None:
+        try:
+            out["impact_max_dur"] = max(0.01, min(4.0, float(value["impact_max_dur"])))
+        except (TypeError, ValueError):
+            pass
+    return out or None
 
 
 def _clean_export_formats(value):
@@ -259,7 +444,12 @@ class ScopeMixin:
         if key == "slot_bindings":
             if not isinstance(value, dict):
                 raise ValueError("slot_bindings must be an object of {\"#hex\": \"texture\"}")
-            value = {str(k).upper(): str(v) for k, v in value.items() if str(v).strip()}
+            # (2026.12.16-7) values may be plain names OR rich objects
+            # ({tex, projection, scale, metallic, roughness, emissive}) -
+            # normalised to the canonical store form, tex-less dropped.
+            value = {str(k).upper(): slot_binding_plain(v)
+                     for k, v in value.items()
+                     if slot_binding_name(v)}
         elif key == "blockshape":
             value = {"on": bool((value or {}).get("on", True))}
         elif key == "anim_lock":
@@ -286,15 +476,49 @@ class ScopeMixin:
             # "boxes" | "any" only; the strict side is the default so an
             # unusable value never opens a non-STRATA scope by accident.
             value = _clean_model_geometry(value)
+        elif key == "shape_controls":
+            # (2026.12.16-7) the scoped shape budget, deep-merged per key
+            # up the ladder. An empty/unusable value clears the scope's
+            # setting so the broader scope shows through.
+            value = _clean_shape_controls(value)
+            if value is None:
+                with self._connect() as conn:
+                    conn.execute("DELETE FROM scope_settings WHERE scope=? AND key=?",
+                                 (scope, key))
+                return {"ok": True, "settings": self.list_scope_settings()}
+        elif key == "vfx_policy":
+            value = _clean_vfx_policy(value)
+            if value is None:
+                with self._connect() as conn:
+                    conn.execute("DELETE FROM scope_settings WHERE scope=? AND key=?",
+                                 (scope, key))
+                return {"ok": True, "settings": self.list_scope_settings()}
+        elif key == "sfx_policy":
+            value = _clean_sfx_policy(value)
+            if value is None:
+                with self._connect() as conn:
+                    conn.execute("DELETE FROM scope_settings WHERE scope=? AND key=?",
+                                 (scope, key))
+                return {"ok": True, "settings": self.list_scope_settings()}
+        elif key == "required_animations":
+            # the anim_lock's clear alias: same storage, same ladder.
+            value = _clean_anim_lock(value)
         elif key == "texture_scope":
             # "" / "all" / "*" name the whole workspace; anything else must
             # be a real folder path (or a parent of one) - a scope pointing
             # at a folder that does not exist would silently offer NOTHING,
             # and silent approximation is a bug (rule 19). Refuse it loudly.
-            v = str(value or "").strip().strip("/")
-            if v.lower() in ("", "all", "*"):
-                v = ""
-            else:
+            # (2026.12.16-6) THE SCOPE MAY BE A LIST: one folder's textures
+            # were never enough when a batch spans STRATA/Textures AND
+            # STRATA/Armor/S2/Textures - a list pulls from all of them at
+            # once. A bare string is still accepted (it becomes [string]),
+            # so every existing setting reads exactly as before.
+            raw_list = value if isinstance(value, list) else [value]
+            cleaned = []
+            for item in raw_list:
+                v = str(item or "").strip().strip("/")
+                if v.lower() in ("", "all", "*"):
+                    continue                     # the whole workspace - no entry
                 known = set(self.list_folders())
                 try:
                     known |= {t.get("folder") or "" for t in self.list_textures()}
@@ -305,12 +529,14 @@ class ScopeMixin:
                     f == v or f.startswith(v + "/") for f in known)
                 if not ok:
                     raise ValueError(
-                        f"texture_scope {v!r} is not a folder in this workspace "
-                        "(or a parent of one). Use one of: "
+                        f"texture_scope entry {v!r} is not a folder in this "
+                        "workspace (or a parent of one). Use one of: "
                         + ", ".join(sorted(known)[:24])
                         + (" ..." if len(known) > 24 else "")
                         + " - or '' for the whole workspace.")
-            value = v
+                if v not in cleaned:
+                    cleaned.append(v)
+            value = cleaned
         else:
             value = str(value or "").strip()
         with self._connect() as conn:
@@ -423,6 +649,41 @@ class ScopeMixin:
         """
         v = self.style_chain_for_folder(folder).get("value")
         return dict(v) if isinstance(v, dict) and v else {}
+
+    # (2026.12.16-7) THE CLOSEST-SCOPE DEEP MERGE for the new policy keys.
+    # A setting defined on STRATA/MOBS/S0 overrides STRATA/MOBS for THE
+    # KEYS IT NAMES; unspecified keys inherit cleanly - so a folder that
+    # only clamps max_particles_per_fx keeps the palette its parent set.
+    def _deep_merged_for_folder(self, folder: str, key: str) -> dict:
+        rows = self._scope_rows()
+        merged = {}
+        for sc in self.scopes_for_folder(folder or ""):
+            v = rows.get(sc, {}).get(key)
+            if isinstance(v, dict):
+                merged.update(v)
+        return merged
+
+    def shape_controls_for_folder(self, folder: str) -> dict:
+        """The shape budget assets in this folder are judged by: the
+        studio defaults (complexity 5, 96 parts, watertight) overridden
+        per key by every scope up the folder's ladder."""
+        out = dict(SHAPE_CONTROLS_DEFAULTS)
+        out.update(self._deep_merged_for_folder(folder, "shape_controls"))
+        return out
+
+    def resolved_shape_controls(self, project_id: str) -> dict:
+        try:
+            folder = (self.get_bootstrap_state()["projects"]
+                      .get(project_id, {}) or {}).get("folder") or ""
+        except Exception:
+            folder = ""
+        return self.shape_controls_for_folder(folder)
+
+    def vfx_policy_for_folder(self, folder: str) -> dict:
+        return self._deep_merged_for_folder(folder, "vfx_policy")
+
+    def sfx_policy_for_folder(self, folder: str) -> dict:
+        return self._deep_merged_for_folder(folder, "sfx_policy")
 
     def resolved_export_formats(self, project_id: str) -> dict:
         """The export mapping one ASSET actually exports with, per track.

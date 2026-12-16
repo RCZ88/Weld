@@ -27,6 +27,80 @@ class LibraryMixin:
     """Mixed into StudioStorage (see studio/storage/__init__.py)."""
 
     # ------------------------------------------------------------------
+    # (2026.12.16-5) THE WORKSPACE'S BANK VOCABULARY
+    #
+    # "how the model is able to use the existing visual effects or sound
+    # effects that have been created and which link with which" - the
+    # answer is: the studio knows. Every sfx/vfx asset's head revision is
+    # parsed here (banks are cheap - a few lines each), giving one map of
+    # every effect and cue the workspace defines and the asset each came
+    # from. Model compiles use it so an event's fx=/sfx= may name a bank
+    # effect; the mesh payload merges the bank's own numbers in so the
+    # viewport fires the real thing; the model prompt carries the names so
+    # the AI can pick a real one; and the bank prompts carry the model
+    # names so example=<model> resolves to an asset that exists.
+    # ------------------------------------------------------------------
+    def library_bank_defs(self) -> dict:
+        """{"fx": {name: {"def": resolved, "bank": asset, "projectId": id,
+        "commitId": id}}, "sfx": {...}, "models": [{name, projectId,
+        commitId}]} - every bank the workspace defines, by name.
+
+        Local definitions always win when a name collides: the merge in
+        mesh_json puts the asset's own fx/sfx over these.
+        """
+        out = {"fx": {}, "sfx": {}, "models": []}
+        try:
+            boot = self.get_bootstrap_state()
+        except Exception:
+            return out
+        for pid, proj in (boot.get("projects") or {}).items():
+            try:
+                head = (proj.get("commits") or [{}])[0]
+            except Exception:
+                head = {}
+            dsl = head.get("dsl") or ""
+            if not dsl.strip():
+                continue
+            try:
+                from studio.dsl import detect_kind_from_source
+                kind = detect_kind_from_source(dsl)
+            except Exception:
+                kind = ""
+            if kind == "sfx":
+                try:
+                    from studio.soundbank import parse_soundbank
+                    from designbridge import sfx_resolved
+                    doc = parse_soundbank(dsl)
+                    for nm, d in (doc.sfx or {}).items():
+                        out["sfx"].setdefault(nm, {
+                            "def": sfx_resolved(d), "bank": proj.get("name") or pid,
+                            "projectId": pid, "commitId": head.get("id") or ""})
+                except Exception:
+                    pass
+            elif kind == "vfx":
+                try:
+                    from studio.vfxbank import parse_vfxbank
+                    from designbridge import fx_resolved
+                    doc = parse_vfxbank(dsl)
+                    for nm, d in (doc.fx or {}).items():
+                        out["fx"].setdefault(nm, {
+                            "def": fx_resolved(d), "bank": proj.get("name") or pid,
+                            "projectId": pid, "commitId": head.get("id") or ""})
+                except Exception:
+                    pass
+            elif kind in ("model", "prop", "flora", "structure"):
+                out["models"].append({"name": proj.get("name") or pid,
+                                      "projectId": pid,
+                                      "commitId": head.get("id") or ""})
+        return out
+
+    def _library_compile_map(self) -> dict:
+        """The flat {fx, sfx} def map compile_source wants."""
+        libs = self.library_bank_defs()
+        return {"fx": {n: v["def"] for n, v in libs["fx"].items()},
+                "sfx": {n: v["def"] for n, v in libs["sfx"].items()}}
+
+    # ------------------------------------------------------------------
     # Texture groups
     # ------------------------------------------------------------------
     def _ensure_texgroups_table(self):

@@ -27,6 +27,60 @@ No tool calling. No API key. No third-party packages. No GPU needed to compile.
 
 ---
 
+## What's new in 2026.12.16-7 — the architecture round: the stage routes by what the asset IS, the folder becomes a scope, and time becomes a filter
+
+- **THE STAGE ROUTES BY ASSET KIND.** A `vfxbank` on stage gets a dark
+  studio backdrop and a TRANSPORT BAR (play/pause/loop, 0.25x slow-mo,
+  a showcase host picker, trigger-on-anim-event, and a STAGE stack that
+  fires pinned cues together); a `soundbank` keeps its waveform totem.
+  The bank's `showcase <model> [socket=] [anim=] [loop=]` directive
+  loads the real rig and the transport plays its clip, firing the
+  bank's cues at the event frames.
+- **THE BANK TAB.** vfxbank and soundbank left BUILD's last 120 pixels:
+  a full-height, internally scrollable right-dock tab — PLAY ALL SEQ,
+  PLAY STACKED, prefix filters, cue cards with play/loop/+STAGE and
+  live parameter sliders, compound groups with their layer offsets.
+- **ONE AUDIO ENGINE, UNLOCKED ON THE FIRST GESTURE.** The shared
+  AudioContext resumes on the session's first pointerdown/keydown, so
+  the first cue is never lost; the scrubber fires the events it crosses.
+- **THE CLIP HOVER IS DETACHED.** Hovering a clip row previews in its
+  own floating 240x240 renderer (cloned rig, event ticks, muted-by-
+  default audition) — the main viewport is never hijacked.
+- **THE QUALITY STRIP IS IN THE BAR.** CX 1-5 (default 5, up from 3)
+  and the WT watertight toggle, synced to the folder's resolved shape
+  scope; clicking writes the folder's own scope.
+- **MIXED BATCHES, IN DEPENDENCY ORDER.** A paste of "3 models + 4
+  structures + 2 textures + 1 vfxbank + 1 soundbank" splits correctly
+  (named fences, JSON slotmap fences, bare declarations), compiles
+  textures -> banks -> geometry, binds the slotmap last, and reports a
+  horizontal type ribbon instead of a wall of cards.
+- **SCOPE & BATCH.** A dedicated view for folder-wide work: recursion
+  depth, four audit categories (slotmaps, required animations, vfx/sfx
+  policy, style budget) and COMPILE SCOPE — the subtree re-verified in
+  dependency order. The scope system gained `shape_controls`,
+  `required_animations`, `vfx_policy` and `sfx_policy`, deep-merged up
+  the closest-scope ladder.
+- **TIME IS A FILTER.** The query doors accept `modified_within_days`,
+  `created_within_days`, `date_from`, `date_to`, `folder` + `depth`,
+  `kind` lists and `sort_by=updated_at_desc`; the HIST tab opens with
+  an activity calendar (quick pills, drag ranges, SELECT RANGE /
+  EXPORT ZIP / SEND TO SCOPE).
+- **THE COMBAT GRAMMAR.** `bolt` (jagged branching lightning) and
+  `ribbon` (tapered slash waves); over-lifetime curves (`ramp=`,
+  `size_curve=`, `drag=`, `hitstop_freeze=`); compound groups
+  (`group impact_arc_overload` + `layer flash ... delay=0.01`); and
+  compile TELEMETRY — fx filmstrips, particle ceilings and arena
+  warnings; sfx dBFS, clipping PASS/FAIL and amplitude envelopes.
+- **IMAGE-AS-TEXTURE, THE AI'S OWN DOOR.** `import_texture` (API + MCP)
+  registers a PNG with optional material/emissive maps, auto-deriving
+  the PBR pair from luminance when omitted; slot bindings accept
+  objects (`{"tex", "projection": "triplanar", "scale", "metallic",
+  "roughness", "emissive"}`).
+- **THE AUDIOVISUAL FOOTPRINT, ON THE CARD.** Library cards badge
+  `BONES / CLIPS / FX / SFX`; the BUILD tab gains an FX & SFX drawer
+  with one-click auditions; the payload carries the full manifest
+  (inline and bank cues, with clips, timestamps and sockets).
+
 ## What's new in 2026.12.16-1 — the ask row, the unmapped updater, the complete world view, and split-file copies
 
 - **THE ASK ROW — TWO TOGGLES AND THE SELECTED FOLDER.** The
@@ -410,6 +464,11 @@ Three ideas make the loop work:
 | 🔌 | **Direct LLM relay** | Optional server-side bridge for OpenAI-compatible, Gemini, or Ollama endpoints — no browser CORS pain. Or use the manual copy/paste loop, which needs no key at all. |
 | 📦 | **Real formats** | GLB, OBJ, STL, SVG, PNG, material maps, recipe JSON, and engine-native box-model JSON. |
 | 🪶 | **Zero dependencies** | The core and the studio server are pure Python standard library. Runs in an AI sandbox, a bare Fedora box, or a locked-down machine. |
+| 🎛️ | **Kind-routed stage** | The viewport renders by what the asset IS: meshes for models/props, cell grids for structures, a dark particle stage + transport bar for vfx banks, a waveform totem for sound banks — with `showcase` rigs, slow-mo and a pinned STAGE stack. |
+| 🗂️ | **Scoped folders** | Every folder is a scope: shape budget (CX 5 default), required animations, vfx/sfx policies — deep-merged up the ladder, audited and compile-ordered by the SCOPE & BATCH view. |
+| ⏱️ | **Temporal queries** | `modified_within_days`, `date_from/to`, `depth`, `kind` lists and `updated_at_desc` on every query door (HTTP, plan ops, MCP) — plus the HIST activity calendar. |
+| 🧪 | **Compile telemetry** | Bank reports measure what effects DO: particle peaks, reach, luma, ASCII filmstrips, dBFS/clipping/envelopes — an AI that cannot see the stage can still tune it. |
+| 🖼️ | **Image-as-texture** | `import_texture` registers AI-generated PNGs straight into the library with auto-derived PBR maps; per-slot projection/PBR overrides on every binding. |
 | ✅ | **Verified kernel** | 11 reference solids, 9 deliberate failures, 200 random outlines, PNG validation, and GLB accessor checks all run in `selftest`. |
 
 <a id="zero-dependencies"></a>

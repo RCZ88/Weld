@@ -82,18 +82,28 @@
   /* ------------------------------------------------------------------ *
    * The popover: the journal, newest first.
    * ------------------------------------------------------------------ */
+  /* (2026.12.16-4) One tone per kind - the icon AND the row's left rail
+   * take the same hue, so a block of history reads by colour before it is
+   * read at all. intake's icon was 'paste', which the loaded Material
+   * Symbols set does not ligate - it rendered as the literal text "paste";
+   * 'content_paste' is the real glyph name and it renders. */
   const HIST_KIND_META = {
-    delete:  { icon: 'delete',  tone: 'text-red-300' },
-    rename:  { icon: 'drive_file_rename_outline', tone: 'text-zinc-300' },
-    move:    { icon: 'drive_file_move', tone: 'text-zinc-300' },
-    move_folder: { icon: 'folder_move', tone: 'text-zinc-300' },
-    copy:    { icon: 'content_copy', tone: 'text-zinc-300' },
-    create:  { icon: 'add_circle', tone: 'text-emerald-300' },
-    take:    { icon: 'layers', tone: 'text-sky-300' },
-    replace: { icon: 'find_replace', tone: 'text-amber-300' },
-    resize:  { icon: 'open_in_full', tone: 'text-sky-300' },
-    intake:  { icon: 'paste', tone: 'text-violet-300' },
+    delete:  { icon: 'delete',  tone: 'text-red-300',     border: 'border-l-red-400/50',     label: 'DELETE' },
+    rename:  { icon: 'drive_file_rename_outline', tone: 'text-zinc-300', border: 'border-l-zinc-400/50', label: 'RENAME' },
+    move:    { icon: 'drive_file_move', tone: 'text-sky-300', border: 'border-l-sky-400/50', label: 'MOVE' },
+    move_folder: { icon: 'folder_move', tone: 'text-sky-300', border: 'border-l-sky-400/50', label: 'MOVE FOLDER' },
+    copy:    { icon: 'content_copy', tone: 'text-teal-300', border: 'border-l-teal-400/50', label: 'COPY' },
+    create:  { icon: 'add_circle', tone: 'text-emerald-300', border: 'border-l-emerald-400/50', label: 'CREATE' },
+    take:    { icon: 'layers', tone: 'text-violet-300', border: 'border-l-violet-400/50', label: 'AI TAKE' },
+    replace: { icon: 'find_replace', tone: 'text-amber-300', border: 'border-l-amber-400/50', label: 'REPLACE' },
+    resize:  { icon: 'open_in_full', tone: 'text-sky-300', border: 'border-l-sky-400/50', label: 'RESIZE' },
+    intake:  { icon: 'content_paste', tone: 'text-fuchsia-300', border: 'border-l-fuchsia-400/50', label: 'INTAKE' },
   };
+
+  /* (2026.12.16-4) THE FILTERS. Kind chips (multi), applied/undone, and a
+   * text filter; the choice lives for the session, so opening the log
+   * again keeps the view the operator narrowed it to. */
+  const HIST_FILTER = { q: '', kinds: null, state: 'all' };
 
   function histLogDom() {
     let root = document.getElementById('hist-log-modal');
@@ -118,6 +128,17 @@
             <span class="material-symbols-outlined text-[15px]">close</span>
           </button>
         </div>
+        <div class="flex items-center gap-1.5 flex-wrap shrink-0" id="hist-filter-row">
+          <input id="hist-filter-q" placeholder="filter by name…" spellcheck="false"
+            class="w-32 bg-black/50 border border-white/[0.1] rounded-full px-2.5 py-1 font-mono text-[9.5px] text-zinc-200 placeholder-zinc-600 focus:outline-none focus:border-white/25"/>
+          <div class="flex items-center gap-1 flex-wrap" id="hist-kind-chips"></div>
+          <select id="hist-state-pick" class="bg-black/60 border border-white/[0.1] rounded-full px-2 py-1 font-mono text-[9px] text-zinc-200">
+            <option value="all">all states</option>
+            <option value="applied">applied</option>
+            <option value="undone">undone</option>
+          </select>
+          <span class="font-mono text-[8.5px] text-zinc-600" id="hist-filter-count"></span>
+        </div>
         <div class="flex-1 min-h-0 overflow-y-auto pr-1 flex flex-col gap-1" id="hist-log-list"></div>
         <div class="flex items-center gap-2 pt-1.5 border-t border-white/[0.08]">
           <button class="flex-1 flex items-center justify-center gap-1.5 py-2 rounded-full bg-white/[0.07] hover:bg-white/[0.15] border border-white/[0.12] font-mono text-[10px] font-bold text-zinc-100 tactile-btn disabled:opacity-35" id="hist-log-undo">
@@ -133,6 +154,15 @@
     document.body.appendChild(root);
     root.addEventListener('click', e => { if (e.target === root) histLogClose(); });
     root.querySelector('#hist-log-close').addEventListener('click', histLogClose);
+    // (2026.12.16-4) the filter row: text, kinds (chips), state.
+    root.querySelector('#hist-filter-q').addEventListener('input', e => {
+      HIST_FILTER.q = e.target.value || '';
+      histPaintList();
+    });
+    root.querySelector('#hist-state-pick').addEventListener('change', e => {
+      HIST_FILTER.state = e.target.value || 'all';
+      histPaintList();
+    });
     root.querySelector('#hist-log-undo').addEventListener('click', async () => {
       if (!requireServer()) return;
       await window.CLIPBOARD.undo();
@@ -168,12 +198,78 @@
       list.innerHTML = `<div class="font-mono text-[10px] text-red-300 py-2">could not read the journal: ${escapeHtml(err.message)}</div>`;
       return;
     }
-    const rows = r.entries || [];
+    HIST_ROWS = r.entries || [];
     root.querySelector('#hist-log-sub').textContent =
       `${r.depth || 0} applied · journal keeps the last 50 · ${r.file || 'undo.json'}`;
     root.querySelector('#hist-log-undo').disabled = !r.canUndo;
     root.querySelector('#hist-log-redo').disabled = !r.canRedo;
-    if (!rows.length) {
+    histPaintKindChips();
+    histPaintList();
+  }
+  window.openHistoryLog = openHistoryLog;
+
+  /* (2026.12.16-4) THE TIDY JOURNAL. Rows are GROUPED BY DAY (today /
+   * yesterday / the date), every row colour-coded by its kind, and the
+   * filter row narrows by text, kind and applied/undone. */
+  let HIST_ROWS = [];
+
+  function histDayLabel(iso) {
+    const day = String(iso || '').slice(0, 10);
+    if (!day) return 'earlier';
+    const now = new Date();
+    const pad = n => String(n).padStart(2, '0');
+    const today = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
+    const yest = new Date(now.getTime() - 86400000);
+    const yDay = `${yest.getFullYear()}-${pad(yest.getMonth() + 1)}-${pad(yest.getDate())}`;
+    if (day === today) return 'TODAY';
+    if (day === yDay) return 'YESTERDAY';
+    return day;
+  }
+
+  function histFiltered() {
+    const f = HIST_FILTER.q.trim().toLowerCase();
+    return HIST_ROWS.filter(e => {
+      if (HIST_FILTER.state !== 'all'
+          && (e.state || 'applied') !== HIST_FILTER.state) return false;
+      if (HIST_FILTER.kinds && !HIST_FILTER.kinds.has(e.kind)) return false;
+      if (f && !String(e.label || e.kind || '').toLowerCase().includes(f)) return false;
+      return true;
+    });
+  }
+
+  function histPaintKindChips() {
+    const host = document.getElementById('hist-kind-chips');
+    if (!host) return;
+    const present = [...new Set(HIST_ROWS.map(e => e.kind).filter(Boolean))];
+    host.innerHTML = present.map(k => {
+      const meta = HIST_KIND_META[k] || { label: k.toUpperCase(), tone: 'text-zinc-300' };
+      const on = !HIST_FILTER.kinds || HIST_FILTER.kinds.has(k);
+      return `<button data-hist-kind="${escapeHtml(k)}" class="px-2 py-0.5 rounded-full font-mono text-[8.5px] font-bold border tactile-btn ${on ? 'bg-white/[0.12] text-white border-white/25' : 'bg-transparent text-zinc-600 border-white/10'}">${escapeHtml(meta.label || k)}</button>`;
+    }).join('');
+    host.querySelectorAll('[data-hist-kind]').forEach(b =>
+      b.addEventListener('click', () => {
+        const k = b.dataset.histKind;
+        if (!HIST_FILTER.kinds) {
+          // first chip click narrows to everything EXCEPT that kind off -
+          // start from all-on so the chips read as toggles
+          HIST_FILTER.kinds = new Set([...new Set(HIST_ROWS.map(e => e.kind).filter(Boolean))]);
+        }
+        if (HIST_FILTER.kinds.has(k)) HIST_FILTER.kinds.delete(k);
+        else HIST_FILTER.kinds.add(k);
+        if (!HIST_FILTER.kinds.size) HIST_FILTER.kinds = null;
+        histPaintKindChips();
+        histPaintList();
+      }));
+  }
+
+  function histPaintList() {
+    const root = document.getElementById('hist-log-modal');
+    if (!root) return;
+    const list = root.querySelector('#hist-log-list');
+    const rows = histFiltered();
+    const count = root.querySelector('#hist-filter-count');
+    if (count) count.textContent = `${rows.length} of ${HIST_ROWS.length}`;
+    if (!HIST_ROWS.length) {
       list.innerHTML = `
         <div class="py-6 text-center">
           <span class="material-symbols-outlined text-[22px] text-zinc-600">task_alt</span>
@@ -182,17 +278,32 @@
         </div>`;
       return;
     }
+    if (!rows.length) {
+      list.innerHTML = '<div class="font-mono text-[10px] text-zinc-500 py-6 text-center">nothing matches those filters</div>';
+      return;
+    }
+    // group by day, preserving the journal's order inside each day
+    let lastDay = null;
     list.innerHTML = rows.map(e => {
-      const meta = HIST_KIND_META[e.kind] || { icon: 'circle', tone: 'text-zinc-400' };
-      return `
-        <div class="flex items-center gap-2 px-2.5 py-1.5 rounded-xl border ${
+      const meta = HIST_KIND_META[e.kind] || { icon: 'circle', tone: 'text-zinc-400', border: 'border-l-white/20' };
+      const day = histDayLabel(e.at);
+      const head = day !== lastDay
+        ? `<div class="flex items-center gap-2 pt-2 pb-0.5 first:pt-0">
+             <span class="font-mono text-[9px] font-bold text-zinc-400 tracking-wider">${escapeHtml(day)}</span>
+             <span class="flex-1 h-px bg-white/[0.07]"></span>
+           </div>`
+        : '';
+      lastDay = day;
+      return head + `
+        <div class="flex items-center gap-2 px-2.5 py-1.5 rounded-xl border border-white/[0.07] border-l-2 ${meta.border || ''} ${
           e.state === 'applied'
-            ? 'bg-white/[0.04] border-white/[0.09]'
-            : 'bg-transparent border-white/[0.05] opacity-50'}" ${
+            ? 'bg-white/[0.04]'
+            : 'bg-transparent opacity-50'}" ${
           e.isNext ? 'style="box-shadow: inset 0 0 0 1px rgba(52,211,153,.35)"' : ''}>
           <span class="material-symbols-outlined text-[13px] ${meta.tone} shrink-0">${meta.icon}</span>
+          <span class="font-mono text-[8px] px-1.5 py-0.5 rounded-full shrink-0 bg-white/[0.05] text-zinc-500 border border-white/10" title="the action's kind">${escapeHtml((meta.label || e.kind || '').slice(0, 12))}</span>
           <span class="font-mono text-[10px] text-zinc-200 truncate flex-1">${escapeHtml(e.label || e.kind)}</span>
-          <span class="font-mono text-[8.5px] text-zinc-500 shrink-0">${escapeHtml((e.at || '').slice(5, 16))}</span>
+          <span class="font-mono text-[8.5px] text-zinc-500 shrink-0">${escapeHtml((e.at || '').slice(11, 16))}</span>
           <span class="font-mono text-[8px] px-1.5 py-0.5 rounded-full shrink-0 ${
             e.state === 'applied'
               ? 'bg-emerald-400/10 text-emerald-300 border border-emerald-400/25'
@@ -200,7 +311,6 @@
         </div>`;
     }).join('');
   }
-  window.openHistoryLog = openHistoryLog;
 
   /* Refresh the buttons after every mutation (afterMutation calls this),
    * every time the page regains focus, and on a slow idle timer. */

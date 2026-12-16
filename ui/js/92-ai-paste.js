@@ -102,6 +102,39 @@
     const root = mount.querySelector('#' + wid);
     const q = (name) => root.querySelector(`[data-aiw="${name}"]`);
     const msg = (html) => { const m = q('msg'); m.innerHTML = html; };
+    /* (2026.12.16-4) THE PASTE-FIX DOOR. An error in a round-trip is
+     * useless unless the fixed response can land where the broken one
+     * was: the center's PASTE A FIX button reveals THIS well, scrolls
+     * to it and focuses the field. If the card was rebuilt meanwhile
+     * (the detached-root case), the door falls back to reopening the
+     * settings page at this well's scope, which rebuilds the wells. */
+    const revealWell = () => {
+      if (!document.contains(root)) {
+        if (kind === 'settings' && typeof openSettingsPage === 'function') {
+          try { openSettingsPage(opts.scope); } catch {}
+        }
+        return;
+      }
+      root.scrollIntoView({ block: 'center', behavior: 'smooth' });
+      const w = q('well');
+      w.classList.remove('hidden'); w.classList.add('flex');
+      q('text').focus();
+    };
+    const ecReport = (title, detail, tone) => {
+      if (!window.errorCenter) return;
+      window.errorCenter.report({
+        title, detail,
+        tone: tone || 'err',
+        source: (kind === 'settings' ? 'settings · ' + secs.join(', ')
+                                     : 'style spec · ' + opts.section)
+          + (opts.scope ? ' @ ' + opts.scope : ''),
+        surfaceId: 'settings-modal',
+        goto: kind === 'settings'
+          ? () => { if (typeof openSettingsPage === 'function') openSettingsPage(opts.scope); }
+          : null,
+        fixPaste: revealWell,
+      });
+    };
     const msgText = (t, tone) => {
       const tones = { ok: 'text-emerald-300', warn: 'text-amber-300',
                       err: 'text-red-300', plain: 'text-zinc-400' };
@@ -176,7 +209,12 @@
     async function runApply(dry) {
       let doc;
       try { doc = settingsRows(q('text').value); }
-      catch (err) { msgText('COULD NOT READ THE PASTE: ' + err.message, 'err'); return; }
+      catch (err) {
+        msgText('COULD NOT READ THE PASTE: ' + err.message, 'err');
+        ecReport('SETTINGS PASTE UNREADABLE',
+          err.message + '\n\nThe JSON never parsed - fix the syntax in the paste box (PASTE A FIX reopens it) and preview again.\n\nThe raw paste is still in the box, untouched.');
+        return;
+      }
       try {
         const r = await apiCall('/api/settings/ai/apply', {
           method: 'POST',
@@ -212,7 +250,11 @@
           q('text').value = '';
           well.classList.add('hidden'); well.classList.remove('flex');
         }
-      } catch (err) { msgText('APPLY REJECTED: ' + err.message, 'err'); }
+      } catch (err) {
+        msgText('APPLY REJECTED: ' + err.message, 'err');
+        ecReport('SETTINGS APPLY REJECTED',
+          err.message + '\n\nNothing was written. The paste is still in the box - correct it there (PASTE A FIX reopens it), then PREVIEW before applying.');
+      }
     }
 
     /* ---------------- kind 'stylespec': the merged-spec round --------
@@ -241,7 +283,12 @@
       }
       let incoming;
       try { incoming = extractJson(q('text').value); }
-      catch (err) { msgText('COULD NOT READ THE PASTE: ' + err.message, 'err'); return; }
+      catch (err) {
+        msgText('COULD NOT READ THE PASTE: ' + err.message, 'err');
+        ecReport('STYLE SPEC PASTE UNREADABLE',
+          err.message + '\n\nThe JSON never parsed - fix it in the paste box (PASTE A FIX reopens it).\n\nThe raw paste is still in the box, untouched.');
+        return;
+      }
       try {
         // MERGE, never replace: the answer carries only this section's
         // fields; everything else the studio already holds survives.
@@ -269,7 +316,11 @@
         msgText(`the ${opts.section} section is applied - lock re-derived from the merged whole.`, 'ok');
         q('text').value = '';
         well.classList.add('hidden'); well.classList.remove('flex');
-      } catch (err) { msgText('APPLY REJECTED: ' + err.message, 'err'); }
+      } catch (err) {
+        msgText('APPLY REJECTED: ' + err.message, 'err');
+        ecReport('STYLE SPEC APPLY REJECTED',
+          err.message + '\n\nNothing was written. The paste is still in the box - correct it there (PASTE A FIX reopens it), then PREVIEW before applying.');
+      }
     }
 
     /* ---- wiring ---------------------------------------------------- */

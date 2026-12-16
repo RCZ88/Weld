@@ -622,7 +622,7 @@
    * chrome. The plan runner is special: it carries its plan TEXT in the
    * tab record (DB_TAB_RESUME), so a minimized plan re-runs whole. */
   const DB_TAB_OPENERS = {
-    'settings-modal':       'openSettings',
+    'settings-modal':       'openSettingsTab',   // (2026.12.16-4) lands on the settings PAGE at its last scope, not the bare relay dialog
     'texlib-modal':         'openTexLib',
     'find-modal':           'openFind',
     'cmd-palette-modal':    'openCmd',
@@ -651,6 +651,22 @@
     'identity-modal':       'openIdentityCard',
     'selbatch-modal':       'openSelBatch',
     'plan-runner':          'openPlanRunner',   // special: carries its text
+    // (2026.12.16-4) the windows that used to expire for no reason: a
+    // restored chip ran its opener, found nothing, and told the operator
+    // TAB UNAVAILABLE - exactly the "unable to open it again" complaint.
+    'vcs-modal':            'openProjectVersions',
+    'action-matrix-modal':  'openActionMatrix',
+    'hist-log-modal':       'openHistoryLog',
+    'imports-modal':        'openImportsLedger',
+    'batch-workshop-modal': 'bwOpen',
+    'controls-modal':       'openControls',
+  };
+  /* The settings tab's re-opener: openSettingsPage() keeps the last scope
+   * (the one the operator was editing), so a restored SETTINGS tab comes
+   * back to the same room instead of the bare relay dialog. */
+  window.openSettingsTab = function () {
+    if (typeof openSettingsPage === 'function') openSettingsPage();
+    else if (typeof openSettings === 'function') openSettings();
   };
   /* NOT openable from nothing (correctly expire after a reload):
    * ask-modal (every dialog is a different question), jsonpick-modal
@@ -724,13 +740,28 @@
     'selbatch-modal':        'SELECTION BATCH',
     'batch-workshop-modal': 'BATCH WORKSHOP',
     'dup-decide-modal':     'DUPLICATES',
+    // (2026.12.16-4) the runtime windows that used to fall through to the
+    // text-guessing fallback and land as unlabelled "text tabs":
+    'profiler-modal':        'PROFILER',
+    'hist-log-modal':        'HISTORY',
+    'imports-modal':         'IMPORT LEDGER',
+    'controls-modal':        'CONTROLS',
   };
   function dbTabTitle(card) {
     const named = DB_TAB_TITLES[card.dataset.winModal || ''];
     if (named) return named;
-    const pick = card.querySelector('h1, h2, h3, [id$="-title"], .font-bold');
+    // (2026.12.16-4) The fallback used to take the FIRST bold-ish node in
+    // DOM order, which on dense pages was a paragraph fragment - the
+    // "text representative" chip the operator could not make sense of.
+    // A real heading first, a *-title element second, and only then a
+    // short, capped slice of the boldest text.
+    const h = card.querySelector('h1, h2, h3');
+    if (h && h.textContent.trim()) return h.textContent.trim().replace(/\s+/g, ' ').toUpperCase().slice(0, 30);
+    const tid = card.querySelector('[id$="-title"]');
+    if (tid && tid.textContent.trim()) return tid.textContent.trim().replace(/\s+/g, ' ').toUpperCase().slice(0, 30);
+    const pick = card.querySelector('.font-bold');
     const t = (pick ? pick.textContent : (card.id || '')).trim().replace(/\s+/g, ' ');
-    return (t || 'POPUP').toUpperCase().slice(0, 42);
+    return (t || 'POPUP').toUpperCase().slice(0, 30);
   }
   function dbTabRegister(card, key, modalId) {
     if (!key) {
@@ -889,14 +920,26 @@
     if (changed) dbTabSave();
     dbTabRender();
   }
-  /* Boot: only MINIMIZED tabs come back as dormant chips. A tab that was
-   * simply open when the page closed is closed now - restoring a wall of
-   * modals on load would be worse than the tab bar it replaces. */
+  /* Boot: MINIMIZED tabs come back as dormant chips. And since
+   * 2026.12.16-4, so do tabs that were simply OPEN when the page closed
+   * ("I want to refresh it and those tabs stay open") - restored as
+   * dormant chips in the bar, one click each, never auto-opened into a
+   * wall of modals. Windows without a safe opener still expire: a chip
+   * that cannot come back whole is worse than no chip. The preference
+   * lives in designbridge.win.restoreTabs ('0' = only minimized return).
+   * A tab restored this way carries wasOpen, so the SETTINGS-style openers
+   * that remember scope know this is a resume, not a fresh visit. */
   function dbTabNormalizeBoot() {
+    let restoreOpen = true;
+    try { restoreOpen = localStorage.getItem(DB_WIN_STORE + 'restoreTabs') !== '0'; } catch {}
     Object.keys(dbTabs).forEach(k => {
       const t = dbTabs[k];
       if (!t) return;
       if (t.minimized) { t.open = true; t.dormant = true; }
+      else if (t.open && restoreOpen && !t.volatile
+               && t.modal && DB_TAB_OPENERS[t.modal]) {
+        t.open = true; t.dormant = true; t.minimized = true; t.wasOpen = true;
+      }
       else { t.open = false; t.dormant = false; }
     });
     dbTabSave();
@@ -1291,10 +1334,31 @@
     row.className = 'flex items-center justify-between gap-3 pt-1';
     row.innerHTML = `
       <span class="text-zinc-400">PANELS &amp; POPUPS</span>
-      <button id="reset-windows-btn" class="px-2.5 py-1 rounded-full bg-white/[0.06] hover:bg-white/[0.14] border border-white/10 font-mono text-[9.5px] text-zinc-300 hover:text-white tactile-btn">RESET ALL WINDOWS</button>`;
+      <span class="flex items-center gap-1.5">
+        <button id="restore-tabs-btn" class="px-2.5 py-1 rounded-full bg-white/[0.06] hover:bg-white/[0.14] border border-white/10 font-mono text-[9.5px] text-zinc-300 hover:text-white tactile-btn" title="After a reload, the tabs that were open come back as chips in the tab bar - one click restores each">RESTORE TABS: ON</button>
+        <button id="reset-windows-btn" class="px-2.5 py-1 rounded-full bg-white/[0.06] hover:bg-white/[0.14] border border-white/10 font-mono text-[9.5px] text-zinc-300 hover:text-white tactile-btn">RESET ALL WINDOWS</button>
+      </span>`;
     well.appendChild(row);
     row.querySelector('#reset-windows-btn').addEventListener('click', () => {
       dbWinResetAll();
       modal.classList.add('hidden'); modal.classList.remove('flex');
+    });
+    // (2026.12.16-4) the reload-persistence preference, visible where the
+    // operator decides it - the settings page's panels row.
+    const rtBtn = row.querySelector('#restore-tabs-btn');
+    const paintRt = () => {
+      let on = true;
+      try { on = localStorage.getItem(DB_WIN_STORE + 'restoreTabs') !== '0'; } catch {}
+      rtBtn.textContent = 'RESTORE TABS: ' + (on ? 'ON' : 'OFF');
+    };
+    paintRt();
+    rtBtn.addEventListener('click', () => {
+      let on = true;
+      try { on = localStorage.getItem(DB_WIN_STORE + 'restoreTabs') !== '0'; } catch {}
+      try { localStorage.setItem(DB_WIN_STORE + 'restoreTabs', on ? '0' : '1'); } catch {}
+      paintRt();
+      toast('TABS ON RELOAD', on
+        ? 'Open tabs will NOT come back after a reload any more - only minimized ones.'
+        : 'Open tabs will come back as chips after a reload - one click restores each.', 'ok');
     });
   })();

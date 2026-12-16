@@ -560,6 +560,138 @@
     return grp;
   }
 
+  /* --- (2026.12.16-5) THE BANK DISPLAYS --------------------------------
+   *
+   * "it's supposed to show that it IS a sound effect and it shouldn't
+   * show the 3D thing" - a compiling sound bank used to fall through to
+   * buildFailureMarker, so a PERFECT bank read as a broken asset: a dark
+   * wireframe box where its geometry should be. A bank has no geometry
+   * on purpose. Its stage display is now one of:
+   *
+   *   1. THE EXAMPLE MODEL - `vfxbank x example=press` / `soundbank x
+   *      example=press` names an existing asset; the stage loads THAT
+   *      model and the bank plays against it (effects fire at it, cues
+   *      pulse it), because "the syntax is able to allow the AI to select
+   *      which model from the existing models to use as the example".
+   *   2. THE STAND-IN - a small honest sculpture that SAYS what the
+   *      asset is: a waveform totem for sound (bars that idle-bob and
+   *      JUMP when a cue plays), an emitter ring for effects (spins,
+   *      flares when an effect fires). Decorative on purpose - "just a
+   *      decorative purpose to be able to understand the asset a bit
+   *      more".
+   * ------------------------------------------------------------------- */
+  window.__bankDisplayTick = null;    // the animate loop calls this when set
+  window.__bankPulse = null;          // 52-vfx.js playSfxDef bumps it
+  window.__fxPulse = null;            // 52-vfx.js spawnFx bumps it
+
+  function buildSfxTotem(payload) {
+    const grp = new THREE.Group();
+    const n = 9, bars = [];
+    const mat = () => new THREE.MeshStandardMaterial({
+      color: 0x38bdf8, roughness: 0.35, metalness: 0.25,
+      emissive: 0x0c4a6e, emissiveIntensity: 0.55,
+    });
+    for (let i = 0; i < n; i++) {
+      const h = 4 + Math.sin(i * 1.1) * 2.5 + 3;
+      const bar = new THREE.Mesh(new THREE.BoxGeometry(1.5, h, 1.5), mat());
+      bar.position.set((i - (n - 1) / 2) * 2.2, h / 2, 0);
+      bar.userData.baseH = h;
+      bar.userData.i = i;
+      grp.add(bar); bars.push(bar);
+    }
+    const slab = new THREE.Mesh(new THREE.BoxGeometry(n * 2.2 + 2, 0.7, 4),
+      new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.7 }));
+    slab.position.y = -0.35;
+    grp.add(slab);
+    // the label glyph floats over the bars - the icon IS the statement
+    const label = document.createElement('div');
+    label.className = 'fixed pointer-events-none font-mono';
+    label.style.cssText = 'right:auto;bottom:auto;';
+    let energy = 0, t = 0;
+    window.__bankDisplayTick = (dt) => {
+      t += dt;
+      energy = Math.max(0, energy - dt * 2.2);
+      for (const b of bars) {
+        const idle = Math.sin(t * 1.6 + b.userData.i * 0.7) * 0.5 + 1;
+        const k = idle + energy * (1.5 + Math.sin(b.userData.i * 2.3) * 0.9);
+        b.scale.y = Math.max(0.15, k);
+        b.position.y = (b.userData.baseH * k) / 2;
+        b.material.emissiveIntensity = 0.4 + energy * 1.6;
+      }
+      return energy > 0.01;
+    };
+    window.__bankPulse = () => { energy = Math.min(2.2, energy + 1); };
+    modelRadius = 13;
+    modelCentreY = 4;
+    partMeshes = {};
+    return grp;
+  }
+
+  function buildVfxEmitter(payload) {
+    const grp = new THREE.Group();
+    const ring = new THREE.Mesh(
+      new THREE.TorusGeometry(6, 0.35, 10, 48),
+      new THREE.MeshStandardMaterial({ color: 0xf59e0b, roughness: 0.3,
+        metalness: 0.4, emissive: 0x92400e, emissiveIntensity: 0.7 }));
+    ring.rotation.x = Math.PI / 2;
+    ring.position.y = 8;
+    grp.add(ring);
+    const plinth = new THREE.Mesh(
+      new THREE.CylinderGeometry(2.4, 3, 1.2, 20),
+      new THREE.MeshStandardMaterial({ color: 0x292524, roughness: 0.65 }));
+    plinth.position.y = 0.6;
+    grp.add(plinth);
+    const core = new THREE.Mesh(
+      new THREE.IcosahedronGeometry(1.1, 0),
+      new THREE.MeshStandardMaterial({ color: 0xfbbf24, roughness: 0.25,
+        emissive: 0xb45309, emissiveIntensity: 0.9,
+        flatShading: true }));
+    core.position.y = 8;
+    grp.add(core);
+    let flare = 0, t = 0;
+    window.__bankDisplayTick = (dt) => {
+      t += dt;
+      flare = Math.max(0, flare - dt * 2.4);
+      ring.rotation.z = t * 0.6;
+      ring.scale.setScalar(1 + flare * 0.35);
+      core.rotation.y = t * 1.4; core.rotation.x = t * 0.8;
+      core.scale.setScalar(1 + flare * 0.8);
+      core.material.emissiveIntensity = 0.7 + flare * 2.4;
+      return flare > 0.01;
+    };
+    window.__fxPulse = () => { flare = Math.min(2.4, flare + 1.2); };
+    modelRadius = 12;
+    modelCentreY = 6;
+    partMeshes = {};
+    return grp;
+  }
+
+  /** The bank's stage display: the example model when one resolves, the
+   * stand-in sculpture when not. Async because the example's mesh is a
+   * second fetch; a failure anywhere falls through to the stand-in.
+   * (2026.12.16-7) The showcase host's payload is REMEMBERED on window -
+   * the bank transport bar (102-bank-tab.js) poses that rig through the
+   * showcase clip and fires the bank's cues on its events. */
+  async function buildBankDisplay(payload) {
+    if (payload.exampleProjectId && payload.exampleCommitId) {
+      try {
+        const ex = await apiCall('/api/mesh/' + encodeURIComponent(payload.exampleProjectId)
+          + '/' + encodeURIComponent(payload.exampleCommitId));
+        if (ex && ex.ok && ex.positions && ex.positions.length) {
+          window.__bankHost = {payload: ex, projectId: payload.exampleProjectId};
+          assetRoot.add(buildRealMesh(ex));
+          // the example's own fx/sfx ride with it, so events on it work
+          if (ex.fx && !state.mesh.fx) state.mesh.fx = ex.fx;
+          if (ex.sfx && !state.mesh.sfx) state.mesh.sfx = ex.sfx;
+          return;
+        }
+      } catch (err) { /* fall through to the stand-in */ }
+    }
+    window.__bankHost = null;
+    assetRoot.add(payload.kind === 'sfx'
+      ? buildSfxTotem(payload) : buildVfxEmitter(payload));
+  }
+
   function fitGrid() {
     if (!HAS3D) return;
     buildGrid(Math.max(24, Math.ceil(modelRadius * 2.2 / 10) * 10));
@@ -595,10 +727,27 @@
     if (on) document.getElementById('stage-loading-label').textContent = label || 'LOADING…';
   }
 
+  let _stageRebuildGen = 0;
+
   async function rebuildStage() {
+    // (2026.12.16-5) RE-ENTRANCY GUARD. The bank display awaits a second
+    // mesh fetch (the example model), so two overlapping rebuilds - an
+    // asset switch during a refresh, say - could interleave: the stale
+    // rebuild's example landed on the NEW asset's stage after the new one
+    // had already cleared it, and a stand-in built for a payload the
+    // operator had already left. Every rebuild owns a generation number;
+    // an await that resolves after a newer rebuild started simply stops.
+    const myGen = ++_stageRebuildGen;
+    const stale = () => myGen !== _stageRebuildGen;
     const p = getActiveProject(); const c = getActiveCommit();
     clearStage();
     state.mesh = null;
+    // (2026.12.16-5) the bank display's animation hook dies with the asset
+    window.__bankDisplayTick = null;
+    window.__bankPulse = null;
+    window.__fxPulse = null;
+    window.__bankHost = null;      // (2026.12.16-7) the showcase host rig
+    if (window.__bankStageRestore) { try { window.__bankStageRestore(); } catch {} }
     modelDims = null;          // the old asset's extents must not measure the new one
     if (!p || !c) { stageBusy(false); renderOrthoBlueprints(); buildDimensions(); return; }
     stageBusy(true, resolvedTrack(p) === 'structure'
@@ -619,6 +768,7 @@
     } catch (err) {
       payload = { ok: false, error: err.message };
     }
+    if (stale()) { stageBusy(false); return; }   // a newer rebuild owns the stage
     state.mesh = payload;
     // The texture display remembers the payload so the shape picker can
     // re-render instantly, with no refetch (65-texture-shapes.js).
@@ -626,6 +776,10 @@
     // The SFX track's cue card paints when the mesh lands - a sound bank
     // has no geometry, so the card IS its display (77-sfx-track.js).
     if (window.__renderSfxCard) { try { window.__renderSfxCard(); } catch {} }
+    // (2026.12.16-7) The BANK tab and its transport bar follow the asset
+    // too (102-bank-tab.js) - the tab auto-selects for a bank, and the
+    // dock swaps its model console for the bank transport.
+    if (window.__renderBankUI) { try { window.__renderBankUI(); } catch {} }
     // The parts batch bar follows the asset on stage (76-parts-batch.js).
     if (window.__renderPartsBatchBar) { try { window.__renderPartsBatchBar(); } catch {} }
     // The clip list and the duration are DOM, so they are populated here
@@ -639,10 +793,19 @@
       try {
         if (payload && payload.ok && payload.kind === 'texture') {
           assetRoot.add(buildTexturePlane(API.BASE + payload.preview, payload.size));
+        } else if (payload && payload.ok && (payload.kind === 'sfx' || payload.kind === 'vfx')) {
+          // (2026.12.16-5) a compiling bank is NOT a failure: it gets the
+          // example model or its own stand-in display.
+          await buildBankDisplay(payload);
+          if (stale()) { stageBusy(false); return; }
         } else if (payload && payload.ok && payload.positions && payload.positions.length) {
           assetRoot.add(buildRealMesh(payload));
           // These walk assetRoot, so they run once the mesh is in it.
           applySlotTextures();
+          // (2026.12.16-6) The mapping says what it did - textures on, or
+          // the reason none applied - after every stage build. Delayed a
+          // tick so it never races the first paint.
+          setTimeout(() => { try { reportSlotApply(); } catch {} }, 0);
           buildCut = null;
           refreshBuildView();
         } else {
@@ -716,7 +879,9 @@
   vp.addEventListener('contextmenu', e => e.preventDefault());
   vp.addEventListener('pointerdown', e => {
     if (!HAS3D) return;
-    vp.setPointerCapture?.(e.pointerId);
+    // (2026.12.16-4) capture is best-effort: a stale pointer id throws
+    // NotFoundError - the orbit must never die in its own down handler.
+    try { vp.setPointerCapture?.(e.pointerId); } catch {}
     const pan = e.button === 1 || e.button === 2 || e.shiftKey;
     drag = { x: e.clientX, y: e.clientY, pan, moved: 0 };
     vp.style.cursor = pan ? 'move' : 'grabbing';
@@ -750,6 +915,17 @@
   });
   vp.addEventListener('wheel', e => {
     if (!HAS3D) return;
+    // (2026.12.16-2) ONLY THE STAGE'S OWN SURFACE ZOOMS. A wheel event
+    // that started on an overlay living inside the viewport (a popup, a
+    // HUD sheet, anything mounted here later) belongs to that overlay -
+    // it should scroll the overlay's list, never move the camera too.
+    // The bare viewport and the canvas it hosts are the only surfaces
+    // that own the zoom. The clip picker lives outside the viewport, so
+    // this guard is not what fixes it (the self-scroll close in
+    // 82-clip-picker.js is) - it is the promise that no future overlay
+    // inside the stage ever gets its wheel stolen back.
+    const t = e.target;
+    if (t !== vp && !(t && t.tagName === 'CANVAS' && vp.contains(t))) return;
     e.preventDefault();
     orb.dist *= e.deltaY > 0 ? 1.1 : 0.9;
     applyCamera();
@@ -807,9 +983,17 @@
   let scrubbing = false;
   function scrubFrom(e) {
     const r = scrubber.getBoundingClientRect();
+    const prev = animTime;
     animTime = Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)) * animDuration;
     poseBones();
     updateScrubberUI();
+    // (2026.12.16-7) SCRUBBING FIRES WHAT IT CROSSES. "event sfx ... t=<sec>
+    // triggers accurately on forward playback and timeline scrubbing" -
+    // the scrubber used to slide silently past every marker, so dragging
+    // to the hit frame showed the pose but never the hit. Forward scrubs
+    // fire the events they cross (a backward drag does not re-fire them,
+    // exactly like a video player).
+    if (animTime > prev) { try { advanceEvents(prev, animTime); } catch {} }
   }
   function updateScrubberUI() {
     const pct = animDuration ? (animTime / animDuration) * 100 : 0;

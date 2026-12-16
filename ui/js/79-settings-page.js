@@ -1025,6 +1025,16 @@
       }
     } catch (err) {
       toast('APPLY REJECTED', err.message, 'err');
+      // (2026.12.16-4) The whole-document paste door reports WITH a way
+      // back: the center's GO TO SOURCE lands on the scope the round was
+      // aimed at, so the corrected response goes straight back in.
+      if (window.errorCenter) window.errorCenter.report({
+        title: 'SETTINGS APPLY REJECTED',
+        detail: err.message + '\n\nNothing was written. Reopen SETTINGS (GO TO SOURCE), use the AI chip on the card you were aiming at, and paste the corrected response there - the per-card well previews before it writes.',
+        source: 'settings · whole document' + (_setSel && _setSel !== SET_ENGINE ? ' · scope ' + setScopeLabel(_setSel) : ''),
+        surfaceId: 'settings-modal',
+        goto: () => { try { openSettingsPage(_setSel === SET_ENGINE ? undefined : _setSel); } catch {} },
+      });
     } finally { busyOff(); }
   }
 

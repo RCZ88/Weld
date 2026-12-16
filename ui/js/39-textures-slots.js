@@ -140,7 +140,15 @@
       card.classList.add('hidden'); card.classList.remove('flex'); return;
     }
     card.classList.remove('hidden'); card.classList.add('flex');
-    const bound = Object.keys((info.bindings) || {}).length;
+    // (2026.12.16-6) THE CARD READS THE EFFECTIVE BINDINGS - what is
+    // actually applying (asset's own, else the folder ladder, else the
+    // studio) - not just the asset's own. A folder default used to read
+    // as "flat colour" here while the stage textured away under it, and
+    // the operator could not see what maps to which.
+    const effective = (info.effectiveBindings || {});
+    const own = (info.bindings || {});
+    const sources = (info.bindingSources || {});
+    const bound = Object.keys(effective).length;
     document.getElementById('slots-count').textContent = info.error
       ? '' : `${slots.length} colour(s), ${bound} textured`;
     const list = document.getElementById('slots-list');
@@ -163,21 +171,49 @@
       : (state.textureList || []);
     const natural = t => !t.intent || t.intent.target === want || t.intent.target === 'any';
     const usable = pool.slice().sort((a, b) => (natural(b) ? 0 : 1) - (natural(a) ? 0 : 1));
+    // (2026.12.16-6) Bindings at scope level whose colour the model does
+    // NOT wear are still the truth about what maps to what - show them as
+    // unmatched rows so the "why isn't it applying" question has a visible
+    // answer right on the card.
+    const slotHexes = new Set(slots.map(sl => String(sl.hex).toUpperCase()));
+    const unmatched = Object.keys(effective)
+      .map(h => String(h).toUpperCase())
+      .filter(h => !slotHexes.has(h));
+    const drops = (state.mesh && state.mesh.slotDrops) || [];
     list.innerHTML = slots.map(sl => {
-      const tex = (info.bindings || {})[sl.hex] || '';
+      const hexU = String(sl.hex).toUpperCase();
+      const tex = effective[sl.hex] || effective[hexU] || '';
+      const src = sources[hexU] || (tex ? 'a scope' : '');
+      const ownOverride = own[sl.hex] || own[hexU] || '';
       const opts = ['<option value="">— flat colour —</option>'].concat(
-        usable.map(t => `<option value="${escapeHtml(t.name)}"${t.name === tex ? ' selected' : ''}>`
+        usable.map(t => `<option value="${escapeHtml(t.name)}"${t.name === ownOverride ? ' selected' : ''}>`
           + `${escapeHtml(t.name)}${natural(t) ? '' : ' (for ' + escapeHtml((t.intent && t.intent.target) || 'block') + ')'}</option>`)).join('');
+      const srcChip = tex
+        ? `<span class="px-1.5 py-px rounded-md border font-mono text-[8px] whitespace-nowrap shrink-0 ${src === 'this asset' ? 'bg-emerald-400/10 border-emerald-400/25 text-emerald-300' : 'bg-sky-400/10 border-sky-400/25 text-sky-300'}" title="Where this binding comes from: ${escapeHtml(src)}">${src === 'this asset' ? 'OWN' : escapeHtml(src).toUpperCase()}</span>`
+        : '';
       return `<div class="px-2.5 py-2 rounded-xl border ${tex ? 'border-emerald-400/40 bg-emerald-400/[0.05]' : 'border-white/[0.08] bg-black/30'} flex items-center gap-2 min-w-0">
         <span class="w-4 h-4 rounded border border-white/25 shrink-0" style="background:${escapeHtml(sl.hex)}" title="${escapeHtml(sl.hex)}"></span>
         <div class="min-w-0 flex-1">
           <div class="font-mono text-[10.5px] text-zinc-200 truncate">${escapeHtml(sl.name || sl.hex)}</div>
           <div class="font-mono text-[9px] text-zinc-500 truncate">x${sl.count}${sl.where && sl.where.length ? ' · ' + escapeHtml(sl.where.slice(0, 2).join(', ')) : ''}</div>
         </div>
+        ${tex ? `<span class="font-mono text-[9px] text-emerald-200 truncate max-w-[90px] shrink-0" title="${escapeHtml(tex)}">${escapeHtml(tex)}</span>` : ''}
+        ${srcChip}
         ${tex ? `<img class="w-5 h-5 rounded border border-white/25 shrink-0" style="image-rendering:pixelated" src="${escapeHtml(API.BASE)}${escapeHtml(texUrl(tex))}" alt="${escapeHtml(tex)}" title="${escapeHtml(tex)}"/>` : ''}
-        <select class="bg-black/50 border border-white/[0.1] rounded-lg px-1.5 py-1 font-mono text-[10px] text-zinc-200 max-w-[112px] shrink-0" data-slot-hex="${escapeHtml(sl.hex)}">${opts}</select>
+        <select class="bg-black/50 border border-white/[0.1] rounded-lg px-1.5 py-1 font-mono text-[10px] text-zinc-200 max-w-[112px] shrink-0" data-slot-hex="${escapeHtml(sl.hex)}" title="Set THIS asset's own binding (empty = flat, inheriting the scope default above)">${opts}</select>
       </div>`;
     }).join('')
+      + (unmatched.length ? `
+        <div class="px-2.5 py-2 rounded-xl bg-amber-400/[0.05] border border-amber-400/25 flex flex-col gap-1">
+          <div class="font-mono text-[9px] font-bold text-amber-300">${unmatched.length} BINDING(S) MATCH NO COLOUR ON THIS ASSET</div>
+          ${unmatched.map(h => `<div class="font-mono text-[9px] text-amber-200/90 truncate">${escapeHtml(h)} → ${escapeHtml(effective[h] || effective[String(h).toUpperCase()] || '?')} <span class="text-zinc-500">(this model does not wear that colour)</span></div>`).join('')}
+          <div class="font-mono text-[8.5px] text-zinc-500 leading-snug">These apply the moment a box carries the colour - or bind a colour from the rows above instead.</div>
+        </div>` : '')
+      + (drops.length ? `
+        <div class="px-2.5 py-2 rounded-xl bg-red-400/[0.06] border border-red-400/25 flex flex-col gap-1">
+          <div class="font-mono text-[9px] font-bold text-red-300">${drops.length} BINDING(S) POINT AT A MISSING TEXTURE</div>
+          ${drops.map(d => `<div class="font-mono text-[9px] text-red-200/90 truncate">${escapeHtml(d.hex)} → '${escapeHtml(d.name)}' <span class="text-zinc-500">- ${escapeHtml(d.reason || 'no texture with this name')}</span></div>`).join('')}
+        </div>` : '')
       + (usable.length ? '' : `<div class="font-mono text-[9.5px] text-zinc-500 px-1">No textures for ${escapeHtml(want)} yet — open LIBRARY to import your own PNG, or author one and set THIS TEXTURE IS FOR.</div>`);
     list.querySelectorAll('[data-slot-hex]').forEach(sel =>
       sel.addEventListener('change', () => bindSlot(sel.dataset.slotHex, sel.value)));

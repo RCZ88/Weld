@@ -29,6 +29,59 @@ from studio.dsl import detect_kind_from_source
 from studio.payload import _slot_payload, mesh_payload
 
 
+def _audiovisual_manifest(result, out: dict, libs: dict) -> list:
+    """(2026.12.16-7) A model's complete audiovisual footprint, as one list.
+
+    Every fx and sfx the model can fire: inline definitions and external
+    bank references, each with the clip, the timestamp and the socket or
+    bone that triggers it - so the model cards, the library rows and the
+    source annotations all read from the same manifest instead of each
+    re-deriving its own half of the story.
+    """
+    doc = getattr(result, "doc", None)
+    own_fx = set(getattr(doc, "fx", None) or {})
+    own_sfx = set(getattr(doc, "sfx", None) or {})
+    fx_src = out.get("fxSources") or {}
+    sfx_src = out.get("sfxSources") or {}
+    rows = []
+    fired = set()
+
+    def _source(name, own, srcs):
+        if name in own:
+            return "inline"
+        if name in srcs:
+            return "bank"
+        return "engine"
+
+    for clip_name, clip in (out.get("animations") or {}).items():
+        for ev in (clip.get("events") or []):
+            params = ev.get("params") or {}
+            base = {"clip": clip_name, "t": round(float(ev.get("t") or 0), 3),
+                    "socket": ev.get("socket") or "", "bone": ev.get("bone") or "",
+                    "event": ev.get("type") or ev.get("name") or ""}
+            fx = params.get("fx") or (ev.get("name") if ev.get("type") == "fx" else "")
+            if fx:
+                fired.add(str(fx))
+                rows.append(dict(base, name=str(fx), kind="fx",
+                                 source=_source(str(fx), own_fx, fx_src)))
+            sfx = params.get("sfx") or (ev.get("name") if ev.get("type") == "sfx" else "")
+            if sfx:
+                fired.add(str(sfx))
+                rows.append(dict(base, name=str(sfx), kind="sfx",
+                                 source=_source(str(sfx), own_sfx, sfx_src)))
+    # Definitions no event fires (yet) are still the model's own footprint.
+    for n in sorted(own_fx - fired):
+        rows.append({"name": n, "kind": "fx", "source": "inline",
+                     "clip": "", "t": None, "socket": "", "bone": "", "event": ""})
+    for n in sorted(own_sfx - fired):
+        rows.append({"name": n, "kind": "sfx", "source": "inline",
+                     "clip": "", "t": None, "socket": "", "bone": "", "event": ""})
+    rows.sort(key=lambda r: (r["kind"], str(r.get("clip") or ""),
+                             r.get("t") if r.get("t") is not None else 0,
+                             r["name"]))
+    return rows
+
+
 class ExportMixin:
     """Exports, zips, mesh json, LLM relay."""
 
@@ -441,17 +494,28 @@ class ExportMixin:
         revision rendered to a real WAV file, plus a manifest with the
         resolved definitions. The renderer mirrors the viewport synth
         (studio/sfxgen.py), so what previewed in the browser is, sample
-        for sample, what the engine downloads."""
+        for sample, what the engine downloads.
+
+        (2026.12.16-7) Compound groups render too - each layer as its own
+        WAV plus a manifest entry with the millisecond offsets - and the
+        manifest carries the showcase directive when the bank declares
+        one."""
         from studio.sfxgen import safe_cue_name, sfx_wav_bytes, sfx_wav_duration
+        from studio.soundbank import group_payload as sfx_group_payload
 
         commit = self._commit_row(project_id, commit_id)
         result = compile_source(commit["dsl"])
         if getattr(result, "errors", None):
             raise ValueError("This revision does not compile, so it has no bank.")
+        if result.kind != "sfx":
+            raise ValueError(f"This is a {result.kind} asset, not a sound bank - "
+                             "the WAV bank export is for soundbank assets.")
         # compile_source wraps the real document: the sfx dict lives on the
         # inner model doc (.doc), keyed by cue name.
         defs = (getattr(result, "doc", None) and getattr(result.doc, "sfx", None)) or {}
-        if not defs:
+        groups = sfx_group_payload(getattr(result, "doc", None) or type("D", (), {})()) \
+            if hasattr(result.doc, "groups") else {}
+        if not defs and not groups:
             raise ValueError(
                 "This revision has no sound yet - no `sfx` statements to "
                 "generate from. Add one first, e.g. "
@@ -471,9 +535,28 @@ class ExportMixin:
                     "dur_rendered": sfx_wav_duration(resolved),
                     "def": resolved,
                 }
-            zf.writestr(f"{base}_sfx/sfx.json", json.dumps(
-                {"units": "seconds", "sampleRate": 44100,
-                 "bank": base, "cues": manifest}, indent=2))
+            # (2026.12.16-7) groups: one WAV per layer + the choreography.
+            for gname, g in sorted(groups.items()):
+                for i, layer in enumerate(g["layers"]):
+                    fname = f"{safe_cue_name(gname)}__{safe_cue_name(layer.get('voice') or i)}{i}.wav"
+                    zf.writestr(f"{base}_sfx/{fname}",
+                                sfx_wav_bytes(layer, f"{gname}_{i}"))
+                manifest[gname] = {
+                    "group": True,
+                    "layers": [{"name": l.get("voice"),
+                                "delay": l.get("delay"),
+                                "def": l}
+                               for l in g["layers"]],
+                    "dur_rendered": g.get("seconds"),
+                }
+            head = {"units": "seconds", "sampleRate": 44100,
+                    "bank": base, "cues": manifest}
+            sc = getattr(result.doc, "showcase", None) or {}
+            if sc:
+                head["showcase"] = sc
+            elif getattr(result.doc, "example", ""):
+                head["showcase"] = {"model": result.doc.example}
+            zf.writestr(f"{base}_sfx/sfx.json", json.dumps(head, indent=2))
         return buf.getvalue(), f"{base}_sfx_bank.zip"
 
     def build_vfx_zip(self, project_id: str, commit_id: str) -> tuple[bytes, str]:
@@ -483,15 +566,24 @@ class ExportMixin:
         one file per effect plus a vfx.json manifest. An engine loads the
         definitions and renders them with its own particle system; the
         numbers are the same ones the studio previews from, so what the
-        operator saw is what the engine builds."""
-        from studio.vfxbank import safe_fx_name
+        operator saw is what the engine builds.
+
+        (2026.12.16-7) Compound groups ship as their own manifest entries
+        (layers with millisecond offsets), and the manifest carries the
+        showcase directive when the bank declares one."""
+        from studio.vfxbank import safe_fx_name, group_payload as vfx_group_payload
 
         commit = self._commit_row(project_id, commit_id)
         result = compile_source(commit["dsl"])
         if getattr(result, "errors", None):
             raise ValueError("This revision does not compile, so it has no bank.")
+        if result.kind != "vfx":
+            raise ValueError(f"This is a {result.kind} asset, not a vfx bank - "
+                             "the JSON bank export is for vfxbank assets.")
         defs = (getattr(result, "doc", None) and getattr(result.doc, "fx", None)) or {}
-        if not defs:
+        groups = vfx_group_payload(getattr(result, "doc", None) or type("D", (), {})()) \
+            if hasattr(result.doc, "groups") else {}
+        if not defs and not groups:
             raise ValueError(
                 "This revision has no effects yet - no `fx` statements to "
                 "generate from. Add one first, e.g. "
@@ -512,9 +604,22 @@ class ExportMixin:
                     "seconds": round(float(resolved.get("life") or 0.4), 3),
                     "def": resolved,
                 }
-            zf.writestr(f"{base}_vfx/vfx.json", json.dumps(
-                {"units": "seconds", "space": "stage-units (16 = one metre)",
-                 "bank": base, "effects": manifest}, indent=2))
+            # (2026.12.16-7) groups: one manifest entry, layers with offsets.
+            for gname, g in sorted(groups.items()):
+                manifest[gname] = {
+                    "group": True,
+                    "layers": [{"name": l.get("kind"), "delay": l.get("delay"),
+                                "def": l} for l in g["layers"]],
+                    "seconds": g.get("seconds"),
+                }
+            head = {"units": "seconds", "space": "stage-units (16 = one metre)",
+                    "bank": base, "effects": manifest}
+            sc = getattr(result.doc, "showcase", None) or {}
+            if sc:
+                head["showcase"] = sc
+            elif getattr(result.doc, "example", ""):
+                head["showcase"] = {"model": result.doc.example}
+            zf.writestr(f"{base}_vfx/vfx.json", json.dumps(head, indent=2))
         return buf.getvalue(), f"{base}_vfx_bank.zip"
 
     def build_export_bytes(self, project_id: str, commit_id: str, fmt: str) -> tuple[bytes, str, str]:
@@ -622,13 +727,93 @@ class ExportMixin:
 
 
 
+    def _example_payload(self, example: str, libs: dict) -> dict:
+        """(2026.12.16-5) example=<model> resolved against the workspace.
+
+        The bank's document names the model it wants to be displayed on;
+        this says whether that asset exists and, when it does, exactly
+        which project/commit the stage should load.
+        """
+        ex = (example or "").strip()
+        if not ex:
+            return {}
+        for m in (libs.get("models") or []):
+            if (m.get("name") or "").lower() == ex.lower():
+                return {"example": ex, "exampleProjectId": m.get("projectId"),
+                        "exampleCommitId": m.get("commitId")}
+        return {"example": ex, "exampleMissing": True,
+                "exampleHint": (f"no asset named '{ex}' exists - the stage "
+                                "shows the bank's own display instead")}
+
+    def _showcase_payload(self, doc, libs: dict) -> dict:
+        """(2026.12.16-7) The showcase directive, resolved.
+
+        `showcase <model> [bone=] [socket=] [anim=] [loop=]` names the rig
+        the bank plays on; this resolves the model against the workspace
+        (which project/commit the stage loads) and validates the
+        socket/bone/anim against that model's own payload when it can -
+        so 'gate_keeper_sentinel socket=ram_tip' says either 'loads on
+        gate_keeper_sentinel at ram_tip' or 'that model has no socket
+        ram_tip', instead of failing silently at render time. Falls back
+        to the (2026.12.16-5) example= payload when no showcase exists.
+        """
+        sc = dict(getattr(doc, "showcase", None) or {})
+        if not sc:
+            return self._example_payload(getattr(doc, "example", ""), libs)
+        out = dict(sc)
+        out.update(self._example_payload(sc.get("model") or "", libs))
+        # socket/bone/anim fit checks need the example's mesh payload -
+        # only when the model resolved. Fitted checks are best-effort: a
+        # payload fetch failure never blocks the bank's own payload.
+        if out.get("exampleProjectId") and out.get("exampleCommitId"):
+            try:
+                ex = self.mesh_json(out["exampleProjectId"], out["exampleCommitId"])
+                if ex.get("ok"):
+                    if sc.get("socket") and sc["socket"] not in (ex.get("sockets") or {}):
+                        out["showcaseSocketMissing"] = True
+                        bones = sorted({g["name"] for g in (ex.get("groups") or [])
+                                        if g.get("kind") == "bone"})
+                        out["showcaseSocketHint"] = (
+                            f"{sc['model']} has no socket '{sc['socket']}' - "
+                            + (f"sockets: {', '.join(list(ex['sockets'])[:8])}"
+                               if ex.get("sockets") else
+                               (f"bones: {', '.join(bones[:8])}" if bones else
+                                "that model declares no sockets or bones")))
+                    if sc.get("bone"):
+                        bones = {g["name"] for g in (ex.get("groups") or [])
+                                 if g.get("kind") == "bone"}
+                        if bones and sc["bone"] not in bones:
+                            out["showcaseBoneMissing"] = True
+                            out["showcaseBoneHint"] = (
+                                f"{sc['model']} has no bone '{sc['bone']}' - "
+                                f"bones: {', '.join(sorted(bones)[:8])}")
+                    if sc.get("anim") and sc["anim"] not in (ex.get("animations") or {}):
+                        out["showcaseAnimMissing"] = True
+                        an = list((ex.get("animations") or {}).keys())
+                        out["showcaseAnimHint"] = (
+                            f"{sc['model']} has no clip '{sc['anim']}' - "
+                            + (f"clips: {', '.join(an[:8])}" if an
+                               else "that model has no clips"))
+            except Exception:
+                pass
+        return out
+
     def mesh_json(self, project_id: str, commit_id: str) -> dict:
         """Real triangles for the viewport, or an honest reason there are none."""
         commit = self._commit_row(project_id, commit_id)
         if not (commit["dsl"] or "").strip():
             return {"ok": False, "error": "This revision has no source yet.", "kind": "none"}
         try:
-            result = compile_source(commit["dsl"])
+            # (2026.12.16-5) The workspace's bank vocabulary rides on the
+            # compile: an event may name an fx/sfx that lives in a bank
+            # ASSET, and the merged defs below let the viewport fire it.
+            try:
+                _libs = self.library_bank_defs()
+            except Exception:
+                _libs = {"fx": {}, "sfx": {}, "models": []}
+            _flat = {"fx": {n: v["def"] for n, v in (_libs.get("fx") or {}).items()},
+                     "sfx": {n: v["def"] for n, v in (_libs.get("sfx") or {}).items()}}
+            result = compile_source(commit["dsl"], library=_flat)
         except Exception as exc:
             return {"ok": False, "error": str(exc), "kind": "none"}
         if not result.ok:
@@ -653,22 +838,30 @@ class ExportMixin:
             # the viewport door plays them (same synth the WAV export uses).
             from designbridge import sfx_resolved
             from studio.sfxgen import sfx_wav_duration
+            from studio.soundbank import group_payload as sfx_group_payload
             cues = []
             for nm, d in (getattr(result.doc, "sfx", None) or {}).items():
                 r = sfx_resolved(d)
                 cues.append({"name": nm, "voice": r.get("voice"),
                              "def": r, "seconds": sfx_wav_duration(r)})
             cues.sort(key=lambda c: c["name"])
-            return {"ok": True, "kind": "sfx", "triangles": 0,
-                    "cues": cues,
-                    "notes": list(getattr(result.doc, "notes", []) or []),
-                    "bank": getattr(result.doc, "name", "") or ""}
+            out = {"ok": True, "kind": "sfx", "triangles": 0,
+                   "cues": cues,
+                   "notes": list(getattr(result.doc, "notes", []) or []),
+                   "bank": getattr(result.doc, "name", "") or ""}
+            # (2026.12.16-7) compound groups + the showcase directive.
+            groups = sfx_group_payload(result.doc)
+            if groups:
+                out["groups"] = groups
+            out.update(self._showcase_payload(result.doc, _libs))
+            return out
         if result.kind == "vfx":
             # A VFX bank is SEEN, not heard: the effects ride the mesh
             # payload and the viewport door renders them - on the card as a
             # looping mini preview, on the stage with one click (84-vfx-
             # bank-card.js, same VFX.spawnFx the events fire through).
             from designbridge import fx_resolved
+            from studio.vfxbank import group_payload as vfx_group_payload
             effects = []
             for nm, d in (getattr(result.doc, "fx", None) or {}).items():
                 r = fx_resolved(d)
@@ -676,12 +869,54 @@ class ExportMixin:
                                 "def": r,
                                 "seconds": round(float(r.get("life") or 0.4), 3)})
             effects.sort(key=lambda e: e["name"])
-            return {"ok": True, "kind": "vfx", "triangles": 0,
-                    "effects": effects,
-                    "notes": list(getattr(result.doc, "notes", []) or []),
-                    "bank": getattr(result.doc, "name", "") or ""}
+            out = {"ok": True, "kind": "vfx", "triangles": 0,
+                   "effects": effects,
+                   "notes": list(getattr(result.doc, "notes", []) or []),
+                   "bank": getattr(result.doc, "name", "") or ""}
+            # (2026.12.16-7) compound groups + the showcase directive.
+            groups = vfx_group_payload(result.doc)
+            if groups:
+                out["groups"] = groups
+            out.update(self._showcase_payload(result.doc, _libs))
+            return out
         out = mesh_payload(result)
+        # (2026.12.16-5) THE BANK MERGE. A model's events may name effects
+        # that live in bank assets; the compile already accepted them, and
+        # here the viewport gets their real numbers. The asset's OWN
+        # definitions always win over a bank's when names collide.
+        if result.kind in ("model", "prop") and (_flat.get("fx") or _flat.get("sfx")):
+            own_fx = dict(out.get("fx") or {})
+            own_sfx = dict(out.get("sfx") or {})
+            merged_fx = dict(_flat.get("fx") or {})
+            merged_fx.update(own_fx)
+            merged_sfx = dict(_flat.get("sfx") or {})
+            merged_sfx.update(own_sfx)
+            if merged_fx:
+                out["fx"] = merged_fx
+                # provenance: which names came from which bank - the source
+                # annotations and the cards can say "from bank 'foundry_fx'"
+                src = {n: v.get("bank") for n, v in (_libs.get("fx") or {}).items()
+                       if n not in own_fx}
+                if src:
+                    out["fxSources"] = src
+            if merged_sfx:
+                out["sfx"] = merged_sfx
+                src = {n: v.get("bank") for n, v in (_libs.get("sfx") or {}).items()
+                       if n not in own_sfx}
+                if src:
+                    out["sfxSources"] = src
         out.update(_slot_payload(self, project_id, result.kind))
+        # (2026.12.16-7) THE AUDIOVISUAL MANIFEST. "Every model displays
+        # its complete audiovisual footprint" - every fx and sfx the model
+        # can fire, inline AND external (bank) ones, each with the clip and
+        # timestamp (and socket/bone) that triggers it, so the model cards,
+        # the library rows and the source annotations all say the same
+        # thing from one list.
+        if result.kind in ("model", "prop"):
+            try:
+                out["audiovisual"] = _audiovisual_manifest(result, out, _libs)
+            except Exception:
+                pass
         # A structure declares its textures in the document itself, so resolve
         # each one to a real asset: the UI must be able to say "this material
         # names a texture that does not exist" rather than quietly painting it.

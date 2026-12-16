@@ -203,6 +203,29 @@
     root.style.left = Math.round(left) + 'px';
     root.style.top = Math.round(top) + 'px';
 
+    // (2026.12.16-2) THE POPUP TAKES THE POINTER'S SIDE, FULLY. The
+    // operator's report: "unable to scroll the list of animations
+    // because it's not focused on them - the scroll zooms in and out.
+    // Make sure that when I open the popup it can interact with the
+    // scroll properly and click properly." Two things were wrong and
+    // both are fixed this round:
+    //
+    //   1. The list never kept the wheel. One wheel tick over the rows
+    //      scrolled the list one notch, and a capture-phase 'scroll'
+    //      listener on window (registered below) saw THAT scroll and
+    //      closed the popup - so the very first tick killed the popup,
+    //      every further tick fell on the 3D viewport behind it, and
+    //      the camera zoomed. The scroll-close now ignores scrolls that
+    //      happen INSIDE the popup (see clipPickerScroll below).
+    //   2. The popup never had focus, so nothing was "focused on the
+    //      animations". The root is the scroll container, so focusing
+    //      it puts the wheel AND the keyboard (arrows, PgUp/PgDn,
+    //      Home/End) on the list, where they belong. No focus ring:
+    //      focus here means input ownership, not a visual state.
+    root.tabIndex = -1;
+    root.style.outline = 'none';
+    try { root.focus({ preventScroll: true }); } catch {}
+
     const previewName = n => { try { onHover(n || null); } catch {} };
     root.querySelectorAll('[data-cp-hover]').forEach(b => {
       b.addEventListener('mouseenter', () => previewName(b.dataset.cpHover));
@@ -222,21 +245,36 @@
         previewName(null);
         await openClipEditor(projectId, projectName, nm);
       }));
-    // outside / escape close; scroll closes too (the popup would drift)
+    // outside / escape close. A scroll OUTSIDE the popup still closes
+    // it (the anchor's own panel scrolled away, a fixed popup would sit
+    // disconnected from its chip) - but the popup's OWN list scrolling
+    // is the operator using the wheel on the list, exactly what the
+    // popup is for, and it must never close itself over it again.
     setTimeout(() => {
       document.addEventListener('pointerdown', clipPickerOutside, true);
       window.addEventListener('keydown', clipPickerEsc, true);
-      window.addEventListener('scroll', clipPickerClose, true);
+      window.addEventListener('scroll', clipPickerScroll, true);
     }, 0);
     function clipPickerOutside(e) {
       if (!root.contains(e.target)) clipPickerClose();
     }
     function clipPickerEsc(e) { if (e.key === 'Escape') clipPickerClose(); }
+    // (2026.12.16-2) THE SELF-SCROLL GUARD. 'scroll' does not bubble,
+    // but a capture listener on window sees scrolls from EVERY element -
+    // including this popup's own overflow-y-auto root. Before this
+    // guard, wheeling over the rows fired a scroll event right here and
+    // the popup closed itself instantly (then the viewport ate the rest
+    // of the wheel and zoomed). A scroll whose target is inside the
+    // popup is the list working; everything else still closes it.
+    function clipPickerScroll(e) {
+      if (root.contains(e.target)) return;   // the list itself - keep it open
+      clipPickerClose();                     // the page/panel under us moved
+    }
     root._cpCleanup = () => {
       previewName(null);
       document.removeEventListener('pointerdown', clipPickerOutside, true);
       window.removeEventListener('keydown', clipPickerEsc, true);
-      window.removeEventListener('scroll', clipPickerClose, true);
+      window.removeEventListener('scroll', clipPickerScroll, true);
     };
     return clipPickerClose;
   }
@@ -299,25 +337,21 @@
           syncClipPicker();
         },
         onHover: v => {
-          // The preview IS the point: hover a row and the stage plays that
-          // clip; leave and the clip you had comes back.
-          if (v && clipsOf()[v]) {
-            activeClip = v;
-            animTime = 0;
-            animDuration = Math.max(0.01, clipsOf()[v].duration || 0);
-            isPlaying = true;
-            updatePlayIcon();
-            poseBones();
-            renderEventMarkers();
-          } else if (was && clipsOf()[was]) {
-            activeClip = was;
-            animTime = 0;
-            animDuration = Math.max(0.01, clipsOf()[was].duration || 0);
-            poseBones();
-            renderEventMarkers();
+          // (2026.12.16-7) THE HOVER IS DETACHED NOW. This used to set
+          // activeClip on the MAIN stage - "hover a clip row and the
+          // stage plays that clip" - which interrupted whatever pose,
+          // camera framing or bone inspection was in progress: the
+          // operator's report was that hovering HIJACKS the model. The
+          // preview is its own floating card (103-clip-hover.js): a
+          // cloned rig in a 240x240 renderer looping the hovered clip,
+          // events ticked on its own timeline, muted by default. The
+          // main viewport's clip, pose and camera are never touched.
+          const root = document.getElementById('clip-picker-pop');
+          if (v && clipsOf()[v] && window.__clipHoverShow) {
+            window.__clipHoverShow(v, root);
+          } else if (window.__clipHoverHide) {
+            window.__clipHoverHide();
           }
-          updateScrubberUI();
-          syncClipPicker();
         },
       });
     });

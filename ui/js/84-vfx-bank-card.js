@@ -245,113 +245,14 @@
   document.addEventListener('visibilitychange', _vpKick);
 
   /* ---- the card ------------------------------------------------------ */
-  window.__renderVfxCard = function renderVfxCard() {
-    const m = state.mesh;
-    const p = getActiveProject();
-    // Show only for a compiling vfx asset: a broken bank has its REPORT
-    // tab and its error badge, not a preview grid with stale numbers.
-    const on = !!(m && m.ok && m.kind === 'vfx' && Array.isArray(m.effects));
-    let card = document.getElementById('vfx-bank-card');
-    if (!on) {
-      if (card) card.classList.add('hidden');
-      // the old canvases left the DOM with the asset switch; the shared
-      // loop notices on its next tick and stops itself feeding nothing
-      return;
-    }
-    const host = document.getElementById('comps-wrap')
-      || document.getElementById('components-card');
-    if (!host) return;
-    if (!card) {
-      card = document.createElement('div');
-      card.id = 'vfx-bank-card';
-      card.className = 'p-3 rounded-2xl bg-white/[0.04] border border-amber-400/25 flex flex-col gap-2';
-      host.insertAdjacentElement('afterend', card);
-    }
-    card.classList.remove('hidden');
-    // every render rebuilds the preview registry - the old canvases are
-    // gone with the old DOM, and the loop drops them on the next tick
-    _vpPreviews.length = 0;
-    const effects = m.effects || [];
-    const total = effects.reduce((s, e) => s + (e.seconds || 0), 0);
-    card.innerHTML = `
-      <div class="flex items-center gap-2">
-        <div class="w-7 h-7 rounded-lg bg-amber-400/15 border border-amber-400/30 flex items-center justify-center text-amber-300 shrink-0">
-          <span class="material-symbols-outlined text-[15px]">flare</span>
-        </div>
-        <div class="min-w-0 flex-1">
-          <div class="font-mono text-[11px] font-bold text-white">VFX BANK</div>
-          <div class="font-mono text-[9.5px] text-zinc-500 truncate">
-            ${escapeHtml(m.bank || (p && p.name) || '')} · ${effects.length} effect(s) · ${total.toFixed(2)} s total</div>
-        </div>
-        <button id="vfx-play-all" class="px-2.5 py-1 rounded-full bg-white hover:bg-zinc-100 text-zinc-950 font-mono text-[9.5px] font-bold tactile-btn shrink-0" title="Fire every effect in order on the stage - the whole bank as one show">
-          <span class="material-symbols-outlined text-[12px] align-middle">play_circle</span> PLAY ALL</button>
-        <!-- THE JSON EXPORT, ON THE CARD. The one-click download for the
-             thing a VFX bank IS: every effect resolved, engine-readable,
-             one file per effect plus the vfx.json manifest. Same route as
-             fmt=vfx anywhere else; byte-identical. -->
-        <button id="vfx-json-export" class="px-2.5 py-1 rounded-full bg-amber-400/90 hover:bg-amber-300 text-zinc-950 font-mono text-[9.5px] font-bold tactile-btn shrink-0" title="Download this bank as engine-readable JSON - one file per effect, plus the vfx.json manifest">
-          <span class="material-symbols-outlined text-[12px] align-middle">file_download</span> JSON</button>
-      </div>
-      ${(m.notes && m.notes.length) ? `<div class="font-mono text-[9.5px] text-zinc-400 leading-snug px-1">${escapeHtml(m.notes[0])}</div>` : ''}
-      <div class="flex flex-col gap-1">
-        ${effects.map((e, i) => `
-          <div class="flex items-center gap-2 px-2 py-1.5 rounded-xl bg-black/40 border border-white/[0.07]">
-            <canvas data-vfx-prev="${i}" width="${VFXPREV_W}" height="${VFXPREV_H}" class="rounded-lg bg-black/50 border border-white/[0.06] cursor-pointer shrink-0" title="Click to fire '${escapeHtml(e.name)}' on the stage"></canvas>
-            <div class="min-w-0 flex-1 flex flex-col gap-0.5">
-              <div class="flex items-center gap-1.5">
-                <span class="font-mono text-[10.5px] text-zinc-100 truncate" title="${escapeHtml(e.name)}">${escapeHtml(e.name)}</span>
-                <span class="px-1 py-px rounded bg-amber-400/10 border border-amber-400/20 font-mono text-[8px] text-amber-300/90 uppercase shrink-0">${escapeHtml(e.shape || '')}</span>
-              </div>
-              <span class="font-mono text-[8.5px] text-zinc-500 truncate">${_vpSummarize(e.def)}</span>
-            </div>
-            <span class="font-mono text-[8.5px] text-zinc-500 shrink-0">${(e.seconds || 0).toFixed(2)}s</span>
-            <button data-vfx-stage="${i}" class="px-2 py-1 rounded-full bg-amber-400/15 hover:bg-amber-400/30 border border-amber-400/30 text-amber-200 font-mono text-[9px] font-bold tactile-btn shrink-0" title="Fire this effect on the stage, at the point the camera is looking">
-              <span class="material-symbols-outlined text-[12px] align-middle">bolt</span> STAGE</button>
-          </div>`).join('') || '<div class="font-mono text-[9.5px] text-zinc-600 px-1">No effects - add fx lines to the document.</div>'}
-      </div>
-      <div class="font-mono text-[8.5px] text-zinc-500 leading-snug">
-        The mini previews loop the effect's own recipe; STAGE fires the real thing through the
-        viewport FX engine (<span class="text-zinc-300">VFX.spawnFx</span>) - the same render events use, so what you see
-        is what plays. The JSON export (fmt <span class="text-zinc-300">vfx</span>) carries the same numbers the engine reads.</div>`;
-
-    // wire the mini previews into the shared loop
-    card.querySelectorAll('[data-vfx-prev]').forEach(c => {
-      const e = effects[+c.dataset.vfxPrev];
-      if (!e) return;
-      const sim = { canvas: c, ctx: c.getContext('2d'),
-                    def: e.def || {}, parts: [], t: 0 };
-      _vpEmit(sim, sim.def, 0.016);
-      _vpPreviews.push(sim);
-      c.addEventListener('click', () => fireEffectOnStage(e, true));
-    });
-    _vpKick();
-
-    card.querySelectorAll('[data-vfx-stage]').forEach(b =>
-      b.addEventListener('click', () => {
-        const e = effects[+b.dataset.vfxStage];
-        if (e) fireEffectOnStage(e, false);
-      }));
-    const all = card.querySelector('#vfx-play-all');
-    if (all) all.addEventListener('click', () => {
-      let t = 0;
-      effects.forEach(e => {
-        setTimeout(() => fireEffectOnStage(e, false), t * 1000);
-        t += Math.max((e.seconds || 0.4) + 0.15, 0.55);
-      });
-      toast('BANK PLAYING ON STAGE', `${effects.length} effect(s), ${t.toFixed(1)}s`, 'ok');
-    });
-    const jsonBtn = card.querySelector('#vfx-json-export');
-    if (jsonBtn) jsonBtn.addEventListener('click', () => {
-      if (!requireServer()) return;
-      const pid = state.activeProjectId;
-      const commit = getActiveCommit();
-      if (!pid || !commit) return;
-      downloadFrom(`${API.BASE}/api/export/${pid}/${commit.id}/vfx`,
-        'RENDERING THE JSON…', `${(p && p.name) || 'vfx bank'} · ${effects.length} effect(s)`)
-        .then(res => toast('VFX BANK DOWNLOADED', `${res.name} · ${prettyBytes(res.bytes)}`, 'ok'))
-        .catch(err => toast('VFX EXPORT FAILED', err.message, 'err'));
-    });
-  };
+  /* (2026.12.16-7) THE CARD ITSELF IS RETIRED - the bank lives in its own
+   * right-dock tab now (102-bank-tab.js), full-height and internally
+   * scrollable, instead of squeezed under AIM AT ONE PART at the bottom
+   * of BUILD where 9 of 10 effects were clipped off-screen. The mini
+   * preview engine ABOVE stays: the BANK tab's fx cards register their
+   * canvases into the same shared loop, so one rAF still drives every
+   * preview. fireEffectOnStage stays for the same reason. */
+  window.__renderVfxCard = function renderVfxCard() { return; };
 
   function _vpSummarize(def) {
     const d = def || {};

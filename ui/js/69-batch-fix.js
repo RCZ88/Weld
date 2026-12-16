@@ -129,7 +129,7 @@
           <!-- the answer -->
           <div>
             <label class="font-mono text-[11px] text-zinc-400 uppercase block mb-1">Paste the whole answer</label>
-            <textarea class="w-full h-36 px-3.5 py-2.5 rounded-xl recessed-well font-mono text-[11px] leading-relaxed placeholder-zinc-600 focus:outline-none resize-none" id="bw-answer" spellcheck="false"
+            <textarea class="w-full h-36 px-3.5 py-2.5 rounded-xl recessed-well font-mono text-[11px] leading-relaxed placeholder-zinc-600 focus:outline-none resize-none" id="bw-answer" spellcheck="false" data-db-lang="json"
               placeholder="One fenced block per asset, same names. Where each one lands is decided under WHERE THE ANSWER LANDS - new versions by default."></textarea>
           </div>
           <!-- WHERE THE ANSWER LANDS - the shared filing-options block.

@@ -77,6 +77,21 @@
     }
 
     if (!m || !m.ok || !m.positions || !m.positions.length) {
+      // (2026.12.16-5) A COMPILING bank has no geometry ON PURPOSE - the
+      // amber "no displayable geometry" warning read as an error on a
+      // perfectly good sound/effects asset. Its own display is the card
+      // (cues / mini previews) and the stage (waveform totem / emitter
+      // ring / the example model); the blueprint strip says so, calmly.
+      if (m && m.ok && (m.kind === 'sfx' || m.kind === 'vfx')) {
+        const isSfx = m.kind === 'sfx';
+        strip.innerHTML = `
+          <div class="w-[560px] h-20 rounded-xl recessed-well flex items-center justify-center gap-2 font-mono text-[11px] text-zinc-400 px-4 text-center">
+            <span class="material-symbols-outlined text-[15px] ${isSfx ? 'text-sky-300' : 'text-amber-300'}">${isSfx ? 'graphic_eq' : 'flare'}</span>
+            <span>${isSfx ? 'A SOUND BANK - heard on its card, not drawn. Play the cues below; the stage shows its waveform display' + (m.example ? ` on '${escapeHtml(m.example)}'` : '') + '.'
+                          : 'A VFX BANK - seen on its card and the stage. Fire an effect below; ' + (m.example ? `the stage shows '${escapeHtml(m.example)}'` : 'the emitter ring fires them') + '.'}</span>
+          </div>`;
+        return;
+      }
       strip.innerHTML = `
         <div class="w-[560px] h-20 rounded-xl recessed-well flex items-center justify-center gap-2 font-mono text-[11px] text-amber-300/90 px-4 text-center">
           <span class="material-symbols-outlined text-[15px]">report</span>

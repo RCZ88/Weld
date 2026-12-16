@@ -87,6 +87,52 @@ Two files changed: `index.html` and `studio_server.py`.
 ---
 
 
+## What's new in 2026.12.16-7 — the architecture round: the stage routes by what the asset IS, the folder becomes a scope, and time becomes a filter
+
+The full list is in `CHANGELOG.md` and the per-day commit messages are
+in `COMMIT_LOG.md`. The short version:
+
+- **The viewport routes by asset kind.** A vfxbank gets a dark particle
+  stage and a TRANSPORT BAR (play/pause/loop, 0.25x slow-mo, the
+  showcase host picker, trigger-on-anim-event, the pinned STAGE stack);
+  a soundbank keeps its waveform totem; the model console steps aside
+  for both. The bank's `showcase <model> [socket=] [anim=] [loop=]`
+  directive loads the real rig and the transport plays its clip.
+- **The BANK tab.** Banks left BUILD's last 120 pixels for their own
+  full-height, scrollable, filterable tab — cue cards with play/loop/
+  +STAGE and live sliders, compound groups with their layer offsets.
+- **One audio engine**, resumed on the session's first gesture, so the
+  first cue is never lost; the scrubber fires the events it crosses.
+- **The clip hover is a detached mini renderer** — the main viewport's
+  clip, pose and camera are never hijacked.
+- **The header's quality strip**: CX 1-5 (default 5) + WT, synced to
+  the folder's shape scope, one click from writing it.
+- **Mixed batches compile in dependency order** (textures -> banks ->
+  geometry -> slotmap), split correctly from named/JSON/bare fences,
+  and report a horizontal type ribbon + typeCounts instead of a wall.
+- **SCOPE & BATCH**: folder + depth + four audits (slotmaps, required
+  animations, vfx/sfx policy, style budget) + COMPILE SCOPE, against
+  the new scoped keys (shape_controls, required_animations, vfx_policy,
+  sfx_policy) deep-merged up the closest-scope ladder.
+- **Temporal queries** on every query door (modified_within_days,
+  created_within_days, date_from/to, depth, kinds, sort_by) + the HIST
+  tab's activity calendar with SELECT RANGE / EXPORT ZIP / SEND TO
+  SCOPE.
+- **The combat grammar**: bolt + ribbon kinds, ramp/size_curve/drag/
+  hitstop_freeze curves, group + layer with millisecond delays, and
+  compile telemetry (fx filmstrips + ceilings; sfx dBFS + envelopes).
+- **import_texture** (API + MCP) with auto-derived PBR maps, and rich
+  slot bindings ({tex, projection, scale, metallic, roughness,
+  emissive}) through every binding door.
+- **The audiovisual footprint on the cards** (BONES / CLIPS / FX / SFX
+  badges + the BUILD FX & SFX drawer) and the MCP query_assets tool.
+
+New API doors this round: `GET /api/shape/controls`, `POST
+/api/scope/audit`, `POST /api/scope/compile`; `import_texture` /
+`query_assets` MCP tools; the query operators on `/api/query`.
+
+---
+
 ## What's new in 2026.12.2-5 — the world grows up, the batch door moves to the selection
 
 The full list is in `CHANGELOG.md`. The short version:

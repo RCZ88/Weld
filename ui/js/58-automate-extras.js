@@ -314,7 +314,10 @@
             <span class="material-symbols-outlined text-[14px]">close</span>
           </button>
         </div>
-        <div class="flex-1 min-h-0 overflow-y-auto px-5 py-3" id="changelog-body"></div>
+        <div class="flex-1 min-h-0 flex flex-col" id="changelog-layout">
+          <div class="flex items-center gap-1.5 px-5 py-2 border-b border-white/[0.08] overflow-x-auto shrink-0" id="changelog-versions"></div>
+          <div class="flex-1 min-h-0 overflow-y-auto px-5 py-3" id="changelog-body"></div>
+        </div>
       </div>`;
     document.body.appendChild(root);
     root.addEventListener('click', e => { if (e.target === root) root.classList.add('hidden'); });
@@ -334,9 +337,106 @@
         '<div class="mt-1.5"><span class="font-mono text-[10.5px] font-bold text-zinc-100">$1:</span> <span class="font-mono text-[10.5px] text-zinc-300">$2</span></div>')
       .replace(/^- (.*)$/gm, '<div class="font-mono text-[10.5px] text-zinc-300 pl-3 mt-0.5">• $1</div>')
       .replace(/^  - (.*)$/gm, '<div class="font-mono text-[10px] text-zinc-400 pl-6 mt-0.5">– $1</div>')
+      .replace(/^> ?(.*)$/gm, '<div class="font-mono text-[10px] text-zinc-400 border-l-2 border-white/20 pl-2.5 mt-1 leading-snug">$1</div>')
       .replace(/\*\*(.+?)\*\*/g, '<span class="font-bold text-zinc-100">$1</span>')
       .replace(/`([^`]+)`/g, '<code class="px-1 py-0.5 rounded bg-black/50 text-amber-200 text-[10px]">$1</code>')
       .replace(/\n{2,}/g, '<div class="h-1"></div>');
+  }
+
+  /* ================================================================== *
+   * (2026.12.16-4) THE CHANGELOG AS VERSIONS, NOT ONE WALL OF TEXT.
+   *
+   * "everything is just one whole long text... how good would it be if
+   *  we can have it so that you can select which versions and see the
+   *  changelog on that... expanding, collapsing certain things... less
+   *  static."
+   *
+   * The markdown is cut on its `## <version>` headings: one collapsible
+   * section per version, a chip strip to pick one, the CURRENT BUILD
+   * highlighted and expanded first, everything else folded. Preamble
+   * (the file's header notes) stays at the top, small.
+   * ================================================================== */
+  function parseChangelogVersions(md) {
+    const lines = String(md || '').split('\n');
+    const versions = [];
+    const preamble = [];
+    let cur = null;
+    for (const ln of lines) {
+      const m = /^##\s+(.+)$/.exec(ln);
+      if (m) { cur = { title: m[1].trim(), body: [] }; versions.push(cur); }
+      else if (cur) cur.body.push(ln);
+      else preamble.push(ln);
+    }
+    versions.forEach(v => { v.body = v.body.join('\n').trim(); });
+    return { preamble: preamble.join('\n').trim(), versions };
+  }
+
+  let CL_STATE = { open: null, all: false, build: '' };
+
+  function changelogShortTitle(title, build) {
+    // "2026.12.16-3 — the manual packer (...)" → chip label "12.16-3 · manual packer"
+    const m = /^(\d{4})\.(\d{2})\.(\d{2})-(\d+)\s*[—–-]?\s*(.*)$/.exec(title || '');
+    if (!m) return { chip: (title || 'notes').slice(0, 22), short: (title || '').split(/[—–-]/)[0].trim() };
+    const rest = m[5].split(/[—–(]/)[0].trim();
+    return { chip: `${m[2]}.${m[3]}-${m[4]}${rest ? ' · ' + rest : ''}`, short: rest || `${m[2]}.${m[3]}-${m[4]}` };
+  }
+
+  function changelogPaint(build) {
+    const root = document.getElementById('changelog-modal');
+    if (!root || !root.__clData) return;
+    const { preamble, versions } = root.__clData;
+    const strip = root.querySelector('#changelog-versions');
+    const body = root.querySelector('#changelog-body');
+    CL_STATE.build = build || CL_STATE.build;
+
+    strip.innerHTML = `
+      <button data-cl-all class="px-2 py-0.5 rounded-full font-mono text-[9px] font-bold border tactile-btn shrink-0 ${CL_STATE.all ? 'bg-white text-zinc-950 border-white' : 'bg-white/[0.05] text-zinc-400 border-white/[0.1] hover:bg-white/[0.12]'}" title="Expand every version at once">ALL</button>
+      ${versions.map((v, i) => {
+        const st = changelogShortTitle(v.title, CL_STATE.build);
+        const isBuild = v.title.startsWith(CL_STATE.build);
+        return `<button data-cl-ver="${i}" class="px-2.5 py-0.5 rounded-full font-mono text-[9px] font-bold border tactile-btn shrink-0 ${
+          isBuild ? 'bg-emerald-400/20 text-emerald-200 border-emerald-400/40'
+          : 'bg-white/[0.05] text-zinc-300 border-white/[0.1] hover:bg-white/[0.12]'}"
+          title="${escapeHtml(v.title)}${isBuild ? ' — this build' : ''}">${escapeHtml(st.chip)}${isBuild ? ' ●' : ''}</button>`;
+      }).join('')}`;
+
+    const isOpen = (v, i) => CL_STATE.all || CL_STATE.open === i || v.title.startsWith(CL_STATE.build);
+    body.innerHTML = `
+      ${preamble ? `<div class="font-mono text-[9px] text-zinc-600 leading-relaxed mb-2 whitespace-pre-wrap">${escapeHtml(preamble)}</div>` : ''}
+      ${versions.map((v, i) => {
+        const st = changelogShortTitle(v.title);
+        const isBuild = v.title.startsWith(CL_STATE.build);
+        const open = isOpen(v, i);
+        return `
+        <div class="rounded-2xl border ${isBuild ? 'border-emerald-400/30' : 'border-white/[0.09]'} ${open ? 'bg-white/[0.03]' : 'bg-transparent'} mb-1.5 overflow-hidden">
+          <button data-cl-head="${i}" class="w-full flex items-center gap-2 px-3 py-2 text-left hover:bg-white/[0.05] tactile-btn">
+            <span class="material-symbols-outlined text-[13px] ${isBuild ? 'text-emerald-300' : 'text-zinc-500'} shrink-0">${open ? 'expand_less' : 'expand_more'}</span>
+            <span class="font-mono text-[11px] font-bold ${isBuild ? 'text-emerald-200' : 'text-zinc-100'} truncate">${escapeHtml(v.title)}</span>
+            ${isBuild ? '<span class="font-mono text-[8px] px-1.5 py-0.5 rounded-full bg-emerald-400/20 text-emerald-200 border border-emerald-400/40 shrink-0">THIS BUILD</span>' : ''}
+            <span class="flex-1"></span>
+            <span class="font-mono text-[8.5px] text-zinc-600 shrink-0">${st.short !== v.title ? escapeHtml(st.short) : ''}</span>
+          </button>
+          ${open ? `<div class="px-4 pb-3 pt-0.5"><div class="max-w-none">${miniMarkdown(v.body)}</div></div>` : ''}
+        </div>`;
+      }).join('')}`;
+
+    strip.querySelectorAll('[data-cl-ver]').forEach(b => b.addEventListener('click', () => {
+      CL_STATE.open = Number(b.dataset.clVer);
+      CL_STATE.all = false;
+      changelogPaint();
+      const head = body.querySelector(`[data-cl-head="${CL_STATE.open}"]`);
+      if (head) head.scrollIntoView({ block: 'start', behavior: 'smooth' });
+    }));
+    strip.querySelectorAll('[data-cl-all]').forEach(b => b.addEventListener('click', () => {
+      CL_STATE.all = !CL_STATE.all;
+      changelogPaint();
+    }));
+    body.querySelectorAll('[data-cl-head]').forEach(b => b.addEventListener('click', () => {
+      const i = Number(b.dataset.clHead);
+      CL_STATE.open = CL_STATE.open === i ? null : i;
+      CL_STATE.all = false;
+      changelogPaint();
+    }));
   }
 
   async function openChangelog() {
@@ -348,8 +448,10 @@
     try {
       const r = await apiCall('/api/changelog', { method: 'GET' }, true);
       root.querySelector('#changelog-sub').textContent =
-        `this build: ${r.build} · versions and subversions`;
-      body.innerHTML = `<div class="max-w-none">${miniMarkdown(r.changelog || '')}</div>`;
+        `this build: ${r.build} · pick a version, fold the rest`;
+      root.__clData = parseChangelogVersions(r.changelog || '');
+      CL_STATE = { open: null, all: false, build: r.build || '' };
+      changelogPaint(r.build);
     } catch (err) {
       body.innerHTML = `<div class="font-mono text-[10.5px] text-red-300 py-6 text-center">${escapeHtml(err.message)}</div>`;
     }

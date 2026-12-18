@@ -8,6 +8,244 @@ trackable at a glance. Format: `type(scope): subject` plus the body a
 
 ---
 
+## 2026-12-17 — the action ledger round + the polish round + the texture-trust round + the console round
+
+**2026.12.17-4 — refactor(ui): the console round — one bar, one error pill with three scoped homes, the shape budget at the create doors, a dock that folds, a findable timeline, and a build stamp that cannot lie**
+
+```
+refactor(ui): the console round — the bar re-cut to one error pill,
+the budget where prompts are made, the dock slim, the TIME tab
+
+ONE ERRORS PILL, THREE SCOPES
+- the error center's pill is the only error indicator on the bar;
+  it counts RUNTIME (its journal) + LIBRARY (/api/errors census)
+  and its title breaks the number down
+- the drawer gains scoped sections above the journal: LIBRARY
+  (per-folder / per-asset census, FIX FOLDER, FIX EVERYTHING,
+  COPY THE LIST - absorbed from the removed 71 standalone panel)
+  and THIS ASSET (the open asset's error lines, COPY PROBLEMS,
+  GO TO REPORT); openErrorsPanel() now opens the one drawer
+- the project button carries the library's health as a red dot
+  (71-errors-badge.js paints it from the census); the asset's own
+  status pill stays beside its name at EVERY width now
+- the pill is created eagerly at load (ecDom() at module end) so a
+  failing library lights it without waiting for a runtime error
+
+THE BAR, RE-CUT
+- gone from the header: the track pill ("AUTO → FLORA" - the chip
+  nobody could name), the BUILD/SCENE/WORLD/AI mode switch (the
+  slab's own CAD/AUTO/SCENE/WORLD toggle is the one home, plus A
+  and Ctrl+K), the engine chip (its state moved into the build
+  stamp's title + SETTINGS), the CX 1-5 strip (see the budget)
+- the middle console is [LED - asset - status] [SEARCH] [ERRORS]
+  [fps - build]; zero overlapping pairs across 33 visible header
+  elements at 1280px (measured)
+- the right cluster's three free-floating pills (SCOPE - CLEAN UI
+  - PANELS - SETTINGS) are ONE joined segmented pill; 108-panel-mgr
+  injects CLEAN UI + the PANELS caret into #header-tidy-slot
+
+THE BUDGET AT THE DOORS
+- 106-quality-strip.js rewritten: a SHAPE BUDGET card (CX 1-5, WT,
+  governing scope) in the NEW ASSET modal synced to its folder
+  select, and a compact row in the CREATE door synced to the batch
+  folder (hidden for pasted output, textures and banks); the same
+  /api/shape/controls + /api/scopes/set ladder as SETUP and SCOPE
+
+THE DOCK FOLDS
+- w-fit max-w-[880px] instead of max-w-5xl; paintDockAnimState()
+  (15-render.js) sets data-anim on the rack: no clips on the open
+  asset and the middle folds to one STATIC chip naming the
+  compile's own anim line; clips restore the full rack
+
+THE TIMELINE, FINDABLE
+- the slab's eighth tab is TIME (header: TIMELINE & PROMPT LOG)
+- the undo journal's modal carries OPEN THE TIMELINE (switches to
+  the tab, scrolls to the calendar)
+- the VERSIONS window gains LATEST-STATE PROMPT: build, now, last
+  project commit, every asset's newest head with its stamps, and
+  the contract (work from THESE; SINCE/UNTIL/ON name other moments)
+
+THE BATCH MAPPING SHOWS ITS HAND
+- a FROM YOUR SELECTION banner (count + thumbnail chips +N more,
+  chip jumps to its row) painted when the opening door handed ids
+
+THE STAMP CANNOT LIE
+- the build stamp derives from DB_BUILD at boot (45-boot.js) and
+  gains the engine state in its title (01-api.js); all 110
+  cache-busters + BUILD_ID bumped to 2026.12.17-4 together; v41's
+  stamp check made source-driven so it survives later bumps
+
+Verified: checks/verify_v42_console_round.py green (static + live);
+v35 79, v36 65, v37 54, v38 63 (quality-strip check re-pointed to
+the budget's new home), v39 91, v40 45, v41 53, verify_all 40,
+self_check_source clean; live browser: pill "2 - 1 runtime -
+1 library" with the project dot and the LIBRARY section on a
+deliberately broken asset; dock 792px where it stretched to 1024.
+```
+
+**2026.12.17-3 — fix(ui,textures): the texture round's trust repairs — the popup speaks only when spoken to, the batch remembers its selection, the ask follows the ticks, the folder list is the whole tree**
+
+```
+fix(ui,textures): texture trust — popup on config change only,
+batch preselection, ask follows the ticks, whole-tree folder list
+
+THE POPUP SPEAKS ONLY WHEN SPOKEN TO
+- the update-the-unmapped ask fired on boot, after every intake and
+  after every texture import; now it has ONE trigger: db:texconfig,
+  dispatched by every slot_bindings / texture_scope write (bindings
+  studio saves + AI apply, scoped mapping door, settings page clear +
+  settings-AI apply, scope defaults clear)
+- the ask names the configuration that triggered it; the boot, intake
+  and import asks and the unmappedAskedSig bookkeeping are gone
+- the batch mapping modal's quiet row still reports unmapped state
+
+THE SELECTION TRAVELS
+- openBatchMapping(ids): the batch-edit selection's models land TICKED;
+  selbatch passes its ids (setSelectMode(false) wiped them first);
+  other doors fall back to the library selection
+- TICK ALL / NONE in the toolbar; live ticked count in the header;
+  BUILD JSON warns about ticked-but-no-change rows instead of
+  silently skipping them
+
+THE ASK FOLLOWS THE TICKS
+- slotmapPromptFor(ids)/slotmapContext(ids) take an explicit id set;
+  COPY THE ASK passes bmPromptIds() (single pick or ticked rows)
+- live coverage note in the ask row repaints on every change;
+  copying with nothing ticked is refused with instructions
+
+THE FOLDER LIST IS THE WHOLE TREE
+- texture_scopes(): every ANCESTOR of every texture's folder,
+  root-first, with direct + at-or-under counts
+- all three pickers (bindings studio chips, batch dropdown, texture
+  library) state the rule and show at-or-under numbers
+
+Verified: checks/verify_v41_texture_trust.py green; verify_all, v35,
+v36, v37, v38, v39, v40 re-run green.
+```
+
+**2026.12.17-2 — fix(ui,security,docs): the polish round — the dark theme finished, the panels tamed, the keys vaulted, the README rebuilt**
+
+```
+fix(ui,security,docs): the polish round — dark theme finished, panels
+tamed, keys vaulted, README rebuilt
+
+THE FROZEN SHEET, COMPLETED
+- the dark-theme invisibility was MISSING RULES: markup since 12.16-3
+  referenced utilities the frozen Tailwind build never contained, so
+  buttons rendered with no background and near-black text
+- scripts/e2_css_complete.py: every class token the UI uses (markup,
+  strings, template literals, the BANK tab's sky/fuchsia/amber runtime
+  cross-products) -> 62 rules appended in Tailwind's own format
+- the verify suite runs the same audit as a check: a future round that
+  ships markup the sheet lacks fails in checks, not in the UI
+- verified live: the packer's selected rows compute violet fill + ring
+  + check + the IN THE PROMPT chip
+
+PANELS, ANCHORED AND TAMED
+- the ERROR CENTER is draggable: header grip, viewport-clamped, position
+  persisted (designbridge.panels.v1); double-click re-docks
+- 108-panel-mgr.js: one position store, one draggable helper, the PANELS
+  popover (anchored to a header caret, hanging DOWN from the top bar)
+  listing every floating surface with DOCK / OPEN doors
+- popovers take a prefer direction now: the console's pop UP, the top
+  bar's hang DOWN, auto reads the anchor's place; flip + clamp kept
+- CLEAN UI: the header broom re-docks every panel, closes the transient
+  surfaces, springs the side pods back to defaults - one beat, tidy
+
+AI PROVIDERS & MCP, A REAL ROOM
+- 109-settings-providers.js + /api/settings/providers[/save|test] +
+  /api/mcp/info: opencode, Ollama, custom cards (endpoint, model,
+  enabled, key, TEST CONNECTION - /api/tags for Ollama with the model
+  list, one-token ping for OpenAI-compatible, latency measured)
+- the ACTIVE selector feeds the direct relay and re-syncs ENGINE & RELAY
+- MCP section: server card, the 23-tool list, copyable Claude Desktop /
+  Claude Code / Cursor snippets
+
+THE KEY VAULT (studio/vault.py)
+- API keys encrypted at rest: PBKDF2-HMAC-SHA256 (240k rounds, two
+  derived keys), HMAC-SHA256 counter-mode keystream, encrypt-then-MAC
+  (tampered reads as absent, loudly), 0600, pure stdlib
+- keys never cross an API in the clear: writes via POST, reads get
+  hasKey + a mask ("s...EF56"); never in the settings table, settings
+  .json, or any export
+- the legacy plaintext llmApiKey is migrated into the vault and
+  scrubbed on every vault contact; run_direct_llm reads from the vault;
+  the ENGINE form's key field is a vault status + MANAGE KEYS door
+
+GROUPS ARE CUES - FIXED END TO END
+- library_bank_defs never indexed a bank's compound groups, so a model
+  event firing fx=<group> died as "references unknown fx" (the 12.16-7
+  promise, broken at the last step)
+- groups indexed on both tracks as kind=group defs (layers resolved,
+  delay included); spawnFx + playSfxDef spread the layers at their
+  millisecond offsets; verified through a live five-kind intake
+
+THE README, REBUILT FEATURES-FIRST
+- the version wall is gone (CHANGELOG.md is its home); the body is the
+  STUDIO FEATURE TOUR - 12 real screenshots from a running build - then
+  THE BATCH SYSTEM, THE JSON SYSTEM, MAPPING DETAIL, the small-features
+  grid; What's New is one demoted section at the bottom
+
+verified: verify_v40_polish_round.py 45/45 (CSS completeness, vault,
+providers doors, MCP info, panels, group-fired batch, README structure)
++ prior suites re-run green (40/79/65/54/63/91) + live browser checks
+```
+
+**2026.12.17-1 — feat(history): the action ledger — every mutation captured, documented, reversible**
+
+```
+feat(history): the action ledger — every mutation captured, documented, reversible
+
+THE ONE MEMORY
+- action_log: one row per mutation - kind, label, when, projects,
+  from->to meta, reversible, undone; record_action() files the journal
+  entry and the ledger row together (they cannot drift); journal() is
+  ledger-aware so all legacy journaled actions appear in the same list
+- undo()/redo() mark the rows - "what did I undo" is a query
+
+24 SILENT DOORS BECOME REVERSIBLE
+- slot bindings (bind_slot door, one + batch), scoped settings (the
+  whole ladder), style locks, worlds, scenes, studio settings, folders
+  (create/delete, parents+children together), palettes, texgroups,
+  texture imports (previous PNG bytes in the undo op; >512KB recorded
+  honestly as not reversible), blockshapes, blockplans, texture
+  intents, track changes, checkouts, commit labels, commit deletions
+  (rows restore whole), workspaces, blocks, VCS commits (documented)
+- 6 new generic undo ops: set_project_meta, set_scope_setting,
+  set_settings, set_head, set_track, restore_row/delete_row/
+  restore_rows (+ folder-row and commit-row variants)
+
+UNDO BACK TO HERE
+- /api/actions/undo-to walks the stack from newest down to the chosen
+  row; refuses loudly at non-reversible rows
+- THE LEDGER PANEL in the HIST tab: kind chips with counts + tooltips,
+  from->to per row, reversible badges, search, BACK TO HERE buttons
+- /api/actions answers every filter question (kind, search, date,
+  project, undone) for any caller
+
+MCP, COMPLETE
+- new tools: action_history, undo, redo, set_binding (asset or scope,
+  rich objects), studio_do (ANY plan op - create/compile/animate/
+  customize/move/rename/scope/settings/slotmap/world/cleanup/query... -
+  preview or apply through the plan executor), scene_save
+- new plan op: scene (save/delete) - scenes are plannable
+
+fix(ledger): record_action + journal wrote duplicate rows - one door
+now, replays record nothing; fix(import): prev-row captured AFTER the
+insert saw the new row (undo restored it to itself); fix(scene op):
+the registry printer expects "does", not "what"
+
+Verified: verify_v39 (91 - route coverage, per-kind undo roundtrips,
+ledger completeness/filters, stack walker, MCP surface, wiring);
+verify_all (40) + v35 (79) + v36 (65) + v37 (54) + v38 (63) re-run
+green; MCP driven over stdio JSON-RPC the way a client does; live
+HTTP walk: intake->scope->binding->scene->settings, undo-to the
+binding (3 rolled back, older scope correctly still applied), 3 redos,
+every value back.
+```
+
+---
+
 ## 2026-12-16 — the architecture round (7 rounds)
 
 **2026.12.16-7 — feat(stage,scope,grammar): the stage routes by asset kind, folders become scopes, time becomes a filter**

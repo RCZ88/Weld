@@ -52,7 +52,7 @@ MARK = "/* ==== OFFLINE-FALLBACK PATCH (generated) ==== */"
 
 # A plausible utility token: starts with a letter or `!`, then a tame
 # charset. Arbitrary values may carry # ( ) , + . _ % inside brackets.
-TOKEN_RE = re.compile(r"^!?[a-z][a-z0-9:_\-\[\]/\.\!%#\(\),+&*]*$")
+TOKEN_RE = re.compile(r"^!?-?[a-z][a-z0-9:_\-\[\]/\.\!%#\(\),+&*_]*$")
 
 # Marker classes: JS query hooks / component classes that are styled (or
 # selected) elsewhere - they need no utility CSS but are allowed.
@@ -73,15 +73,92 @@ MARKERS = {
     "plan-check", "plan-choice", "plan-copy-data", "scene-pick-card",
     "scene-pos", "scene-rot", "scene-scale", "sel-box", "sel-fbox",
     "tree-caret", "tree-ver",
+    # (2026.12.17-2) query hooks / self-styled rows: the scope-batch tab
+    # buttons carry their full utility set inline, db-scroll and
+    # db-ann-line are querySelector hooks only.
+    "scope-tab-btn", "db-scroll", "db-ann-line",
+    # (2026.12.17-2) getElementById / querySelector hooks surfaced by the
+    # ternary-aware collector, plus CSS-value words that ride in quoted
+    # style strings. None of these need utility CSS.
+    "animate-apply", "animate-body", "animate-cancel", "animate-chips",
+    "animate-clip-hint", "animate-clips", "animate-close", "animate-copy",
+    "animate-copy-label", "animate-input", "animate-mode-batch",
+    "animate-mode-single", "animate-paste-hint", "animate-paste-label",
+    "animate-report", "animate-rig", "animate-tally", "animate-title",
+    "select-bar", "ver-bar", "pb-clear", "block-face", "block-shape",
+    "border-box", "bottom-dock-collapsed", "bottom-dock-container",
+    "bottom-dock-content", "left-cleanup-btn", "left-collapsed-label",
+    "left-find-btn", "left-new-menu-btn", "left-open-map-btn",
+    "left-pod-collapsed", "left-pod-content", "left-select-btn",
+    "left-sort-btn", "left-split", "min-bottom-dock", "min-left-pod",
+    "min-ortho-btn", "min-right-slab", "right-click", "right-slab-collapsed",
+    "right-slab-content", "top-automate-btn", "top-project-btn",
+    "top-project-count", "top-project-label", "top-level",
+    "flex-start", "flex-end",
     # JS expression noise that happens to match the token charset
     "false", "true", "id", "name", "on", "off", "winner", "lit",
+    # (2026.12.18-1) the 12.17-4 console round shipped these without a
+    # MARKERS entry, so its own `--check` (and e2e .5-4's "exits 0"
+    # floor) failed from the day it landed: top-project-dot is the
+    # header's failing-library dot (an getElementById hook, styled
+    # inline by 71-errors-badge.js), bottom-right is a drawer-home
+    # LABEL word in 108-panel-mgr.js, not a class.
+    "top-project-dot", "bottom-right",
 }
+
+
+# (2026.12.18-2) THE BANK ACCENTS, FORCED. The bank tab paints its voice
+# cards through interpolation (bg-${a}-400/10 for a in sky/fuchsia/amber),
+# so no literal token ever reaches collect_tokens - yet the audits
+# (verify_v40/v41's DYNAMIC set) demand every cross-product exist
+# offline. They are generated unconditionally, exactly the shapes the
+# audits enumerate.
+BANK_ACCENTS = ("sky", "fuchsia", "amber")
+FORCE_TOKENS = set()
+for _a in BANK_ACCENTS:
+    for _pat in ("bg-{a}-400/10", "bg-{a}-400/15", "hover:bg-{a}-400/30",
+                 "border-{a}-400/20", "border-{a}-400/30",
+                 "text-{a}-200", "text-{a}-300/90"):
+        FORCE_TOKENS.add(_pat.format(a=_a))
 
 
 def collect_tokens():
     toks = set()
     files = [UI / "index.html"] + sorted((UI / "js").glob("*.js"))
     class_re = re.compile(r'class(?:Name)?\s*=\s*["\'`]([^"\'`]+)["\'`]')
+    # (2026.12.17-2) THE TERNARY BLIND SPOT. Almost every stateful row in
+    # this studio paints its classes through a template interpolation:
+    #   class="... ${on ? 'bg-violet-400/[0.16] ring-1' : 'bg-white/[0.03]'}"
+    # The class= regex above stops at the FIRST inner quote, so the two
+    # conditional fragments were never scanned - which is exactly how the
+    # manual packer shipped ticked rows that styled nothing offline. Any
+    # quoted fragment whose tokens look like utilities is now scanned too.
+    frag_re = re.compile(r'"([^"\n]*)"|\'([^\'\n]*)\'|`([^`\n]*)`')
+    # a fragment token must start with a REAL utility family and a boundary
+    # (dash, bracket or variant colon). Prose and ID hooks (world-ops,
+    # left-find-btn) share letters with families but never the exact
+    # family+boundary shape; the ones that do are in MARKERS.
+    _fams = (r"bg|text|border|border-l|border-r|border-t|border-b|border-x|"
+             r"border-y|ring|outline|decoration|divide|from|via|to|accent|"
+             r"placeholder|w|h|min-w|min-h|max-w|max-h|p|px|py|pt|pb|pl|pr|"
+             r"m|mx|my|mt|mb|ml|mr|gap|gap-x|gap-y|grid|grid-cols|col|row|"
+             r"flex|inline|hidden|block|table|contents|rounded|font|leading|"
+             r"tracking|space-x|space-y|items|justify|self|place|order|z|"
+             r"top|bottom|left|right|inset|opacity|shadow|blur|backdrop|"
+             r"transition|duration|ease|animate|cursor|select|overflow|"
+             r"object|aspect|whitespace|break|uppercase|lowercase|capitalize|"
+             r"truncate|underline|overline|italic|not|sr|fill|stroke|scale|"
+             r"rotate|translate|origin|pointer-events|resize|list|appearance|"
+             r"columns|antialiased|isolate|visible|static|fixed|absolute|"
+             r"relative|sticky")
+    _vars = (r"hover|focus|focus-within|focus-visible|active|disabled|enabled|"
+             r"checked|required|group-hover|group-focus|group-focus-within|"
+             r"group-open|peer|peer-focus|dark|sm|md|lg|xl|2xl|"
+             r"first|last|odd|even|empty|placeholder")
+    util_shape_re = re.compile(
+        rf"^(?:-)?(?:{_fams})(?:-|\[)"
+        rf"|^(?:{_vars}):"
+        rf"|^min-\[[0-9]+px\]:|^max-\[[0-9]+px\]:").match
     for f in files:
         try:
             text = f.read_text(encoding="utf-8")
@@ -92,6 +169,28 @@ def collect_tokens():
                 t = t.strip()
                 if t and TOKEN_RE.match(t):
                     toks.add(t)
+        if f.suffix == ".js":
+            for m in frag_re.finditer(text):
+                frag = next(g for g in m.groups() if g is not None)
+                parts = re.split(r"\$\{[^}]*\}|\s+", frag)
+                # (2026.12.18-2) THE INTERPOLATION INTERIOR. A ternary inside
+                # class="... ${on ? 'a b' : 'c d'} ..." rides INSIDE the
+                # ${...} chunk the split removes - its quoted branches carry
+                # real utilities (bg-black/15 and the packer's selected
+                # ring were lost exactly here, shipping dead styles). Scan
+                # every interpolation's interior for quoted fragments too.
+                for im in re.finditer(r"\$\{([^}]*)\}", frag):
+                    for fm in frag_re.finditer(im.group(1)):
+                        inner = next(g for g in fm.groups() if g is not None)
+                        parts += re.split(r"\s+", inner)
+                # a class-list fragment is made of utility tokens; prose
+                # that merely rides beside one is not admitted. Component
+                # classes (glass-pod-panel & friends) stay covered by the
+                # class= pass and the MARKERS list.
+                for t in parts:
+                    t = t.strip().lstrip("!")
+                    if t and TOKEN_RE.match(t) and util_shape_re(t):
+                        toks.add(t)
     return toks
 
 
@@ -139,9 +238,18 @@ COLORS = {
     "red-400": _c("#f87171", 248, 113, 113),
     "red-500": _c("#ef4444", 239, 68, 68),
     "red-950": _c("#450a0a", 69, 10, 10),
+    "violet-100": _c("#ede9fe", 237, 233, 254),
     "violet-200": _c("#ddd6fe", 221, 214, 254),
     "violet-300": _c("#c4b5fd", 196, 181, 253),
     "violet-400": _c("#a78bfa", 167, 139, 250),
+    # (2026.12.17-2) the bank tab's accent families - the fuchsia voice
+    # cards and the violet-100 ticked titles had no rule at all offline.
+    "fuchsia-200": _c("#f5d0fe", 245, 208, 254),
+    "fuchsia-300": _c("#f0abfc", 240, 171, 252),
+    "fuchsia-400": _c("#e879f9", 232, 121, 249),
+    # (2026.12.17-2) the history log's COPY kind speaks teal
+    "teal-300": _c("#5eead4", 94, 234, 212),
+    "teal-400": _c("#2dd4bf", 45, 212, 191),
     "zinc-100": _c("#f4f4f5", 244, 244, 245),
     "zinc-200": _c("#e4e4e7", 228, 228, 231),
     "zinc-300": _c("#d4d4d8", 212, 212, 216),
@@ -155,7 +263,7 @@ COLORS = {
 }
 
 SPACING = {
-    "0": "0px", "0.5": "0.125rem", "1": "0.25rem", "1.5": "0.375rem",
+    "px": "1px", "0": "0px", "0.5": "0.125rem", "1": "0.25rem", "1.5": "0.375rem",
     "2": "0.5rem", "2.5": "0.625rem", "3": "0.75rem", "3.5": "0.875rem",
     "4": "1rem", "5": "1.25rem", "6": "1.5rem", "7": "1.75rem", "8": "2rem",
     "9": "2.25rem", "10": "2.5rem", "11": "2.75rem", "12": "3rem", "14": "3.5rem",
@@ -218,10 +326,25 @@ CURSORS = {
     # own cursor. Keys are the FULL class token (the older bare keys
     # below never matched a token; kept for reference, harmless).
     "cursor-text": "cursor:text",
+    # (2026.12.18-2) the full-token spellings, so a disabled control can
+    # name its cursor (disabled:cursor-default) and be styled offline.
+    "cursor-default": "cursor:default",
+    "cursor-pointer": "cursor:pointer",
+    "cursor-not-allowed": "cursor:not-allowed",
+    "cursor-move": "cursor:move",
+    "cursor-grab": "cursor:grab",
+    "cursor-grabbing": "cursor:grabbing",
 }
 # (2026.12.6-1) outline-none: the class Tailwind's forms plugin emits for
 # focus rings the studio opts out of (the inline rename input).
 OUTLINE_NONE = {"outline-none": "outline:2px solid transparent;outline-offset:2px"}
+
+# (2026.12.17-2) The keyframes animate-pulse needs, emitted once beside
+# the rule when the utility is generated.
+PULSE_KEYFRAMES = """@keyframes db-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: .5; }
+}"""
 UNIT = r"(px|rem|em|%|vh|vw|ch|dvh|svh|vmin|vmax|ex)"
 
 MEDIA = {
@@ -299,6 +422,11 @@ def css_of(token):
         return "align-self:flex-end"
     if t == "antialiased":
         return ("-webkit-font-smoothing:antialiased;-moz-osx-font-smoothing:grayscale")
+    # (2026.12.17-2) animate-pulse: the SCOPE & BATCH auditor's live dot
+    # blinks - the standard Tailwind keyframes, generated with the rule so
+    # the frozen sheet carries them the same way the CDN would.
+    if t == "animate-pulse":
+        return "animation:db-pulse 2s cubic-bezier(.4,0,.6,1) infinite"
 
     # --- z-index --------------------------------------------------------
     m = re.fullmatch(r"z-\[(\d+)\]", t)
@@ -322,7 +450,7 @@ def css_of(token):
         if m.group(2) in scale:
             prop = "min-width" if m.group(1) == "min-w" else "max-width"
             return f"{prop}:{scale[m.group(2)]}"
-    m = re.fullmatch(r"(w|h|min-h|max-h)-([0-9.]+)", t)
+    m = re.fullmatch(r"(w|h|min-h|max-h)-([0-9.]+|px|full|screen)", t)
     if m and m.group(2) in SPACING:
         prop = {"w": "width", "h": "height", "min-h": "min-height",
                 "max-h": "max-height"}[m.group(1)]
@@ -345,12 +473,24 @@ def css_of(token):
         return f"{SIDEPROP[SIDE[m.group(1)]]}:{SPACING[m.group(2)]}"
 
     # --- box model with arbitrary values ---------------------------------
+    # (2026.12.18-2) NEGATIVE MARGINS. -my-1 / -mr-1.5 pulled the scrubber
+    # rails and the modal scroll together and were silently dropped here:
+    # the m-family gains an optional leading dash, negating the spacing
+    # value (padding never goes negative - only the m-family allows it).
+    m = re.fullmatch(r"(-(p|px|py|pt|pb|pl|pr|m|mx|my|mt|mb|ml|mr|gap|gap-x|gap-y))"
+                     r"-\[([0-9.]+)" + UNIT + r"\]", t)
+    if m and m.group(2) in PROPS:
+        neg = "-" if m.group(1).startswith("-") and m.group(2)[0] == "m" else ""
+        return _multi(PROPS[m.group(2)], f"{neg}{m.group(3)}{m.group(4)}")
     m = re.fullmatch(r"(p|px|py|pt|pb|pl|pr|m|mx|my|mt|mb|ml|mr|gap|gap-x|gap-y)"
                      r"-\[([0-9.]+)" + UNIT + r"\]", t)
     if m and m.group(1) in PROPS:
         return _multi(PROPS[m.group(1)], f"{m.group(2)}{m.group(3)}")
-    m = re.fullmatch(r"(p|px|py|pt|pb|pl|pr|m|mx|my|mt|mb|ml|mr|gap|gap-x|gap-y)"
-                     r"-(\d+(?:\.\d+)?)", t)
+    m = re.fullmatch(r"(-)?(m|mx|my|mt|mb|ml|mr)-(\d+(?:\.\d+)?)", t)
+    if m and m.group(3) in SPACING:
+        v = SPACING[m.group(3)]
+        return _multi(PROPS[m.group(2)], ("-" if m.group(1) else "") + v)
+    m = re.fullmatch(r"(p|px|py|pt|pb|pl|pr|gap|gap-x|gap-y)-(\d+(?:\.\d+)?)", t)
     if m and m.group(2) in SPACING:
         return _multi(PROPS[m.group(1)], SPACING[m.group(2)])
     # (2026.12.6-3) The `px` suffix forms (py-px etc.): 1px steps.
@@ -384,8 +524,17 @@ def css_of(token):
         return f"vertical-align:{m.group(1)}{m.group(2)}"
 
     # --- named colors (bg/text/border/accent) with optional /alpha -------
-    m = re.fullmatch(r"(bg|text|border|accent|from|via|to|ring|outline|decoration)"
-                     r"-([a-z]+-[a-z0-9]+)(?:/(\[?[0-9.]+\??))?", t)
+    # (2026.12.17-2) border-l/r/t/b/x/y-<color> too - the history log's
+    # kind rows carry a coloured left rail (border-l-teal-400/50 ...).
+    # (2026.12.18-2) TWO MORE SHAPES the 18-2 markup wears and this
+    # regex used to reject: a DASHLESS colour name (bg-black/15 - "black"
+    # has no scale segment, so the old name group demanded a dash and the
+    # token fell through to None, silently unstyled offline) and a CLOSED
+    # bracket alpha (bg-amber-400/[0.12] - the alpha group allowed the
+    # opening bracket but never the closing one).
+    m = re.fullmatch(r"(bg|text|border|border-l|border-r|border-t|border-b|"
+                     r"border-x|border-y|accent|from|via|to|ring|outline|decoration)"
+                     r"-([a-z][a-z0-9]*(?:-[a-z0-9]+)*)(?:/(\[?[0-9.]+\]?))?", t)
     if m:
         kind, name, alpha = m.group(1), m.group(2), m.group(3)
         if name in COLORS:
@@ -393,8 +542,27 @@ def css_of(token):
                 prop = {"bg": "background-color", "text": "color",
                         "border": "border-color"}[kind]
                 return _color_body(prop, name, alpha)
+            if kind in ("border-l", "border-r", "border-t", "border-b",
+                        "border-x", "border-y"):
+                side = {"border-l": "left", "border-r": "right",
+                        "border-t": "top", "border-b": "bottom",
+                        "border-x": "left-right", "border-y": "top-bottom"}[kind]
+                if side in ("left-right", "top-bottom"):
+                    a, b = ("left", "right") if side == "left-right" else ("top", "bottom")
+                    return ";".join(_color_body(f"border-{s}-color", name, alpha)
+                                    for s in (a, b))
+                return _color_body(f"border-{side}-color", name, alpha)
             if kind == "accent":
                 return _color_body("accent-color", name, alpha)
+            # (2026.12.18-2) RING COLOUR. ring-sky-400/40 and the packer's
+            # selected ring-violet-300/30 set the ring variable, not a
+            # plain property - Tailwind's own form. The audits have
+            # demanded these since 12.17-2 while the generator silently
+            # dropped them (the kind matched the alternation but no branch
+            # owned it, so css_of fell out the bottom with None).
+            if kind == "ring":
+                body = _color_body("--tw-ring-color", name, alpha)
+                return body
             if kind in ("from", "via", "to"):
                 rgb, hexv = COLORS[name]
                 if alpha:
@@ -536,7 +704,7 @@ def build_rule(token):
 
 def main():
     check_only = "--check" in sys.argv
-    tokens = collect_tokens()
+    tokens = collect_tokens() | FORCE_TOKENS
     raw_css = FALLBACK.read_text(encoding="utf-8")
     comp_css = COMPONENTS.read_text(encoding="utf-8") if COMPONENTS.is_file() else ""
     frozen = raw_css.split(MARK)[0].rstrip()  # TRUE idempotence: check only
@@ -568,6 +736,9 @@ def main():
         # every rule the generator would write must already be verbatim in
         # the current file (frozen core + the existing generated block)
         stale = [r for r in missing if r not in raw_css]
+        if any(r.startswith(".animate-pulse") for r in missing) \
+                and PULSE_KEYFRAMES not in raw_css:
+            stale.append(PULSE_KEYFRAMES)
         if unknown or stale:
             print(f"--check: the offline sheet is OUT OF DATE "
                   f"({len(stale)} missing rules, {len(unknown)} unrecognized). "
@@ -581,13 +752,16 @@ def main():
         return 1 if unknown else 0
 
     base = frozen + "\n\n"
+    extras = ""
+    if any(r.startswith(".animate-pulse") for r in missing):
+        extras = "\n" + PULSE_KEYFRAMES + "\n"
     block = (MARK + "\n/* generated by tools/patch_tailwind_fallback.py - every\n"
              "   line below exists because a class in ui/ was absent from the\n"
              "   frozen compile above. The block is REWRITTEN WHOLE on each\n"
              "   run (presence is checked against the frozen core only), so\n"
              "   re-running after a generator change is always safe.\n"
              "   Re-run the tool after any UI change that adds classes. */\n"
-             + "\n".join(missing) + "\n")
+             + "\n".join(missing) + extras + "\n")
     FALLBACK.write_text(base + block, encoding="utf-8")
     print(f"appended {len(missing)} utilities to ui/css/studio.tailwind.css")
     return 1 if unknown else 0

@@ -29,8 +29,10 @@
 
 'use strict';
 
-  /* the rail's special entry: the engine & relay panel (not a scope) */
+  /* the rail's special entries: the engine & relay panel and the
+   * (2026.12.17-2) AI PROVIDERS & MCP panel (not scopes) */
   const SET_ENGINE = '__engine__';
+  const SET_PROVIDERS = '__providers__';
 
   let _setSel = SET_ENGINE;          // the selected rail entry
   let _setData = { locks: [], scopes: [] };
@@ -181,7 +183,7 @@
     const scopes = showAll ? allScopes : configured;
     // A scope the operator is editing stays listed even before it saves
     // (nothing "disappears" mid-edit).
-    if (_setSel && _setSel !== SET_ENGINE && !scopes.includes(_setSel)) scopes.push(_setSel);
+    if (_setSel && _setSel !== SET_ENGINE && _setSel !== SET_PROVIDERS && !scopes.includes(_setSel)) scopes.push(_setSel);
 
     const dot = (sc) => setCarries(sc) ? 'text-emerald-300' : 'text-zinc-600';
     const icon = (sc) => setCarries(sc) ? 'lock' : 'lock_open';
@@ -190,6 +192,10 @@
       <button class="w-full text-left px-2 py-2 rounded-xl flex items-center gap-1.5 tactile-btn ${_setSel === SET_ENGINE ? 'bg-white/[0.12] ring-1 ring-white/25' : 'hover:bg-white/[0.06]'}" data-set-sel="${SET_ENGINE}">
         <span class="material-symbols-outlined text-[14px] text-emerald-300">bolt</span>
         <span class="font-mono text-[9.5px] ${_setSel === SET_ENGINE ? 'text-white' : 'text-zinc-300'}">ENGINE &amp; LLM RELAY</span>
+      </button>
+      <button class="w-full text-left px-2 py-2 rounded-xl flex items-center gap-1.5 tactile-btn ${_setSel === SET_PROVIDERS ? 'bg-white/[0.12] ring-1 ring-white/25' : 'hover:bg-white/[0.06]'}" data-set-sel="${SET_PROVIDERS}" title="opencode, Ollama, custom endpoints — API keys in the encrypted vault — and the MCP server an agent plugs into">
+        <span class="material-symbols-outlined text-[14px] text-violet-300">key</span>
+        <span class="font-mono text-[9.5px] ${_setSel === SET_PROVIDERS ? 'text-white' : 'text-zinc-300'}">AI PROVIDERS &amp; MCP</span>
       </button>
       <div class="p-2 rounded-xl bg-white/[0.04] border border-white/[0.08] flex flex-col gap-1.5">
         <div class="font-mono text-[9px] text-zinc-500 uppercase tracking-wider">WHAT APPLIES WHERE?</div>
@@ -290,21 +296,29 @@
   function setSettingsPanel(which) {
     const eng = document.getElementById('settings-engine-panel');
     const sc = document.getElementById('settings-scope-panel');
+    const pr = document.getElementById('settings-providers-panel');
     if (!eng || !sc) return;
+    const show = (el, on) => {
+      if (!el) return;
+      el.classList.toggle('hidden', !on);
+      el.classList.toggle('flex', on);
+    };
     if (which === 'engine') {
-      eng.classList.remove('hidden'); eng.classList.add('flex');
-      sc.classList.add('hidden'); sc.classList.remove('flex');
+      show(eng, true); show(sc, false); show(pr, false);
+    } else if (which === 'providers') {
+      show(pr, true); show(eng, false); show(sc, false);
+      if (typeof paintProvidersPanel === 'function') paintProvidersPanel();
     } else {
-      sc.classList.remove('hidden'); sc.classList.add('flex');
-      eng.classList.add('hidden'); eng.classList.remove('flex');
+      show(sc, true); show(eng, false); show(pr, false);
     }
   }
 
   function selectSettingsScope(scope) {
     _setSel = (scope === undefined || scope === null) ? SET_ENGINE : scope;
-    setSettingsPanel(_setSel === SET_ENGINE ? 'engine' : 'scope');
+    setSettingsPanel(_setSel === SET_ENGINE ? 'engine'
+      : _setSel === SET_PROVIDERS ? 'providers' : 'scope');
     paintSettingsRail();
-    if (_setSel !== SET_ENGINE) paintSettingsScope(_setSel);
+    if (_setSel !== SET_ENGINE && _setSel !== SET_PROVIDERS) paintSettingsScope(_setSel);
   }
 
   /** The one door: open the settings page, optionally landing on a scope.
@@ -343,6 +357,11 @@
     const styleVal = (styleRow && styleRow.value) || null;
     const expRow = _setRow(scope, 'export_formats');
     const expVal = (expRow && expRow.value) || {};
+    // (2026.12.18-2) the bank policies join the scope panel
+    const vfxRow = _setRow(scope, 'vfx_policy');
+    const vfxVal = (vfxRow && vfxRow.value) || null;
+    const sfxRow = _setRow(scope, 'sfx_policy');
+    const sfxVal = (sfxRow && sfxRow.value) || null;
 
     const bindChips = binds.map(([hx, tex]) => {
       const sw = /^#[0-9A-F]{6}$/i.test(hx)
@@ -381,7 +400,7 @@
           <span class="font-mono text-[10px] font-bold text-amber-200 uppercase tracking-wide">Colour palette &amp; art direction</span>
           <span class="font-mono text-[9px] ${styleLock ? 'text-emerald-300' : 'text-zinc-600'}">${styleLock ? 'set ' + (styleLock.at || '').slice(0, 10) : 'nothing set'}</span>
           <div class="flex-1"></div>
-          <button type="button" class="flex items-center gap-1 px-2 py-1 rounded-full bg-amber-400/[0.12] hover:bg-amber-400/25 border border-amber-400/30 font-mono text-[9px] font-semibold text-amber-200 tactile-btn shrink-0" data-set-ai="styleLock" title="The AI round for this section: copy the prompt, paste the db.settings.v1 answer">AI</button>
+          <button type="button" class="flex items-center gap-1 px-2 py-1 rounded-full bg-amber-400/[0.12] hover:bg-amber-400/25 border border-amber-400/30 font-mono text-[9px] font-semibold text-amber-200 tactile-btn shrink-0" data-set-ai="styleLock" title="Copy this section\u2019s prompt; paste the reply back here">AI</button>
           <button class="px-2.5 py-1 rounded-full bg-white/[0.08] hover:bg-white/[0.16] border border-white/[0.12] font-mono text-[9.5px] font-semibold text-zinc-100 tactile-btn" id="sp-style-save">SAVE</button>
           <button class="px-2.5 py-1 rounded-full bg-white/[0.05] hover:bg-white/[0.12] border border-white/10 font-mono text-[9.5px] font-semibold text-zinc-400 hover:text-red-300 tactile-btn" id="sp-style-clear" ${styleLock ? '' : 'disabled style="opacity:.4"'}>CLEAR</button>
         </div>
@@ -404,7 +423,7 @@
           <span class="font-mono text-[10px] font-bold text-sky-200 uppercase tracking-wide">Animation defaults</span>
           <span class="font-mono text-[9px] ${anim ? 'text-emerald-300' : 'text-zinc-600'}">${anim ? (anim.clips || []).length + ' required clip(s)' : 'nothing required'}</span>
           <div class="flex-1"></div>
-          <button type="button" class="flex items-center gap-1 px-2 py-1 rounded-full bg-amber-400/[0.12] hover:bg-amber-400/25 border border-amber-400/30 font-mono text-[9px] font-semibold text-amber-200 tactile-btn shrink-0" data-set-ai="animLock" title="The AI round for this section: copy the prompt, paste the db.settings.v1 answer">AI</button>
+          <button type="button" class="flex items-center gap-1 px-2 py-1 rounded-full bg-amber-400/[0.12] hover:bg-amber-400/25 border border-amber-400/30 font-mono text-[9px] font-semibold text-amber-200 tactile-btn shrink-0" data-set-ai="animLock" title="Copy this section\u2019s prompt; paste the reply back here">AI</button>
           <button class="px-2.5 py-1 rounded-full bg-white/[0.08] hover:bg-white/[0.16] border border-white/[0.12] font-mono text-[9.5px] font-semibold text-zinc-100 tactile-btn" id="sp-anim-save">SAVE</button>
           <button class="px-2.5 py-1 rounded-full bg-white/[0.05] hover:bg-white/[0.12] border border-white/10 font-mono text-[9.5px] font-semibold text-zinc-400 hover:text-red-300 tactile-btn" id="sp-anim-clear" ${anim ? '' : 'disabled style="opacity:.4"'}>CLEAR</button>
         </div>
@@ -432,12 +451,12 @@
         <div class="flex items-center gap-2">
           <div class="font-mono text-[10px] font-bold text-zinc-200 uppercase tracking-wide">Scoped defaults</div>
           <div class="flex-1"></div>
-          <button type="button" class="flex items-center gap-1 px-2 py-1 rounded-full bg-amber-400/[0.12] hover:bg-amber-400/25 border border-amber-400/30 font-mono text-[9px] font-semibold text-amber-200 tactile-btn shrink-0" data-set-ai="slotBindings,blockshape,targetSize,style" title="The AI round for this card: copy the prompt, paste the db.settings.v1 answer">AI</button>
+          <button type="button" class="flex items-center gap-1 px-2 py-1 rounded-full bg-amber-400/[0.12] hover:bg-amber-400/25 border border-amber-400/30 font-mono text-[9px] font-semibold text-amber-200 tactile-btn shrink-0" data-set-ai="slotBindings,blockshape,targetSize,style" title="Copy this card\u2019s prompt; paste the reply back here">AI</button>
         </div>
         <div>
           <div class="flex items-center gap-1.5">
-            <span class="font-mono text-[9.5px] text-zinc-400 uppercase tracking-wider">texture bindings</span>
-            <button type="button" class="font-mono text-[9px] text-zinc-500 hover:text-white underline tactile-btn" id="sp-bind-edit" title="Open the texture bindings studio: plain-words setup, colour → texture rows, the sourcing folder, and the AI round-trip">BINDINGS…</button>
+            <span class="font-mono text-[9.5px] text-zinc-400 uppercase tracking-wider">texture mapping</span>
+            <button type="button" class="font-mono text-[9px] text-zinc-500 hover:text-white underline tactile-btn" id="sp-bind-edit" title="Open the mapping studio: colour → texture rows and the sourcing folder for this scope">MAPPING…</button>
             ${bindRow ? '<button type="button" class="font-mono text-[9px] text-zinc-600 hover:text-red-300 underline tactile-btn" id="sp-bind-clear">CLEAR</button>' : ''}
           </div>
           <div class="flex flex-wrap gap-1 mt-1">${bindChips || '<span class="font-mono text-[9.5px] text-zinc-600">none set — assets bind their own</span>'}</div>
@@ -499,7 +518,7 @@
           <span class="font-mono text-[10px] font-bold text-emerald-200 uppercase tracking-wide">Export format mapping</span>
           <span class="font-mono text-[9px] ${expRow ? 'text-emerald-300' : 'text-zinc-600'}">${expRow ? Object.keys(expVal).length + ' track(s) set' : 'nothing set — the studio defaults'}</span>
           <div class="flex-1"></div>
-          <button type="button" class="flex items-center gap-1 px-2 py-1 rounded-full bg-amber-400/[0.12] hover:bg-amber-400/25 border border-amber-400/30 font-mono text-[9px] font-semibold text-amber-200 tactile-btn shrink-0" data-set-ai="exportFormats" title="The AI round for this section: copy the prompt, paste the db.settings.v1 answer">AI</button>
+          <button type="button" class="flex items-center gap-1 px-2 py-1 rounded-full bg-amber-400/[0.12] hover:bg-amber-400/25 border border-amber-400/30 font-mono text-[9px] font-semibold text-amber-200 tactile-btn shrink-0" data-set-ai="exportFormats" title="Copy this section\u2019s prompt; paste the reply back here">AI</button>
           <button class="px-2.5 py-1 rounded-full bg-white/[0.08] hover:bg-white/[0.16] border border-white/[0.12] font-mono text-[9.5px] font-semibold text-zinc-100 tactile-btn" id="sp-exp-save">SAVE MAPPING</button>
           <button class="px-2.5 py-1 rounded-full bg-white/[0.05] hover:bg-white/[0.12] border border-white/10 font-mono text-[9.5px] font-semibold text-zinc-400 hover:text-red-300 tactile-btn" id="sp-exp-clear" ${expRow ? '' : 'disabled style="opacity:.4"'}>CLEAR</button>
         </div>
@@ -509,6 +528,44 @@
           the bulk export and whole-folder exports all resolve it through this scope's ladder.</p>
         <div class="flex flex-col gap-1">${exportRows}</div>
         <div class="font-mono text-[9px] text-zinc-500" id="sp-exp-resolved">resolving what the open asset exports…</div>
+      </div>
+
+      <!-- (2026.12.18-2) VFX BANK POLICY — the folder's requirements for
+           visual-effect banks: required trigger prefixes, the palette, the
+           particle ceiling, the default showcase host. -->
+      <div class="rounded-2xl border border-amber-400/20 bg-amber-400/[0.03] p-3.5 flex flex-col gap-2">
+        <div class="flex items-center gap-2">
+          <span class="font-mono text-[10px] font-bold text-amber-200 uppercase tracking-wide">VFX bank policy</span>
+          <span class="font-mono text-[9px] ${vfxRow ? 'text-amber-300' : 'text-zinc-600'}">${vfxRow ? 'set — new banks must satisfy it' : 'nothing set — free'}</span>
+          <div class="flex-1"></div>
+          <button type="button" class="flex items-center gap-1 px-2 py-1 rounded-full bg-amber-400/[0.12] hover:bg-amber-400/25 border border-amber-400/30 font-mono text-[9px] font-semibold text-amber-200 tactile-btn shrink-0" data-set-ai="vfxPolicy" title="Copy this section\u2019s prompt; paste the reply back here">AI</button>
+          <button class="px-2.5 py-1 rounded-full bg-white/[0.05] hover:bg-white/[0.12] border border-white/10 font-mono text-[9.5px] font-semibold text-zinc-400 hover:text-red-300 tactile-btn" id="sp-vfxpolicy-clear" ${vfxRow ? '' : 'disabled style="opacity:.4"'}>CLEAR</button>
+        </div>
+        <p class="font-mono text-[9px] text-amber-100/50 leading-snug">
+          What every new vfxbank in ${setScopeLabel(scope)} must satisfy: required trigger prefixes
+          (impact_, step_), the palette effects may use, the particle ceiling, and the default
+          showcase host it demonstrates on — optional, a bank without one plays standalone.
+          Set it through the AI chip (db.settings.v1 · vfxPolicy).</p>
+        ${vfxVal ? `<div class="font-mono text-[9px] text-zinc-300 bg-black/40 rounded-xl border border-white/[0.06] px-2.5 py-1.5 overflow-x-auto">${escapeHtml(JSON.stringify(vfxVal))}</div>` : ''}
+      </div>
+
+      <!-- (2026.12.18-2) SFX BANK POLICY — same contract for sound banks:
+           required cue prefixes, gain headroom, impact duration, the
+           default showcase host. -->
+      <div class="rounded-2xl border border-sky-400/20 bg-sky-400/[0.03] p-3.5 flex flex-col gap-2">
+        <div class="flex items-center gap-2">
+          <span class="font-mono text-[10px] font-bold text-sky-200 uppercase tracking-wide">SFX bank policy</span>
+          <span class="font-mono text-[9px] ${sfxRow ? 'text-sky-300' : 'text-zinc-600'}">${sfxRow ? 'set — new banks must satisfy it' : 'nothing set — free'}</span>
+          <div class="flex-1"></div>
+          <button type="button" class="flex items-center gap-1 px-2 py-1 rounded-full bg-amber-400/[0.12] hover:bg-amber-400/25 border border-amber-400/30 font-mono text-[9px] font-semibold text-amber-200 tactile-btn shrink-0" data-set-ai="sfxPolicy" title="Copy this section\u2019s prompt; paste the reply back here">AI</button>
+          <button class="px-2.5 py-1 rounded-full bg-white/[0.05] hover:bg-white/[0.12] border border-white/10 font-mono text-[9.5px] font-semibold text-zinc-400 hover:text-red-300 tactile-btn" id="sp-sfxpolicy-clear" ${sfxRow ? '' : 'disabled style="opacity:.4"'}>CLEAR</button>
+        </div>
+        <p class="font-mono text-[9px] text-sky-100/50 leading-snug">
+          What every new soundbank in ${setScopeLabel(scope)} must satisfy: required cue prefixes
+          (hit_, swing_), the gain headroom for regular cues with the boom ceiling, the impact
+          duration ceiling, and the default showcase host it is heard against — optional, a bank
+          without one plays standalone. Set it through the AI chip (db.settings.v1 · sfxPolicy).</p>
+        ${sfxVal ? `<div class="font-mono text-[9px] text-zinc-300 bg-black/40 rounded-xl border border-white/[0.06] px-2.5 py-1.5 overflow-x-auto">${escapeHtml(JSON.stringify(sfxVal))}</div>` : ''}
       </div>
 
       ${scope === '' ? `
@@ -677,6 +734,11 @@
       if (typeof rebuildStage === 'function') rebuildStage();
       await paintSettingsRail(); await paintSettingsScope(scope);
       toast('DEFAULTS CLEARED', `bindings for ${setScopeLabel(scope)} removed`, 'ok');
+      // (2026.12.17-3) A texture configuration just changed - the one
+      // trigger the update-the-unmapped ask fires from.
+      window.dispatchEvent(new CustomEvent('db:texconfig', { detail: {
+        label: `the texture bindings for ${setScopeLabel(scope)} (cleared)`,
+      } }));
     });
     host.querySelectorAll('[data-sp-bs]').forEach(b =>
       b.addEventListener('click', async () => {
@@ -771,6 +833,22 @@
         body: JSON.stringify({ scope, key: 'export_formats' }) });
       await paintSettingsRail(); await paintSettingsScope(scope);
       toast('EXPORT MAPPING CLEARED', `${setScopeLabel(scope)} inherits the broader scopes again`, 'ok');
+    });
+
+    /* --- (2026.12.18-2) bank policy clear wiring --- */
+    const vfxPClear = host.querySelector('#sp-vfxpolicy-clear');
+    if (vfxPClear) vfxPClear.addEventListener('click', async () => {
+      await apiCall('/api/scopes/clear', { method: 'POST',
+        body: JSON.stringify({ scope, key: 'vfx_policy' }) });
+      await paintSettingsRail(); await paintSettingsScope(scope);
+      toast('VFX POLICY CLEARED', `${setScopeLabel(scope)} inherits the broader scopes again`, 'ok');
+    });
+    const sfxPClear = host.querySelector('#sp-sfxpolicy-clear');
+    if (sfxPClear) sfxPClear.addEventListener('click', async () => {
+      await apiCall('/api/scopes/clear', { method: 'POST',
+        body: JSON.stringify({ scope, key: 'sfx_policy' }) });
+      await paintSettingsRail(); await paintSettingsScope(scope);
+      toast('SFX POLICY CLEARED', `${setScopeLabel(scope)} inherits the broader scopes again`, 'ok');
     });
 
     /* --- world builder asset-list phase wiring (2026.12.5-1) --- */
@@ -1018,6 +1096,16 @@
         if (_setSel !== SET_ENGINE) await paintSettingsScope(_setSel);
         else if (typeof loadSettingsIntoForm === 'function') { try { await loadSettingsIntoForm(); } catch {} }
         if (typeof refreshPromptPreview === 'function') { try { refreshPromptPreview(); } catch {} }
+        // (2026.12.17-3) A texture configuration just changed - the one
+        // trigger the update-the-unmapped ask fires from. The settings
+        // AI round can write slotBindings rows; when it did, the ask is
+        // the natural "apply what just landed?".
+        if (applied.some(a => String(a.section || '').toLowerCase().replace('_', '')
+              === 'slotbindings')) {
+          window.dispatchEvent(new CustomEvent('db:texconfig', { detail: {
+            label: `the texture bindings (${applied.filter(a => String(a.section || '').toLowerCase().replace('_', '') === 'slotbindings').map(a => a.scope || 'global').join(', ')})`,
+          } }));
+        }
       } else {
         toast('NOTHING APPLIED', refused.length
           ? `every row refused: ${refused[0].error || 'unknown'}`

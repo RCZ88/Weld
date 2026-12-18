@@ -56,6 +56,29 @@
    *   onApplied:  () => Promise        (settings: the card's own refresh)
    * }
    * ------------------------------------------------------------------ */
+  /* (2026.12.18-4) THE SECTION'S OWN NAME ON THE WELL. Every card used to
+   * carry the same "AI round-trip" badge - the sameness the operator
+   * called out: the main title should say what THIS card does. The well
+   * now names its section (a known label where one exists, the key
+   * prettified where not) so twelve cards read twelve different truths. */
+  const AIW_SECTION_LABELS = {
+    engine: 'RENDER ENGINE',
+    styleLock: 'STYLE LOCK',
+    style: 'ART DIRECTION',
+    slotBindings: 'TEXTURE MAPPING',
+    blockshape: 'BLOCK SHAPE',
+    targetSize: 'TARGET SIZE',
+    animLock: 'ANIMATION LOCK',
+    sfxPolicy: 'SOUND RULES',
+    vfxPolicy: 'EFFECT RULES',
+    exportFormats: 'EXPORT FORMATS',
+    exportMirror: 'EXPORT MIRROR',
+  };
+  function aiwSectionLabel(key) {
+    return AIW_SECTION_LABELS[key]
+      || String(key || '').replace(/[_-]+/g, ' ').toUpperCase();
+  }
+
   function aiPasteWell(opts) {
     const mount = opts && opts.mount;
     if (!mount || (!opts.section && !(opts.sections || []).length)) return null;
@@ -65,14 +88,17 @@
     // is filtered to it.
     const secs = (opts.sections && opts.sections.length ? opts.sections
                   : [opts.section]).map(s => String(s).trim()).filter(Boolean);
+    const secLabel = secs.map(aiwSectionLabel).join(' + ');
     const wid = 'aiw-' + kind + '-' + secs.join('-').replace(/[^a-z0-9]/gi, '')
       + '-' + Math.abs((opts.scope || '') + String(mount.id || '')).toString(36).slice(-4);
 
     mount.innerHTML = `
-      <div class="rounded-xl border border-amber-400/20 bg-amber-400/[0.04] px-2.5 py-2 flex flex-col gap-1.5" id="${wid}">
+      <div class="rounded-xl border border-amber-400/20 bg-amber-400/[0.04] px-2.5 py-2 flex flex-col gap-1.5" id="${wid}"
+           data-desc="Copies the prompt for ${escapeHtml(secLabel.toLowerCase())} at this scope; the pasted reply is previewed against the real card and only lands on APPLY - nothing else on the page is touched."
+           data-desc-key="aiw-${wid}">
         <div class="flex items-center gap-1.5 flex-wrap">
           <span class="material-symbols-outlined text-[13px] text-amber-300">auto_awesome</span>
-          <span class="font-mono text-[9px] font-bold text-amber-200 uppercase tracking-wide shrink-0">AI round-trip - this section only</span>
+          <span class="font-mono text-[9px] font-bold text-amber-200 uppercase tracking-wide shrink-0">prompt &amp; paste · ${escapeHtml(secLabel)}</span>
           <div class="flex-1"></div>
           <button type="button" class="px-2.5 py-1 rounded-full bg-amber-400/[0.15] hover:bg-amber-400/[0.28] border border-amber-400/35 font-mono text-[9px] font-bold text-amber-100 tactile-btn" data-aiw="copy">COPY PROMPT</button>
           <button type="button" class="px-2.5 py-1 rounded-full bg-white/[0.07] hover:bg-white/[0.15] border border-white/[0.12] font-mono text-[9px] font-semibold text-zinc-200 tactile-btn" data-aiw="toggle">PASTE THE REPLY</button>
@@ -96,7 +122,7 @@
             <button type="button" class="px-2 py-0.5 rounded-full font-mono text-[8.5px] text-zinc-500 hover:text-white underline tactile-btn" data-aiw="cancel">CANCEL</button>
           </div>
         </div>
-        <div class="font-mono text-[9px] leading-snug" data-aiw="msg">${escapeHtml(opts.hint || '')}</div>
+        <div class="font-mono text-[9px] leading-snug" data-aiw="msg"></div>
       </div>`;
 
     const root = mount.querySelector('#' + wid);
@@ -150,7 +176,8 @@
     q('cancel').addEventListener('click', () => {
       q('text').value = '';
       well.classList.add('hidden'); well.classList.remove('flex');
-      msg(opts.hint ? escapeHtml(opts.hint) : '');
+      msg('');                // (2026.12.18-4) the hint lives in the hover
+                              // pop now - cancel resets to a quiet line.
     });
 
     /* ---- the paste text -> rows (settings) or merged spec (stylespec) */

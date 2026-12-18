@@ -23,6 +23,10 @@ apply runs the identical parse and then executes.
 """
 
 import json
+import re as _re      # (2026.12.18-1) module-level: _check_size's struct
+                       # scan used _re while the import lived inside
+                       # _parse_bounds_metres - a NameError killed the
+                       # whole size op (v28 caught it).
 
 from studio.compile_bridge import compile_source
 from studio.dsl import TRACK_KINDS, normalize_folder, detect_kind_from_source
@@ -204,6 +208,10 @@ RUNBOOK_OPS = {
     "settings": {
         "fields": "set (an object of studio settings)",
         "does": "change studio settings: styleLock, targetSize, palette, lightCfg (sunPower, exposure, floor, gamma), and the UI defaults. Everything a human sets by hand.",
+    },
+    "scene": {
+        "fields": "name, items:[{asset,pos,rotY,scale,role}] (delete with delete=true or action=delete + id/name)",
+        "does": "save or delete a scene - a list of placements on the stage, with optional rotation, scale and a role name the timeline addresses. Saved through the same door as the UI, so the action ledger records it and Ctrl+Z brings it back.",
     },
     "world": {
         "fields": "world, ops (world ops), size?, sun?, materials?",
@@ -926,14 +934,51 @@ def _check_inspect(storage, sim, step, title):
     return _mkrow("inspect", title, ok, detail, data=rows)
 
 
+# (R7, 2026.12.17-5) THE METRES A BOUNDS STRING REALLY ARE, per track.
+# Every track's compiled bounds carries its own unit suffix, and the
+# conversion is the unit's, not one blanket divide: a structure's bounds
+# are CELLS and one cell is one block is one metre - a 7-cell tree is
+# 7 m, and dividing by voxPerMetre reported it as 0.438 m. The model and
+# flora tracks are pixels at 16 px = 1 m (the one conversion), a prop is
+# millimetres. Unitless bounds keep the legacy 16-to-the-metre read so
+# old revisions do not change meaning.
+_METRES_PER_UNIT = {"cells": 1.0, "px": 1.0 / VOX_PER_METRE,
+                    "mm": 0.001, "m": 1.0}
+
+
+def _parse_bounds_metres(bounds):
+    """('7x12x7 cells') -> ([7,12,7], 'cells', {'w':7.0,...}) or None.
+
+    Pure so the conversion can be proved without a workspace: the regex
+    reads the numbers AND the unit suffix the compiler wrote, and the
+    metres follow from the unit. Flora bounds embed the conversion
+    already ('24x32x24px = 1.50x2.00x1.50 m'); the px is what is parsed,
+    and 24/16 = 1.50 agrees with the compiler's own arithmetic.
+    """
+    import re as _re
+    m = _re.match(r"\s*([0-9.]+)x([0-9.]+)x([0-9.]+)\s*(cells|px|mm|m)?",
+                  str(bounds or ""))
+    if not m:
+        return None
+    nums = [float(m.group(i)) for i in (1, 2, 3)]
+    unit = (m.group(4) or "px").lower()
+    f = _METRES_PER_UNIT.get(unit)
+    metres = ({k: round(v * f, 3) for k, v in zip(("w", "h", "d"), nums)}
+              if f is not None else None)
+    return nums, unit, metres
+
+
 def _check_size(storage, sim, step, title):
     """The SIZES read - step one of a two-phase resize round.
 
     The AI asked for "smaller stuff" could not compute a factor without a
     number to divide. This read answers, per named asset: the width x
-    height x depth in VOXELS (parsed from the compiled bounds) AND in
-    METRES (16 vox = 1 m, the one conversion), the part counts, the
-    shapes the document is built from, and its clips. Read-only.
+    height x depth in the COMPILED BOUNDS' OWN UNIT (cells for a
+    structure, px for a model or flora, mm for a prop) AND in METRES
+    through that unit's own conversion - cells are metres (1 cell = 1
+    block = 1 m), pixels are 16-to-the-metre, millimetres are 1000-to-
+    the-metre - plus the part counts, the shapes the document is built
+    from, and its clips. Read-only.
     """
     names = step.get("assets")
     if isinstance(names, str):
@@ -951,13 +996,11 @@ def _check_size(storage, sim, step, title):
         else:
             missing.append(str(nm))
     heads = _head_revisions(storage, sim, entries)
-    import re as _re
     rows = []
     for e in entries:
         h = heads.get(e["id"]) or {}
         b = str(h.get("bounds") or "")
-        m = _re.match(r"\s*([0-9.]+)x([0-9.]+)x([0-9.]+)", b)
-        vox = [float(m.group(i)) for i in (1, 2, 3)] if m else None
+        parsed = _parse_bounds_metres(b)
         row = {
             "asset": e["name"], "id": e["id"],
             "track": h.get("track") or e["kind"] or "auto",
@@ -965,13 +1008,20 @@ def _check_size(storage, sim, step, title):
             "status": h.get("status") or "",
             "clips": _clips_of(h.get("anim")),
         }
-        if vox:
+        if parsed:
+            vox, unit, metres = parsed
             row["vox"] = {"w": vox[0], "h": vox[1], "d": vox[2]}
-            if want_metres:
-                row["metres"] = {"w": round(vox[0] / VOX_PER_METRE, 3),
-                                  "h": round(vox[1] / VOX_PER_METRE, 3),
-                                  "d": round(vox[2] / VOX_PER_METRE, 3)}
-            row["voxPerMetre"] = VOX_PER_METRE
+            # (R7) the unit is stated, and the scale key matches it: a
+            # cells row declares cellsPerMetre (1 - it IS metres), a px
+            # row keeps voxPerMetre (16). The old blanket voxPerMetre on
+            # a cells row was the 0.438 m tree.
+            row["units"] = unit
+            if want_metres and metres is not None:
+                row["metres"] = metres
+            if unit == "cells":
+                row["cellsPerMetre"] = 1
+            elif unit == "px":
+                row["voxPerMetre"] = VOX_PER_METRE
         # the shape census: what statements the document is built from
         shapes = {}
         for ln in str(h.get("dsl") or "").splitlines():
@@ -2430,6 +2480,25 @@ def _exec_step(storage, sim, step, op, row, title, notes):
                 clean[str(k)] = v
         storage.update_settings(clean)
         row(op, title, True, "set " + ", ".join(sorted(clean.keys())))
+
+    elif op == "scene":
+        # (2026.12.17-1) SCENES ARE PLANNABLE: the same save/delete doors
+        # the UI uses, through the plan runner, studio_do and apply_plan.
+        if step.get("delete") or str(step.get("action") or "").lower() == "delete":
+            sid = str(step.get("id") or step.get("name") or "").strip()
+            if not sid:
+                raise ValueError('scene delete needs "id" or "name"')
+            r = storage.delete_scene({"id": sid})
+            row(op, title, True, f"scene {sid!r} deleted")
+        else:
+            name = str(step.get("name") or "").strip()
+            items = step.get("items") or []
+            if not name or not isinstance(items, list):
+                raise ValueError('scene needs "name" and "items": [{asset, pos}]')
+            r = storage.save_scene({"name": name, "items": items,
+                                    "id": step.get("id") or ""})
+            row(op, title, True,
+                f"scene {name!r} saved ({len(items)} placement(s))")
 
     elif op == "world":
         name = str(step.get("world") or step.get("name") or "").strip()

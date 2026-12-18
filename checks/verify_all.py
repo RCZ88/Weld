@@ -66,6 +66,19 @@ check("lazy asset route returns full history",
 
 # ---------------------------------------------------------------- legacy runbook
 print("== LEGACY RUNBOOK ==")
+# (2026.12.18-5) THE PROBES ARE IDEMPOTENT NOW: this suite has run many
+# times against one workspace, and a leftover legacy_probe / plan_probe
+# made every later run's CREATE step collide - four checks failed on
+# accumulated state, not on the product. Delete last run's probes first.
+code, boot0 = jreq("GET", "/api/bootstrap")
+for pid, pv in list((boot0.get("projects") or {}).items()):
+    if pv.get("name") in ("legacy_probe", "plan_probe", "plan_probe2") \
+            or (pv.get("folder") or "").startswith("verify/"):
+        req("DELETE", f"/api/projects/{pid}")
+code, boot0 = jreq("GET", "/api/bootstrap")
+check("probe leftovers cleared", not any(
+    pv.get("name") in ("legacy_probe", "plan_probe", "plan_probe2")
+    for pv in (boot0.get("projects") or {}).values()))
 plan = {"format": "strata.runbook.v1", "steps": [
     {"op": "folder", "path": "verify/legacy"},
     {"op": "create", "name": "legacy_probe", "track": "model", "folder": "verify/legacy"},

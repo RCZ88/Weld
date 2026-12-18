@@ -67,21 +67,56 @@ class ClipboardMixin:
 
         Suppressed while a composite writer (an intake round, a redo) is mid-
         flight, so only the ONE entry the operator thinks in lands - never
-        one per document."""
+        one per document.
+
+        (2026.12.17-1) LEDGER-AWARE: every journaled action also lands in
+        the ACTION LEDGER, so the one list stays complete for callers that
+        went through journal() before record_action() existed. Callers that
+        pass `meta`/`project_ids` should prefer record_action() - it files
+        the journal AND writes the richer ledger row in one step.
+        """
         if getattr(self, "_journal_suppress", False):
             return
         data = self._journal_read()
         # A new action forgets the redo branch, the way every undo stack works.
         cursor = max(0, min(int(data.get("cursor") or 0), len(data["entries"])))
         data["entries"] = data["entries"][:cursor]
-        data["entries"].append({
+        entry = {
             "id": uuid.uuid4().hex[:8],
             "kind": kind, "label": label,
             "undo": undo, "redo": redo, "at": now_iso(),
-        })
+        }
+        data["entries"].append(entry)
         data["entries"] = data["entries"][-JOURNAL_MAX:]
         data["cursor"] = len(data["entries"])
         self._journal_write(data)
+        # The ledger row (best-effort: a ledger failure must never cost
+        # the operator their undo). When record_action() staged its meta
+        # (the ONE-door path), the row carries it - one entry, one row,
+        # never two. Bare journal() callers get the plain row.
+        try:
+            self._ensure_action_log()
+            rm = getattr(self, "_record_meta", None) or {}
+            with self._connect() as conn:
+                conn.execute(
+                    "INSERT OR REPLACE INTO action_log (id, at, kind, label, detail,"
+                    " project_ids, meta, reversible, reversible_note, undone, journal_id)"
+                    " VALUES (?,?,?,?,?,?,?,?,?,0,?)",
+                    ("act_" + entry["id"], entry["at"], str(kind)[:48],
+                     str(label)[:200],
+                     __import__("studio.storage.actions", fromlist=["ACTION_KINDS"])
+                     .ACTION_KINDS.get(kind, "")[:200],
+                     json.dumps([str(x) for x in (rm.get("project_ids") or [])][:50]),
+                     json.dumps(rm.get("meta") or {})[:20000],
+                     1, str(rm.get("reversible_note") or "")[:300],
+                     entry["id"]))
+                # a re-journaled entry (undo rewrote it) keeps ONE row
+                conn.execute(
+                    "DELETE FROM action_log WHERE journal_id=? AND id<>?",
+                    (entry["id"], "act_" + entry["id"]))
+                conn.commit()
+        except Exception:
+            pass
 
     def _capture_head_row(self, project_id: str) -> dict:
         """The head revision's content row, JSON-safe - what a REPLACE or a
@@ -145,6 +180,8 @@ class ClipboardMixin:
             self._journal_suppress = True
             self._journal_active_entry = entry
             note = self._apply_op(entry["undo"], undoing=True)
+            # (2026.12.17-1) the ledger row follows its journal entry
+            self.mark_ledger_undone(entry.get("id"), True)
         except Exception as exc:
             return {"ok": False, "error": f"Undo failed: {exc}"}
         finally:
@@ -174,6 +211,8 @@ class ClipboardMixin:
             self._journal_suppress = True
             self._journal_active_entry = entry
             note = self._apply_op(entry["redo"], undoing=False)
+            # (2026.12.17-1) the ledger row follows its journal entry
+            self.mark_ledger_undone(entry.get("id"), False)
         except Exception as exc:
             return {"ok": False, "error": f"Redo failed: {exc}"}
         finally:
@@ -249,6 +288,140 @@ class ClipboardMixin:
             return f"{len(out.get('pastedIds') or [])} cop{'y' if len(out.get('pastedIds') or []) == 1 else 'ies'} made again"
         if what == "noop":
             return ""
+        # ---- (2026.12.17-1) THE GENERIC STATE OPS: settings, scoped
+        # defaults, per-asset meta and whole table rows. These make the
+        # studio's "changing a setting" doors reversible the same way the
+        # asset-structure doors already were.
+        if what == "set_project_meta":
+            # {projectId, key, value?} - restores the key's previous value,
+            # or deletes it when it did not exist (value omitted).
+            pid = str(op.get("projectId") or "")
+            key = str(op.get("key") or "")
+            val = op.get("value")
+            if val is None:
+                with self._connect() as conn:
+                    conn.execute("DELETE FROM asset_meta WHERE project_id=? AND key=?",
+                                 (pid, key))
+                    conn.commit()
+                return f"{key} cleared"
+            self.set_meta(pid, key, val)
+            return f"{key} back"
+        if what == "set_scope_setting":
+            # {scope, key, value?} - restores a scoped setting's previous
+            # value, or clears it when it did not exist.
+            scope = str(op.get("scope") or "")
+            key = str(op.get("key") or "")
+            val = op.get("value")
+            if val is None:
+                self.clear_scope_setting(scope, key)
+                return f"{key} cleared on {scope or 'studio'}"
+            self.set_scope_setting(scope, key, val)
+            return f"{key} back on {scope or 'studio'}"
+        if what == "set_settings":
+            # {values: {k: v}} - restores a batch of studio settings.
+            if isinstance(op.get("values"), dict) and op["values"]:
+                self.update_settings(op["values"])
+            return "settings back"
+        if what == "set_track":
+            # {projectId, track} - undo of a track change.
+            from studio.dsl import TRACK_ICONS as _ICONS
+            with self._connect() as conn:
+                conn.execute(
+                    "UPDATE projects SET track=?, icon=?, updated_at=? WHERE id=?",
+                    (str(op.get("track") or "auto"),
+                     _ICONS.get(str(op.get("track") or "auto"), "view_in_ar"),
+                     now_iso(), str(op.get("projectId") or "")))
+                conn.commit()
+            return "track back"
+        if what == "set_head":
+            # {projectId, commitId} - undo of checkout/promote.
+            with self._connect() as conn:
+                conn.execute("UPDATE projects SET head_commit_id=?, updated_at=? WHERE id=?",
+                             (str(op.get("commitId") or ""), now_iso(),
+                              str(op.get("projectId") or "")))
+                conn.commit()
+            return "head back"
+        if what == "restore_row":
+            # {table, row} - puts a table row back exactly as it was (BLOB
+            # columns arrive base64-wrapped). Restoring an absent row
+            # inserts it; tables are limited to RESTORABLE_TABLES.
+            table = str(op.get("table") or "")
+            from studio.storage.actions import RESTORABLE_TABLES
+            if table not in RESTORABLE_TABLES:
+                return f"{table} is not restorable"
+            row = op.get("row") or {}
+            if not row:
+                return ""
+            cols = list(row.keys())
+            vals = [self._row_restore_value(row[c]) for c in cols]
+            ph = ",".join("?" * len(cols))
+            with self._connect() as conn:
+                conn.execute(
+                    f"INSERT OR REPLACE INTO {table} ({','.join(cols)}) VALUES ({ph})",
+                    vals)
+                conn.commit()
+            return f"{table} row restored"
+        if what == "restore_commits":
+            # {rows: [commit rows]} - puts deleted revision rows back.
+            with self._connect() as conn:
+                for row in op.get("rows") or []:
+                    cols = list(row.keys())
+                    if "id" not in cols:
+                        continue
+                    conn.execute(
+                        f"INSERT OR REPLACE INTO commits ({','.join(cols)})"
+                        f" VALUES ({','.join('?' * len(cols))})",
+                        [self._row_restore_value(row[c]) for c in cols])
+                conn.commit()
+            return f"{len(op.get('rows') or [])} revision(s) restored"
+        if what == "delete_folder_rows":
+            # {paths: [...]} - remove exactly the folder rows named.
+            with self._connect() as conn:
+                for pth in op.get("paths") or []:
+                    conn.execute("DELETE FROM folders WHERE path=?", (pth,))
+                conn.commit()
+            return f"{len(op.get('paths') or [])} folder row(s) removed"
+        if what == "restore_folder_rows":
+            # {rows: [{path, created_at}]} - put folder rows back.
+            with self._connect() as conn:
+                for row in op.get("rows") or []:
+                    conn.execute(
+                        "INSERT OR IGNORE INTO folders (path, created_at) VALUES (?,?)",
+                        (row.get("path"), row.get("created_at") or now_iso()))
+                conn.commit()
+            return f"{len(op.get('rows') or [])} folder row(s) restored"
+        if what == "restore_rows":
+            # {table, rows: [{...partial with key col}]} - partial updates
+            # that set only the named columns (palette active flags etc).
+            table = str(op.get("table") or "")
+            from studio.storage.actions import RESTORABLE_TABLES
+            if table not in RESTORABLE_TABLES:
+                return f"{table} is not restorable"
+            with self._connect() as conn:
+                for row in (op.get("rows") or []):
+                    if "id" not in row:
+                        continue
+                    sets = ", ".join(f"{k}=?" for k in row if k != "id")
+                    if not sets:
+                        continue
+                    conn.execute(
+                        f"UPDATE {table} SET {sets} WHERE id=?",
+                        [self._row_restore_value(row[k]) for k in row if k != "id"]
+                        + [row["id"]])
+                conn.commit()
+            return f"{table} rows restored"
+        if what == "delete_row":
+            # {table, keyCol, keyVal} - removes a row (undo of a row-restore
+            # for creations; also the undo of save-when-absent).
+            table = str(op.get("table") or "")
+            from studio.storage.actions import RESTORABLE_TABLES
+            if table not in RESTORABLE_TABLES:
+                return f"{table} is not restorable"
+            with self._connect() as conn:
+                conn.execute(f"DELETE FROM {table} WHERE {op.get('keyCol') or 'id'}=?",
+                             (op.get("keyVal"),))
+                conn.commit()
+            return f"{table} row removed"
         # ---- the mutation hooks (2026.12.5-2): takes, replaces, creates,
         # resizes and whole pasted rounds are undoable too. "the history
         # system should be like for most of the actions."

@@ -24,11 +24,26 @@
 
   let bmOpen = false;
   let bmMode = 'batch';                 // 'single' | 'batch'
-  let bmAssets = [];                    // [{id,name,kind,slots,config,custom}]
+  let bmAssets = [];                    // [{id,name,kind,slots,config,custom,include}]
+  // (2026.12.17-4) WHAT CAME IN PRE-TICKED - the batch-edit door's own
+  // selection, named and thumbnailed in a banner so the handover is
+  // PROOF, not a promise: "it doesn't show the models that I've
+  // selected... It's like I haven't even selected anything" was the
+  // 12.17-3 round's failure mode - the ticks were there, the evidence
+  // was not.
+  let bmPresetLanded = [];              // [{id,name}] ticked by the door that opened us
   let bmScopeConfigs = [];              // [{scope,label,bind}]
   let bmTextures = [];                  // [{name,target,...}]
   let bmSlotsCache = {};                // id -> /api/slots result
   let bmPaintAskToggles = null;         // set by bmDom(); repaints the ask row
+  // (2026.12.17-3) THE PRESELECTION. "when we do the batch edit thing from
+  // the multiple selection... it should AUTOMATICALLY SELECT THE MODELS
+  // THAT BEEN SELECTED FOR THE BATCH EDIT FEATURE" - openBatchMapping(ids)
+  // carries the selection's model/prop ids in, and they land ticked. The
+  // selbatch door passes its ids explicitly (setSelectMode(false) clears
+  // state.selection before the modal opens); every other door falls back
+  // to whatever is still selected in the library.
+  let bmPresetIds = null;               // null = fall back to state.selection
 
   /* ------------------------------------------------------------------
    * DOM
@@ -40,14 +55,16 @@
     root.id = 'batch-map-modal';
     root.className = 'hidden';
     root.innerHTML = `
-      <div id="batch-map-card" role="dialog" aria-label="Batch texture mapping">
+      <div id="batch-map-card" role="dialog" aria-label="Batch texture mapping"
+           data-desc="One editor, every model and prop listed: each ticked asset gets its own colour → texture mapping — reuse an existing config, pick per colour, or clear to flat. The JSON is previewed before anything is written; SINGLE ASSET narrows it to one."
+           data-desc-key="batch-map-modal">
         <div class="flex items-center gap-2.5 px-5 pt-4 pb-3 border-b border-white/[0.08] shrink-0">
           <div class="w-7 h-7 rounded-lg bg-white/10 border border-white/20 text-zinc-100 flex items-center justify-center shrink-0">
             <span class="material-symbols-outlined text-[15px]">texture</span>
           </div>
           <div class="min-w-0 flex-1">
             <div class="font-mono text-xs font-semibold text-white tracking-wide uppercase" id="bm-title">BATCH TEXTURE MAPPING</div>
-            <div class="font-mono text-[9.5px] text-zinc-400">each asset gets its own mapping · previewed before anything is written</div>
+            <div class="font-mono text-[9.5px] text-zinc-400 mt-[3px]">each asset gets its own mapping · previewed before anything is written</div>
           </div>
           <button id="bm-close" class="w-6 h-6 rounded-full bg-white/[0.06] hover:bg-white/[0.15] border border-white/10 flex items-center justify-center text-zinc-400 hover:text-white tactile-btn shrink-0" title="Close (Esc)">
             <span class="material-symbols-outlined text-[14px]">close</span>
@@ -58,9 +75,12 @@
             <button class="px-3 py-1 font-mono text-[10px] font-bold tactile-btn" id="bm-mode-single">SINGLE ASSET</button>
             <button class="px-3 py-1 font-mono text-[10px] font-bold tactile-btn" id="bm-mode-batch">BATCH</button>
           </div>
+          <div class="flex items-center gap-1 shrink-0" id="bm-tick-tools">
+            <button id="bm-tick-all" class="px-2 py-1 rounded-full bg-white/[0.06] hover:bg-white/[0.14] border border-white/[0.1] font-mono text-[9px] font-semibold text-zinc-300 tactile-btn" title="Tick every model and prop">TICK ALL</button>
+            <button id="bm-tick-none" class="px-2 py-1 rounded-full bg-white/[0.06] hover:bg-white/[0.14] border border-white/[0.1] font-mono text-[9px] font-semibold text-zinc-300 tactile-btn" title="Untick everything">NONE</button>
+          </div>
           <div class="flex-1 min-w-0"></div>
-          <select id="bm-single-pick" class="hidden bg-black/60 border border-white/[0.1] rounded-full px-2.5 py-1 font-mono text-[10px] text-zinc-200 max-w-[220px]"></select>
-          <button id="bm-copy-prompt" class="px-3 py-1 rounded-full bg-white/[0.07] hover:bg-white/[0.16] border border-white/[0.12] font-mono text-[10px] font-semibold text-zinc-100 tactile-btn shrink-0" title="Copy the prompt that asks an AI for these mappings">COPY THE ASK</button>
+          <button id="bm-copy-prompt" class="px-3 py-1 rounded-full bg-white/[0.07] hover:bg-white/[0.16] border border-white/[0.12] font-mono text-[10px] font-semibold text-zinc-100 tactile-btn shrink-0" title="Copy the prompt that asks an AI for these mappings - it covers exactly the ticked assets">COPY THE ASK</button>
         </div>
         <!-- (2026.12.16-1) WHAT RIDES THE ASK - the operator's two toggles.
              The prompt lists the SELECTED FOLDER's textures by default and
@@ -70,6 +90,13 @@
              same one the texture library uses (texScope), so the studio
              asks in one voice. -->
         <div class="flex items-center gap-2.5 px-5 py-2 border-b border-white/[0.08] shrink-0 flex-wrap" id="bm-ask-row">
+          <!-- (2026.12.17-3) THE LIVE COVERAGE NOTE. "the prompt doesnt
+               have the update feature when changed - it should change when
+               i update the selection" - this line says WHAT THE ASK COVERS
+               right now, and it repaints on every tick, untick, config pick
+               and single-asset switch, so the copy is never a surprise. -->
+          <span class="material-symbols-outlined text-[13px] text-emerald-300 shrink-0">quiz</span>
+          <span class="font-mono text-[9.5px] font-semibold text-emerald-200 shrink-0" id="bm-ask-note">the ask covers —</span>
           <label class="flex items-center gap-1.5 cursor-pointer tactile-btn shrink-0" title="The prompt lists the textures of the selected folder (and everything under it). Off = the AI is told to ask for the list instead of inventing names.">
             <input type="checkbox" id="bm-toggle-tex" class="accent-emerald-400"/>
             <span class="font-mono text-[9.5px] font-semibold text-zinc-300">THE FOLDER'S TEXTURES</span>
@@ -79,7 +106,7 @@
             <span class="font-mono text-[9.5px] font-semibold text-zinc-300">THE MODELS' COLOURS</span>
           </label>
           <div class="flex-1 min-w-0"></div>
-          <label class="flex items-center gap-1.5 shrink-0 min-w-0" title="Which folder's textures ride the prompt - the same picker the texture library uses. An imported texture has no folder, so it rides every scope.">
+          <label class="flex items-center gap-1.5 shrink-0 min-w-0" title="Which folder's textures ride the prompt - every folder with a texture in it or under it. The number is textures AT OR UNDER the folder, which is exactly what picking it offers.">
             <span class="font-mono text-[9px] text-zinc-500 uppercase shrink-0">textures from</span>
             <select id="bm-scope-pick" class="bg-black/60 border border-white/[0.1] rounded-full px-2 py-0.5 font-mono text-[9.5px] text-zinc-200 max-w-[180px]"></select>
           </label>
@@ -92,10 +119,10 @@
         </div>
         <div class="flex-1 min-h-0 overflow-y-auto px-5 py-3 flex flex-col gap-2" id="bm-body"></div>
         <div class="px-5 py-3 border-t border-white/[0.08] shrink-0 flex flex-col gap-2">
-          <div class="flex gap-1.5 items-center flex-wrap">
+          <div class="flex gap-2 items-center flex-wrap">
             <button id="bm-build" class="px-4 py-1.5 rounded-full bg-white hover:bg-zinc-100 text-zinc-950 font-mono text-[10.5px] font-bold tactile-btn" title="Assemble the v2 JSON from the rows above">BUILD JSON</button>
             <button id="bm-apply" class="px-4 py-1.5 rounded-full bg-emerald-400/90 hover:bg-emerald-300 text-black font-mono text-[10.5px] font-bold tactile-btn" title="Preview against the real assets, then write">PREVIEW &amp; APPLY</button>
-            <span class="font-mono text-[9.5px] text-zinc-500" id="bm-count"></span>
+            <span class="font-mono text-[9.5px] text-zinc-500 ml-1" id="bm-count"></span>
           </div>
           <textarea id="bm-json" rows="5" spellcheck="false" data-db-lang="json"
             class="ds-input w-full !p-2 font-mono !text-[10px] bg-black/40 border border-white/[0.1] rounded-xl !text-zinc-200 placeholder:text-zinc-600 focus:outline-none focus:border-white/25 resize-none"
@@ -107,12 +134,40 @@
     root.querySelector('#bm-close').addEventListener('click', closeBatchMapping);
     root.querySelector('#bm-mode-single').addEventListener('click', () => setBmMode('single'));
     root.querySelector('#bm-mode-batch').addEventListener('click', () => setBmMode('batch'));
+    // (2026.12.17-3) TICK ALL / NONE - with the batch-edit selection now
+    // landing pre-ticked, the quick set-wide switches earn their place in
+    // the toolbar. Both repaint the coverage note.
+    root.querySelector('#bm-tick-all').addEventListener('click', () => {
+      bmAssets.forEach(a => { a.include = true; });
+      document.querySelectorAll('#bm-body [data-bm-include]').forEach(cb => { cb.checked = true; });
+      bmUpdateCount();
+    });
+    root.querySelector('#bm-tick-none').addEventListener('click', () => {
+      bmAssets.forEach(a => { a.include = false; });
+      document.querySelectorAll('#bm-body [data-bm-include]').forEach(cb => { cb.checked = false; });
+      bmUpdateCount();
+    });
     root.querySelector('#bm-copy-prompt').addEventListener('click', async () => {
       try {
-        const txt = await withBusy('BUILDING THE PROMPT…', () => slotmapPromptFor());
+        // (2026.12.17-3) THE ASK FOLLOWS THE MODAL'S OWN SELECTION. The old
+        // copy built its context from state.selection - the LIBRARY's
+        // selection - so ticking assets in here changed nothing about the
+        // prompt ("even after selecting it manually, it doesnt update the
+        // prompt"). The copy now covers exactly what is ticked in THIS
+        // modal (or the single pick), passed straight into the prompt
+        // builder as explicit ids.
+        const ids = bmPromptIds();
+        if (!ids || !ids.length) {
+          toast('NOTHING TICKED',
+            'Tick the assets the ask is about (or switch to SINGLE ASSET) - the prompt covers exactly the ticked set.', 'warn');
+          return;
+        }
+        const txt = await withBusy('BUILDING THE PROMPT…', () => slotmapPromptFor(ids));
         if (!txt) return;
         await copyTextRobust(txt);
-        toast('PROMPT COPIED', 'Ask the AI, then paste its reply back here or in the mapping door.', 'ok');
+        const names = bmAssets.filter(a => ids.includes(a.id)).map(a => a.name);
+        toast('PROMPT COPIED',
+          `The ask covers ${ids.length} asset(s): ${names.slice(0, 4).join(', ')}${names.length > 4 ? ` +${names.length - 4} more` : ''}. Paste the reply back here or in the mapping door.`, 'ok');
       } catch (err) { toast('COPY FAILED', err.message, 'err'); }
     });
     // The two toggles + the folder picker: they persist with the rest of
@@ -126,10 +181,16 @@
       bmTexTgl.checked = s.slotmapPromptTextures !== false;
       bmColTgl.checked = s.slotmapPromptColours !== false;
       const cur = (typeof slotmapPromptScope === 'function') ? slotmapPromptScope() : '';
+      // (2026.12.17-3) THE WHOLE TREE, ROOT-FIRST: every folder with a
+      // texture in it or under it, ancestors included. The number is
+      // textures AT OR UNDER the folder - what picking it actually
+      // offers - and the option's tooltip says how many sit directly in
+      // it, so "which folder, and why is it on the list" is answered on
+      // the list itself.
       const opts = ['<option value="">THE WHOLE WORKSPACE</option>']
         .concat((typeof texScopes === 'object' && texScopes ? texScopes : [])
           .filter(sc => sc && sc.path)
-          .map(sc => `<option value="${escapeHtml(sc.path)}"${sc.path === cur ? ' selected' : ''}>${escapeHtml(sc.path)}/ (${sc.count})</option>`));
+          .map(sc => `<option value="${escapeHtml(sc.path)}"${sc.path === cur ? ' selected' : ''} title="${escapeHtml(sc.path)} — ${sc.direct || 0} texture(s) directly here, ${sc.count} at or under it">${escapeHtml(sc.path)}/ (${sc.count} at-or-under)</option>`));
       bmScope.innerHTML = opts.join('');
       bmScope.value = cur;
     };
@@ -189,6 +250,27 @@
       .map(p => ({ id: p.id, name: p.name, kind: resolvedTrack(p),
                    config: 'keep', custom: null, include: false }))
       .sort((a, b) => a.name.localeCompare(b.name));
+    // (2026.12.17-3) THE PRESELECTION: the ids openBatchMapping() was
+    // handed (the batch-edit selection), or - when no ids were passed -
+    // whatever is still selected in the library, land TICKED. The old
+    // modal always opened with a clean sheet, so the operator ticked
+    // their twelve assets twice: once for BATCH PROCESSES, once in here.
+    const preset = Array.isArray(bmPresetIds) ? bmPresetIds
+      : (state.selection || []).filter(id => {
+          const q = state.projects[id];
+          return q && ['model', 'prop'].includes(resolvedTrack(q));
+        });
+    if (preset.length) {
+      const want = new Set(preset);
+      bmAssets.forEach(a => { if (want.has(a.id)) a.include = true; });
+    }
+    // (2026.12.17-4) THE BANNER'S TRUTH: only the ids the DOOR handed
+    // over (not a library-selection fallback) get the "from your
+    // selection" banner - it says "your batch selection is ticked",
+    // and that sentence is only true for the explicit handover.
+    bmPresetLanded = Array.isArray(bmPresetIds)
+      ? bmAssets.filter(a => a.include).map(a => ({ id: a.id, name: a.name }))
+      : [];
     // Existing mapping configs: every scope that carries slot_bindings.
     try {
       const r = await apiCall('/api/scopes', {
@@ -224,8 +306,8 @@
     bmMode = mode;
     const s = document.getElementById('bm-mode-single');
     const b = document.getElementById('bm-mode-batch');
-    const pick = document.getElementById('bm-single-pick');
     const title = document.getElementById('bm-title');
+    const tools = document.getElementById('bm-tick-tools');
     if (s && b) {
       s.classList.toggle('bg-white', mode === 'single');
       s.classList.toggle('text-zinc-950', mode === 'single');
@@ -234,7 +316,13 @@
       b.classList.toggle('text-zinc-950', mode === 'batch');
       b.classList.toggle('text-zinc-400', mode !== 'batch');
     }
-    if (pick) pick.classList.toggle('hidden', mode !== 'batch');
+    // (2026.12.18-4) The dead #bm-single-pick select that used to live in
+    // this toolbar is gone: it was never populated, and its inverted
+    // visibility toggle showed an EMPTY dropdown beside COPY THE ASK in
+    // batch mode - a black pill blob with no content. The single-asset
+    // picker lives in the body, where it always did.
+    // (2026.12.17-3) The tick tools are a batch-mode affordance.
+    if (tools) tools.classList.toggle('hidden', mode !== 'batch');
     if (title) title.textContent = mode === 'single'
       ? 'TEXTURE MAPPING — ONE ASSET' : 'BATCH TEXTURE MAPPING';
     bmRender();
@@ -243,14 +331,17 @@
   function bmRender() {
     const host = document.getElementById('bm-body');
     if (!host) return;
-    const pick = document.getElementById('bm-single-pick');
 
     if (bmMode === 'single') {
       // One asset: the same editor the batch rows use, alone. The pick
       // lives in the body, so the toolbar stays clean.
-      if (pick) pick.classList.add('hidden');
+      // (2026.12.18-4) The picker defaults to the OPEN asset, not the
+      // alphabetically first - arriving on the model you are looking at
+      // is the case that brought you here.
       const prev = document.getElementById('bm-single-select');
-      const sel = (prev && prev.value) || (bmAssets[0] && bmAssets[0].id);
+      const openId = (getActiveProject() || {}).id || '';
+      const sel = (prev && prev.value)
+        || (bmAssets.find(x => x.id === openId) || bmAssets[0] || {}).id;
       const a = bmAssets.find(x => x.id === sel);
       host.innerHTML = a
         ? `<div class="font-mono text-[10px] text-zinc-500 mb-1">WHICH ASSET</div>`
@@ -267,9 +358,33 @@
     }
 
     // BATCH: one row per asset, each with its own mapping choice.
-    host.innerHTML = `
+    const ticked = bmAssets.filter(a => a.include).length;
+    // (2026.12.17-4) THE FROM-YOUR-SELECTION BANNER: what the batch-edit
+    // door handed over, named, thumbnailed and counted - the preselection
+    // made visible instead of merely true. Chips use each head's own
+    // thumbnail; clicking a chip scrolls its row into view.
+    const banner = bmPresetLanded.length ? (() => {
+      const chips = bmPresetLanded.slice(0, 8).map(x => {
+        const p = state.projects[x.id];
+        const thumb = p && (p.commits || [])[0] && ((p.commits || [])[0].thumbnail || '');
+        return `<button class="bm-preselect-chip" data-bm-jump="${escapeHtml(x.id)}" title="${escapeHtml(x.name)} — jump to its row">
+          ${thumb ? `<img src="${API.BASE}${escapeHtml(thumb)}" alt=""/>` : ''}
+          <span class="truncate">${escapeHtml(x.name)}</span>
+        </button>`;
+      }).join('');
+      return `
+        <div class="bm-preselect-banner">
+          <span class="material-symbols-outlined text-[15px] text-emerald-300 shrink-0">task_alt</span>
+          <span class="font-mono text-[9.5px] font-bold text-emerald-200 shrink-0">FROM YOUR SELECTION</span>
+          <span class="font-mono text-[9px] text-zinc-400 shrink-0">${bmPresetLanded.length} of your ticked model(s) start ticked — untick any that should not ride this round</span>
+          <div class="flex items-center gap-1 flex-wrap min-w-0">${chips}
+            ${bmPresetLanded.length > 8 ? `<span class="font-mono text-[8.5px] text-zinc-500">+${bmPresetLanded.length - 8} more</span>` : ''}
+          </div>
+        </div>`;
+    })() : '';
+    host.innerHTML = banner + `
       <div class="font-mono text-[9.5px] text-zinc-500 uppercase tracking-wider">
-        ${bmAssets.length} model(s) / prop(s) · pick a mapping per asset — they do not have to agree
+        ${bmAssets.length} model(s) / prop(s) · <span class="${ticked ? 'text-emerald-300' : 'text-zinc-500'}">${ticked} ticked</span> · pick a mapping per asset — they do not have to agree
       </div>
       <div class="flex flex-col gap-1.5">
         ${bmAssets.map(a => `
@@ -289,6 +404,15 @@
             <div class="hidden pl-6 flex-col gap-1.5" data-bm-editor="${escapeHtml(a.id)}"></div>
           </div>`).join('') || '<div class="font-mono text-[10.5px] text-zinc-500 py-6 text-center">No models or props in this workspace yet.</div>'}
       </div>`;
+    host.querySelectorAll('[data-bm-jump]').forEach(el =>
+      el.addEventListener('click', () => {
+        const row = host.querySelector(`[data-bm-card="${el.dataset.bmJump}"]`);
+        if (row) {
+          row.scrollIntoView({ block: 'center', behavior: 'smooth' });
+          row.style.outline = '1px solid rgba(52, 211, 153, 0.6)';
+          setTimeout(() => { row.style.outline = ''; }, 1200);
+        }
+      }));
     host.querySelectorAll('[data-bm-include]').forEach(el =>
       el.addEventListener('change', () => {
         const a = bmAssets.find(x => x.id === el.dataset.bmInclude);
@@ -352,12 +476,49 @@
       }));
   }
 
+  /* (2026.12.17-3) THE IDS THE ASK COVERS, from THIS modal's own state:
+   * single mode -> the picked asset; batch mode -> everything ticked.
+   * This is the source of truth for COPY THE ASK, so the prompt and the
+   * checkboxes can never disagree again. */
+  function bmPromptIds() {
+    if (bmMode === 'single') {
+      const sel = (document.getElementById('bm-single-select') || {}).value
+        || (bmAssets[0] && bmAssets[0].id) || '';
+      return sel ? [sel] : [];
+    }
+    return bmAssets.filter(a => a.include).map(a => a.id);
+  }
+  window.bmPromptIds = bmPromptIds;
+
   function bmUpdateCount() {
     const el = document.getElementById('bm-count');
-    if (!el) return;
-    const n = bmMode === 'single' ? 1
-      : bmAssets.filter(a => a.include && a.config !== 'keep').length;
-    el.textContent = n ? `${n} asset(s) in the mapping` : 'nothing chosen yet';
+    if (el) {
+      const n = bmMode === 'single' ? 1
+        : bmAssets.filter(a => a.include && a.config !== 'keep').length;
+      el.textContent = n ? `${n} asset(s) in the mapping` : 'nothing chosen yet';
+    }
+    // (2026.12.17-3) THE LIVE COVERAGE NOTE - repainted on EVERY change:
+    // tick, untick, tick all/none, config pick, single switch, mode
+    // switch. "it should change when i update the selection" - now the
+    // ask's coverage is written on the modal itself, before the copy.
+    const note = document.getElementById('bm-ask-note');
+    if (!note) return;
+    const ids = bmPromptIds() || [];
+    if (!bmAssets.length) { note.textContent = 'the ask covers —'; return; }
+    const names = bmAssets.filter(a => ids.includes(a.id)).map(a => a.name);
+    if (bmMode === 'single') {
+      note.textContent = names.length
+        ? `the ask covers ${names[0]}` : 'the ask covers —';
+    } else if (!names.length) {
+      note.textContent = 'the ask covers nothing — tick below';
+      note.classList.add('text-amber-300');
+      note.classList.remove('text-emerald-200');
+    } else {
+      note.textContent = `the ask covers ${names.length} ticked: `
+        + `${names.slice(0, 3).join(', ')}${names.length > 3 ? ` +${names.length - 3} more` : ''}`;
+      note.classList.remove('text-amber-300');
+      note.classList.add('text-emerald-200');
+    }
   }
 
   /* ------------------------------------------------------------------
@@ -369,6 +530,16 @@
     const chosen = bmMode === 'single'
       ? bmAssets.filter(a => a.id === (document.getElementById('bm-single-select') || {}).value)
       : bmAssets.filter(a => a.include && a.config !== 'keep');
+    // (2026.12.17-3) THE HONEST BUILD. A ticked asset whose mapping still
+    // says "no change" writes nothing - silently skipping assets the
+    // operator took the trouble to tick is how "the edit doesn't work
+    // properly" feels. BUILD JSON now says it out loud.
+    const tickedKeep = bmMode === 'batch'
+      ? bmAssets.filter(a => a.include && a.config === 'keep') : [];
+    if (tickedKeep.length) {
+      toast('TICKED, BUT NOT WRITTEN',
+        `${tickedKeep.length} ticked asset(s) still say "no change" - they will not be written. Pick a mapping for each, or use COPY THE ASK for the AI round.`, 'warn');
+    }
     for (const a of chosen) {
       if (a.config === 'custom' && a.custom && Object.keys(a.custom).length) {
         rows.push({ asset: a.name, bind: { ...a.custom } });
@@ -433,9 +604,18 @@
   /* ------------------------------------------------------------------
    * OPEN / CLOSE
    * ------------------------------------------------------------------ */
-  async function openBatchMapping() {
+  async function openBatchMapping(presetIds) {
     bmDom();
     bmOpen = true;
+    // (2026.12.17-3) THE PRESELECTION: the batch-edit door hands over the
+    // selection's model/prop ids (setSelectMode(false) clears
+    // state.selection before we would see it, so they travel as an
+    // argument); every other door passes nothing and the library's own
+    // selection is the fallback. See bmLoad() for where they land.
+    bmPresetIds = Array.isArray(presetIds)
+      ? presetIds.filter(id => state.projects[id]
+          && ['model', 'prop'].includes(resolvedTrack(state.projects[id])))
+      : null;
     const root = document.getElementById('batch-map-modal');
     root.classList.remove('hidden');
     const body = document.getElementById('bm-body');
@@ -451,10 +631,11 @@
     const root = document.getElementById('batch-map-modal');
     if (root) root.classList.add('hidden');
     bmOpen = false;
+    bmPresetIds = null;       // the next open starts from whatever is selected then
   }
 
   /* =====================================================================
-   * (2026.12.16-1) THE UPDATE-THE-UNMAPPED ROUND.
+   * (2026.12.17-3) THE UPDATE-THE-UNMAPPED ROUND, RETUNED.
    *
    * A model copied into a folder arrives with every colour flat. The
    * folder's defaults and the siblings' own bindings already know what
@@ -468,24 +649,25 @@
    *     those suggested binds, through the same validated door a pasted
    *     AI reply uses. A colour with no suggestion is reported, never
    *     guessed at.
-   *   - When something NEW turns up unmapped (a fresh import, a copied
-   *     asset), the studio ASKS whether to update immediately - once per
-   *     change, not on every boot.
+   *
+   * WHEN THE ASK FIRES - exactly one trigger. The 12.16-1 design asked
+   * on boot, after every intake and after every texture import, and the
+   * operator's verdict was plain: "that popup should only show after we
+   * update the settings style configuration of a folder and not for
+   * every single time i open the system." So the popup now hangs off ONE
+   * event - db:texconfig - which every slot_bindings / texture_scope
+   * save dispatches (the bindings studio, the scoped mapping door, the
+   * settings page, the scope defaults card). A configuration change is
+   * the one moment the offer is NEWS: the bindings were just rewritten,
+   * and the ask is "apply what you just wrote to the colours it covers
+   * now?". Everything else stays quiet: the modal's own row reports the
+   * unmapped state whenever the batch mapping door is open.
    * =================================================================== */
   let bmUnmappedBusy = false;
 
-  function bmUnmappedSignature(r) {
-    // What "already asked about this" means: the same assets with the
-    // same unmapped colours. Anything else is a change worth one ask.
-    return (r.totals && r.totals.assets) + '|'
-      + (r.totals && r.totals.unmappedColours) + '|'
-      + (r.assets || []).map(a => a.name).join(',');
-  }
-
-  /** The quiet check behind the modal's row and the ask-on-change prompt.
-   *  opts.ask: show the IMMEDIATELY? dialog when the unmapped set CHANGED. */
-  async function bmUnmappedCheck(opts) {
-    const o = opts || {};
+  /** The quiet read: which assets have unmapped colours, and what the
+   *  library suggests. Never asks anything by itself. */
+  async function bmUnmappedCheck() {
     if (!API.LIVE || bmUnmappedBusy) return null;
     bmUnmappedBusy = true;
     try {
@@ -494,21 +676,6 @@
         method: 'POST', body: JSON.stringify({ workspaceId: (w || {}).id || '' }),
       }, true);
       if (!r || !r.ok || !((r.assets || []).length)) return null;
-      if (o.ask) {
-        // Ask only when the update can actually do something: colours
-        // with a suggestion. Unmapped-with-no-suggestion is a COPY THE ASK
-        // round, not an auto-update, and nagging about it on every boot
-        // is noise.
-        const can = (r.totals && r.totals.suggestable) || 0;
-        if (can > 0) {
-          const sig = bmUnmappedSignature(r);
-          const s = state.settings || {};
-          if (s.unmappedAskedSig !== sig) {
-            syncSettings({ unmappedAskedSig: sig }, true);
-            bmAskUpdateNow(r);
-          }
-        }
-      }
       return r;
     } catch { return null; }
     finally { bmUnmappedBusy = false; }
@@ -522,7 +689,7 @@
     wrap.classList.add('hidden');
     wrap.classList.remove('flex');
     host.innerHTML = '<span class="font-mono text-[9px] text-zinc-600">checking for unmapped colours…</span>';
-    const r = await bmUnmappedCheck({ ask: false });
+    const r = await bmUnmappedCheck();
     if (!r) return;          // quiet when nothing needs mapping
     const t = r.totals || {};
     const noSug = (t.unmappedColours || 0) - (t.suggestable || 0);
@@ -539,21 +706,41 @@
     if (btn) btn.addEventListener('click', () => bmUpdateFlow(r));
   }
 
-  /** THE ASK: something new landed unmapped - update it immediately? */
-  function bmAskUpdateNow(r) {
+  /** THE ASK, as a consequence of a configuration change: the operator
+   *  just rewrote a folder's texture configuration (detail says which
+   *  one) - do the colours it now covers get updated immediately? */
+  function bmAskUpdateNow(r, detail) {
     const t = r.totals || {};
     const names = (r.assets || []).slice(0, 6).map(a => a.name).join(', ')
       + ((r.assets || []).length > 6 ? ` +${(r.assets || []).length - 6} more` : '');
-    const unused = (r.unusedTextures || []).length;
+    const cfg = detail && detail.label ? `\nYou just updated ${detail.label}.\n` : '\n';
     askConfirm({
-      title: 'UPDATE THE UNMAPPED NOW?',
-      body: `${t.assets} asset(s) have colours no texture is bound to (${names}).\n`
-        + `${t.suggestable} of those colours can follow the mapping the rest of the library already agreed on.\n`
-        + (unused ? `${unused} texture(s) are not worn by anything yet.\n` : '')
-        + '\nUpdate them immediately? You will see exactly what lands before anything is written.',
+      title: 'UPDATE THE TEXTURES NOW?',
+      body: `${cfg}${t.assets} asset(s) still have colours no texture is bound to (${names}).\n`
+        + `${t.suggestable} of those colours can follow the mapping the library now agrees on.\n`
+        + '\nUpdate them immediately? You will see exactly what lands before anything is written.\n'
+        + '(This ask only appears when a texture configuration changes - never on its own.)',
       confirmLabel: 'UPDATE NOW',
     }).then(yes => { if (yes) bmUpdateFlow(); });
   }
+
+  /** THE ONE TRIGGER. A db:texconfig event (dispatched by every
+   *  slot_bindings / texture_scope save) quietly reads the unmapped
+   *  set; if the new configuration can actually cover something, the
+   *  ask appears - exactly once, as a direct consequence of the save. */
+  async function bmUnmappedAskAfterConfigChange(detail) {
+    if (!API.LIVE) return;
+    const r = await bmUnmappedCheck();
+    if (!r) return;                       // nothing unmapped - stay silent
+    const can = (r.totals && r.totals.suggestable) || 0;
+    if (can > 0) bmAskUpdateNow(r, detail || {});
+    // Unmapped-with-no-suggestion is a COPY THE ASK round, not an
+    // auto-update: after a config change it stays quiet too, because a
+    // popup that cannot do anything is noise whatever triggered it.
+  }
+  window.addEventListener('db:texconfig', e => {
+    bmUnmappedAskAfterConfigChange((e && e.detail) || {});
+  });
 
   /** Preview -> confirm -> write, the same gate every mapping door uses. */
   async function bmUpdateFlow(cached) {
@@ -600,7 +787,8 @@
       toast('UNMAPPED UPDATED',
         `${res.textured || 0} colour(s) textured across ${hit.length} asset(s), following the established mapping.`, 'ok');
       if (bmOpen) { bmSlotsCache = {}; await bmLoad(); setBmMode(bmMode); bmUnmappedBar(); }
-      syncSettings({ unmappedAskedSig: '' }, true);   // re-ask after the next change
+      // (2026.12.17-3) No signature bookkeeping: the ask fires from
+      // db:texconfig only, so there is nothing to re-arm.
     } catch (err) { toast('UPDATE FAILED', err.message, 'err'); }
   }
   window.bmUnmappedCheck = bmUnmappedCheck;

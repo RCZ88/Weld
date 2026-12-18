@@ -1448,7 +1448,7 @@
       return `ok: ${entries.filter(([, t]) => t).length} bind(s), ${bad.length} unknown name(s) left flat`;
     };
     const reply = await askText({
-      title: 'WORLD TEXTURES — THE AI ROUND TRIP',
+      title: 'WORLD TEXTURES — COPY PROMPT, PASTE THE BINDS',
       label: 'paste the db.world.tex.v1 reply here',
       help: 'COPY THE PROMPT sends it to your clipboard. Paste the AI\'s JSON answer here instead, and the binds land on this world.',
       multiline: true, confirmLabel: 'APPLY THE BINDS', placeholder: '{ "format": "db.world.tex.v1", "bind": { "grass": "moss_lawn" } }',

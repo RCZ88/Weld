@@ -271,10 +271,15 @@ def main() -> int:
         idx_src = open(root / 'ui' / 'index.html', encoding='utf-8').read()
         api_src = open(root / 'studio' / 'http_api.py', encoding='utf-8').read()
         m_api = _re.search(r'BUILD_ID = "([0-9]{4}\.[0-9]{2}\.[0-9]+-[0-9]+)"', api_src)
-        m_pill = _re.search(r"BUILD ([0-9]{2}\.[0-9]+-[0-9]+)<", idx_src)
+        # (2026.12.18-1) The header chip is DERIVED AT BOOT from DB_BUILD
+        # since 2026.12.17-4 ("it can never lie again") - the static markup
+        # says "BUILD…", so the old hand-typed-pill regex matched nothing
+        # and this check failed from that day. The pill's source of truth
+        # is the DB_BUILD literal.
+        m_pill = _re.search(r"window\.DB_BUILD = '([0-9]{4}\.[0-9]{2}\.[0-9]+-[0-9]+)'", idx_src)
         stamps = set(_re.findall(r"\?v=([0-9]{4}\.[0-9]{2}\.[0-9]+-[0-9]+)", idx_src))
         api_stamp = m_api.group(1) if m_api else ''
-        pill_stamp = ('2026.' + m_pill.group(1)) if m_pill else ''
+        pill_stamp = m_pill.group(1) if m_pill else ''
         check("the build is stamped consistently everywhere (UI == API)",
               bool(api_stamp) and stamps == {api_stamp} and pill_stamp == api_stamp)
         check("cleanup leaves no scoped mapping behind",

@@ -46,6 +46,15 @@
                out of the header (the bar was carrying 15+ controls and
                the search bar was being crushed) - the map is this
                window's domain, so it lives here now, plus the B key. -->
+          <!-- (2026.12.17-4) THE LATEST-STATE HANDOVER. "There's no
+               prompt for me to make sure that the AI is able to access
+               the latest latest stuff." One copy: the build, the now,
+               the last project commit, and EVERY asset's latest head
+               revision with its stamps - plus the instruction that
+               makes 'the latest' a contract, not a hope. -->
+          <button class="px-3 h-8 rounded-full bg-sky-400/15 hover:bg-sky-400/25 border border-sky-400/35 flex items-center justify-center gap-1.5 font-mono text-[10.5px] font-semibold text-sky-200 hover:text-white tactile-btn shrink-0" id="vcs-copy-latest-btn" title="Copy the latest-state handover: every asset's newest head revision with its stamps, and the instruction that binds the next AI round to them">
+            <span class="material-symbols-outlined text-[15px]">bolt</span><span>LATEST-STATE PROMPT</span>
+          </button>
           <button class="px-3 h-8 rounded-full bg-white/[0.06] hover:bg-white/[0.16] border border-white/15 flex items-center justify-center gap-1.5 font-mono text-[10.5px] font-semibold text-zinc-200 hover:text-white tactile-btn shrink-0" id="open-branch-graph-btn" title="Visual commit & branch map (B)">
             <span class="material-symbols-outlined text-[15px]">hub</span><span>BRANCH MAP</span>
           </button>
@@ -60,6 +69,43 @@
     document.body.appendChild(root);
     root.addEventListener('click', e => { if (e.target === root) closeVcs(); });
     root.querySelector('#vcs-close').addEventListener('click', closeVcs);
+    // (2026.12.17-4) THE LATEST-STATE HANDOVER - see the header button.
+    root.querySelector('#vcs-copy-latest-btn').addEventListener('click', async () => {
+      try {
+        const now = new Date().toISOString();
+        const log = await apiCall('/api/vcs/log', { method: 'GET' }, true);
+        const last = (log && log.commits && log.commits[0]) || null;
+        const ps = Object.values(state.projects || {});
+        const lines = ps.map(p => {
+          const head = (p.commits || [])[0] || {};
+          return `- ${p.name} [${(p.track === 'auto' ? resolvedTrack(p) : p.track).toUpperCase()}]`
+            + `${p.folder ? ` in ${p.folder}/` : ''}`
+            + ` · head ${head.tag || '?'} of ${p.activeBranch || 'main'}`
+            + ` · updated ${(p.updatedAt || p.createdAt || '?').replace('T', ' ').slice(0, 16)}`;
+        });
+        const text = [
+          'DESIGNBRIDGE STUDIO - THE LATEST-STATE HANDOVER',
+          `build ${window.DB_BUILD || '?'} · copied ${now.replace('T', ' ').slice(0, 19)}`,
+          last ? `last project version: ${last.id} at ${String(last.at || '').replace('T', ' ').slice(0, 16)} - "${last.message || ''}"` : 'no project versions committed yet',
+          '',
+          `THE CONTRACT: work from these LATEST head revisions and no older ones.`,
+          `When the operator says "the latest" or "newest", they mean exactly the`,
+          `heads listed below as of ${now.slice(0, 10)}. If a round needs a specific`,
+          `moment, use the library's date predicates - SINCE YYYY-MM-DD,`,
+          `UNTIL YYYY-MM-DD, ON YYYY-MM-DD - the same ones the studio's own`,
+          `filter uses. Every asset also answers to its updated-stamp below.`,
+          '',
+          `THE LIBRARY - ${ps.length} asset(s), each at its newest head:`,
+          ...lines,
+          '',
+          'Ask for exactly these by name when you need their sources;',
+          'COPY THE CONTENTS (batch door) or each asset\'s prompt carries them.',
+        ].join('\n');
+        await copyTextRobust(text);
+        copyResultToast('clipboard', 'LATEST-STATE PROMPT COPIED',
+          `${ps.length} asset(s) at their newest heads - paste it to your AI so the round starts from the latest.`);
+      } catch (err) { toast('COPY FAILED', err.message, 'err'); }
+    });
     window.addEventListener('keydown', e => {
       if (e.key === 'Escape' && !root.classList.contains('hidden')) closeVcs();
     });

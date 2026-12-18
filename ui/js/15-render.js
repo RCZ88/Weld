@@ -93,24 +93,13 @@
     // state change, which would eat the operator's input mid-typing.
     const nameEl = document.getElementById('header-project-name');
     if (nameEl && !nameEl.querySelector('input')) nameEl.textContent = p.name;
-    // (2026.12.6-6) The pill names the track IN FORCE - an AUTO asset says
-    // what it resolved to, not just "AUTO" - and it is a door: one click
-    // opens SETUP, expands THIS ASSET and lands on the TRACK card.
-    const trackPill = document.getElementById('header-track-pill');
+    // (2026.12.17-4) THE TRACK PILL LEFT THE HEADER. "there's also the
+    // auto flora thing, which I have no idea what that is" - that was
+    // the header's track pill reading "AUTO → FLORA" for an auto-track
+    // asset. The track now has ONE home: SETUP → THIS ASSET → TRACK
+    // (the card that pill used to jump to). resolvedTrack() still runs
+    // because the rest of the paint (chips, examples) depends on it.
     const eff = resolvedTrack(p);
-    trackPill.textContent = p.track === 'auto' ? `AUTO → ${eff.toUpperCase()}` : (TRACK_LABELS[p.track] || p.track).toUpperCase();
-    trackPill.onclick = () => {
-      switchRightTab('setup');
-      const open = setupGroupsOpen();
-      if (!open.asset) {
-        open.asset = true;
-        state.settings.setupGroups = open;
-        syncSettings({ setupGroups: open });
-        renderSetupGroups();
-      }
-      const card = document.getElementById('track-card');
-      if (card) card.scrollIntoView({ block: 'center', behavior: 'smooth' });
-    };
     // (2026.12.5-3) top-branch-label / top-commit-label went with the
     // removed BRANCHES header pill - the branch map lives in the VERSIONS
     // window now. hud-head-tag still carries branch@tag in the corner HUD.
@@ -129,14 +118,17 @@
       // (2026.12.6-1) DOT ONLY. "VERIFIED / WATERTIGHT" said what the green
       // LED beside the name already says, so a clean compile collapses the
       // pill to that dot - and only a failure speaks, red, with the count.
-      sPill.className = 'font-mono rounded-full bg-emerald-950/70 border border-emerald-500/30 hidden min-[1500px]:inline-flex items-center justify-center shadow-glow-emerald px-1.5 py-[3px]';
+      sPill.className = 'font-mono rounded-full bg-emerald-950/70 border border-emerald-500/30 hidden items-center justify-center shadow-glow-emerald px-1.5 py-[3px]';
       sPill.title = 'Verified — this revision compiles clean (the green dot). ' + (p.track === 'prop' ? 'Watertight.' : '');
       sText.textContent = '';
       dot.className = 'relative inline-flex rounded-full h-2 w-2 bg-emerald-400 shadow-[0_0_8px_rgba(16,185,129,0.7)]';
       ping.className = ping.className.replace(/bg-(red|emerald)-400/, 'bg-emerald-400');
       flashLedRing(ping);
     } else {
-      sPill.className = 'font-mono text-[10.5px] font-semibold px-2 py-0.5 rounded-full bg-red-950/80 text-red-300 border border-red-500/40 hidden min-[1500px]:inline-flex items-center gap-1';
+      // (2026.12.17-4) The broken pill drops its min-width gate: it is the
+      // ASSET's error state standing with the asset's name - it shows at
+      // every window width now, not only >= 1500px.
+      sPill.className = 'font-mono text-[10.5px] font-semibold px-2 py-0.5 rounded-full bg-red-950/80 text-red-300 border border-red-500/40 inline-flex items-center gap-1';
       sPill.title = 'This revision has compile errors — open the report';
       sText.textContent = `${c.errors} ERROR${c.errors === 1 ? '' : 'S'}`;
       dot.className = 'relative inline-flex rounded-full h-2 w-2 bg-red-400';
@@ -855,6 +847,14 @@
     populateDiffSelectors();
     renderChatHistory();
     updateHardwarePanel();
+    // (2026.12.17-4) THE DOCK FOLDS ITS RACK WHEN THERE IS NOTHING TO
+    // SCRUB. "the time bar on the bottom... it's too big. Why would you
+    // use something that's that big of the width?" A static asset has
+    // no playhead, no key ticks, no speed to change - so the rack
+    // (time readouts · scrubber · speed · fx · sfx) folds into one
+    // STATIC chip and the dock shrinks to what it means. The moment an
+    // asset carries clips, the rack is back exactly as it was.
+    paintDockAnimState();
     // (2026.12.15-2) THE LIBRARY SEARCH PAINTS AFTER EVERY RENDER. The
     // inline navigate-search (93-library-nav.js) never filters the tree,
     // so its highlight rings have to be re-applied every time the tree
@@ -862,12 +862,41 @@
     if (typeof libSearchAfterRender === 'function') { try { libSearchAfterRender(); } catch {} }
   }
 
+  /** (2026.12.17-4) One painter for the dock's anim awareness: clips on
+   *  the open asset → the full playback rack; none → the STATIC chip.
+   *  Driven by renderAll so a compile that adds the first clip (or a
+   *  switch to a bank, which swaps the console for the transport
+   *  anyway) repaints the dock with the same breath as everything else. */
+  function paintDockAnimState() {
+    const cluster = document.getElementById('dock-anim-cluster');
+    if (!cluster) return;
+    let hasClips = false;
+    try { hasClips = Object.keys(clipsOf()).length > 0; } catch { hasClips = false; }
+    cluster.dataset.anim = hasClips ? 'clips' : 'none';
+    const chip = document.getElementById('dock-static-chip');
+    if (chip) {
+      chip.classList.toggle('hidden', hasClips);
+      chip.classList.toggle('flex', !hasClips);
+      const lab = document.getElementById('dock-static-label');
+      if (lab && !hasClips) {
+        // the compile's own anim line ("static", "2 clip(s)", ...) -
+        // the same label the clip chip used to carry.
+        const p2 = getActiveProject();
+        const cc = p2 && (p2.commits || []).find(x => x.id === p2.activeCommit);
+        lab.textContent = (cc && cc.anim) ? String(cc.anim).toUpperCase() : 'STATIC';
+      }
+    }
+  }
+  window.paintDockAnimState = paintDockAnimState;
+
   function renderChatHistory() {
     const p = getActiveProject();
     const slot = document.getElementById('chat-history-slot');
     if (!p || !slot) return;
     const hist = p.chatHistory || [];
-    document.getElementById('history-tab-header').textContent = `PROMPT LOG // ${p.name}`;
+    // (2026.12.17-4) the tab is TIME now - the header names both halves
+    // (the timeline above, this log below) so the log is findable.
+    document.getElementById('history-tab-header').textContent = `TIMELINE & PROMPT LOG // ${p.name}`;
     document.getElementById('history-count-pill').textContent = `${hist.length} ENTR${hist.length === 1 ? 'Y' : 'IES'}`;
     if (!hist.length) {
       slot.innerHTML = `<div class="p-4 rounded-2xl recessed-well font-mono text-[11px] text-zinc-500 text-center">No saved prompts yet for ${escapeHtml(p.name)}.<br/>Every compile is logged here with its prompt and the model's reply.</div>`;

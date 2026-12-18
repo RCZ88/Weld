@@ -216,7 +216,17 @@ class MetaMixin:
         known = {t["name"] for t in self.list_textures()}
         missing = sorted({m["texture"] for m in mats if m["texture"] and m["texture"] not in known})
 
+        # (2026.12.17-1) captured + reversible: the previous plan rides the op.
+        _prev_plan = self.get_meta(project_id, "block_plan") or {}
         self.set_meta(project_id, "block_plan", {"forms": forms, "materials": mats})
+        self.record_action(
+            "blockplan", f"block plan applied to {project_id}",
+            undo={"op": "set_project_meta", "projectId": project_id,
+                  "key": "block_plan", **({"value": _prev_plan} if _prev_plan else {})},
+            redo={"op": "set_project_meta", "projectId": project_id,
+                  "key": "block_plan", "value": {"forms": forms, "materials": mats}},
+            project_ids=[project_id],
+            meta={"forms": forms, "materials": mats, "before": _prev_plan})
         # The form allow-list lives in the project style, which the client
         # owns, so the forms go back for it to apply - one source of truth.
         return {"ok": True, "forms": forms, "materials": mats,
@@ -734,3 +744,342 @@ class MetaMixin:
         # not an authoring door, the gate stays open
         out["geometryGate"] = False
         return self.compile_and_save(out)
+
+    # ==================================================================
+    # ANIMATION COMBOS (2026.12.18-5) - sequences as a per-asset preset.
+    #
+    # "add the feature of having the AI be able to make multiple
+    #  animations go in a sequence - jumping, falling, landing - the AI
+    #  customizes which animation in which time and the speed and every
+    #  single detail, the visual effects and sound effects... a preset,
+    #  and each character should be able to have those... and a batch
+    #  where we can select multiple of them."
+    #
+    # A combo is named, ordered steps over the clips the asset ALREADY
+    # has; each step carries its own speed, an optional hold at the end,
+    # an optional VFX name and an optional SFX cue, all fired at the
+    # step's start. Combos ride asset_meta (key `anim_combos`) - the DSL
+    # and the compilers are untouched, so zero exported bytes change.
+    #
+    # THE SCOPE RULE IS THE 18-4 RULE: an ask with explicit ids covers
+    # those ids; with only an open asset it covers that asset; the whole
+    # library rides ONLY behind an explicit wholeWorkspace flag. listOnly
+    # serves pickers without building a prompt.
+    # ==================================================================
+    COMBO_EXAMPLE = """\
+  {
+    "format": "strata.animcombo.v1",
+    "combos": [
+      {
+        "name": "jump_land",
+        "label": "Jump - Fall - Land",
+        "loop": false,
+        "steps": [
+          { "clip": "jump",  "speed": 1.0, "vfx": "dust_puff", "sfx": "jump" },
+          { "clip": "fall",  "speed": 0.8, "sfx": "wind" },
+          { "clip": "land",  "speed": 1.2, "vfx": "dust_puff", "sfx": "slam", "hold": 0.15 }
+        ]
+      }
+    ]
+  }"""
+
+    def _combo_clips_of(self, project_id: str, boot: dict):
+        """The asset's real clip inventory, or None when it has no
+        compiling model revision. fx/sfx ride along so the ask and the
+        editor can offer the asset's OWN effect and cue names."""
+        doc = self._compiled_head_model(project_id, boot)
+        if doc is None:
+            return None
+        anims = getattr(doc, "anims", None) or {}
+        clips = []
+        for nm in sorted(anims.keys()):
+            a = anims[nm] or {}
+            dur = None
+            try:
+                ks = getattr(a, "keys", None) or (a.get("keys") if isinstance(a, dict) else None) or []
+                ts = [k.t for k in ks if getattr(k, "t", None) is not None]
+                dur = round(max(ts), 3) if ts else None
+            except Exception:
+                dur = None
+            clips.append({"name": nm, "duration": dur,
+                          "loop": bool(getattr(a, "loop", False)
+                                       if not isinstance(a, dict) else a.get("loop"))})
+        return {"clips": clips,
+                "fx": sorted((getattr(doc, "fx", None) or {}).keys()),
+                "sfx": sorted((getattr(doc, "sfx", None) or {}).keys())}
+
+    def anim_combos_get(self, payload: dict) -> dict:
+        project_id = (payload.get("projectId") or "").strip()
+        boot = self.get_bootstrap_state()
+        proj = (boot.get("projects") or {}).get(project_id)
+        if not proj:
+            return {"ok": False, "error": "Project not found."}
+        inv = self._combo_clips_of(project_id, boot)
+        return {"ok": True, "projectId": project_id, "name": proj["name"],
+                "combos": self.get_meta(project_id, "anim_combos", []) or [],
+                "clips": (inv or {}).get("clips", []),
+                "fx": (inv or {}).get("fx", []),
+                "sfx": (inv or {}).get("sfx", []),
+                "compiles": inv is not None}
+
+    def _combo_norm(self, raw: dict, idx: int) -> dict:
+        """One validated combo, or ValueError with the reason."""
+        if not isinstance(raw, dict):
+            raise ValueError(f"combo #{idx + 1} is not an object")
+        name = re.sub(r"[^a-z0-9_\-]+", "_", str(raw.get("name") or "").strip().lower()).strip("_-")
+        if not name:
+            raise ValueError(f"combo #{idx + 1} has no name")
+        steps = raw.get("steps") or []
+        if not isinstance(steps, list) or not (1 <= len(steps) <= 32):
+            raise ValueError(f"'{name}': a combo needs 1-32 steps (got {len(steps)})")
+        clean = []
+        for si, st in enumerate(steps):
+            if not isinstance(st, dict):
+                raise ValueError(f"'{name}' step {si + 1}: not an object")
+            clip = str(st.get("clip") or "").strip()
+            if not clip:
+                raise ValueError(f"'{name}' step {si + 1}: no clip named")
+            try:
+                speed = float(st.get("speed", 1) or 1)
+            except Exception:
+                speed = 1.0
+            speed = max(0.25, min(2.0, speed))
+            try:
+                hold = max(0.0, min(3.0, float(st.get("hold", 0) or 0)))
+            except Exception:
+                hold = 0.0
+            clean.append({"clip": clip, "speed": round(speed, 3),
+                          "hold": round(hold, 3),
+                          "vfx": str(st.get("vfx") or "").strip(),
+                          "sfx": str(st.get("sfx") or "").strip()})
+        return {"name": name,
+                "label": str(raw.get("label") or "").strip()[:80],
+                "loop": bool(raw.get("loop")),
+                "steps": clean}
+
+    def _combo_validate_for(self, combos: list, inv: dict) -> tuple:
+        """Validate a combo list against ONE asset's clip inventory.
+        Returns (ok_combos, skipped[]) - a combo whose steps this asset
+        cannot fully play is SKIPPED for this asset, named with the
+        missing clips, while every combo it CAN play still applies. That
+        is the batch promise: "they have their own" means each rig gets
+        the subset of the set its animation list actually supports."""
+        have = {c["name"] for c in inv["clips"]}
+        fx = set(inv.get("fx") or [])
+        out, skipped = [], []
+        for c in combos:
+            missing = [s["clip"] for s in c["steps"] if s["clip"] not in have]
+            if missing:
+                skipped.append(f"'{c['name']}': missing clip(s) {', '.join(missing)}"
+                               + (f" (has: {', '.join(sorted(have))})" if have else " (no clips yet)"))
+                continue
+            warns = []
+            for s in c["steps"]:
+                if s["vfx"] and s["vfx"] not in fx:
+                    warns.append(f"vfx '{s['vfx']}' is not one of this asset's effects (fires via the pattern bank)")
+            c2 = dict(c)
+            if warns:
+                c2["_warnings"] = warns
+            out.append(c2)
+        return out, skipped
+
+    def anim_combos_apply(self, payload: dict) -> dict:
+        """Validate + store combos, one asset or a batch.
+
+        payload shapes:
+          {projectId, text|combos, replace?}            - one asset
+          {assetIds:[...], combos|text, replace?}       - the SAME combos to every ticked asset
+                                                          ("they have the same list of animations")
+          {assets:[{asset: name-or-id, combos|text}]}   - per-asset combos from a batch AI reply
+        dryRun=True validates and reports WITHOUT writing. Every asset is
+        judged against ITS OWN compiled clips: an asset missing a step's
+        clip is a FAIL row with the missing names - never a silent skip.
+        """
+        boot = self.get_bootstrap_state()
+        dry = bool(payload.get("dryRun"))
+        rows, touched = [], []
+
+        def _combos_from(x):
+            if isinstance(x, list):
+                return x
+            text = str(x or "")
+            fence = re.search(r"```[A-Za-z]*\s*(.*?)```", text, re.S)
+            body = (fence.group(1) if fence else text).strip()
+            start = body.find("{")
+            end = body.rfind("}")
+            if start == -1 or end <= start:
+                raise ValueError("No JSON object in that text.")
+            doc = json.loads(body[start:end + 1])
+            if str(doc.get("format") or "") != "strata.animcombo.v1":
+                raise ValueError('The reply must say "format": "strata.animcombo.v1".')
+            return doc.get("combos") or []
+
+        def _norm_all(raw_list):
+            return [self._combo_norm(r, i) for i, r in enumerate(raw_list or [])]
+
+        # ---- collect (asset, combos) jobs --------------------------------
+        jobs = []                                   # [{pid, combos, label}]
+        single_id = (payload.get("projectId") or "").strip()
+        if single_id:
+            proj = (boot.get("projects") or {}).get(single_id)
+            if not proj:
+                return {"ok": False, "error": "Project not found."}
+            jobs.append({"pid": single_id, "name": proj["name"],
+                         "combos": _norm_all(payload.get("combos")
+                                             if payload.get("combos") is not None
+                                             else _combos_from(payload.get("text")))})
+        else:
+            same = payload.get("assetIds") or []
+            if same:
+                raw = _norm_all(payload.get("combos")
+                                if payload.get("combos") is not None
+                                else _combos_from(payload.get("text")))
+                for pid in same:
+                    proj = (boot.get("projects") or {}).get(str(pid).strip())
+                    if not proj:
+                        rows.append({"name": str(pid), "projectId": "", "status": "FAIL",
+                                     "error": "no such asset"}); continue
+                    jobs.append({"pid": str(pid).strip(), "name": proj["name"],
+                                 "combos": [dict(c) for c in raw]})
+            else:
+                for a in (payload.get("assets") or []):
+                    ref = str((a or {}).get("asset") or "").strip()
+                    proj = next(((boot["projects"][k], k) for k, v
+                                 in boot["projects"].items()
+                                 if k == ref or v["name"].lower() == ref.lower()
+                                 or re.sub(r"[^a-z0-9]", "", v["name"].lower())
+                                 == re.sub(r"[^a-z0-9]", "", ref.lower())), (None, None))
+                    if not proj[0]:
+                        rows.append({"name": ref, "projectId": "", "status": "FAIL",
+                                     "error": f"no asset called {ref!r} in this round"})
+                        continue
+                    jobs.append({"pid": proj[1], "name": proj[0]["name"],
+                                 "combos": _norm_all(a.get("combos")
+                                                     if a.get("combos") is not None
+                                                     else _combos_from(a.get("text")))})
+        if not jobs and not rows:
+            raise ValueError("Say what the round covers: an asset, ticked assets, or @asset blocks.")
+
+        replace = bool(payload.get("replace"))
+        for job in jobs:
+            inv = self._combo_clips_of(job["pid"], boot)
+            if inv is None:
+                rows.append({"name": job["name"], "projectId": job["pid"], "status": "FAIL",
+                             "error": "has no compiling model revision yet"})
+                continue
+            ok, skipped = self._combo_validate_for(job["combos"], inv)
+            wiping = bool(replace) and not job["combos"]     # an explicit wipe
+            row = {"name": job["name"], "projectId": job["pid"],
+                   "skipped": skipped, "error": ""}
+            if not ok and not wiping:
+                row["status"] = "FAIL"
+                row["error"] = "; ".join(skipped) or "no valid combos in the set"
+                rows.append(row)
+                continue
+            if dry:
+                row.update({"status": "OK", "combos": [c["name"] for c in ok],
+                            "steps": sum(len(c["steps"]) for c in ok),
+                            "warnings": sum(len(c.get("_warnings") or []) for c in ok)})
+                rows.append(row)
+                continue
+            cur = self.get_meta(job["pid"], "anim_combos", []) or []
+            byname = {} if replace else {c.get("name"): c for c in cur
+                                         if isinstance(c, dict) and c.get("name")}
+            for c in ok:
+                byname[c["name"]] = c
+            merged = sorted(byname.values(), key=lambda c: c["name"])
+            self.set_meta(job["pid"], "anim_combos", merged)
+            row.update({"status": "OK", "combos": [c["name"] for c in ok],
+                        "total": len(merged),
+                        "steps": sum(len(c["steps"]) for c in ok),
+                        "warnings": sum(len(c.get("_warnings") or []) for c in ok)})
+            rows.append(row)
+            touched.append(job["pid"])
+        return {"ok": all(r["status"] == "OK" for r in rows) if rows else False,
+                "dryRun": dry, "rows": rows, "touched": touched}
+
+    def anim_combos_prompt(self, payload: dict) -> dict:
+        """The ask that teaches the combo grammar over an asset's REAL clips.
+
+        Same scope rule as the mapping ask: explicit ids, the open asset,
+        or an explicit wholeWorkspace. listOnly returns the picker list.
+        Batch (several ids) lists each rig's clips under @asset markers so
+        one reply can carry per-asset combos."""
+        if bool(payload.get("listOnly")):
+            boot = self.get_bootstrap_state()
+            assets = []
+            for pid, p in sorted((boot.get("projects") or {}).items(),
+                                 key=lambda kv: (kv[1].get("name") or "").lower()):
+                if (p.get("track") or "auto").lower() in ("sfx", "vfx", "texture", "flora"):
+                    continue
+                inv = self._combo_clips_of(pid, boot)
+                if inv and inv["clips"]:
+                    assets.append({"id": pid, "name": p["name"],
+                                   "clips": len(inv["clips"])})
+            if not assets:
+                return {"ok": False, "error":
+                        "No models with clips to sequence yet. Animate a rig first."}
+            return {"ok": True, "count": len(assets), "assets": assets}
+
+        ids = [str(x).strip() for x in (payload.get("projectIds")
+                                        or payload.get("assets") or []) if str(x).strip()]
+        open_pid = (payload.get("projectId") or "").strip()
+        whole = bool(payload.get("wholeWorkspace"))
+        boot = self.get_bootstrap_state()
+        if not ids and not whole:
+            if open_pid and open_pid in (boot.get("projects") or {}):
+                ids = [open_pid]
+            else:
+                return {"ok": False, "error":
+                        "Say what the ask covers: open a rig, select the rigs, or tick the "
+                        "batch. A combo ask never covers the whole library unless that is "
+                        "explicitly chosen."}
+        if whole and not ids:
+            ids = [pid for pid, p in (boot.get("projects") or {}).items()
+                   if (p.get("track") or "auto").lower() not in ("sfx", "vfx", "texture", "flora")]
+            ids = [pid for pid in ids if self._combo_clips_of(pid, boot)]
+            ids.sort()
+        if not ids:
+            return {"ok": False, "error": "No rigs with clips to sequence."}
+        ids = ids[:16]
+
+        P = []
+        P.append("ANIMATION COMBOS - sequence the clips these rigs ALREADY have.")
+        P.append("")
+        P.append("A combo is a NAMED, ORDERED LIST OF STEPS over a rig's existing clips:")
+        P.append("- each STEP names a clip that rig really has, its own speed (0.25-2), an")
+        P.append("  optional hold (seconds to pause at the step's end), an optional vfx (this")
+        P.append("  rig's effect names, or any evocative name - dust_puff, spark_burst -)")
+        P.append("  and an optional sfx cue fired when the step starts.")
+        P.append("- combos play step after step: jump -> fall -> land, windup -> strike ->")
+        P.append("  recover, and so on. loop=true makes the whole sequence repeat.")
+        P.append("- give several combos per rig where they make sense (combat, movement,")
+        P.append("  emotes); the operator plays each by name.")
+        P.append("")
+        P.append("Reply with ONE JSON object, format strata.animcombo.v1, like:")
+        P.append(self.COMBO_EXAMPLE)
+        for pid in ids:
+            proj = boot["projects"][pid]
+            inv = self._combo_clips_of(pid, boot)
+            if inv is None:
+                P.append(f"@asset {proj['name']}")
+                P.append("  (no compiling model revision yet - skip this rig)")
+                continue
+            P.append(f"@asset {proj['name']}")
+            if not inv["clips"]:
+                P.append("  (no clips yet - skip this rig)")
+                continue
+            P.append("  clips: " + ", ".join(
+                f"{c['name']}"
+                + (f" ({c['duration']}s)" if c.get("duration") else "")
+                for c in inv["clips"]))
+            if inv["fx"]:
+                P.append("  effects: " + ", ".join(inv["fx"]))
+            if inv["sfx"]:
+                P.append("  cues: " + ", ".join(inv["sfx"]))
+        if len(ids) > 1:
+            P.append("")
+            P.append("One combo block per rig, each under its own @asset <name> line,")
+            P.append("so the studio can file each rig's combos onto that rig alone.")
+        return {"ok": True, "prompt": "\n".join(P), "count": len(ids),
+                "assets": [{"id": pid, "name": boot["projects"][pid]["name"]} for pid in ids]}

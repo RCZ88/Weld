@@ -61,10 +61,18 @@ def main():
           "cdn.tailwindcss.com" not in html)
     check("the offline sheet link is present",
           "ui/css/studio.tailwind.css" in html)
+    # (2026.12.18-1) The pin can no longer rot: it reads the stamp the
+    # page ACTUALLY carries and demands it equal /api/health's build
+    # (the 12.17-3 hand-typed-chip bug) and sit at or above this round's
+    # floor. An exact-literal pin went stale twice (12.16-1 while the
+    # build ran 12.17-4); equality with health keeps the meaning — "the
+    # tag the UI stamps is the build we are running" — on every bump.
+    m_tag = re.search(r"window\.DB_BUILD = '([^']+)'", html)
+    tag = m_tag.group(1) if m_tag else ""
     check("the served page carries the current build tag",
-          # (2026.12.16-1) the stamp moved forward; the check stays
-          # "the tag the UI stamps is the build we are running".
-          "DB_BUILD = '2026.12.16-1'" in html)
+          bool(tag) and tag == h.get("build", "")
+          and _build_key(tag) >= (2026, 12, 18, 1),
+          f"page {tag!r} vs health {h.get('build')!r}")
 
     print("== the sheet covers every class in ui/ ==")
     proc = subprocess.run(
@@ -92,7 +100,10 @@ def main():
         (r".max-w-\[240px\]", "max-width:240px"),
         (r".min-\[1500px\]\:inline", "display:inline"),
         (r".min-\[1600px\]\:inline", "display:inline"),
-        (r".min-\[1800px\]\:inline-flex", "display:inline-flex"),
+        # (2026.12.18-1) the 1800px rung's class is flex now, not
+        # inline-flex - the regeneration dropped the dead rule and this
+        # expectation went stale with it (index.html:1831).
+        (r".min-\[1800px\]\:flex", "display:flex"),
         (r".\!p-2", "padding:0.5rem!important"),
         (r".justify-start", "justify-content:flex-start"),
     ]:

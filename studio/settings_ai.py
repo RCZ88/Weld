@@ -119,6 +119,42 @@ SETTINGS_SECTIONS = {
                 "(json/glb/obj/stl/png/jpg/wav/native).",
         "example": {"model": "json", "texture": "jpg"},
     },
+    # (2026.12.18-2) THE BANK POLICIES, FINALLY SETTABLE. vfx_policy and
+    # sfx_policy existed in storage since the 2026.12.16-7 round (keys,
+    # cleaners, deep-merge resolvers, the audit) but were never wired into
+    # the AI round-trip or the SETTINGS page - the operator saw no section
+    # for them and the applier actively refused ("unknown section").
+    "vfxPolicy": {
+        "label": "vfx bank policy",
+        "scopes": ["global", "dir:", "prj:"],
+        "kind": "object",
+        "what": "What VFX banks in the scope must satisfy: required "
+                "trigger prefixes (e.g. impact_, step_), the palette "
+                "effects may use (#RRGGBB list), the particle ceiling, "
+                "and the default showcase/host model every new bank "
+                "demonstrates on (optional - a bank without one plays "
+                "standalone).",
+        "example": {"required_triggers": ["impact_", "step_"],
+                    "palette_allow": ["#1CE8FF", "#FFFFFF"],
+                    "max_particles_per_fx": 64,
+                    "default_showcase_model": "gate_keeper_sentinel"},
+    },
+    "sfxPolicy": {
+        "label": "sfx bank policy",
+        "scopes": ["global", "dir:", "prj:"],
+        "kind": "object",
+        "what": "What sound banks in the scope must satisfy: required "
+                "cue prefixes, the gain headroom for regular cues "
+                "(lo..hi) with the boom ceiling, the impact duration "
+                "ceiling, and the default showcase/host model every new "
+                "bank is heard against (optional - a bank without one "
+                "plays standalone).",
+        "example": {"required_cues": ["hit_", "swing_"],
+                    "regular_gain_range": [0.35, 0.7],
+                    "boom_max_gain": 0.9,
+                    "impact_max_dur": 0.22,
+                    "default_showcase_model": "gate_keeper_sentinel"},
+    },
     "engine": {
         "label": "engine & LLM relay",
         "scopes": ["global"],
@@ -145,6 +181,9 @@ _SCOPED_KEYS = {
     "targetSize": ("target_size", "targetSize"),
     "style": ("style",),
     "exportFormats": ("export_formats",),
+    # (2026.12.18-2) the bank policies join the scoped round-trip
+    "vfxPolicy": ("vfx_policy",),
+    "sfxPolicy": ("sfx_policy",),
 }
 
 
@@ -527,3 +566,276 @@ def settings_ai_apply(storage, body=None) -> dict:
     return {"ok": not refused, "applied": applied, "refused": refused,
             "sections": fresh.get("sections", []),
             "doc": fresh.get("doc")}
+
+
+# =====================================================================
+# (2026.12.17-2) THE AI PROVIDERS & MCP PAGE'S MODEL
+# db.providers.v1
+#
+# "MCP and like local AI provider stuff should have like a proper
+#  settings/configuration page for these technical things... external
+#  provider api keys... opencode and ollama are the main ones... you can
+#  insert the API key, save it, and it should be stored securely with
+#  proper encryption."
+#
+# One provider profile per card (opencode, ollama, and a custom
+# OpenAI-compatible slot). The profile rows live in the ordinary
+# settings table - BUT they never carry the key itself. The key lives
+# in the encrypted vault (studio/vault.py) under "llm:<provider>", and
+# everything the API ever returns is the mask: hasKey + keyHint
+# ("s...EF56"). The active provider syncs the legacy llmProvider /
+# llmEndpoint / llmModel keys so the relay (run_direct_llm) and the
+# ENGINE & RELAY panel keep working off one truth.
+# =====================================================================
+
+PROVIDER_PRESETS = {
+    "opencode": {
+        "label": "opencode",
+        "endpoint": "http://127.0.0.1:4096/v1/chat/completions",
+        "model": "",
+        "about": "The local opencode server, OpenAI-compatible: "
+                 "`opencode serve` then point the endpoint at its port. "
+                 "The API key is the one opencode was started with "
+                 "(ANTHROPIC_API_KEY / provider key); local runs often "
+                 "need none - leave the key empty then.",
+    },
+    "ollama": {
+        "label": "Ollama (local)",
+        "endpoint": "http://127.0.0.1:11434/v1/chat/completions",
+        "model": "qwen2.5-coder:7b",
+        "about": "Ollama's own OpenAI-compatible door. Local models need "
+                 "no key at all; the relay speaks to it directly. "
+                 "`ollama pull qwen2.5-coder:7b` first.",
+    },
+    "custom": {
+        "label": "OpenAI-compatible",
+        "endpoint": "https://api.openai.com/v1/chat/completions",
+        "model": "gpt-4o-mini",
+        "about": "Any other OpenAI-compatible endpoint - LM Studio, "
+                 "vLLM, OpenRouter, OpenAI itself. The key is sent as a "
+                 "Bearer token and stored only in the encrypted vault.",
+    },
+}
+
+PROVIDER_ORDER = ["opencode", "ollama", "custom"]
+
+
+def _provider_profiles(settings: dict) -> dict:
+    """The profile rows as saved (endpoints, models, enabled) - keys
+    never ride this structure."""
+    saved = settings.get("aiProviders") or {}
+    out = {}
+    for pid in PROVIDER_ORDER:
+        row = dict(saved.get(pid) or {})
+        preset = PROVIDER_PRESETS[pid]
+        out[pid] = {
+            "label": preset["label"],
+            "about": preset["about"],
+            "endpoint": str(row.get("endpoint") or preset["endpoint"]),
+            "model": str(row.get("model") if row.get("model") is not None else preset["model"]),
+            "enabled": bool(row.get("enabled", pid == "ollama")),
+        }
+    return out
+
+
+def providers_view(storage) -> dict:
+    """GET /api/settings/providers - everything the page paints, with
+    the keys masked to their hint and the vault's own health stated."""
+    from studio.vault import open_vault
+    settings = storage.get_settings()
+    vault = open_vault(storage)
+    profiles = _provider_profiles(settings)
+    for pid, row in profiles.items():
+        row["hasKey"] = vault.has(f"llm:{pid}")
+        row["keyHint"] = vault.hint(f"llm:{pid}")
+    active = str(settings.get("aiActiveProvider") or "ollama")
+    if active not in profiles:
+        active = "ollama"
+    return {
+        "ok": True,
+        "active": active,
+        "providers": profiles,
+        "order": PROVIDER_ORDER,
+        "vault": {
+            "ok": vault.ok,
+            "error": vault.error,
+            "path": str(vault.path),
+            "entries": [{"id": i, "hint": vault.hint(i)} for i in vault.ids()],
+            "how": "AES-class local encryption (PBKDF2-HMAC-SHA256 + "
+                   "HMAC counter-mode keystream + encrypt-then-MAC), file "
+                   "permissions 0600. Keys never sit in the database, in "
+                   "settings.json, or in any export.",
+        },
+    }
+
+
+def apply_provider_patch(storage, body: dict) -> dict:
+    """POST /api/settings/providers. Two shapes:
+       {provider, endpoint, model, enabled, apiKey?, clearKey?}  - one card
+       {active: "opencode"}                                      - the switch
+    An apiKey of "" (empty string) means NO CHANGE - the page sends the
+    empty box when the operator only touched the endpoint. The active
+    provider re-syncs the legacy relay keys."""
+    from studio.vault import open_vault
+    settings = storage.get_settings()
+    saved = dict(settings.get("aiProviders") or {})
+    vault = open_vault(storage)
+
+    if body.get("active"):
+        active = str(body["active"])
+        if active not in PROVIDER_ORDER:
+            return {"ok": False, "error": f"unknown provider {active!r}"}
+        # Being the one the relay dials implies the card is on: switching
+        # active enables it, so the relay never points at a disabled card.
+        saved[active] = {**(saved.get(active) or {}), "enabled": True}
+        prof = _provider_profiles({**settings, "aiProviders": saved})[active]
+        legacy = {
+            "aiActiveProvider": active,
+            "aiProviders": saved,
+            "llmProvider": "openai" if active == "custom" else active,
+            "llmEndpoint": prof["endpoint"],
+            "llmModel": prof["model"],
+        }
+        storage.update_settings(legacy)
+        return {"ok": True, "active": active}
+
+    pid = str(body.get("provider") or "")
+    if pid not in PROVIDER_ORDER:
+        return {"ok": False, "error": f"unknown provider {pid!r}"}
+    row = dict(saved.get(pid) or {})
+    if "endpoint" in body:
+        row["endpoint"] = str(body.get("endpoint") or "").strip()
+    if "model" in body:
+        row["model"] = str(body.get("model") or "").strip()
+    if "enabled" in body:
+        row["enabled"] = bool(body.get("enabled"))
+    saved[pid] = row
+    storage.update_settings({"aiProviders": saved})
+
+    key_id = f"llm:{pid}"
+    if body.get("clearKey"):
+        vault.delete(key_id)
+    elif isinstance(body.get("apiKey"), str) and body["apiKey"].strip():
+        if not vault.set(key_id, body["apiKey"]):
+            return {"ok": False,
+                    "error": "the vault refused the key: " + (vault.error or "unknown")}
+    return providers_view(storage)
+
+
+def test_provider(storage, body: dict) -> dict:
+    """POST /api/settings/providers/test - actually talk to the provider:
+    Ollama gets its own /api/tags health check (model list back), every
+    OpenAI-compatible endpoint gets a one-token chat ping. The latency
+    is measured; the answer names the models when the provider offers
+    them, so 'is it up' and 'is the model name right' answer together."""
+    import time
+    import urllib.request
+    from studio.vault import open_vault
+
+    pid = str(body.get("provider") or "")
+    settings = storage.get_settings()
+    profiles = _provider_profiles(settings)
+    if pid not in profiles:
+        return {"ok": False, "error": f"unknown provider {pid!r}"}
+    prof = profiles[pid]
+    endpoint = str(body.get("endpoint") or prof["endpoint"]).strip()
+    model = str(body.get("model") or prof["model"]).strip()
+    vault = open_vault(storage)
+    api_key = vault.get(f"llm:{pid}") or (settings.get("llmApiKey") or "").strip()
+
+    t0 = time.time()
+    try:
+        if pid == "ollama":
+            # Ollama's own health door: the model list, no key needed.
+            origin = endpoint.split("/v1/")[0] if "/v1/" in endpoint else endpoint
+            req = urllib.request.Request(origin.rstrip("/") + "/api/tags",
+                                         method="GET")
+            with urllib.request.urlopen(req, timeout=5) as resp:
+                data = json.loads(resp.read().decode("utf-8", "replace"))
+            models = [m.get("name") for m in (data.get("models") or [])
+                      if m.get("name")]
+            ms = int((time.time() - t0) * 1000)
+            note = (f"{len(models)} model(s): " + ", ".join(models[:6])
+                    + ("…" if len(models) > 6 else "")) if models else "up, no models pulled yet"
+            if model and models and not any(model in m for m in models):
+                return {"ok": True, "ms": ms, "models": models,
+                        "warning": f"up in {ms} ms, but {model!r} is not in the list - check the model name."}
+            return {"ok": True, "ms": ms, "models": models,
+                    "note": f"{note} ({ms} ms)"}
+        # OpenAI-compatible: a one-token chat is the honest ping.
+        headers = {"Content-Type": "application/json"}
+        if api_key:
+            headers["Authorization"] = f"Bearer {api_key}"
+        payload = json.dumps({
+            "model": model or "gpt-4o-mini",
+            "messages": [{"role": "user", "content": "ping"}],
+            "max_tokens": 1,
+        }).encode("utf-8")
+        req = urllib.request.Request(endpoint, data=payload, headers=headers,
+                                     method="POST")
+        with urllib.request.urlopen(req, timeout=8) as resp:
+            data = json.loads(resp.read().decode("utf-8", "replace"))
+        ms = int((time.time() - t0) * 1000)
+        reply = ""
+        try:
+            reply = data["choices"][0]["message"]["content"]
+        except Exception:
+            reply = str(data.get("model") or "reply received")
+        return {"ok": True, "ms": ms,
+                "note": f"answered in {ms} ms ({(reply or 'ok')[:60]})"}
+    except urllib.error.HTTPError as exc:
+        ms = int((time.time() - t0) * 1000)
+        detail = ""
+        try:
+            detail = exc.read().decode("utf-8", "replace")[:200]
+        except Exception:
+            pass
+        hint = ""
+        if exc.code in (401, 403):
+            hint = " - the endpoint answered but refused the key; check the API key (or clear it for a local server)."
+        return {"ok": False, "ms": ms,
+                "error": f"HTTP {exc.code} in {ms} ms{hint}" + (f": {detail}" if detail else "")}
+    except Exception as exc:
+        ms = int((time.time() - t0) * 1000)
+        return {"ok": False, "ms": ms,
+                "error": f"could not reach {endpoint} ({ms} ms): {exc}"}
+
+
+def mcp_info() -> dict:
+    """GET /api/mcp/info - the MCP section's content: the tools an agent
+    gets, and the exact client configs that turn them on."""
+    try:
+        from studio.mcp import TOOLS, SERVER_INFO
+        tools = [{"name": t.get("name"), "description": t.get("description", "")}
+                 for t in TOOLS]
+        version = SERVER_INFO.get("version", "")
+    except Exception:
+        tools, version = [], ""
+    return {
+        "ok": True,
+        "server": {"name": "designbridge-studio", "version": version,
+                   "command": "python3 mcp_server.py",
+                   "transport": "MCP over stdio (newline-delimited JSON-RPC 2.0); "
+                                "every call is forwarded to the running studio "
+                                "server over HTTP - start studio_server.py first.",
+                   "toolCount": len(tools)},
+        "tools": tools,
+        "snippets": {
+            "claude_desktop": {
+                "label": "Claude Desktop",
+                "code": '{\n  "mcpServers": {\n    "designbridge-studio": {\n'
+                        '      "command": "python3",\n'
+                        '      "args": ["/ABSOLUTE/PATH/TO/mcp_server.py"]\n'
+                        '    }\n  }\n}'},
+            "claude_code": {
+                "label": "Claude Code",
+                "code": 'claude mcp add designbridge-studio -- '
+                        'python3 /ABSOLUTE/PATH/TO/mcp_server.py'},
+            "cursor": {
+                "label": "Cursor (.cursor/mcp.json)",
+                "code": '{\n  "mcpServers": {\n    "designbridge-studio": {\n'
+                        '      "command": "python3",\n'
+                        '      "args": ["/ABSOLUTE/PATH/TO/mcp_server.py"]\n'
+                        '    }\n  }\n}'},
+        },
+    }

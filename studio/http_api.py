@@ -37,7 +37,9 @@ from studio.prompts_batch import blockshapes_prompt, slotmap_prompt_batch
 from studio.roles import role_prompt, roles_list
 from studio.runbook import plan_prompt_manifest, plan_runbook, runbook_prompt
 from studio.sessionloop import session_context_prompt
-from studio.settings_ai import settings_ai_apply, settings_ai_json
+from studio.settings_ai import (settings_ai_apply, settings_ai_json,
+                                apply_provider_patch, mcp_info,
+                                providers_view, test_provider)
 from studio.storage import StudioStorage
 
 
@@ -51,7 +53,7 @@ SCRIPT_DIR = Path(__file__).resolve().parent.parent
 # shows it in the header (#build-stamp) and /api/health reports it, so
 # "which build is running?" always has a one-glance answer. Keep it in
 # sync with the stamp in ui/index.html when you bump it.
-BUILD_ID = "2026.12.16-7"
+BUILD_ID = "2026.12.18-5"
 
 
 
@@ -911,6 +913,13 @@ def make_handler(storage: StudioStorage, html_path: Path):
                 if path == "/api/settings":
                     return self._send_json({"ok": True, "settings": storage.get_settings()})
 
+                # (2026.12.17-2) The providers page's read doors - the
+                # same answers the POST routes give, for plain GETs.
+                if path == "/api/settings/providers":
+                    return self._send_json(providers_view(storage))
+                if path == "/api/mcp/info":
+                    return self._send_json(mcp_info())
+
                 if path == "/api/undo/state":
                     # What the header's undo/redo buttons read: whether each
                     # is live and WHICH action it would act on.
@@ -1628,6 +1637,23 @@ def make_handler(storage: StudioStorage, html_path: Path):
                     return self._send_json(settings_ai_json(storage, body))
                 if path == "/api/settings/ai/apply":
                     return self._send_json(settings_ai_apply(storage, body))
+                # (2026.12.17-2) THE AI PROVIDERS & MCP PAGE'S DOORS.
+                # GET /api/settings/providers paints the page: provider
+                # profiles with the keys masked to their hint, the vault's
+                # own health, and which provider is active. The key itself
+                # NEVER crosses this door in either direction - writing
+                # goes through POST with apiKey, reading only ever sees
+                # hasKey + "s...EF56".
+                if path == "/api/settings/providers":
+                    return self._send_json(providers_view(storage))
+                if path == "/api/settings/providers/save":
+                    return self._send_json(apply_provider_patch(storage, body))
+                if path == "/api/settings/providers/test":
+                    return self._send_json(test_provider(storage, body))
+                # The MCP half of the same page: the tools an agent gets
+                # and the exact client configs that turn them on.
+                if path == "/api/mcp/info":
+                    return self._send_json(mcp_info())
                 if path == "/api/prompt/settings":
                     from studio.settings_ai import settings_ai_prompt
                     return self._send_json(settings_ai_prompt(storage, body))
@@ -1864,11 +1890,25 @@ def make_handler(storage: StudioStorage, html_path: Path):
                         tgt = str(body.get("target") or "block").lower()
                         if tgt not in storage.TEXTURE_TARGETS:
                             raise ValueError(f"target must be one of {', '.join(storage.TEXTURE_TARGETS)}")
+                        # (2026.12.17-2) captured + reversible: the previous
+                        # intent rides the undo op.
+                        prev = storage.get_meta(pid, "texture_intent")
                         storage.set_meta(pid, "texture_intent", {
                             "target": tgt,
                             "wrap": str(body.get("wrap") or "around"),
                             "note": str(body.get("note") or ""),
                         })
+                        storage.record_action(
+                            "texture.intent", f"texture intent -> {tgt}",
+                            undo={"op": "set_project_meta", "projectId": pid,
+                                  "key": "texture_intent", **({"value": prev} if prev else {})},
+                            redo={"op": "set_project_meta", "projectId": pid,
+                                  "key": "texture_intent",
+                                  "value": {"target": tgt,
+                                            "wrap": str(body.get("wrap") or "around"),
+                                            "note": str(body.get("note") or "")}},
+                            project_ids=[pid],
+                            meta={"asset": pid, "from": prev, "to": tgt})
                     return self._send_json({"ok": True, "intent": storage.texture_intent(pid)})
 
                 if path == "/api/slots":
@@ -1877,11 +1917,11 @@ def make_handler(storage: StudioStorage, html_path: Path):
 
                 if path == "/api/slotmap/prompt":
                     # Every door asks in the SAME multi-asset shape, whether
-                    # the scope is one asset, a selection, or the whole
-                    # workspace: one format taught once, one door to paste
-                    # the answer back into. A single asset is just a batch
-                    # of one, and the reply still names its asset so it can
-                    # be pasted anywhere.
+                    # the scope is one asset, a selection, or (by explicit
+                    # choice) the whole workspace: one format taught once,
+                    # one door to paste the answer back into. A single asset
+                    # is just a batch of one, and the reply still names its
+                    # asset so it can be pasted anywhere.
                     #
                     # (2026.12.16-1) THE OPERATOR'S TWO TOGGLES: the prompt
                     # lists the SELECTED FOLDER's textures by default
@@ -1889,8 +1929,45 @@ def make_handler(storage: StudioStorage, html_path: Path):
                     # and the models' colour lists can be dropped for a
                     # smaller round - the AI is taught the inspect op
                     # instead, so it still answers by real hex.
+                    #
+                    # (2026.12.18-4) THE ASK COVERS WHAT IS SELECTED. An
+                    # ask with explicit ids covers those ids; an ask with
+                    # only an open asset covers THAT asset and nothing
+                    # else - the old "the others are listed for context"
+                    # page taught the AI to bind all sixty assets from a
+                    # single model's mapping round. The whole library
+                    # rides an ask ONLY when the caller says so
+                    # (wholeWorkspace), which the UI puts behind an
+                    # explicit gated confirm. listOnly returns the asset
+                    # list for pickers without building any prompt.
                     ids = [str(x) for x in (body.get("projectIds") or []) if str(x).strip()]
                     open_pid = (body.get("projectId") or "").strip()
+                    whole = bool(body.get("wholeWorkspace"))
+                    if bool(body.get("listOnly")):
+                        tg = storage.slotmap_targets(ids or None,
+                                                     (body.get("workspaceId") or "").strip(),
+                                                     limit=0 if ids else 60)
+                        if not tg:
+                            return self._send_json({"ok": False, "error":
+                                "No models or props with colour slots to map. A "
+                                "building binds its textures in its own source."}, 400)
+                        return self._send_json({"ok": True, "count": len(tg),
+                            "assets": [{"id": t["id"], "name": t["name"],
+                                        "kind": t["kind"],
+                                        "slots": len(t["slots"])} for t in tg]})
+                    if not ids and not whole:
+                        # No explicit set: the ask is the open asset alone -
+                        # or, with nothing open that can carry a mapping, it
+                        # is nobody's business to guess. The UI doors always
+                        # send one or the other.
+                        if open_pid:
+                            ids = [open_pid]
+                        else:
+                            return self._send_json({"ok": False, "error":
+                                "Say what the ask covers: open a model or prop, "
+                                "select the assets, or tick the batch. An ask "
+                                "never covers the whole library unless that is "
+                                "explicitly chosen."}, 400)
                     # A whole-workspace mapping prompt lists a PAGE of
                     # targets (60, name-sorted), not the entire library:
                     # the batch prompt teaches find + the query side for
@@ -1907,13 +1984,13 @@ def make_handler(storage: StudioStorage, html_path: Path):
                         for t in tg:
                             if t["id"] == open_pid:
                                 t["open"] = True
-                        # The open asset is listed even when a selection
-                        # narrowed the scope, so the ask line stays true.
-                        if ids and not any(t.get("open") for t in tg):
-                            extra = storage.slotmap_targets([open_pid])
-                            for t in extra:
-                                t["open"] = True
-                            tg = sorted(tg + extra, key=lambda d: d["name"].lower())
+                        # (2026.12.18-4) The open asset is no longer
+                        # APPENDED to a selection it is not part of: an
+                        # asset riding along "for context" is exactly how
+                        # a single-model round grew to sixty bindings. It
+                        # is only marked when it is genuinely in the
+                        # round (the ids the door sent, or the whole-
+                        # library ask where everything is in).
                     if ids:
                         idset = {i for i in ids}
                         for t in tg:
@@ -1921,16 +1998,26 @@ def make_handler(storage: StudioStorage, html_path: Path):
                                 t["selected"] = True
                     if ids:
                         names = ", ".join(t["name"] for t in tg if t.get("selected")) or "(none)"
-                        ask = f"these {len(ids)} selected asset(s): {names}"
-                    elif open_pid and any(t.get("open") for t in tg):
-                        nm = next(t["name"] for t in tg if t.get("open"))
-                        if len(tg) > 1:
-                            ask = (f"the open asset {nm}. The others are listed for context - "
-                                   "bind them only if the plan clearly calls for it, and say so")
+                        if len(ids) == 1:
+                            # (2026.12.18-4) The individual mapping round:
+                            # one asset, said plainly, so the reply cannot
+                            # wander onto the rest of the library.
+                            ask = (f"only this asset: {names} - no other "
+                                   "asset is in this round, and a reply "
+                                   "that names another one is wrong")
                         else:
-                            ask = f"the open asset {nm}"
+                            ask = f"these {len(ids)} selected asset(s): {names}"
+                    elif open_pid and any(t.get("open") for t in tg):
+                        # (2026.12.18-4) The whole-library ask, explicitly
+                        # chosen: the open asset is named so the operator's
+                        # working target is marked, and the sentence says
+                        # plainly that everything listed is in this round.
+                        nm = next(t["name"] for t in tg if t.get("open"))
+                        ask = (f"every model and prop listed below - the whole "
+                               f"library round the operator chose (the open "
+                               f"asset is {nm})")
                     else:
-                        ask = "every asset listed below"
+                        ask = "every model and prop listed below"
                     scope = (body.get("scope") or "").strip().strip("/")
                     inc_tex = body.get("includeTextures")
                     inc_col = body.get("includeColours")
@@ -2167,21 +2254,12 @@ def make_handler(storage: StudioStorage, html_path: Path):
                     return self._send_json(storage.apply_blockshapes(rows))
 
                 if path == "/api/slots/bind":
-                    pid = (body.get("projectId") or "").strip()
-                    binds = storage.get_meta(pid, "slot_bindings") or {}
-                    hx = str(body.get("hex") or "").upper()
-                    tex = body.get("texture") or ""
-                    # (2026.12.16-7) THE BINDING MAY BE AN OBJECT: tex plus
-                    # projection/scale/metallic/roughness/emissive - the
-                    # per-slot UV projection controls. A plain string is
-                    # still a plain binding, byte for byte.
-                    from studio.storage.scopes import slot_binding_plain
-                    if tex:
-                        binds[hx] = slot_binding_plain(tex)
-                    else:
-                        binds.pop(hx, None)
-                    storage.set_meta(pid, "slot_bindings", binds)
-                    return self._send_json(storage.asset_slots(pid))
+                    # (2026.12.17-2) the write + capture live in the storage
+                    # door now - the route, MCP and plans share one path.
+                    return self._send_json(storage.bind_slot(
+                        (body.get("projectId") or "").strip(),
+                        str(body.get("hex") or "").upper(),
+                        body.get("texture") or ""))
 
                 if path == "/api/textures/imported":
                     return self._send_json({"ok": True,
@@ -2301,6 +2379,16 @@ def make_handler(storage: StudioStorage, html_path: Path):
                 if path == "/api/anim-lock/clear":
                     return self._send_json(storage.clear_scope_setting(
                         (body.get("scope") or "").strip(), "anim_lock"))
+
+                # ---- animation combos (2026.12.18-5): sequences as a -----
+                #      per-asset preset, single and batch, with the SAME
+                #      ask-scope rule the mapping ask obeys.
+                if path == "/api/animcombo/get":
+                    return self._send_json(storage.anim_combos_get(body))
+                if path == "/api/animcombo/apply":
+                    return self._send_json(storage.anim_combos_apply(body))
+                if path == "/api/animcombo/prompt":
+                    return self._send_json(storage.anim_combos_prompt(body))
 
                 # ---- the batch model prompt: grammar once ------------------
                 if path == "/api/prompt/batch":
@@ -2422,6 +2510,26 @@ def make_handler(storage: StudioStorage, html_path: Path):
                     return self._send_json(storage.undo())
                 if path == "/api/redo":
                     return self._send_json(storage.redo())
+
+                if path == "/api/actions":
+                    # (2026.12.17-2) THE ACTION LEDGER - every mutation the
+                    # studio performed, documented, with its reversibility.
+                    # Filters: kind, search, projectId, date_from/date_to,
+                    # undone, limit/offset. A question, never an action.
+                    return self._send_json(storage.actions_list(body or {}))
+
+                if path == "/api/actions/undo-to":
+                    # Roll the whole stack back to a chosen ledger row.
+                    aid = str((body or {}).get("id") or "").strip()
+                    if not aid:
+                        return self._send_json(
+                            {"ok": False, "error": "id required - which action to go back to?"}, 400)
+                    res = storage.undo_to(aid)
+                    boot = storage.get_bootstrap_state()
+                    res["projects"] = boot.get("projects")
+                    res["folders"] = boot.get("folders")
+                    return self._send_json(res,
+                                           200 if res.get("ok") else 400)
                 if path == "/api/undo/state":
                     return self._send_json({"ok": True,
                                             **storage.undo_state()})

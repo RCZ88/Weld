@@ -9,6 +9,7 @@ the REAL compiler, then a live server walk.
 """
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -147,7 +148,10 @@ def static_suite():
     check("manual teaches the grain rule", "WHY TEXTURES TURN OUT GRAINY" in man, "")
 
     idx = read("ui/index.html")
-    check("build stamp is this round", "window.DB_BUILD = '2026.12.16-7'" in idx, "")
+    # (2026.12.17-3) Relaxed to >= : the floor must survive later builds.
+    _db = re.search(r"window\.DB_BUILD = '([^']+)'", idx)
+    check("build stamp is this round",
+          bool(_db) and _db.group(1) >= "2026.12.17-1", _db.group(1) if _db else "")
 
     bad = []
     for f in sorted(os.listdir(os.path.join(ROOT, "ui", "js"))):
@@ -160,7 +164,11 @@ def static_suite():
     check("node --check all modules", not bad, bad)
 
     log = read("CHANGELOG.md")
-    check("changelog round present", "## 2026.12.16-6" in log[:30000], "")
+    # (2026.12.18-1) Relaxed from the exact-round heading to "the round's
+    # entry still exists somewhere in the log" - the head moves forward on
+    # every later build (it was 12.17-4 when this check was already
+    # failing), and a regression floor must survive later builds.
+    check("changelog round present", "## 2026.12.16-6" in log, "")
 
 
 # ======================================================================
@@ -192,7 +200,9 @@ def live_suite():
         else:
             check("server boots", False, "no answer")
             return
-        check("server boots + stamp", h.get("build") == "2026.12.16-7", h.get("build"))
+        # (2026.12.17-3) The pin relaxed to >= : a regression floor must
+        # survive the builds that come after the round it verified.
+        check("server boots + stamp", h.get("build") >= "2026.12.17-1", h.get("build"))
 
         def by_name(r, name):
             for pid, p in (r.get("projects") or {}).items():

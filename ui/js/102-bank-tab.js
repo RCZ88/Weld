@@ -44,6 +44,7 @@
     attach: '',            // socket or bone name, '' = centre
     anim: '',              // clip name, '' = none
     demoT: 0, demoRaf: 0, demoLastTs: 0, firedEvents: {},
+    subpage: '',            // (2026.12.18-2) 'sound' | 'visual' - the tab's own sub-page
     lastBankPid: null,
     sliderEdits: {},       // cue name -> {param: value} (live edits, in-memory)
   };
@@ -138,19 +139,36 @@
     const m = state.mesh;
     const p = getActiveProject();
     const on = bankActive();
+    // (2026.12.18-2) THE SUB-PAGE. The bank tab is ONE room with TWO
+    // shelves: SOUND and VISUAL. Opening a bank selects its own shelf;
+    // the toggle walks to the other one, which lists every bank asset of
+    // that kind in the library (grouped per bank - click a row to open
+    // it). "Sound effect with the sound effect": a sound bank's cues
+    // live under SOUND, a vfx bank's under VISUAL, and neither list ever
+    // mixes the two.
+    const openKind = on ? (m.kind === 'vfx' ? 'visual' : 'sound') : null;
+    if (openKind && BANK_STATE._subFor !== state.activeProjectId) {
+      BANK_STATE._subFor = state.activeProjectId;
+      BANK_STATE.subpage = openKind;
+    }
+    const sub = BANK_STATE.subpage || 'sound';
+    paintSubpageToggle(sub);
     // The old in-BUILD cards are retired with this round (84/77 redirect
     // here); the tab itself says so when nothing bank-ish is open.
-    document.getElementById('bank-tab-title').textContent =
-      on ? (m.kind === 'vfx' ? 'VFX BANK' : 'SOUND BANK') : 'BANK';
+    document.getElementById('bank-tab-title').textContent = on
+      ? (m.kind === 'vfx' ? 'VFX BANK' : 'SOUND BANK') : 'BANK';
+    const libCount = countBanksOfKind(sub);
     document.getElementById('bank-tab-sub').textContent = on
-      ? `${m.bank || (p && p.name) || ''} · ${bankCues().length} cue(s)`
-      : 'open a vfxbank or soundbank asset';
-    document.getElementById('bank-tab-icon').textContent = on ? 'flare' : 'graphic_eq';
+      ? (sub === openKind
+          ? `${m.bank || (p && p.name) || ''} · ${bankCues().length} cue(s)`
+          : `${libCount} ${sub === 'sound' ? 'sound' : 'visual'} bank(s) in the library`)
+      : (libCount ? `${libCount} ${sub === 'sound' ? 'sound' : 'visual'} bank(s) in the library`
+                  : 'open a vfxbank or soundbank asset');
+    document.getElementById('bank-tab-icon').textContent =
+      sub === 'sound' ? 'graphic_eq' : 'flare';
     document.getElementById('bank-export-fmt').textContent = on ? (m.kind === 'vfx' ? 'JSON' : 'WAV') : '—';
-    if (!on) {
-      list.innerHTML = `<div class="font-mono text-[10px] text-zinc-500 px-2 py-6 text-center leading-relaxed">
-        No bank on stage.<br>Open a <span class="text-zinc-300">vfxbank</span> or
-        <span class="text-zinc-300">soundbank</span> asset — the tab selects itself.</div>`;
+    if (!on || sub !== openKind) {
+      renderBankLibraryList(sub, on && sub === openKind);
       renderFilterPills([]);
       return;
     }
@@ -180,6 +198,57 @@
         switchRightTab('bank');
       }
     }
+  }
+
+  /* ---- the sub-page toggle + the library list (2026.12.18-2) --------- */
+  function paintSubpageToggle(sub) {
+    const s = document.getElementById('bank-sub-sound');
+    const v = document.getElementById('bank-sub-visual');
+    if (!s || !v) return;
+    const set = (btn, active) => {
+      btn.className = active
+        ? 'px-2.5 py-1 rounded-full bg-white text-zinc-950 font-mono text-[9px] font-bold tactile-btn shrink-0'
+        : 'px-2.5 py-1 rounded-full bg-white/[0.08] hover:bg-white/[0.16] border border-white/15 text-zinc-200 font-mono text-[9px] font-bold tactile-btn shrink-0';
+    };
+    set(s, sub === 'sound');
+    set(v, sub === 'visual');
+  }
+
+  function bankProjectsOfKind(sub) {
+    const want = sub === 'sound' ? 'sfx' : 'vfx';
+    return Object.values(state.projects || {})
+      .filter(p => resolvedTrack(p) === want)
+      .sort((a, b) => a.name.localeCompare(b.name));
+  }
+
+  function countBanksOfKind(sub) { return bankProjectsOfKind(sub).length; }
+
+  function renderBankLibraryList(sub) {
+    const list = document.getElementById('bank-list');
+    if (!list) return;
+    const banks = bankProjectsOfKind(sub);
+    if (!banks.length) {
+      list.innerHTML = `<div class="font-mono text-[10px] text-zinc-500 px-2 py-6 text-center leading-relaxed">
+        No ${sub === 'sound' ? 'sound bank' : 'vfx bank'} in the library yet.<br>
+        Create one — <span class="text-zinc-300">${sub === 'sound' ? 'soundbank' : 'vfxbank'}</span> —
+        and it plays right here, no host model needed.</div>`;
+      return;
+    }
+    list.innerHTML = banks.map(b => `
+      <button data-bk-open="${escapeHtml(b.id)}" class="w-full text-left rounded-xl bg-black/40 hover:bg-black/60 border border-white/[0.07] hover:border-white/20 px-2.5 py-2 flex items-center gap-2 tactile-btn">
+        <span class="material-symbols-outlined text-[14px] ${sub === 'sound' ? 'text-sky-300' : 'text-amber-300'} shrink-0">${sub === 'sound' ? 'graphic_eq' : 'flare'}</span>
+        <span class="min-w-0 flex-1 flex flex-col">
+          <span class="font-mono text-[10.5px] text-zinc-100 truncate">${escapeHtml(b.name)}</span>
+          <span class="font-mono text-[8.5px] text-zinc-500 truncate">${escapeHtml(resolvedTrack(b))} · ${escapeHtml(String(b.track))} track · click to open</span>
+        </span>
+        <span class="material-symbols-outlined text-[13px] text-zinc-500 shrink-0">chevron_right</span>
+      </button>`).join('');
+    list.querySelectorAll('[data-bk-open]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const pid = btn.getAttribute('data-bk-open');
+        if (typeof openAsset === 'function') openAsset(pid);
+      });
+    });
   }
 
   /* ---- the showcase row ------------------------------------------------ */
@@ -377,13 +446,29 @@
 
   /* ---- THE HEADER BUTTONS -------------------------------------------- */
   function wireBankHeader() {
+    // (2026.12.18-2) the sub-page toggle: SOUND <-> VISUAL
+    const subSound = document.getElementById('bank-sub-sound');
+    const subVisual = document.getElementById('bank-sub-visual');
+    [subSound, subVisual].forEach(btn => {
+      if (btn && !btn._wired) {
+        btn._wired = true;
+        btn.addEventListener('click', () => {
+          BANK_STATE.subpage = btn.id === 'bank-sub-sound' ? 'sound' : 'visual';
+          renderBankTab();
+        });
+      }
+    });
     const playAll = document.getElementById('bank-play-all');
     if (playAll && !playAll._wired) {
       playAll._wired = true;
       playAll.addEventListener('click', () => {
         const cues = bankCues().filter(c =>
           BANK_STATE.filter === 'ALL' || c.name.startsWith(BANK_STATE.filter));
-        if (!cues.length) return;
+        if (!cues.length) {
+          // (2026.12.18-2) a silent no-op reads as "doesn't work at all"
+          toast('NOTHING TO PLAY', 'No cues in this bank match the filter.', 'warn');
+          return;
+        }
         let t = 0;
         cues.forEach(c => {
           setTimeout(() => fireCue(c, cueAnchor()), t * 1000);
@@ -453,11 +538,22 @@
   function populateHostPicker() {
     const hostSel = document.getElementById('bank-tp-host');
     if (!hostSel) return;
+    const m = state.mesh || {};
     const models = Object.values(state.projects || {})
       .filter(p => resolvedTrack(p) === 'model' || resolvedTrack(p) === 'prop')
       .sort((a, b) => a.name.localeCompare(b.name));
-    hostSel.innerHTML = `<option value="">(origin gizmo)</option>` + models.map(p =>
-      `<option value="${escapeHtml(p.id)}" ${p.id === BANK_STATE.hostPid ? 'selected' : ''}>${escapeHtml(p.name)}</option>`).join('');
+    // (2026.12.18-2) THE HOST PICKER LEADS WITH THE SHOWCASE. The list used
+    // to be an alphabetical dump of every model in the workspace ("the
+    // selection of the model is given through the entire list of models
+    // - it's just not a good design"). The bank's own showcase host now
+    // leads, badged, and the first option says the truth: no host, the
+    // bank still plays.
+    const showId = m.exampleProjectId || '';
+    const ranked = models.slice().sort((a, b) =>
+      ((a.id === showId ? -1 : 0) - (b.id === showId ? -1 : 0))
+      || a.name.localeCompare(b.name));
+    hostSel.innerHTML = `<option value="">(no host — the bank plays standalone)</option>` + ranked.map(p =>
+      `<option value="${escapeHtml(p.id)}" ${p.id === BANK_STATE.hostPid ? 'selected' : ''}>${escapeHtml(p.name)}${p.id === showId ? ' · showcase' : ''}</option>`).join('');
     if (!hostSel._wired) {
       hostSel._wired = true;
       hostSel.addEventListener('change', async () => {
@@ -581,14 +677,67 @@
     }
   }
 
+  /* ---- the modelless demo (2026.12.18-2) ------------------------------ */
+  function startModellessDemo() {
+    // PLAY without a host rig: the cue list runs on the transport's own
+    // clock - each cue at its scheduled beat, LOOP repeats the schedule,
+    // the speed slider paces it - through the same fireCue/cueAnchor
+    // door the cards use. This is the SFX/VFX "runs individually" floor.
+    const cues = bankCues().filter(c =>
+      BANK_STATE.filter === 'ALL' || c.name.startsWith(BANK_STATE.filter));
+    if (!cues.length) {
+      toast('NOTHING TO PLAY', 'This bank has no cues yet.', 'warn');
+      return;
+    }
+    BANK_STATE.playing = true;
+    BANK_STATE.demoT = 0;
+    BANK_STATE._mlFired = 0;
+    const btn = document.getElementById('bank-tp-play');
+    if (btn) btn.querySelector('span').textContent = 'pause';
+    let t = 0;
+    const sched = cues.map(c => {
+      const at = t;
+      t += Math.max((c.seconds || 0.2) + 0.12, 0.4) / Math.max(0.25, BANK_STATE.speed);
+      return { at, c };
+    });
+    const total = t;
+    BANK_STATE.demoLastTs = 0;
+    const tick = (ts) => {
+      if (!BANK_STATE.playing) return;
+      const dt = Math.min(0.05, ((ts - (BANK_STATE.demoLastTs || ts)) / 1000) || 0.016);
+      BANK_STATE.demoLastTs = ts;
+      BANK_STATE.demoT += dt;
+      if (BANK_STATE.demoT >= total) {
+        if (BANK_STATE.loop) { BANK_STATE.demoT = 0; BANK_STATE._mlFired = 0; }
+        else { stopDemo(); return; }
+      }
+      while (BANK_STATE._mlFired < sched.length
+             && sched[BANK_STATE._mlFired].at <= BANK_STATE.demoT) {
+        fireCue(sched[BANK_STATE._mlFired].c, cueAnchor());
+        BANK_STATE._mlFired++;
+      }
+      BANK_STATE.demoRaf = requestAnimationFrame(tick);
+    };
+    BANK_STATE.demoRaf = requestAnimationFrame(tick);
+    toast('BANK PLAYING',
+      `${cues.length} cue(s) · ${total.toFixed(1)}s · no host needed${BANK_STATE.loop ? ' · looping' : ''}`, 'ok');
+  }
+
   function startDemo() {
     const host = window.__bankHost;
     if (!host || !BANK_STATE.anim) {
-      toast('NO SHOWCASE CLIP', 'Pick a host model and a clip in the transport — the bank plays on that rig.', 'warn');
+      // (2026.12.18-2) A BANK RUNS BY ITSELF. This guard used to refuse
+      // playback outright - "it requires a model to do the sound effect,
+      // it is intolerable" - so an un-hosted bank could not be played
+      // from the transport at all. The fallback plays the cue list on
+      // the transport's own clock (loop and speed honoured), through the
+      // same fireCue/cueAnchor path the cards use. A showcase host stays
+      // the richer demo; it is no longer the entry fee.
+      startModellessDemo();
       return;
     }
     const clip = (host.payload.animations || {})[BANK_STATE.anim];
-    if (!clip) { toast('CLIP MISSING', 'That clip is not on the host model.', 'warn'); return; }
+    if (!clip) { startModellessDemo(); return; }
     BANK_STATE.playing = true;
     BANK_STATE.demoT = 0;
     BANK_STATE.firedEvents = {};
@@ -608,7 +757,15 @@
       BANK_STATE.demoT += dt * BANK_STATE.speed;
       const dur = Math.max(0.01, clip.duration || 0.5);
       if (BANK_STATE.demoT >= dur) {
-        if (BANK_STATE.loop) { BANK_STATE.demoT = 0; BANK_STATE.firedEvents = {}; }
+        if (BANK_STATE.loop) {
+          // (2026.12.18-2) BOUNDARY EVENTS. The wrap reset demoT before
+          // the crossing check below ran, so an event scheduled exactly
+          // at the clip's duration never fired - the demo looped forever
+          // eating its own finale. Fire what the pass is still owed,
+          // THEN wrap.
+          if (BANK_STATE.triggerOnEvent) fireDemoEvents(dur);
+          BANK_STATE.demoT = 0; BANK_STATE.firedEvents = {};
+        }
         else { stopDemo(); poseClip(); return; }
       }
       const at = BANK_STATE.demoT;
@@ -631,19 +788,23 @@
                            sub.userData.basePos.z + pos[2]);
       });
       // fire the events this bank owns as the clip crosses them
-      if (BANK_STATE.triggerOnEvent) {
-        for (const ev of (clip.events || [])) {
-          const et = parseFloat(ev.t) || 0;
-          if (et <= at && !BANK_STATE.firedEvents[et + ':' + (ev.name || '') + ':' + et]) {
-            BANK_STATE.firedEvents[et + ':' + (ev.name || '') + ':' + et] = true;
-            const fxName = (ev.params && ev.params.fx) || (ev.type === 'fx' ? ev.name : '');
-            const sfxName = (ev.params && ev.params.sfx) || (ev.type === 'sfx' ? ev.name : '');
-            if (fxName && cueByName[fxName]) fireCue(cueByName[fxName], cueAnchor());
-            else if (sfxName && cueByName[sfxName]) fireCue(cueByName[sfxName], cueAnchor());
-          }
+      if (BANK_STATE.triggerOnEvent) fireDemoEvents(at);
+      BANK_STATE.demoRaf = requestAnimationFrame(tick);
+    };
+    // (2026.12.18-2) the crossing test, factored out so the loop wrap can
+    // fire the pass's last boundary events before it resets the clock.
+    const fireDemoEvents = (at) => {
+      for (const ev of (clip.events || [])) {
+        const et = parseFloat(ev.t) || 0;
+        const key = et + ':' + (ev.name || '') + ':' + (ev.type || '');
+        if (et <= at && !BANK_STATE.firedEvents[key]) {
+          BANK_STATE.firedEvents[key] = true;
+          const fxName = (ev.params && ev.params.fx) || (ev.type === 'fx' ? ev.name : '');
+          const sfxName = (ev.params && ev.params.sfx) || (ev.type === 'sfx' ? ev.name : '');
+          if (fxName && cueByName[fxName]) fireCue(cueByName[fxName], cueAnchor());
+          else if (sfxName && cueByName[sfxName]) fireCue(cueByName[sfxName], cueAnchor());
         }
       }
-      BANK_STATE.demoRaf = requestAnimationFrame(tick);
     };
     const poseClip = () => {};    // rest pose restore is the next asset's job
     BANK_STATE.demoLastTs = 0;

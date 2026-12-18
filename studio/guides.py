@@ -304,17 +304,27 @@ STRUCTURE_GRAMMAR = """THE STRUCTURE GRAMMAR - write volumes, never cells
       windows in one line.
 
   fill (x0,y0,z0) (x1,y1,z1) material=<alias> [form=<form>] [ori=<n>] [hollow=true]
+        [facing=<compass>] [axis=<x|y|z>] [flip=true]
       A solid or hollow block of cells. Roofs, platforms, plinths, buttresses.
+      The orientation keys mean the same as on place=.
 
   colonnade (x,y,z) to=(x,y,z) material=<alias> [form=column] [every=<n>] [height=<n>]
       Evenly spaced uprights between two points.
 
   stairs (x,y,z) to=(x,y,z) material=<alias> [facing=<north|east|south|west>]
-      A run of stair cells climbing from one point to another.
+        [flip=true]
+      A run of stair cells climbing from one point to another. facing= is
+      semantic: the high edge points that way and the stair stays UPRIGHT
+      (facing=east is ori 6, never the vertical flip the old map handed
+      out). flip=true inverts the run - a descending stair.
 
   place (x,y,z) form=<form> material=<alias> [ori=<n>] [clad=<alias>]
         [cladmask=+X,-Z] [damage=0..3]
-      One cell, when nothing else fits.
+        [facing=<compass>] [axis=<x|y|z>] [flip=true]
+      One cell, when nothing else fits. facing=/axis=/flip= say what the
+      orientation MEANS (which way the high side points, which way a beam
+      lies, upside-down) instead of a wire index; a numeric ori= keeps its
+      frozen meaning and the two never mix.
 
   collapse <roof|walls|all> amount=0..1 [seed=<n>]
   rubble   amount=0..1 [material=<alias>] [y=<n>]

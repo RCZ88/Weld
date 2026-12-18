@@ -93,12 +93,17 @@
     let root = document.getElementById('error-center');
     if (root) return root;
 
-    /* the launcher: always reachable, red when unseen errors wait */
+    /* the launcher: always reachable, red when errors wait.
+     * (2026.12.17-4) THE ONE ERRORS PILL. This used to be one of THREE
+     * error indicators on the top bar. It is the only one now, and it
+     * counts every scope: RUNTIME entries (this file) + LIBRARY failing
+     * head revisions (ERRS, 71-errors-badge.js). The ASSET scope stays
+     * with the asset - the status pill beside its name. */
     const pill = document.createElement('button');
     pill.id = 'error-center-btn';
-    pill.className = 'hidden items-center gap-1.5 px-2.5 py-1 rounded-full bg-white/[0.06] hover:bg-white/[0.14] border border-white/15 font-mono text-[11px] font-bold text-zinc-300 tactile-btn shrink-0';
-    pill.title = 'ERROR CENTER - every error this studio reported, kept until you dismiss it. Copy it, jump back to where it happened, or paste the fix.';
-    pill.innerHTML = '<span class="material-symbols-outlined text-[13px]">bug_report</span>'
+    pill.className = 'hidden items-center gap-1.5 px-2.5 py-1 rounded-full bg-red-500/15 hover:bg-red-500/25 border border-red-400/40 font-mono text-[11px] font-bold text-red-200 tactile-btn shrink-0';
+    pill.title = 'ERRORS — every scope, one drawer: runtime failures, failing head revisions (the library), and the open asset\'s compile problems. Copy any of them for your AI.';
+    pill.innerHTML = '<span class="material-symbols-outlined text-[13px]">error</span>'
       + '<span id="error-center-count">0</span>'
       + '<span class="hidden min-[1600px]:inline text-[9.5px] font-semibold opacity-80">ERRORS</span>';
     pill.addEventListener('click', () => errorCenter.toggle());
@@ -215,6 +220,120 @@
       </div>`;
   }
 
+  /* ===================================================================
+   * (2026.12.17-4) THE SCOPED SECTIONS - LIBRARY and THIS ASSET.
+   * The runtime journal below is one scope of three; these are the
+   * other two, each with the doors its errors are fixed through. The
+   * markup leans on the census (ERRS, 71-errors-badge.js) and the open
+   * asset's own commit - nothing is re-fetched here.
+   * =================================================================== */
+  function ecActiveCommit() {
+    try {
+      const p = getActiveProject();
+      if (!p) return null;
+      return (p.commits || []).find(x => x.id === p.activeCommit) || null;
+    } catch { return null; }
+  }
+
+  function ecScopedSectionsHtml() {
+    let html = '';
+    /* --- LIBRARY: failing head revisions, per folder, fixable ------- */
+    const lib = (typeof ERRS !== 'undefined' && ERRS && ERRS.total > 0) ? ERRS : null;
+    if (lib) {
+      const folderRows = (lib.folders || []).slice(0, 8).map(f => `
+        <div class="flex items-center gap-2 px-2 py-1 rounded-lg bg-black/30 border border-white/[0.05] min-w-0">
+          <span class="material-symbols-outlined text-[11px] text-zinc-500 shrink-0">folder</span>
+          <span class="font-mono text-[9px] text-zinc-300 truncate flex-1" title="${escapeHtml(f.folder)}">${escapeHtml(f.folder)}</span>
+          <span class="font-mono text-[8px] text-zinc-600 shrink-0">${f.assets} asset(s)</span>
+          <span class="font-mono text-[9px] font-bold text-red-300 shrink-0">${f.errors} err</span>
+          <button data-ec-fixfolder="${escapeHtml(f.folder === '(unfiled)' ? '' : f.folder)}" class="ec-act" title="One repair prompt for every broken asset in this folder">FIX FOLDER</button>
+        </div>`).join('');
+      const assetRows = (lib.assets || []).slice(0, 10).map(a => `
+        <div class="flex items-center gap-2 px-2 py-1 rounded-lg bg-black/20 border border-white/[0.04] min-w-0">
+          <button data-ec-errs-open="${escapeHtml(a.id)}" class="font-mono text-[9px] text-zinc-200 hover:text-white truncate flex-1 text-left tactile-btn" title="Open this asset where its report lives">${escapeHtml(a.name)}</button>
+          <span class="font-mono text-[8px] text-zinc-600 shrink-0">${escapeHtml(a.folder || 'unfiled')} · ${escapeHtml(a.track)}</span>
+          <span class="font-mono text-[9px] font-bold ${a.errors > 2 ? 'text-red-300' : 'text-amber-300'} shrink-0">${a.errors} err</span>
+        </div>`).join('');
+      html += `
+        <div class="ec-scope-sec">
+          <div class="flex items-center gap-1.5 flex-wrap">
+            <span class="material-symbols-outlined text-[13px] text-red-300">domain_disabled</span>
+            <span class="font-mono text-[10px] font-bold text-zinc-100">LIBRARY</span>
+            <span class="font-mono text-[8.5px] text-zinc-500">${lib.total} failing head revision(s) · ${(lib.assets || []).length} asset(s) · the red dot on the project button is this</span>
+            <div class="flex-1"></div>
+            <button data-ec-copylist class="ec-act" title="Copy every broken asset with its count - the handover without a round">COPY THE LIST</button>
+            <button data-ec-fixall class="ec-act ec-act-main" title="One repair prompt for every broken asset in the studio">FIX EVERYTHING</button>
+          </div>
+          ${folderRows ? `<div class="flex flex-col gap-0.5 mt-1">${folderRows}</div>` : ''}
+          ${assetRows ? `<div class="flex flex-col gap-0.5 mt-0.5">${assetRows}</div>` : ''}
+          ${(lib.assets || []).length > 10 ? `<div class="font-mono text-[8px] text-zinc-600 px-1 pt-0.5">…and ${(lib.assets || []).length - 10} more. FIX EVERYTHING compiles them all into rounds.</div>` : ''}
+        </div>`;
+    }
+    /* --- THIS ASSET: the open asset's own compile problems ---------- */
+    const c = ecActiveCommit();
+    if (c && c.errors) {
+      const lines = String(c.report || '').split('\n')
+        .filter(l => /error/i.test(l)).slice(0, 5);
+      const p = getActiveProject();
+      html += `
+        <div class="ec-scope-sec">
+          <div class="flex items-center gap-1.5 flex-wrap">
+            <span class="material-symbols-outlined text-[13px] text-red-300">error</span>
+            <span class="font-mono text-[10px] font-bold text-zinc-100">THIS ASSET</span>
+            <span class="font-mono text-[8.5px] text-zinc-500 truncate">${escapeHtml(p ? p.name : '')} · ${c.errors} error(s) in the head revision · the red pill beside its name is this</span>
+            <div class="flex-1"></div>
+            <button data-ec-asset-copy class="ec-act" title="Copy this asset's error lines - the same lines the repair prompt is built from">COPY PROBLEMS</button>
+            <button data-ec-asset-report class="ec-act" title="Open the REPORT tab - the full compiler output">GO TO REPORT</button>
+          </div>
+          ${lines.length ? `<div class="ec-detail mt-1">${escapeHtml(lines.join('\n'))}</div>` : ''}
+        </div>`;
+    }
+    return html;
+  }
+
+  function ecWireScopedSections() {
+    const body = document.getElementById('ec-body');
+    if (!body) return;
+    body.querySelectorAll('[data-ec-fixfolder]').forEach(b =>
+      b.addEventListener('click', () => { errorCenter.minimize(); bwOpen('fix', b.dataset.ecFixfolder || ''); }));
+    body.querySelectorAll('[data-ec-fixall]').forEach(b =>
+      b.addEventListener('click', () => { errorCenter.minimize(); bwOpen('fix', ''); }));
+    body.querySelectorAll('[data-ec-errs-open]').forEach(b =>
+      b.addEventListener('click', async () => { errorCenter.minimize(); await openAsset(b.dataset.ecErrsOpen); }));
+    const cl = body.querySelector('[data-ec-copylist]');
+    if (cl) cl.addEventListener('click', async () => {
+      try {
+        const lib = (typeof ERRS !== 'undefined') ? ERRS : { assets: [], folders: [], total: 0 };
+        const assets = (lib.assets || []).filter(b => b.errors > 0);
+        const lines = assets.map(b =>
+          `${b.name} (${(b.track || '?').toUpperCase()} · ${b.errors} error${b.errors === 1 ? '' : 's'}${b.folder ? ' · ' + b.folder + '/' : ''})`);
+        await copyTextRobust([
+          `DESIGNBRIDGE STUDIO - ${lib.total || assets.length} error(s) across ${assets.length} asset(s), ${(lib.folders || []).length} folder(s)`,
+          ...lines,
+        ].join('\n'));
+        copyResultToast('clipboard', 'PROBLEMS LIST COPIED', `${assets.length} asset(s) with errors - paste it wherever it needs to go.`);
+      } catch (err) { toast('COPY FAILED', err.message, 'err'); }
+    });
+    const ac = body.querySelector('[data-ec-asset-copy]');
+    if (ac) ac.addEventListener('click', async () => {
+      const c = ecActiveCommit();
+      if (!c) return;
+      const lines = String(c.report || '').split('\n').filter(l => /error/i.test(l));
+      try {
+        await copyTextRobust([
+          `DESIGNBRIDGE STUDIO - the open asset's compile problems (${c.errors} error(s)):`,
+          ...lines,
+        ].join('\n'));
+        copyResultToast('clipboard', 'PROBLEMS COPIED', `${lines.length} error line(s) - paste them to your AI.`);
+      } catch (err) { toast('COPY FAILED', err.message, 'err'); }
+    });
+    const ar = body.querySelector('[data-ec-asset-report]');
+    if (ar) ar.addEventListener('click', () => {
+      errorCenter.minimize();
+      try { switchRightTab('report'); } catch {}
+    });
+  }
+
   function ecPaint() {
     const root = document.getElementById('error-center');
     if (!root) return;
@@ -234,13 +353,21 @@
     if (lc) lc.textContent = ecState.view === 'live'
       ? `${ecState.entries.length} LIVE` : `${ecState.history.length} KEPT`;
     const rows = ecVisible();
-    body.innerHTML = rows.length
+    // (2026.12.17-4) THE SCOPED SECTIONS, above the runtime journal -
+    // "the project error needs to be put at the project stuff and so
+    // on": LIBRARY (failing head revisions, per folder and per asset,
+    // with the fix rounds) and THIS ASSET (the open asset's own compile
+    // problems, with the copy door). Live view only - HISTORY is the
+    // runtime journal's own past.
+    const sections = ecState.view === 'live' ? (ecScopedSectionsHtml() || '') : '';
+    body.innerHTML = sections + (rows.length
       ? rows.map((e, i) => ecEntryHtml(e, ecState.entries.indexOf(e) >= 0 && ecState.view === 'live'
           ? ecState.entries.indexOf(e) : i)).join('')
-      : `<div class="ec-empty">
+      : (sections ? '' : `<div class="ec-empty">
            <span class="material-symbols-outlined text-[20px] text-zinc-700">verified</span>
            <div class="font-mono text-[10px] text-zinc-500">${ecState.view === 'live' ? 'No live errors. Everything dismissed is in HISTORY.' : 'Nothing in the history yet.'}</div>
-         </div>`;
+         </div>`));
+    ecWireScopedSections();
     body.querySelectorAll('[data-ec-copy]').forEach(b => b.addEventListener('click', async () => {
       const e = ecState.view === 'live' ? ecState.entries[Number(b.dataset.ecCopy)]
                                         : ecState.history[Number(b.dataset.ecCopy)];
@@ -296,11 +423,18 @@
   function ecPaintBadge() {
     const pill = document.getElementById('error-center-btn');
     if (!pill) return;
-    const n = ecState.entries.length;
+    // (2026.12.17-4) ONE COUNT, EVERY SCOPE: runtime entries (live, this
+    // file) + the library's failing head revisions (ERRS census). The
+    // title breaks the number down so the pill never has to.
+    const lib = (typeof ERRS !== 'undefined' && ERRS && ERRS.total > 0) ? ERRS.total : 0;
+    const n = ecState.entries.length + lib;
     pill.classList.toggle('hidden', n === 0);
     pill.classList.toggle('flex', n > 0);
     const c = document.getElementById('error-center-count');
     if (c) c.textContent = String(n);
+    pill.title = n === 0
+      ? 'ERRORS — every scope, one drawer: runtime failures, failing head revisions (the library), and the open asset\'s compile problems.'
+      : `${n} error(s) — ${ecState.entries.length} runtime · ${lib} library. Click: every scope, every fix door.`;
     pill.className = pill.className
       .replace(/bg-(red|white)\/\[?\.?[0-9]+\]?/, n > 0 ? 'bg-red-500/15' : 'bg-white/[0.06]')
       .replace(/text-(red|zinc)-[0-9]+/, n > 0 ? 'text-red-200' : 'text-zinc-300')
@@ -345,6 +479,9 @@
     open() {
       const root = ecDom();
       root.classList.add('ec-open');
+      // (2026.12.17-4) the LIBRARY section reads the census - force a
+      // fresh one so the drawer never opens on a 12s-old number.
+      if (typeof refreshErrorsBadge === 'function') { try { refreshErrorsBadge(true); } catch {} }
       errorCenter.paint();
     },
     minimize() {
@@ -353,7 +490,9 @@
     },
     toggle() {
       const root = ecDom();
+      const opening = !root.classList.contains('ec-open');
       root.classList.toggle('ec-open');
+      if (opening && typeof refreshErrorsBadge === 'function') { try { refreshErrorsBadge(true); } catch {} }
       errorCenter.paint();
     },
     paint() { ecPaint(); ecPaintBadge(); },
@@ -416,5 +555,12 @@
     };
   }
 
-  /* First paint (restored entries from a previous session show up). */
+  /* First paint (restored entries from a previous session show up).
+   * (2026.12.17-4) ecDom() runs NOW, not on first open: the ONE errors
+   * pill has to exist in the header before any error lands, because the
+   * library census (71-errors-badge.js) paints it through paint() - a
+   * lazily-created pill would leave a failing library invisible until
+   * some runtime error happened to create it. The drawer itself stays
+   * closed (it only opens with .ec-open). */
+  ecDom();
   errorCenter.paint();

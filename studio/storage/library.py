@@ -68,23 +68,44 @@ class LibraryMixin:
                 kind = ""
             if kind == "sfx":
                 try:
-                    from studio.soundbank import parse_soundbank
+                    from studio.soundbank import parse_soundbank, group_payload
                     from designbridge import sfx_resolved
                     doc = parse_soundbank(dsl)
                     for nm, d in (doc.sfx or {}).items():
                         out["sfx"].setdefault(nm, {
                             "def": sfx_resolved(d), "bank": proj.get("name") or pid,
                             "projectId": pid, "commitId": head.get("id") or ""})
+                    # (2026.12.17-2) the sfx groups, same as the fx ones
+                    # above: a model event's sfx=<group> is a real cue.
+                    for gname, g in (group_payload(doc) or {}).items():
+                        out["sfx"].setdefault(gname, {
+                            "def": {"kind": "group", "layers": g.get("layers") or [],
+                                    "seconds": g.get("seconds") or 0},
+                            "bank": proj.get("name") or pid,
+                            "projectId": pid, "commitId": head.get("id") or ""})
                 except Exception:
                     pass
             elif kind == "vfx":
                 try:
-                    from studio.vfxbank import parse_vfxbank
+                    from studio.vfxbank import parse_vfxbank, group_payload
                     from designbridge import fx_resolved
                     doc = parse_vfxbank(dsl)
                     for nm, d in (doc.fx or {}).items():
                         out["fx"].setdefault(nm, {
                             "def": fx_resolved(d), "bank": proj.get("name") or pid,
+                            "projectId": pid, "commitId": head.get("id") or ""})
+                    # (2026.12.17-2) GROUPS ARE CUES TOO. A model event may
+                    # fire a bank's compound group by name ("events fire
+                    # group names with fx=/sfx= like any other cue") - the
+                    # index has to carry them or the reference is an error.
+                    # The def is the group's own payload: kind=group with
+                    # the layers resolved (delay included), so the runtime
+                    # fires one cue and the milliseconds do the rest.
+                    for gname, g in (group_payload(doc) or {}).items():
+                        out["fx"].setdefault(gname, {
+                            "def": {"kind": "group", "layers": g.get("layers") or [],
+                                    "seconds": g.get("seconds") or 0},
+                            "bank": proj.get("name") or pid,
                             "projectId": pid, "commitId": head.get("id") or ""})
                 except Exception:
                     pass
@@ -179,14 +200,36 @@ class LibraryMixin:
                 " updated_at=excluded.updated_at",
                 (gid, name, doc,
                  (old["created_at"] if old else _now()) or _now(), _now()))
+        # (2026.12.17-1) captured + reversible: the previous group (or its
+        # absence) rides the undo op.
+        prev_row = self.capture_row("texgroups", "id", gid)
+        self.record_action(
+            "texgroup", f"texture group '{name}' saved ({len(textures)} texture(s))",
+            undo=self.restore_row_op("texgroups", prev_row)
+                if prev_row else self.delete_row_op("texgroups", "id", gid),
+            redo={"op": "restore_row", "table": "texgroups",
+                  "row": {"id": gid, "name": name, "group_json": doc,
+                          "created_at": (old["created_at"] if old else _now()) or _now(),
+                          "updated_at": _now()}},
+            meta={"group": name, "textures": textures})
         return {"ok": True, "id": gid, "groups": self.list_texgroups()}
 
     def delete_texgroup(self, payload: dict) -> dict:
         self._ensure_texgroups_table()
+        # (2026.12.17-1) captured + reversible.
+        key = (payload.get("id") or "").strip() or (payload.get("name") or "").strip()
+        prev_row = self.capture_row("texgroups", "id", key) \
+            or self.capture_row("texgroups", "name", key)
         with self._connect() as conn:
             conn.execute("DELETE FROM texgroups WHERE id=? OR name=?",
                          ((payload.get("id") or "").strip(),
                           (payload.get("name") or "").strip()))
+        self.record_action(
+            "texgroup", f"texture group '{(prev_row.get('name') or key)}' deleted",
+            undo=self.restore_row_op("texgroups", prev_row) if prev_row else None,
+            redo=self.delete_row_op("texgroups", "id",
+                                    prev_row.get("id") if prev_row else key),
+            meta={"group": key})
         return {"ok": True, "groups": self.list_texgroups()}
 
     # ------------------------------------------------------------------

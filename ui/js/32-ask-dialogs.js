@@ -113,6 +113,14 @@
     document.getElementById('ask-body').textContent = o.body || '';
     document.getElementById('ask-label').textContent = o.label || 'Name';
     document.getElementById('ask-help').textContent = o.help || '';
+    /* (2026.12.18-4) THE HELP LINE IS HOVER-ONLY NOW: the dialog card is
+     * a data-desc host and the help rides the hover pop (and a right-
+     * click locks it). No help -> no host attribute -> no pop. */
+    const _askCard = document.getElementById('ask-card');
+    if (_askCard) {
+      if (o.help) _askCard.setAttribute('data-desc', o.help);
+      else _askCard.removeAttribute('data-desc');
+    }
     const pre = document.getElementById('ask-prefix');
     pre.textContent = o.prefix || '';
     pre.classList.toggle('hidden', !o.prefix);
@@ -182,6 +190,8 @@
   function askConfirm(opts) {
     const o = opts || {};
     renderAskActions(o);
+    const _askCardC = document.getElementById('ask-card');
+    if (_askCardC) _askCardC.removeAttribute('data-desc');   // confirm bodies are the point
     document.getElementById('ask-icon').textContent = o.icon || (o.danger ? 'delete' : 'help');
     document.getElementById('ask-icon-wrap').className = 'w-7 h-7 rounded-lg flex items-center justify-center shrink-0 border '
       + (o.danger ? 'bg-red-500/15 border-red-400/30 text-red-300' : 'bg-white/10 border-white/20 text-zinc-100');

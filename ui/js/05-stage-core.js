@@ -223,6 +223,8 @@
     modelRadius = built.radius;
     modelCentreY = built.centreY;
     modelDims = built.dims || null;
+    // The measure's conversion follows the payload's own declared unit.
+    modelUnit = (payload && payload.units) || 'px';
     return built.grp;
   }
 
@@ -233,13 +235,37 @@
    *
    * When on, the asset wears its bounding box (the edge lines) plus three
    * dimension lines with tick ends - WIDTH along X, HEIGHT along Y, DEPTH
-   * along Z - each labelled in voxels AND metres (16 vox = 1 m), placed
-   * just outside the box so they never cover the model. Everything here is
-   * a helper (userData.helper), so exports and thumbnails are untouched.
+   * along Z - each labelled in the payload's OWN unit (cells for a
+   * structure, vox for a model/flora, mm for a prop) AND in metres
+   * through that unit's own conversion (2026.12.18-1: cells are metres,
+   * not 16-to-the-metre), placed just outside the box so they never
+   * cover the model. Everything here is a helper (userData.helper), so
+   * exports and thumbnails are untouched.
    * ===================================================================== */
-  let modelDims = null;        // {sx, sy, sz} in voxels, viewer axes
+  let modelDims = null;        // {sx, sy, sz} in the payload's own unit, viewer axes
   let showDims = false;        // the toggle (persisted with the view settings)
   let dimsGroup = null;
+  // (2026.12.18-1) THE SECOND /16. The stage divided every track's
+  // extents by 16, but only model/flora pixels are 16-to-the-metre: a
+  // structure's extents are CELLS and a cell IS a metre, a prop's are its
+  // own doc units (mm). The mesh payload declares its unit (the structure
+  // branch started declaring "cells" this round; models/flora say "px",
+  // a prop says its doc units), and this ONE table is the whole JS-side
+  // conversion - the same per-unit logic as the runbook's SIZES read -
+  // so the 16 exists exactly once in the JS chain.
+  const DIMS_PER_METRE = { cells: 1, m: 1, px: 16, vox: 16, mm: 1000 };
+  const DIMS_UNIT_LABEL = { cells: 'cells', m: 'm', px: 'vox', vox: 'vox', mm: 'mm' };
+  let modelUnit = 'px';        // the unit of the asset on stage (payload.units)
+  function dimsUnitLabel() { return DIMS_UNIT_LABEL[modelUnit] || modelUnit || 'vox'; }
+  function dimsMetres(n) {
+    if (!(modelUnit in DIMS_PER_METRE)) {
+      // Loud, never a silent approximation (rule 19): an exotic unit
+      // must not inherit px's conversion by mistake.
+      console.warn('MEASURE: unknown unit', modelUnit, '- metres not converted');
+      return null;
+    }
+    return n / DIMS_PER_METRE[modelUnit];
+  }
 
   function dimsLabelSprite(text, color) {
     // (2026.12.6-3) THE CANVAS IS THE PILL, SO THE SPRITE CAN'T DISTORT.
@@ -321,8 +347,11 @@
     helper.userData.helper = true;
     dimsGroup.add(helper);
 
-    const vox = n => `${Math.round(n)} vox`;
-    const met = n => `${(n / 16).toFixed(2)} m`;
+    const vox = n => `${Math.round(n)} ${dimsUnitLabel()}`;
+    const met = n => {
+      const m = dimsMetres(n);
+      return m === null ? '? m' : `${m.toFixed(2)} m`;
+    };
     const tick = (p, along) => dimsLine(
       [p[0] - along[0] * out * 0.5, p[1] - along[1] * out * 0.5, p[2] - along[2] * out * 0.5],
       [p[0] + along[0] * out * 0.5, p[1] + along[1] * out * 0.5, p[2] + along[2] * out * 0.5], C);
@@ -373,8 +402,12 @@
     syncSettings({ showDims });
     if (showDims && modelDims) {
       const { sx, sy, sz } = modelDims;
-      toast('MEASURE ON', `W ${Math.round(sx)} \u00d7 H ${Math.round(sy)} \u00d7 L ${Math.round(sz)} voxels`
-        + `  \u00b7  ${(sx / 16).toFixed(2)} \u00d7 ${(sy / 16).toFixed(2)} \u00d7 ${(sz / 16).toFixed(2)} m`, 'ok');
+      const mt = n => {
+        const m = dimsMetres(n);
+        return m === null ? '?' : m.toFixed(2);
+      };
+      toast('MEASURE ON', `W ${Math.round(sx)} \u00d7 H ${Math.round(sy)} \u00d7 L ${Math.round(sz)} ${dimsUnitLabel()}`
+        + `  \u00b7  ${mt(sx)} \u00d7 ${mt(sy)} \u00d7 ${mt(sz)} m`, 'ok');
     }
   }
   window.toggleDims = toggleDims;
@@ -683,13 +716,41 @@
           // the example's own fx/sfx ride with it, so events on it work
           if (ex.fx && !state.mesh.fx) state.mesh.fx = ex.fx;
           if (ex.sfx && !state.mesh.sfx) state.mesh.sfx = ex.sfx;
+          // (2026.12.18-2) THE STAGE SAYS WHAT IT IS SHOWING. A bank that
+          // names a showcase host renders THAT MODEL on the stage - by
+          // design - but nothing on the stage said so, which read as "it
+          // somehow renders as a model and I have no idea how". The chip
+          // names the bank and its host; cues anchor on the host.
+          paintBankStageBadge(payload, ex);
           return;
         }
       } catch (err) { /* fall through to the stand-in */ }
     }
     window.__bankHost = null;
+    paintBankStageBadge(payload, null);
     assetRoot.add(payload.kind === 'sfx'
       ? buildSfxTotem(payload) : buildVfxEmitter(payload));
+  }
+
+  /** (2026.12.18-2) The stage chip for a bank display: names the bank and,
+   * when a showcase host is loaded, WHY a model is on the stage. Lives at
+   * the stage's top edge, dies with the next stage build. */
+  function paintBankStageBadge(payload, host) {
+    const old = document.getElementById('bank-stage-badge');
+    if (old) old.remove();
+    const wrap = document.getElementById('stage-loading');
+    const hostEl = wrap && wrap.parentElement;
+    if (!hostEl) return;
+    const chip = document.createElement('div');
+    chip.id = 'bank-stage-badge';
+    chip.className = 'absolute top-2 left-1/2 -translate-x-1/2 z-10 px-2.5 py-1 rounded-full glass-pod-panel font-mono text-[9px] font-bold text-amber-200 pointer-events-none flex items-center gap-1.5';
+    const nm = (payload.bank || 'bank') + '';
+    chip.innerHTML = `<span class="material-symbols-outlined text-[11px]">${payload.kind === 'sfx' ? 'graphic_eq' : 'flare'}</span>`
+      + `${escapeHtml(nm.toUpperCase())} · ${payload.kind === 'sfx' ? 'SOUND' : 'VFX'} BANK`
+      + (host
+          ? ` · on the showcase host <span class="text-zinc-300">${escapeHtml(payload.example || '')}</span> — cues land on it`
+          : ` · plays standalone`);
+    hostEl.appendChild(chip);
   }
 
   function fitGrid() {
@@ -749,6 +810,8 @@
     window.__bankHost = null;      // (2026.12.16-7) the showcase host rig
     if (window.__bankStageRestore) { try { window.__bankStageRestore(); } catch {} }
     modelDims = null;          // the old asset's extents must not measure the new one
+    modelUnit = 'px';          // nor its unit outlive it
+    { const b = document.getElementById('bank-stage-badge'); if (b) b.remove(); }
     if (!p || !c) { stageBusy(false); renderOrthoBlueprints(); buildDimensions(); return; }
     stageBusy(true, resolvedTrack(p) === 'structure'
       ? `BUILDING ${p.name.toUpperCase()}…` : `LOADING ${p.name.toUpperCase()}…`);
@@ -786,6 +849,18 @@
     // rather than inside the 3D builder - a machine with no working WebGL
     // should still be able to see which clips a revision carries.
     syncClipPicker();
+    // (2026.12.18-2) THE DOCK FOLDS WITH THE MESH, NOT WITH THE RENDER.
+    // paintDockAnimState (15-render.js) runs inside renderAll - and the
+    // renderAll that opened this asset ran BEFORE the mesh landed, with
+    // state.mesh still null, so it folded the dock to the STATIC chip.
+    // Whether a LATER renderAll happened to repaint it was a race: on a
+    // fresh compile nothing did, and a clip-carrying model sat on stage
+    // AUTO-PLAYING (isPlaying starts true) with no play button, no
+    // scrubber and a STATIC chip - "the sound plays but there is no
+    // transport". The dock's anim awareness now repaints with the mesh
+    // itself, the one moment its input (state.mesh.animations) actually
+    // changes.
+    if (window.paintDockAnimState) { try { window.paintDockAnimState(); } catch {} }
 
     if (HAS3D) {
       // A driver or WebGL fault here must not take the Studio down with it:
@@ -798,6 +873,12 @@
           // example model or its own stand-in display.
           await buildBankDisplay(payload);
           if (stale()) { stageBusy(false); return; }
+          // (2026.12.18-2) The transport's host/attach/clip pickers read
+          // window.__bankHost, which the line above only just set - the
+          // first __renderBankUI ran BEFORE the host landed and hid the
+          // pickers empty, so the transport looked dead with a perfectly
+          // good showcase loaded. Re-render now that the host exists.
+          if (window.__renderBankUI) { try { window.__renderBankUI(); } catch {} }
         } else if (payload && payload.ok && payload.positions && payload.positions.length) {
           assetRoot.add(buildRealMesh(payload));
           // These walk assetRoot, so they run once the mesh is in it.
@@ -1031,7 +1112,22 @@
   function updatePlayIcon() {
     document.querySelector('#play-pause-btn .material-symbols-outlined').textContent = isPlaying ? 'pause' : 'play_arrow';
   }
-  document.getElementById('play-pause-btn').addEventListener('click', () => { isPlaying = !isPlaying; updatePlayIcon(); });
+  document.getElementById('play-pause-btn').addEventListener('click', () => {
+    // (2026.12.18-2) A ONE-SHOT CLIP REPLAYS. The clock clamps at the
+    // duration for loop=false clips, and this button was only a clock
+    // toggle - so after the first pass the play icon came back but the
+    // time stayed parked at the end and nothing ever moved again ("it
+    // just plays the animation but doesn't play the visual effects" -
+    // the events had all already crossed). Pressing play while parked at
+    // the end now rewinds to 0 first; looping clips are unaffected.
+    if (!isPlaying && animDuration > 0 && animTime >= animDuration - 1e-4) {
+      animTime = 0;
+      firedLog.length = 0;           // let the pass fire its events again
+      try { poseBones(); updateScrubberUI(); } catch {}
+    }
+    isPlaying = !isPlaying;
+    updatePlayIcon();
+  });
 
 
   document.getElementById('cam-lit').addEventListener('click', () => {
@@ -1410,6 +1506,151 @@
   /* A small read-only window onto the running viewport. Handy for inspecting
    * a rig from the browser console, and it gives the browser tests something
    * to assert on other than pixels. */
+  /* =====================================================================
+   * (2026.12.18-5) THE COMBO PLAYER - sequences of the asset's own
+   * clips as one named preset: step after step, each step with its own
+   * speed, an optional hold at its end, and the VFX + SFX it fires when
+   * it starts. jump -> fall -> land is one combo; the stage clock runs
+   * the whole chain, not just one clip.
+   *
+   * The tick lives in 09-stage-bar.js: it multiplies the clock by
+   * comboSpeedMult() while a combo plays, hands the frame to
+   * __comboHoldTick(dt) while a hold freezes the pose, and calls
+   * __comboAtClipEnd() when the playhead crosses the clip's end - the
+   * combo decides whether the next step starts or the sequence ends.
+   * Nothing about single-clip playback changes when no combo runs.
+   * ===================================================================== */
+  let comboPlay = null;          // {name, label, combo, step, holdLeft}
+  let comboStepSpeed = 1;
+
+  /** The one setter for "put this clip on the clock now" - the combo
+   *  player and the picker both land here, so the scrubber, the label,
+   *  the event markers and the pose can never disagree. */
+  function stagePlayClip(name) {
+    const clips = clipsOf();
+    if (!name || !clips[name]) return false;
+    activeClip = name;
+    animTime = 0;
+    animDuration = Math.max(0.01, clips[name].duration || 0);
+    isPlaying = true;
+    try { updatePlayIcon(); } catch {}
+    syncClipPicker();
+    updateScrubberUI();
+    poseBones();
+    renderEventMarkers();
+    return true;
+  }
+
+  /** A step's VFX + SFX fire the same door the clip events use, so the
+   *  log chips, the particles and the audio behave exactly alike. */
+  function comboFireStepEffects(step) {
+    if (!step || !window.VFX) return;
+    const ctx = { radius: modelRadius || 20, speed: animSpeed * comboStepSpeed };
+    if (step.vfx) {
+      try { VFX.fireEvent({ type: 'fx', name: String(step.vfx), params: {} }, ctx); } catch {}
+    }
+    if (step.sfx) {
+      try { VFX.fireEvent({ type: 'sfx', name: String(step.sfx), params: {} }, ctx); } catch {}
+    }
+  }
+
+  function comboStartStep(i) {
+    const cp = comboPlay;
+    if (!cp) return;
+    const step = cp.combo.steps[i];
+    if (!step) { comboStop(); return; }
+    cp.step = i;
+    cp.holdLeft = 0;
+    comboStepSpeed = Math.max(0.25, Math.min(2, +step.speed || 1));
+    if (!stagePlayClip(step.clip)) {
+      // The clip vanished under us (asset switch mid-combo): stop honestly.
+      comboStop();
+      return;
+    }
+    comboFireStepEffects(step);
+    comboPaintChip();
+  }
+
+  /** The next step, the loop wrap, or the stop - the one place that
+   *  decides what follows a finished step. */
+  function comboAdvance() {
+    const cp = comboPlay;
+    if (!cp) return false;
+    const step = cp.combo.steps[cp.step] || {};
+    const hold = Math.max(0, Math.min(3, +step.hold || 0));
+    if (hold > 0 && !cp.held) {          // freeze the pose for the beat
+      cp.holdLeft = hold;
+      cp.held = true;
+      return true;
+    }
+    cp.held = false;
+    cp.holdLeft = 0;
+    const next = cp.step + 1;
+    if (next < cp.combo.steps.length) { comboStartStep(next); return true; }
+    if (cp.combo.loop) { comboStartStep(0); return true; }
+    comboStop();
+    return true;
+  }
+
+  /** Start a combo by name from state.animCombos. */
+  function comboStart(name) {
+    const c = (state.animCombos || []).find(x => x.name === name);
+    if (!c || !(c.steps || []).length) return false;
+    comboPlay = { name: c.name, label: c.label || c.name, combo: c, step: 0, holdLeft: 0, held: false };
+    comboStartStep(0);
+    return true;
+  }
+
+  function comboStop() {
+    if (!comboPlay) return;
+    comboPlay = null;
+    comboStepSpeed = 1;
+    comboPaintChip();
+  }
+
+  /** True while a hold is freezing the clock (the tick skips advancing).
+   *  The pose stays where the clip ended; particles keep breathing. */
+  function comboHoldTick(dt) {
+    const cp = comboPlay;
+    if (!cp || !(cp.holdLeft > 0)) return false;
+    cp.holdLeft = Math.max(0, cp.holdLeft - dt);
+    if (cp.holdLeft <= 0) { cp.held = false; comboAdvance(); }
+    return true;
+  }
+
+  /** The clip-end hook: when a combo runs, the playhead crossing the
+   *  clip's end means the STEP ended - advance, loop or park. True says
+   *  the combo handled this frame's wrap; false lets the stock behaviour
+   *  (loop, one-shot park) run. */
+  function comboAtClipEnd() {
+    if (!comboPlay) return false;
+    comboAdvance();
+    return true;          // the wrap was ours even if the combo stopped
+  }
+
+  function comboSpeedMult() { return comboPlay ? comboStepSpeed : 1; }
+
+  /** The stage-bar chip: which combo plays, which step is live. */
+  function comboPaintChip() {
+    const chip = document.getElementById('combo-chip');
+    if (!chip) return;
+    const names = (state.animCombos || []);
+    const live = !!comboPlay;
+    chip.classList.toggle('hidden', !names.length && !live);
+    const lab = document.getElementById('combo-chip-label');
+    if (lab) {
+      lab.textContent = live
+        ? `${comboPlay.name} · ${comboPlay.step + 1}/${comboPlay.combo.steps.length}`
+        : `combo${names.length ? ' (' + names.length + ')' : ''}`;
+      lab.title = live
+        ? 'A sequence is playing - click to pick another, or stop it'
+        : 'Play a sequence of this asset\'s clips (a combo preset)';
+    }
+    chip.classList.toggle('border-emerald-400/50', live);
+    chip.classList.toggle('text-emerald-200', live);
+  }
+  window.comboPaintChip = comboPaintChip;
+
   window.__studio = {
     get clips() { return clipsOf(); },
     get clip() { return activeClip; },
@@ -1421,6 +1662,18 @@
      * layer without reading pixels: the events on the playing clip, the
      * fx definitions in the payload, and everything fired so far. */
     get events() { return eventsOfClip(); },
+    /* (2026.12.18-5) the combo player, for tests and console drivers. */
+    get combo() {
+      return comboPlay ? { name: comboPlay.name, label: comboPlay.label,
+        step: comboPlay.step, steps: comboPlay.combo.steps.length,
+        clip: comboPlay.combo.steps[comboPlay.step]
+          && comboPlay.combo.steps[comboPlay.step].clip,
+        holding: comboPlay.holdLeft > 0 } : null;
+    },
+    get combos() { return state.animCombos || []; },
+    comboStart(n) { return comboStart(n); },
+    comboStop() { comboStop(); return true; },
+    playClip(n) { return stagePlayClip(n); },
     get fx() { return (state.mesh && state.mesh.fx) || {}; },
     get fired() { return firedLog.slice(); },
     clearFx() { firedLog.length = 0; if (window.VFX) VFX.clear(); },
@@ -1560,7 +1813,10 @@
       }),
       askVisible: () => !document.getElementById('texlib-askai').classList.contains('hidden'),
       pasteVisible: () => !!document.getElementById('texlib-paste'),
-      batchPrompt: () => slotmapPromptFor(),
+      // (2026.12.18-4) mirrors the real door: the ask covers the asset
+      // picked in the library sheet (or the selection / open asset) -
+      // never the whole library by itself.
+      batchPrompt: () => slotmapPromptFor(texlibAsset ? [texlibAsset] : undefined),
       batchApply: (t) => apiCall('/api/slotmap/apply', {
         method: 'POST', body: JSON.stringify({ text: t }),
       }),

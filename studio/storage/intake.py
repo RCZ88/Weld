@@ -263,9 +263,21 @@ class IntakeMixin:
                 "SELECT * FROM commits WHERE project_id=? AND id=?", (pid, cid)).fetchone()
             if not row:
                 raise ValueError("No such revision")
+        # (2026.12.17-1) captured + reversible: the previous tag/note ride
+        # the undo op through the generic commit-row restore.
+        prev_row = {k: row[k] for k in row.keys()}
         self.rename_commit(pid, row["tag"],
                            tag or None,
                            None if note is None else str(note).strip())
+        self.record_action(
+            "asset.label", f"label on {row['tag']} of {pid}",
+            undo={"op": "restore_commit", "projectId": pid, "row": prev_row},
+            redo={"op": "restore_commit", "projectId": pid,
+                  "row": {**prev_row, **({"tag": tag} if tag else {}),
+                          **({"note": str(note).strip()} if note is not None else {})}},
+            project_ids=[pid],
+            meta={"commit": cid, "tag": tag, "note": note,
+                  "before": {"tag": row["tag"], "note": row["note"]}})
         try:
             self._write_project_manifest(pid)
         except Exception:

@@ -71,7 +71,11 @@
         title: 'Bind library textures onto many assets at once, by picture',
         badge: `${models.length} model(s)/prop(s)`,
         disabled: !models.length,
-        run: () => { setSelectMode(false); openBatchMapping(); } },
+        // (2026.12.17-3) The ticked set TRAVELS: the modal opens with
+        // exactly these models pre-ticked. (It used to open on a clean
+        // sheet - and setSelectMode(false) below wipes state.selection,
+        // so the selection was gone before the modal could read it.)
+        run: () => { setSelectMode(false); openBatchMapping(models); } },
       // (2026.12.6-2) FULL CUSTOMIZATION BATCH: one AI-authored JSON for
       // every configuration surface - the animation requirement each
       // SELECTED model must arrive with, plus texture bindings,

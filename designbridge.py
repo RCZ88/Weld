@@ -5396,8 +5396,11 @@ def prompt_sfx(brief, runnable=False):
     P.append("  Says which rig the bank belongs on, WHERE on the rig (a socket or")
     P.append("  bone), and WHICH CLIP demonstrates it - the studio's transport bar")
     P.append("  plays that clip and fires the bank's cues at its event frames.")
-    P.append("  Always include a showcase when a compatible model exists; a socket")
-    P.append("  or bone that model does not have is reported with the real list.")
+    P.append("  The showcase is OPTIONAL (2026.12.18-2): a bank without one")
+    P.append("  plays standalone - the studio's transport plays its cues with no")
+    P.append("  host at all. Name one only when the bank belongs on a specific")
+    P.append("  rig; a socket or bone that model does not have is reported with")
+    P.append("  the real list.")
     P.append("")
     P.append("COMPOUND GROUPS (2026.12.16-7) - a heavy impact is one cue, not three:")
     P.append("  group hit_arc_heavy")
@@ -5516,9 +5519,11 @@ def prompt_vfx(brief, runnable=False):
     P.append("  Says which rig the bank belongs on, WHERE on the rig (a socket or")
     P.append("  bone), and WHICH CLIP demonstrates it - the studio's VFX stage")
     P.append("  mounts that model and the transport bar plays the clip, firing the")
-    P.append("  bank's cues at its event frames. Always include a showcase when a")
-    P.append("  compatible model exists; a socket or bone that model does not have")
-    P.append("  is reported with the model's real list.")
+    P.append("  bank's cues at its event frames. The showcase is OPTIONAL")
+    P.append("  (2026.12.18-2): a bank without one plays standalone - the studio's")
+    P.append("  transport plays its cues with no host at all. Name one only when")
+    P.append("  the bank belongs on a specific rig; a socket or bone that model")
+    P.append("  does not have is reported with the model's real list.")
     P.append("")
     P.append("TWO NEW KINDS (2026.12.16-7) - the combat shapes beam and spark")
     P.append("  could never make:")
@@ -6098,6 +6103,47 @@ def report_any(kind, doc, width=40):
     return report(doc, width=width)
 
 
+def _bank_preview_png(kind, path):
+    """A procedural thumbnail for a bank asset (2026.12.18-2).
+
+    A sound bank is heard and a VFX bank is seen - neither has geometry,
+    so the lazy thumbnail route 404'd for them (and for structures), and
+    the library tree paid a console error per bank card. These are drawn,
+    not decorated: a decaying waveform for sound, a radial burst for
+    effects - the same 460x380 canvas every other kind renders into.
+    """
+    import math
+    W, H, S = 46, 38, 10
+    if kind == "sfx":
+        img = Image(W, H, (10, 14, 20, 255))
+        for x in range(W):
+            env = math.exp(-3.0 * x / W) * 0.85 + 0.15
+            amp = env * (H * 0.36)
+            h = int(abs(math.sin(x * 0.55)) * amp) + 1
+            cy = H // 2
+            for y in range(max(0, cy - h), min(H, cy + h + 1)):
+                img.put(x, y, (56, 189, 248, 255), blend=True)
+        img.scale_nn(S).save_png(path)
+        return path
+    img = Image(W, H, (16, 12, 8, 255))
+    cx, cy = W / 2, H / 2
+    for i in range(14):
+        ang = i * (2 * math.pi / 14) + (0.3 if i % 2 else 0)
+        r0, r1 = 4 + (i % 3), 10 + (i % 4) * 3
+        for step in range(int(r1)):
+            t = step / max(1, r1 - 1)
+            x = int(cx + math.cos(ang) * (r0 + t * (r1 - r0)))
+            y = int(cy + math.sin(ang) * (r0 + t * (r1 - r0)))
+            if 0 <= x < W and 0 <= y < H:
+                a = int(255 * (1 - t * 0.7))
+                img.put(x, y, (251, 191, 36, a), blend=True)
+    for y in range(4, 9):
+        for x in range(20, 27):
+            img.put(x, y, (254, 240, 138, 255), blend=True)
+    img.scale_nn(S).save_png(path)
+    return path
+
+
 def preview_any(kind, doc, path, big=10):
     """Write a real PNG preview for the Studio UI. Returns the path or None."""
     try:
@@ -6127,6 +6173,19 @@ def preview_any(kind, doc, path, big=10):
                 return None
             render_mesh_png(tris, 460, 380).save_png(path)
             return path
+        # (2026.12.18-2) THE BANKS AND THE STRUCTURES GET REAL THUMBS.
+        # Neither has parts, so both fell through to the prop branch below
+        # and returned None - the lazy thumbnail route 404'd and the tree
+        # paid a console error per card. structurebridge owns the
+        # structure renderer; the banks get the procedural icons.
+        if kind == "structure":
+            try:
+                import structurebridge as _sb
+                return _sb.preview_png(doc, path)
+            except Exception:
+                return None
+        if kind in ("sfx", "vfx"):
+            return _bank_preview_png(kind, path)
         # prop: render the merged mesh with a default colour
         tris = [(t, (150, 160, 175, 255)) for p in doc.parts if p.mesh for t in p.mesh.tris]
         if not tris:

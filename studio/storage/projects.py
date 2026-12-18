@@ -61,15 +61,30 @@ class ProjectMixin:
             raise ValueError(
                 f"{depth} levels deep - the limit is {self.MAX_FOLDER_DEPTH}. "
                 "Past that a tree is harder to read than a flat list.")
+        made = []
         with self._connect() as conn:
             # Every parent on the way down exists too, so a path typed in one
             # go does not leave gaps in the tree.
             segs = path.split("/")
             for i in range(len(segs)):
                 p = "/".join(segs[:i + 1])
+                cur = conn.execute("SELECT 1 FROM folders WHERE path=?", (p,)).fetchone()
+                if not cur:
+                    made.append(p)
                 conn.execute(
                     "INSERT OR IGNORE INTO folders (path, created_at) VALUES (?, ?)",
                     (p, now_iso()))
+        # (2026.12.17-1) captured + reversible: the exact folder rows this
+        # call CREATED ride the undo (pre-existing ones are left alone).
+        if made:
+            import datetime as _dt
+            self.record_action(
+                "folder", f"folder '{path}' created" +
+                (f" (+{len(made) - 1} parent(s))" if len(made) > 1 else ""),
+                undo={"op": "delete_folder_rows", "paths": made},
+                redo={"op": "restore_folder_rows",
+                      "rows": [{"path": pth, "created_at": now_iso()} for pth in made]},
+                meta={"path": path, "created": made})
         return self.get_bootstrap_state()
 
 
@@ -78,9 +93,23 @@ class ProjectMixin:
         """Forget a folder row. Assets filed under it are not touched - they
         keep their path, so the folder simply goes back to being derived."""
         path = normalize_folder(payload.get("path"))
+        # (2026.12.17-1) captured + reversible: the deleted rows ride the
+        # undo op (folders are not in RESTORABLE_TABLES on purpose - they
+        # have their own op so parents/children restore together).
+        import datetime as _dt
         with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM folders WHERE path=? OR path LIKE ?",
+                (path, path + "/%")).fetchall()
+            gone = [dict(r) for r in rows]
             conn.execute("DELETE FROM folders WHERE path=? OR path LIKE ?",
                          (path, path + "/%"))
+        self.record_action(
+            "folder", f"folder '{path}' deleted" +
+            (f" (+{len(gone) - 1} subfolder(s))" if len(gone) > 1 else ""),
+            undo={"op": "restore_folder_rows", "rows": gone} if gone else None,
+            redo={"op": "delete_folder_rows", "paths": [g["path"] for g in gone]},
+            meta={"path": path, "deleted": [g["path"] for g in gone]})
         return self.get_bootstrap_state()
 
 
@@ -124,14 +153,29 @@ class ProjectMixin:
                 (bid, name, kind, source, (payload.get("note") or "").strip(),
                  (payload.get("origin") or "").strip(), now_iso()),
             )
+        self.record_action(                                   # (2026.12.17-1)
+            "blockshape", f"block '{name}' saved to the library",
+            undo=self.delete_row_op("blocks", "id", bid),
+            redo={"op": "restore_row", "table": "blocks",
+                  "row": {"id": bid, "name": name, "kind": kind, "source": source,
+                          "note": (payload.get("note") or "").strip(),
+                          "origin": (payload.get("origin") or "").strip(),
+                          "created_at": now_iso()}},
+            meta={"block": name, "id": bid})
         return self.get_bootstrap_state()
 
 
 
     def delete_block(self, payload: dict) -> dict:
         bid = (payload.get("id") or "").strip()
+        prev_row = self.capture_row("blocks", "id", bid)     # (2026.12.17-1)
         with self._connect() as conn:
             conn.execute("DELETE FROM blocks WHERE id=?", (bid,))
+        self.record_action(
+            "blockshape", f"block '{(prev_row.get('name') or bid)}' removed",
+            undo=self.restore_row_op("blocks", prev_row) if prev_row else None,
+            redo=self.delete_row_op("blocks", "id", bid),
+            meta={"block": bid})
         return self.get_bootstrap_state()
 
 
@@ -196,6 +240,15 @@ class ProjectMixin:
             except Exception as exc:
                 results.append({"from": r["tag"], "to": "", "ok": False, "error": str(exc)})
 
+        # (2026.12.17-1) captured: promoted assets are reversible through
+        # their own create journal entries; the ledger row documents the
+        # promotion as the one action it was.
+        self.record_action(
+            "asset.promote",
+            f"promoted {len([r for r in results if r.get('to')])} revision(s) to assets",
+            project_ids=[r["to"] for r in results if r.get("to")],
+            meta={"promoted": results},
+            reversible_note="each promoted asset's create is its own undo step")
         self.update_settings({"activeProjectId": was_active})
         boot = self.get_bootstrap_state(
             full_ids=[r["to"] for r in results if r.get("to")])
@@ -216,6 +269,19 @@ class ProjectMixin:
         cids = [str(x) for x in (payload.get("commitIds") or []) if str(x).strip()]
         if not cids:
             raise ValueError("No revisions selected.")
+        # (2026.12.17-1) capture the rows BEFORE the delete so the whole
+        # deletion is one reversible action.
+        _prev_rows = []
+        try:
+            with self._connect() as conn:
+                for cid in cids:
+                    r = conn.execute(
+                        "SELECT * FROM commits WHERE project_id=? AND id=?",
+                        (pid, cid)).fetchone()
+                    if r:
+                        _prev_rows.append({k: r[k] for k in r.keys()})
+        except Exception:
+            _prev_rows = []
         results = []
         with self._connect() as conn:
             proj = conn.execute("SELECT * FROM projects WHERE id=?", (pid,)).fetchone()
@@ -268,6 +334,16 @@ class ProjectMixin:
             self._write_project_manifest(pid)
         except Exception:
             pass
+        # (2026.12.17-1) captured + reversible: the deleted revision rows
+        # ride the undo op; the head fallback is part of the same action.
+        self.record_action(
+            "asset.commit_delete",
+            f"deleted {len(_prev_rows)} revision(s) of {pid}",
+            undo={"op": "restore_commits", "rows": _prev_rows},
+            redo={"op": "drop_commits",
+                  "list": [{"projectId": pid, "commitId": c} for c in cids]},
+            project_ids=[pid],
+            meta={"deleted": cids, "tags": [r.get("tag") for r in _prev_rows]})
         boot = self.get_bootstrap_state(full_ids=[pid])
         boot["deleted"] = results
         return boot
@@ -279,9 +355,18 @@ class ProjectMixin:
         # (model "stalker"), so an unnamed asset gets a placeholder now and
         # adopts the real name from the document on first successful compile.
         raw_name = (payload.get("name") or "").strip()
-        track = (payload.get("track") or "model").lower()
+        # (2026.12.17-5) The default track is AUTO, not model. A caller
+        # that filed a document without naming its track used to get
+        # "model" stamped on it - so a structure-shaped tree (or a
+        # texture, a flora) sat on the model track, mislabelled in every
+        # filter and read. AUTO is the honest default: the track is read
+        # off the document's own first line, exactly as the intake, the
+        # vcs restore and the AUTO card already do. The starter document
+        # still needs a concrete grammar, so seed_kind falls back to the
+        # brief-text guess as before.
+        track = (payload.get("track") or "auto").lower()
         if track not in TRACK_KINDS and track != "auto":
-            track = "model"
+            track = "auto"
         # An AUTO asset still needs a concrete grammar for its starter
         # document; the brief decides which, and the asset stays AUTO.
         seed_kind = track if track in TRACK_KINDS else (
@@ -571,10 +656,23 @@ class ProjectMixin:
             c = conn.execute("SELECT * FROM commits WHERE project_id=? AND id=?", (project_id, commit_id)).fetchone()
             if not c:
                 raise ValueError("Commit not found")
+            prev = conn.execute("SELECT head_commit_id, active_branch FROM projects"
+                                " WHERE id=?", (project_id,)).fetchone()
+            prev = dict(prev) if prev else {}
             conn.execute(
                 "UPDATE projects SET active_branch=?, head_commit_id=?, updated_at=? WHERE id=?",
                 (c["branch"], c["id"], ts, project_id),
             )
+        # (2026.12.17-1) captured + reversible: the head pointer goes back.
+        self.record_action(
+            "asset.checkout",
+            f"checked out {c['tag']} of {project_id}",
+            undo={"op": "set_head", "projectId": project_id,
+                  "commitId": (prev or {}).get("head_commit_id") or ""},
+            redo={"op": "set_head", "projectId": project_id, "commitId": commit_id},
+            project_ids=[project_id],
+            meta={"project": project_id, "to": commit_id,
+                  "from": (prev or {}).get("head_commit_id")})
         self.update_settings({"activeProjectId": project_id})
         self._write_project_manifest(project_id)
         return self.get_bootstrap_state(full_ids=[project_id])
@@ -708,7 +806,9 @@ class ProjectMixin:
             raise ValueError("A project is a top-level folder, so it needs a root folder.")
         wid = (payload.get("id") or "").strip() or f"prj_{uuid.uuid4().hex[:8]}"
         with self._connect() as conn:
-            if conn.execute("SELECT id FROM workspaces WHERE id=?", (wid,)).fetchone():
+            replaced = bool(conn.execute("SELECT id FROM workspaces WHERE id=?",
+                                          (wid,)).fetchone())
+            if replaced:
                 conn.execute("UPDATE workspaces SET name=?, root=?, note=? WHERE id=?",
                              (name, root, payload.get("note") or "", wid))
             else:
@@ -716,6 +816,16 @@ class ProjectMixin:
                              " VALUES (?,?,?,?,?)",
                              (wid, name, root, payload.get("note") or "", now_iso()))
         self._remember_folder(root)      # the root exists even while empty
+        # (2026.12.17-1) captured + reversible.
+        prev_row = self.capture_row("workspaces", "id", wid)
+        self.record_action(
+            "workspace", f"workspace '{name}' saved" + (" (updated)" if replaced else ""),
+            undo=self.restore_row_op("workspaces", prev_row)
+                if prev_row else self.delete_row_op("workspaces", "id", wid),
+            redo={"op": "restore_row", "table": "workspaces",
+                  "row": {"id": wid, "name": name, "root": root,
+                          "note": payload.get("note") or "", "created_at": now_iso()}},
+            meta={"workspace": name, "root": root, "replaced": replaced})
         return {"ok": True, "id": wid, "workspaces": self.list_workspaces()}
 
 
@@ -723,8 +833,14 @@ class ProjectMixin:
     def delete_workspace(self, payload: dict) -> dict:
         """Forget the project. The folders and assets under it are untouched."""
         wid = (payload.get("id") or "").strip()
+        prev_row = self.capture_row("workspaces", "id", wid)  # (2026.12.17-1)
         with self._connect() as conn:
             conn.execute("DELETE FROM workspaces WHERE id=?", (wid,))
+        self.record_action(
+            "workspace", f"workspace '{(prev_row.get('name') or wid)}' deleted",
+            undo=self.restore_row_op("workspaces", prev_row) if prev_row else None,
+            redo=self.delete_row_op("workspaces", "id", wid),
+            meta={"workspace": wid})
         return {"ok": True, "workspaces": self.list_workspaces()}
 
 

@@ -13,6 +13,7 @@ the end-to-end path. Everything here fails loudly; nothing is advisory.
 """
 import json
 import os
+import re
 import subprocess
 import sys
 import time
@@ -132,9 +133,12 @@ def run_static_suite():
     section("static wiring")
     idx = open(os.path.join(ROOT, "ui", "index.html")).read()
     check("101 module registered", "ui/js/101-source-annotations.js" in idx, "")
-    check("build stamp bumped", "window.DB_BUILD = '2026.12.16-5'" in idx
-          or "window.DB_BUILD = '2026.12.16-6'" in idx
-          or "window.DB_BUILD = '2026.12.16-7'" in idx, "")
+    # (2026.12.17-3) The pin relaxed from a bounded list of builds to
+    # "at least this round": a regression floor must survive the builds
+    # that come after the round it verified.
+    _db = re.search(r"window\.DB_BUILD = '([^']+)'", idx)
+    check("build stamp bumped",
+          bool(_db) and _db.group(1) >= "2026.12.16-5", _db.group(1) if _db else "")
 
     stage = open(os.path.join(ROOT, "ui", "js", "05-stage-core.js")).read()
     check("stage: bank display branch", "buildBankDisplay(payload)" in stage, "")
@@ -167,7 +171,10 @@ def run_static_suite():
     check("blueprints calm for banks", "A SOUND BANK - heard on its card" in bp, "")
 
     api = open(os.path.join(ROOT, "studio", "http_api.py")).read()
-    check("BUILD_ID is a real round", 'BUILD_ID = "2026.12.16-' in api, "")
+    check("BUILD_ID is a real round",
+          # (2026.12.18-1) Relaxed to a prefix family: a regression floor
+          # must survive later builds.
+          'BUILD_ID = "2026.12.1' in api, "")
     check("prompt route injects bank vocab", "_bankFx" in api, "")
 
     exports = open(os.path.join(ROOT, "studio", "storage", "exports.py")).read()
@@ -183,7 +190,9 @@ def run_static_suite():
     check("node --check 101", r.returncode == 0, r.stderr[:120])
 
     log = open(os.path.join(ROOT, "CHANGELOG.md")).read()
-    check("changelog round present", "## 2026.12.16-5" in log[:30000], "")
+    # (2026.12.17-3) Searched whole-log: newer rounds push old headings
+    # past any fixed window.
+    check("changelog round present", "## 2026.12.16-5" in log, "")
 
     # every JS module still parses
     bad = []

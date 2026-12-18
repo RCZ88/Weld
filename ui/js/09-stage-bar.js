@@ -355,10 +355,32 @@
       if (hitstopLeft > 0) {
         hitstopLeft = Math.max(0, hitstopLeft - dt);
         poseBones();
+      } else if (comboHoldTick(dt)) {
+        // (2026.12.18-5) A COMBO'S HOLD: the step asked for a beat at its
+        // end - the pose freezes where the clip finished, particles and
+        // the log keep breathing, and the frame is consumed here.
+        updateScrubberUI();
       } else {
         const prevT = animTime;
-        animTime += dt * animSpeed;
-        if (animTime > animDuration) animTime = (clip && clip.loop === false) ? animDuration : 0;
+        animTime += dt * animSpeed * comboSpeedMult();
+        if (animTime > animDuration) {
+          // (2026.12.18-5) A RUNNING COMBO OWNS THE WRAP: the step ended,
+          // so the next step starts (or the sequence loops / parks). No
+          // combo - the stock loop and one-shot park behave as before.
+          if (!comboAtClipEnd()) {
+            animTime = (clip && clip.loop === false) ? animDuration : 0;
+            // (2026.12.18-2) A ONE-SHOT PARKS *STOPPED*. The clock clamped at
+            // the duration but the play state never changed, so the button
+            // still said PAUSE while nothing moved - and the operator's next
+            // click only paused, never replayed. Parking sets the state to
+            // stopped; the play button's own rewind (05-stage-core) then makes
+            // the next press a true replay from 0.
+            if (clip && clip.loop === false && !scrubbing) {
+              isPlaying = false;
+              try { updatePlayIcon(); } catch {}
+            }
+          }
+        }
         updateScrubberUI();
         poseBones();
         // The combat layer: every event the playhead crossed fires once -

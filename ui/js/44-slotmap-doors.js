@@ -49,22 +49,39 @@
    * meta instead. Same round trip either way. */
   /** The mapping prompt, scoped to whatever you are plainly working on.
    *
-   *  Selected assets win, because selecting them is the clearest statement
-   *  of intent. Otherwise the open asset. With neither, every model and
-   *  prop in the project - which is the case where asking per asset was
-   *  worst, since the same grey would come back as rust on one mob and
-   *  bare metal on the next with nothing holding them side by side.
+   *  (2026.12.18-4) THE ASK COVERS WHAT IS SELECTED - NOTHING MORE.
+   *  Selected assets win, because selecting them is the clearest
+   *  statement of intent. Otherwise the OPEN asset - the individual
+   *  mapping door is about one model, and its ask must say so. The whole
+   *  library is NEVER the silent fallback it used to be: an ask that
+   *  covers everything is asked for explicitly (opts.whole, behind the
+   *  batch door's own gated confirm), because "the prompt asks it to map
+   *  all 60 textures when I'm mapping one model" is exactly what a
+   *  silent workspace-wide fallback produces - the AI reads sixty assets
+   *  "listed for context", binds all sixty, and one model's mapping round
+   *  rewrites the whole library.
    *
    *  WHATEVER the scope, the prompt is the same multi-asset shape: the
    *  scope is stated as the ask, the open asset is marked, and the answer
    *  is one v2 object that names each asset it touches. One format taught
    *  once, one door to paste it back into.
    */
-  function slotmapContext() {
-    const sel = (state.selection || []).filter(id => {
-      const q = state.projects[id];
-      return q && ['model', 'prop'].includes(resolvedTrack(q));
-    });
+  function slotmapContext(overrideIds, opts) {
+    // (2026.12.17-3) overrideIds: an EXPLICIT set of asset ids - the batch
+    // mapping modal passes its own ticked set here, because its ticks and
+    // the library's selection are two different things and the prompt
+    // must follow the one the operator is looking at.
+    const explicit = Array.isArray(overrideIds)
+      ? overrideIds.filter(id => {
+          const q = state.projects[id];
+          return q && ['model', 'prop'].includes(resolvedTrack(q));
+        })
+      : null;
+    const sel = explicit !== null ? explicit
+      : (state.selection || []).filter(id => {
+          const q = state.projects[id];
+          return q && ['model', 'prop'].includes(resolvedTrack(q));
+        });
     const p = getActiveProject();
     const openId = (p && ['model', 'prop'].includes(resolvedTrack(p))) ? p.id : '';
     if (sel.length) {
@@ -75,12 +92,28 @@
       slotmapPromptTogglesInto(body);
       return { body, label: `${sel.length} selected asset${sel.length === 1 ? '' : 's'}` };
     }
-    // No selection: the whole workspace is the batch, with the open asset
-    // marked so the prompt can say which one is actually being worked on.
-    const w = activeWorkspace();
-    const body = { batch: true, workspaceId: (w || {}).id || '', projectId: openId };
-    slotmapPromptTogglesInto(body);
-    return { body, label: openId && p ? p.name : (w ? w.name : 'the whole workspace') };
+    // (2026.12.18-4) THE EXPLICIT EVERYTHING. opts.whole is the only way
+    // the workspace rides one ask, and the only door that passes it asks
+    // first (a gated confirm, so "everything" is a choice, never a
+    // default). The open asset is still marked inside it.
+    if (opts && opts.whole) {
+      const w = activeWorkspace();
+      const body = { batch: true, wholeWorkspace: true,
+                     workspaceId: (w || {}).id || '', projectId: openId };
+      slotmapPromptTogglesInto(body);
+      return { body, label: 'every model and prop' };
+    }
+    // No selection: the OPEN asset - the individual mapping case. Not the
+    // whole workspace: an ask nobody chose must not touch assets nobody
+    // is looking at.
+    if (openId) {
+      const body = { projectIds: [openId], batch: true, projectId: openId };
+      slotmapPromptTogglesInto(body);
+      return { body, label: p.name };
+    }
+    // Nothing selected, nothing open that can carry a mapping: say so
+    // instead of guessing. The doors toast this honestly.
+    return { body: null, label: 'nothing selected' };
   }
 
   /* (2026.12.16-1) THE OPERATOR'S TWO TOGGLES + THE SELECTED FOLDER.
@@ -113,11 +146,36 @@
   }
   window.slotmapPromptScope = slotmapPromptScope;
 
-  async function slotmapPromptFor() {
+  async function slotmapPromptFor(overrideIds, opts) {
+    // (2026.12.17-3) overrideIds rides straight into the context: the
+    // batch mapping modal's COPY THE ASK passes its ticked set, so the
+    // prompt and the ticks can never disagree.
+    // (2026.12.18-4) opts.whole is the EXPLICIT everything - the only
+    // way the whole library rides one ask, and every door that can pass
+    // it asks the operator first.
+    const ctx = slotmapContext(overrideIds, opts);
+    if (!ctx.body) {
+      throw new Error('Nothing to map is selected. Open a model or prop, '
+        + 'select the assets, or tick the batch - an ask never covers the '
+        + 'whole library unless you choose that.');
+    }
     const r = await apiCall('/api/slotmap/prompt', {
-      method: 'POST', body: JSON.stringify(slotmapContext().body),
+      method: 'POST', body: JSON.stringify(ctx.body),
     });
     return r.prompt;
+  }
+
+  /* (2026.12.18-4) THE PASTE DOOR'S OWN CONTEXT - deliberately not the
+   * ask's scope. A reply names its own assets and the paste door accepts
+   * one or many from anywhere, so it must not inherit a narrowed
+   * projectIds from whatever was selected when it opened: the ask is
+   * scoped, the paste is honest about what the reply says. */
+  function slotmapPasteContext() {
+    const p = getActiveProject();
+    const openId = (p && ['model', 'prop'].includes(resolvedTrack(p))) ? p.id : '';
+    const body = { batch: true, projectId: openId };
+    slotmapPromptTogglesInto(body);
+    return { body, label: 'the pasted reply\'s own assets' };
   }
 
   /* The paste door used to apply blind: the JSON was parsed on the server and
@@ -241,7 +299,11 @@
     // No asset need be open: a batch mapping names its own assets, so the
     // door takes either shape and works from anywhere. `prefill` arrives
     // from the prompt palette with an already-recognised reply.
-    const ctx = slotmapContext();
+    // (2026.12.18-4) The paste context is scope-free on purpose: the ask
+    // doors are narrowed to what is selected, but a pasted reply names
+    // its own assets and the door takes it as it comes - the preview
+    // shows exactly what will land before APPLY.
+    const ctx = slotmapPasteContext();
     let scope = '';
     const text = await askText({
       title: 'PASTE THE MAPPING', label: 'the JSON reply',
@@ -275,6 +337,11 @@
           `${Object.keys(r.bind || {}).length} colour(s) default for ${r.scopeLabel}`
           + ` · ${(r.assets || []).length} asset(s) inherit`, 'ok');
         await loadScopedDefaults();
+        // (2026.12.17-3) A folder's texture configuration just changed -
+        // the ONE trigger the update-the-unmapped ask fires from.
+        window.dispatchEvent(new CustomEvent('db:texconfig', { detail: {
+          label: `the texture default for ${r.scopeLabel}`,
+        } }));
         return;
       }
       const hit = (r.assets || []).filter(a =>

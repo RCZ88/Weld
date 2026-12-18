@@ -88,7 +88,15 @@ check("flexible textareas mount as db-stretch", "db-stretch" in syn)
 check("highlight failure falls back to plain text", "catch { html = escapeHtml" in syn)
 css = read("ui/css/studio.css")
 check("db-stretch CSS grows the editor", ".db-code.db-stretch" in css and "flex: 1 1 auto" in css)
-check("committed HEAD well reads dim", "#dsl-well .dsl-line" in css)
+# (2026.12.18-2) The ruling flipped: "it shouldn't be dimmed in any case,
+# for anything you can edit". The deliberate dim on the committed HEAD
+# well (#dsl-well .dsl-line/.dsl-gutter) is GONE, and the editable
+# editor's textarea is transparent so its coloured backdrop shows at full
+# strength - the old check demanded the dim, the operator overruled it.
+check("no dimming anywhere: the HEAD well's dim rules are gone",
+      "#dsl-well .dsl-line" not in css and "#dsl-well .dsl-gutter" not in css)
+check("the editable editor is not under a black sheet",
+      ".db-code > textarea" in css and "background: transparent !important" in css)
 need_lang = [
     ("ui/js/85-customize.js", 'id="bc-json"'),
     ("ui/js/54-batch-mapping.js", 'id="bm-json"'),

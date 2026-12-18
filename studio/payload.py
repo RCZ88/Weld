@@ -212,6 +212,13 @@ def mesh_payload(result: CompileResult) -> dict:
             nm = sb_core.FORMS[c.form][0]
             counts[nm] = counts.get(nm, 0) + 1
         return {"ok": True, "kind": "structure", "up": "Y",
+                # (R7 / 2026.12.18-1) The payload declares its own unit: a
+                # structure's positions are CELLS, and a cell IS a metre -
+                # the model/flora footer below says "px", a prop says its
+                # own doc units, and this branch used to return without a
+                # unit at all, which is why the stage's MEASURE divided
+                # cells by 16 like pixels.
+                "units": "cells",
                 "positions": tris, "colors": colors, "groups": groups,
                 "min": mn, "max": mx, "formCounts": counts,
                 "cellCount": len(doc.cells),

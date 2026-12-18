@@ -6,7 +6,7 @@
 
 **Give any text-only AI a real asset pipeline.**
 
-ChatGPT, Gemini, Claude, or a local 7B model writes a short declarative design. DesignBridge compiles it into game-ready textures, animated 3D models, and printable props — with a text report the model can read and a real PNG you can see.
+ChatGPT, Gemini, Claude, or a local 7B model writes a short declarative design. DesignBridge compiles it into game-ready textures, animated 3D models, particle effects, sound banks and printable props — with a text report the model can read and a real PNG you can see.
 
 No tool calling. No API key. No third-party packages. No GPU needed to compile.
 
@@ -15,389 +15,249 @@ No tool calling. No API key. No third-party packages. No GPU needed to compile.
 [![glTF 2.0](https://img.shields.io/badge/glTF-2.0-F5A623?style=flat-square&logo=gltf&logoColor=white)](https://www.khronos.org/gltf/)
 [![SQLite](https://img.shields.io/badge/SQLite-WAL-003B57?style=flat-square&logo=sqlite&logoColor=white)](https://sqlite.org/)
 [![LLM agnostic](https://img.shields.io/badge/LLM-agnostic-8A2BE2?style=flat-square)](https://en.wikipedia.org/wiki/Large_language_model)
-[![Complexity: advanced](https://img.shields.io/badge/complexity-advanced-red?style=flat-square)](#computer-science-under-the-hood)
+[![MCP](https://img.shields.io/badge/MCP-23%20tools-6E56CF?style=flat-square)](#the-mcp-server-an-agent-that-operates-the-studio)
 
-[The problem](#the-problem) · [Three tracks](#three-tracks-one-language) · [Quick start](#quick-start) · [Free-tier workflow](#use-it-with-a-free-tier-chat-ai) · [The Studio](#the-studio) · [API](#api-reference)
+[The studio tour](#the-studio-feature-by-feature) · [The batch system](#the-batch-system) · [The JSON system](#the-json-system) · [Mapping detail](#mapping-detail) · [Quick start](#quick-start) · [What's new](#whats-new)
 
-<img src="docs/studio-v2.png" alt="DesignBridge Studio: 3D viewport, git-style commit rail, prompt workbench, 2D orthographic blueprints, and the errors badge on the status strip" width="100%">
+<img src="docs/studio-overview.jpg" alt="DesignBridge Studio: the library pod on the left, the 3D stage in the middle, the workbench on the right, the console dock at the bottom" width="100%">
 
-*Studio v2 — live 3D viewport, git-style commit history, prompt workbench, and 2D orthographic blueprints.*
+*The studio — asset library on the left, the kind-routed 3D stage in the middle, the AI round-trip workbench on the right, the console and camera dock at the bottom.*
 
 </div>
 
 ---
 
-## What's new in 2026.12.16-7 — the architecture round: the stage routes by what the asset IS, the folder becomes a scope, and time becomes a filter
+## The studio, feature by feature
 
-- **THE STAGE ROUTES BY ASSET KIND.** A `vfxbank` on stage gets a dark
-  studio backdrop and a TRANSPORT BAR (play/pause/loop, 0.25x slow-mo,
-  a showcase host picker, trigger-on-anim-event, and a STAGE stack that
-  fires pinned cues together); a `soundbank` keeps its waveform totem.
-  The bank's `showcase <model> [socket=] [anim=] [loop=]` directive
-  loads the real rig and the transport plays its clip, firing the
-  bank's cues at the event frames.
-- **THE BANK TAB.** vfxbank and soundbank left BUILD's last 120 pixels:
-  a full-height, internally scrollable right-dock tab — PLAY ALL SEQ,
-  PLAY STACKED, prefix filters, cue cards with play/loop/+STAGE and
-  live parameter sliders, compound groups with their layer offsets.
-- **ONE AUDIO ENGINE, UNLOCKED ON THE FIRST GESTURE.** The shared
-  AudioContext resumes on the session's first pointerdown/keydown, so
-  the first cue is never lost; the scrubber fires the events it crosses.
-- **THE CLIP HOVER IS DETACHED.** Hovering a clip row previews in its
-  own floating 240x240 renderer (cloned rig, event ticks, muted-by-
-  default audition) — the main viewport is never hijacked.
-- **THE QUALITY STRIP IS IN THE BAR.** CX 1-5 (default 5, up from 3)
-  and the WT watertight toggle, synced to the folder's resolved shape
-  scope; clicking writes the folder's own scope.
-- **MIXED BATCHES, IN DEPENDENCY ORDER.** A paste of "3 models + 4
-  structures + 2 textures + 1 vfxbank + 1 soundbank" splits correctly
-  (named fences, JSON slotmap fences, bare declarations), compiles
-  textures -> banks -> geometry, binds the slotmap last, and reports a
-  horizontal type ribbon instead of a wall of cards.
-- **SCOPE & BATCH.** A dedicated view for folder-wide work: recursion
-  depth, four audit categories (slotmaps, required animations, vfx/sfx
-  policy, style budget) and COMPILE SCOPE — the subtree re-verified in
-  dependency order. The scope system gained `shape_controls`,
-  `required_animations`, `vfx_policy` and `sfx_policy`, deep-merged up
-  the closest-scope ladder.
-- **TIME IS A FILTER.** The query doors accept `modified_within_days`,
-  `created_within_days`, `date_from`, `date_to`, `folder` + `depth`,
-  `kind` lists and `sort_by=updated_at_desc`; the HIST tab opens with
-  an activity calendar (quick pills, drag ranges, SELECT RANGE /
-  EXPORT ZIP / SEND TO SCOPE).
-- **THE COMBAT GRAMMAR.** `bolt` (jagged branching lightning) and
-  `ribbon` (tapered slash waves); over-lifetime curves (`ramp=`,
-  `size_curve=`, `drag=`, `hitstop_freeze=`); compound groups
-  (`group impact_arc_overload` + `layer flash ... delay=0.01`); and
-  compile TELEMETRY — fx filmstrips, particle ceilings and arena
-  warnings; sfx dBFS, clipping PASS/FAIL and amplitude envelopes.
-- **IMAGE-AS-TEXTURE, THE AI'S OWN DOOR.** `import_texture` (API + MCP)
-  registers a PNG with optional material/emissive maps, auto-deriving
-  the PBR pair from luminance when omitted; slot bindings accept
-  objects (`{"tex", "projection": "triplanar", "scale", "metallic",
-  "roughness", "emissive"}`).
-- **THE AUDIOVISUAL FOOTPRINT, ON THE CARD.** Library cards badge
-  `BONES / CLIPS / FX / SFX`; the BUILD tab gains an FX & SFX drawer
-  with one-click auditions; the payload carries the full manifest
-  (inline and bank cues, with clips, timestamps and sockets).
+Every screenshot below is the real studio, captured from a running build. The workspace shown throughout is one five-document paste (a texture, a VFX bank, a sound bank, a model, a slotmap) — the same example the [batch system](#the-batch-system) section walks through.
 
-## What's new in 2026.12.16-1 — the ask row, the unmapped updater, the complete world view, and split-file copies
+### The stage routes by what the asset IS
 
-- **THE ASK ROW — TWO TOGGLES AND THE SELECTED FOLDER.** The
-  texture-mapping prompt now lists the SELECTED folder's textures by
-  default (the texture library's picker, or the open asset's sourcing
-  scope) and names the folder in the section header. Two toggles in the
-  batch mapping modal control what rides it: THE FOLDER'S TEXTURES
-  (default on) and THE MODELS' COLOURS (default on - drop them for a
-  much smaller round; the AI is taught the `inspect` op so it still
-  binds by real hex). Both persist with the rest of the settings, and
-  every door - the shelf, the modal, the library's ASK THE AI - asks
-  the same way.
-- **THE UPDATE-THE-UNMAPPED ROUND.** A model copied into a folder
-  arrives with every colour flat. `/api/slotmap/unmapped` reports which
-  assets have unmapped colours and what the library suggests for each
-  (the binding the rest of the design already agreed on); the
-  UPDATE THE UNMAPPED button applies exactly those, previewed through
-  the same door a pasted AI reply uses. When something NEW lands
-  unmapped - a texture import, an intake round - the studio ASKS, once
-  per change: "update them now?"
-- **THE COMPLETE VIEW.** The world prompt can now carry the actual
-  block map - layer by layer, run-length encoded, capped at 16k
-  characters - so the AI extends the real place instead of inventing a
-  parallel one. A WORLD VIEW row (COMPACT / COMPLETE) sits beside
-  ASSET LIST; WHAT'S IN THE PROMPT measures the view like every other
-  section.
-- **BIG COPIES, SPLIT INTO FILES.** Over a customizable maximum
-  (characters or words - the new ENGINE & RELAY card), any copy that
-  goes back to the AI lands as numbered `.txt` files with PART k OF n
-  headers, part 1 also on the clipboard: the session context, the
-  reports, the context package, and the world prompt.
+Put a model on stage and you get the mesh viewport. Put a **VFX bank** on stage and the stage becomes a dark particle theatre with a transport bar. Put a **sound bank** on and you get its waveform totem. The renderer is chosen by the asset's own kind — never a fallback wireframe box.
 
-## What's new in 2026.12.5-3 — the header un-crushed, batch parity + custom edit, the clip picker, db.settings.v1, and two engine specs
+<img src="docs/stage-model.jpg" alt="The gate_keeper_sentinel voxel model on the studio stage, with the library pod and the workbench" width="100%">
 
-- **THE HEADER, RE-BALANCED.** The top bar carried 15+ controls at
-  runtime (three of them injected into it by other scripts) and the
-  search bar was crushed invisible on normal windows. The redesign is a
-  placement rule: identity LEFT (logo, project, VERSIONS), status + a
-  REAL FLEXIBLE SEARCH BAR + AUTOMATE + PROMPTS in the MIDDLE,
-  edit-actions RIGHT (undo / redo / history as one joined segmented
-  pill). The BUILD / SCENE / WORLD / AUTO mode rail moved to the bottom
-  dock beside the camera cluster; BRANCHES moved into the VERSIONS
-  window. Verified by a vision-model review at 1366 / 1920 / 2560 px:
-  no overlap, nothing cut off, search fully readable.
-- **THE BATCH MENU AT PARITY — CUSTOM EDIT.** "Everything you can do to
-  one model, in batch." SELECT BATCH PROCESSES now carries thirteen
-  rounds, including **CUSTOM EDIT**: write one instruction ("all eyes
-  glowing amber") and it is applied to every ticked asset — one prompt
-  carrying the grammar + every full source, one reply, filed as each
-  asset's next revision. Plus **LINT THE SET** (the R1–R10 boxmodel lint
-  as a read-out report) and **ADD MISSING ANIMATIONS** (below).
-- **THE CLIP PICKER — a real popup for choosing an animation.** The
-  world's placed assets (and the scene's actors) no longer pick clips
-  from a bare dropdown: every clip row shows its details (duration,
-  keys, bones, events, loop), **hovering a row previews the clip live
-  on the asset**, and the pencil opens the clip's own lines in an
-  editor — saved as the asset's next revision, judged by the compiler.
-- **ADD MISSING ANIMATIONS — the folder catch-up round.** Add a new
-  required clip to a folder's animation defaults, then right-click the
-  folder: the studio scans every member against the lock, shows who is
-  missing what, and copies ONE prompt that asks for exactly the missing
-  clips (and tells the AI not to resend what exists). Paste the reply
-  in ANIMATE → batch → MERGE INTO EVERY RIG.
-- **WHAT THE FOLDER WILL APPLY — before anything is created.** Pick a
-  destination folder in START NEW ASSET and the dialog spells out
-  everything that folder applies: the style lock ladder + full text,
-  every required clip with its description, every scoped default (slot
-  bindings, block shape, target size, style budget) as its own
-  inheritance ladder, and the export format mapping. The batch dialog's
-  banner states the same clips before its prompt is copied.
-- **db.settings.v1 — the settings tree as one JSON round trip.** Every
-  section card on the SETTINGS page carries an **AI** chip (copy the
-  prompt for that card / paste its answer), and the page header carries
-  the whole-tree round: **COPY THE SETTINGS PROMPT** builds the one
-  prompt that teaches the format and shows every current value;
-  **PASTE THE AI JSON** applies it — each row says which SECTION lands
-  on WHICH PATH (global / dir:<folder>), refusals are reported row by
-  row, never silent. The bulk-create banner + the folder preview say
-  the same for art direction.
-- **TWO ENGINE SPECS — for your own game engine.**
-  **[COMPILATION_SYSTEM_SPEC.md](COMPILATION_SYSTEM_SPEC.md)** — the
-  full model + animation compile pipeline: the DSL, the
-  `designbridge.boxmodel.v1` contract, the bone/mesh math, and the
-  ENTIRE runtime animation math (the clock, per-bone per-channel
-  sampling, all twelve easing formulas, stepped playback, events,
-  sockets) ported verbatim for a Java implementation.
-  **[STACKING_GRID_SPEC.md](STACKING_GRID_SPEC.md)** — the block-gap
-  law: the 1/8-block unit, the Core-12 heights table, the GCD snap
-  grid with its proof, the `yoff` sub-cell lift, the four placement
-  rules, and property-test vectors so mixed shapes stack flush in any
-  permutation.
+*A model on stage — bones, animation clips, and the audiovisual footprint (4 FX, 3 SFX cues it can fire) riding the same payload the engine gets.*
 
-## What's new in 2026.12.5-2 — the import ledger, undo for everything, a measure mode, the mark, and the GCD stacking grid
+<img src="docs/stage-vfx.jpg" alt="A VFX bank on stage: dark backdrop, particle emitters, transport bar with play, loop and slow-motion" width="100%">
 
-- **THE IMPORT LEDGER — every pasted AI round, and where every model
-  went.** AUTOMATE → WHAT HAS RUN → **IMPORTS** lists each pasted round
-  (newest first): when it landed, how many documents, which AI signed
-  it, and per model whether it became a NEW ASSET, a NEW VERSION, a
-  REPLACED head or was skipped — with folder, tag and compile status.
-  Click a model to open it; click a folder to jump the library there.
-  The same trail is appended to `workspace/import_history.jsonl`, a
-  plain file you can grep, back up, or read without the database.
-- **UNDO FOR (ALMOST) EVERYTHING, WITH BUTTONS.** The journal now
-  covers creates, AI takes, head replaces, batch resizes and whole
-  pasted rounds — one Ctrl+Z rolls an entire intake back (created
-  assets removed, added revisions dropped, replaced heads restored byte
-  for byte) and Ctrl+Y re-files the same paste. The header carries
-  UNDO / REDO / HISTORY buttons labelled with the exact action each
-  would act on, plus a popover that lists the journal, applied and
-  undone rows marked apart.
-- **THE MEASURE MODE (M).** A bounding box on the model's edges plus
-  WIDTH / HEIGHT / DEPTH dimension lines with tick ends, each labelled
-  in voxels and metres (16 vox = 1 m). Stage-bar button or the M key;
-  follows the asset, vanishes when nothing compiles.
-- **THE STUDIO HAS A MARK.** A real logo in the browser tab (SVG + ICO,
-  served by the studio server itself, offline-friendly) — the same
-  three-cube bridge you see at the top of this README.
-- **LOADING SHOWS ITS STEPS.** A boot veil names each stage (connecting,
-  reading the library, building the viewport) instead of a black page;
-  multi-item actions show "4 / 12" and a filling track in the busy bar.
-- **THE STACKING GRID — the GCD idea, made law.** Every core form's
-  height measured in 1/8-block steps, the greatest common divisor of
-  those numbers is the snap grid (a quarter block for the twelve core
-  forms), and every placement lands on it: blocks stack on top of
-  slabs, plates and each other FLUSH; side placement inherits the
-  neighbour's lift so raised rows stay raised; blocks placed on a
-  library asset land on the model's real top. The AI's `place` op takes
-  `yoff` too, and the world prompt teaches the whole contract.
-- **STORAGE & PATHS, AND THE EXPORT MIRROR.** The SETTINGS page (global
-  scope) shows the honest map of where everything lives — workspace,
-  database, model files, backups, trash, undo journal, import history —
-  and one folder you can re-point: set an EXPORT MIRROR and every
-  finished export is ALSO written there with the same name, proven
-  writable before it is trusted.
-- **Batch fixes on a selection, re-verified.** Tick any assets →
-  BATCH PROCESSES → FIX THE ERRORS: one repair prompt for the whole
-  ticked set, one reply, filed as their next revisions — now one undo
-  step if you change your mind.
+*A VFX bank on stage — the dark `#111418` backdrop additive particles read against, a calibrated ground grid (16 vox = 1 m), and the TRANSPORT BAR: play / pause / loop, **0.25× slow motion** for impact timing, the SHOWCASE HOST PICKER (which model, which socket or bone, which clip), TRIGGER ON ANIM EVENT, and the ACTIVE STAGE STACK that fires pinned cues together on one beat.*
 
-## What's new in 2026.12.5-1 — a quieter bar, bigger lamps, honest downloads, and a sound bank with its own door
+The bank's own `showcase` directive wires the stage to a real rig:
 
-- **THE DROPDOWN SEARCH BARS NO LONGER LEAK.** Every searchable dropdown
-  rendered its filter box *permanently open* under the control - a CSS
-  cascade tie between the studio stylesheet and the Tailwind CDN meant
-  `.hidden` lost to `.dbcombo-menu{display:flex}`. The open state now
-  lives in the studio's own stylesheet where nothing can out-cascade it;
-  a closed dropdown shows only its closed button. This is also why the
-  BUILD tab's collapse button felt dead: it was buried under invisible
-  menus that ate the clicks.
-- **THE ERRORS BADGE MOVED IN WITH THE STATUS IT REPORTS.** It used to be
-  injected at the end of the widest, never-shrinking pill cluster on the
-  top bar, which is how it ended up painted over the search box on full
-  windows. It now stands in the status strip, right beside the search
-  door - and the strip left-anchors and clips at its own edge instead of
-  spilling both ways. The unexplained CTX token bar is gone entirely.
-- **A LIGHT HAS A PHYSICAL SIZE NOW.** `size` (0.25..8, default 1) on
-  every light zone: a size-3 lamp is three times the bulb *and* its
-  light reaches farther and falls off softer at the same power - both
-  hands (the LIGHTING card slider) and the AI (`light.zone` op) set it.
-  GO TO on a zone flies the camera there **and fires a beacon** - a
-  2.4-second vertical beam with expanding sonar rings - so a light is
-  never something you have to hunt after arriving.
-- **EXPORTS SHOW THEIR WORK.** Eight-plus assets export as a *job*: a
-  HUD with the count (`47 / 312 exported`), the asset being written,
-  an ETA, and a CANCEL that stops the build. Under the hood the bulk
-  zip is read in one pass and rendered by a small thread pool, so
-  hundreds of assets build measurably faster too.
-- **THE AI CAN AUTHOR SFX LIKE ANY OTHER ASSET.** A sound bank is a
-  first-class track: it has a card in the START NEW ASSET dialog, a real
-  compiling starter document, a `prompt_sfx`-taught grammar round, a
-  one-click **WAV** button on its card, and `AUTHOR A SOUND BANK` as a
-  one-click preset in the Plan Studio.
-- **WORLD BUILDING IS A PLAN.** The SCENE & WORLD preset teaches the
-  measure-first flow - `size` the candidate assets before placing them,
-  build terrain with loops, place by exact name, light it, save the
-  mode, then `world.validate` until clean - and the world's own
-  selection phase (STAGED / FULL asset list) is a setting on the
-  SETTINGS page now.
-- **SETTINGS GREW ITS LAST MISSING PIECE** (a world-builder card on the
-  global scope), the plan studio has its own SETUP door, and a socket
-  that hangs up mid-reply no longer prints a BrokenPipeError traceback
-  on the server console.
+```text
+vfxbank arc_overlord_fx
+  showcase gate_keeper_sentinel socket=ram_tip anim=ram_thrust loop=true
+  fx zap_ram bolt color=#1CE8FF segments=7 jitter=2.4 branch=2 flicker=40
+  group impact_arc_overload
+    layer flash color=#FFFFFF size=7.0 life=0.10 delay=0.00
+    layer bolt  color=#1CE8FF segments=7 jitter=2.4 count=4 life=0.18 delay=0.01
+    layer spark color=#FFE28A size=1.2 count=14 life=0.5 delay=0.02 drag=1.4
+```
+
+The transport poses the host rig through the clip and fires the bank's cues at the event frames — the same engines the game events use. A model's animation may fire cues that live in a bank by name (`event hit t=0.22 fx=impact_arc_overload sfx=hit_heavy at=ram_tip`), and the compound group lands with its millisecond layer choreography intact.
+
+### The BANK inspector
+
+Banks left the BUILD tab's last 120 pixels entirely. The BANK tab is a full-height, internally scrollable inspector — a fixed header (PLAY ALL SEQ, PLAY STACKED, the JSON/WAV export, prefix filter pills) and one expandable card per cue.
+
+<img src="docs/bank-tab.jpg" alt="The BANK tab: four cue cards including a compound group, with play, loop and stage-pin buttons and inline parameter sliders" width="100%">
+
+*Every cue is a card: play, loop, **+ STAGE** pinning, inline parameter sliders, and the fx mini previews riding the shared render loop. Compound groups render as their own cards with their layers and their `delay=` offsets visible. The tab auto-selects whenever a bank is open.*
+
+One audio engine serves everything: a shared `AudioContext` resumed on the session's first gesture (so the first PLAY is heard, not sacrificed to the autoplay policy), cues pre-decoded at compile time, and the animation scrubber fires the events it crosses — drag to the hit frame and the hit lands.
+
+### The AI round trip
+
+The workbench is the loop: copy the engineered prompt, paste the reply, read the report. Every surface that talks to an AI — build, animate, restyle, settings, world, scene, banks — has its own prompt with a paste door on the same card.
+
+<img src="docs/round-trip-workbench.jpg" alt="The CAD prompt engine: modes, the ask row, the current design and the copy/paste doors" width="100%">
+
+*The prompt workbench — EDIT / NEW TAKE / FIX ERR modes, AUTO-FORK, and the two-step round trip on one screen. The prompt always states the real folder tree, the style lock, the shape budget and the bank vocabulary in force, so replies land filed somewhere that exists, in scope, in budget.*
+
+A prompt that comes back **too big for a chat paste** is split into numbered `.txt` files automatically — the SESSION CONTEXT, the REPORT and the world prompt all respect the operator-set maximum (counted in characters or words), so no chat ever truncates the tail.
+
+### THE BATCH SYSTEM
+
+One paste can carry a whole content drop — models, structures, textures, VFX banks, sound banks, and a slotmap — in any order, in any mix:
+
+````text
+```texture plate_rust
+fill #5a5f66
+noise 0.18 scale=3
+veins #6b4a2a width=0.6 density=0.4
+```
+
+```vfxbank arc_overlord_fx
+  showcase gate_keeper_sentinel socket=ram_tip anim=ram_thrust loop=true
+  fx trail_arc_slash trail color=#1CE8FF color2=#FFFFFF size=2.2 count=10 life=0.24
+```
+
+```soundbank plate_impacts_sfx
+  sfx hit_zap laser dur=0.12 gain=0.5
+  group hit_heavy
+    layer thump wave=triangle freq=140 freq2=28 dur=0.18 gain=0.75 delay=0.00
+```
+
+```model gate_keeper_sentinel
+  bone hips
+    box from=(-5,10,-4) to=(5,18,4) color=#3f4652
+  bone arm_r parent=torso
+    box from=(7,20,-2) to=(10,34,2) color=#3f4652
+  socket ram_tip bone=arm_r offset=(0,12,0)
+  animation ram_thrust
+    key arm_r t=0 rot=(0,0,0)
+    key arm_r t=0.22 rot=(-72,0,0)
+    event hit t=0.22 fx=impact_arc_overload sfx=hit_heavy at=ram_tip
+```
+
+```json
+{ "format": "strata.slotmap.v2",
+  "assets": [ { "asset": "gate_keeper_sentinel",
+    "bind": { "#5A5F66": { "tex": "plate_rust", "projection": "triplanar",
+                            "metallic": 0.8, "roughness": 0.45 } } } ] }
+```
+````
+
+What the compiler does with it:
+
+- **Split by fences, named or bare.** A fence that NAMES its document (```` ```vfxbank arc_overlord_fx ````), a JSON fence carrying a slotmap, and bare declarations all split correctly — the old splitter stopped at the first space and mangled five-fence batches.
+- **Compile in dependency order.** Textures first, then banks, then geometry (models / props / structures), then the slotmap binds onto the models that just compiled. Four passes, one paste.
+- **Report as a ribbon, not a wall.** A compact horizontal summary — `ALL (5) · TEXTURE 1 · VFX 1 · SFX 1 · MODEL 1` pills plus grouped PASS/FAIL name chips, click-to-inspect, capped at 112 px — above the per-document list.
+- **Failures are filed, not dropped.** A document that fails is still recorded with its diagnostics; a failed revision is information the AI can fix.
+
+Duplicate names never overwrite silently: the intake asks per name — ADD AS NEW VERSION, CREATE A COPY, REPLACE, or SKIP — or applies one choice to the whole batch. Every paste lands in the import ledger and the action ledger, and one undo rolls the whole paste back.
+
+### SCOPE & BATCH — folder-wide work, one door
+
+Folder-wide work used to mean clicking through every asset. The SCOPE view is a dedicated surface: pick the folder, pick the recursion depth (`THIS FOLDER / +1 / +2 / ALL SUBFOLDERS`, with a live matched count), and four isolated audits open.
+
+<img src="docs/scope-batch-view.jpg" alt="The SCOPE and BATCH view: folder picker, recursion depth, and the four audit sub-tabs" width="100%">
+
+*The four sub-modules: **TEXTURE SLOTMAPS** (the batch bind, previewed per asset), **ANIMATIONS** (the required-clips matrix, with SELECT ALL INCOMPLETE and one ANIMATE-A-REVISION batch round for everything missing), **VFX & SFX POLICY** (required triggers, palette, particle caps, gain headroom, showcase links, broken event references), and **STYLE & BUDGET** (complexity and part ceilings, with a one-click snap of off-palette colours to the nearest LUT entry) — plus COMPILE SCOPE, which re-verifies the whole subtree in dependency order with the audit verdicts attached.*
+
+Folders are scopes. Every folder can carry a `.designbridge.scope.json` — style, shape budget (`default_complexity`, `max_parts`, `require_watertight`, `voxel_scale`), required animations, `vfx_policy`, `sfx_policy`, default slotmap, export formats — and scopes deep-merge up the ancestor ladder, closest wins. The audit judges against the same ladder the prompts state, so the prompt and the verdict can never disagree.
+
+### Time, history, and THE ACTION LEDGER
+
+Every asset revision carries `created_at` / `updated_at` (ISO-8601, in the asset meta and the project index), and every query door accepts temporal predicates: `modified_within_days`, `created_within_days`, `date_from`, `date_to`, `folder` + `depth`, `kind` lists, `sort_by=updated_at_desc`. "Everything I built in the past 3 days" is one call — for you or for an AI.
+
+<img src="docs/hist-calendar-ledger.jpg" alt="The TIME tab: the activity calendar with kind-coloured dots and counts, and the action ledger with kind chips and BACK TO HERE rows" width="100%">
+
+*The slab's **TIME** tab opens with the **ACTIVITY CALENDAR** — a 7-column month grid with kind-coloured activity dots and counts, TODAY / 24H / 3D / 7D quick pills, click-and-drag day ranges, and SELECT RANGE / EXPORT ZIP / SEND TO SCOPE on whatever the range matches. The undo journal's modal carries an **OPEN THE TIMELINE** door straight to it.*
+
+For the AI's side of time, the **VERSIONS** window has **LATEST-STATE PROMPT**: one copy that hands the next round the build, the moment, the last project commit, and every asset's newest head revision with its stamps — plus the contract sentence that binds the round to exactly those heads, and the SINCE / UNTIL / ON date predicates for any other moment.
+
+Below the calendar, **THE ACTION LEDGER** — one memory for every mutation the studio performs. Slot bindings, scoped settings, style locks, world saves and ops, scenes, studio settings, folders, palettes, texture imports (the previous PNG's bytes ride the undo op), block shapes, checkouts, commit labels, revisions, intakes — every one lands as a row: kind, label, when, the projects it touched, a from→to record, and whether it is reversible. Kind chips filter, search finds, and **BACK TO HERE** on any reversible row walks the stack back to that moment. `undo()` / `redo()` mark the rows, so "what did I undo" is a query, not a guess. The same ledger answers over HTTP (`/api/actions`) and MCP (`action_history`, `undo`, `redo`).
+
+### THE PROMPTS SYSTEM — the manual packer
+
+Every round the studio runs is a prompt with a paste door. When you want the opposite — pure instruction OUT to an AI chat that already has context, nothing coming back — the MANUAL PACKER assembles it: tick the manuals (model grammar, texture recipes, animations, styles, world ops, moving items, banks, MCP), add an optional note, and copy one combined prompt.
+
+<img src="docs/manual-packer-selected.jpg" alt="The manual packer: a searchable, grouped list of manuals with three ticked, showing the violet selected state and the IN THE PROMPT chips" width="100%">
+
+*Grouped, searchable (search "move" and "moving" finds the moving-items manual), and honest about size — the footer counts manuals, characters and an estimated token count before you copy. Ticked rows are unmistakable: violet fill, ring, check and the IN THE PROMPT chip. The selection survives a reload; nothing is ever expected back.*
+
+### THE ERROR CENTER — one pill, every scope
+
+Errors are key material for the next AI round, not decorations that vanish after five seconds — and not three separate pills fighting for the top bar. The header carries exactly **ONE errors pill**, counting every scope: RUNTIME failures plus the LIBRARY's failing head revisions, with the breakdown in the tooltip. The project button wears the library's health as a small red dot; the open asset's own compile state stays in the pill beside its name.
+
+<img src="docs/error-center-dragged.jpg" alt="The error center drawer, dragged to the middle of the screen, showing a compile error with COPY, GO TO SOURCE and PASTE A FIX buttons and the drag handle" width="100%">
+
+*Inside the drawer, two scoped sections sit above the runtime journal. **LIBRARY**: the census of failing head revisions per folder and per asset, each row a door — FIX FOLDER, FIX EVERYTHING, COPY THE LIST. **THIS ASSET**: the open asset's own error lines, COPY PROBLEMS, GO TO REPORT. Then the journal itself — every RUNTIME entry: the full detail text (selectable), WHEN, WHERE it surfaced, and three doors — **COPY** (the whole error, formatted for an AI), **GO TO SOURCE** (reopens the window it came from), **PASTE A FIX** (opens the paste door that round-trips it, when the surface has one). History keeps the last 100 dismissed entries, searchable. The drawer is **draggable** — grab its header and put it anywhere; double-click the grip and it re-docks. MUTE stops the auto-open, never the capture.*
+
+### Panels, anchored popovers, and CLEAN UI
+
+Popovers belong to their anchors: the bottom console's pop UP from their buttons, the top bar's hang DOWN beneath them — never free-floating chrome. Every floating surface is listed in the PANELS popover, and one button re-arranges the whole studio.
+
+<img src="docs/panels-clean-ui.jpg" alt="The PANELS popover hanging down from the header caret, listing the error center, the dock popovers and the clip hover preview with dock and open doors" width="100%">
+
+*The PANELS popover — one row per managed surface: where it lives, whether it floats where you left it, and DOCK / OPEN doors. **CLEAN UI** (the broom button in the header, or the command palette) re-docks every dragged panel, closes the transient surfaces — context menus, popovers, the palettes, hover cards — and springs the side pods back to their default widths. One beat, the whole studio tidy. Panel positions persist per panel, per session.*
+
+### AI PROVIDERS & MCP — keys in a real vault
+
+The technical half of the studio has its own configuration room: provider cards for **opencode**, **Ollama**, and any OpenAI-compatible endpoint, plus the MCP server an agent plugs into.
+
+<img src="docs/ai-providers-mcp.jpg" alt="The AI PROVIDERS and MCP settings panel: the vault status card, three provider cards, and the MCP section with tool list and client config snippets" width="100%">
+
+*THE KEY VAULT: an API key typed into a card is saved **encrypted at rest** — PBKDF2-HMAC-SHA256 key derivation, an HMAC counter-mode keystream, encrypt-then-MAC integrity, file permissions 0600 — and everything after that shows only the mask (`s...EF56`). Keys never sit in the SQLite settings table, in `settings.json`, in an export, or in a screenshot of the page. The old plaintext `llmApiKey` setting is migrated into the vault and scrubbed on first contact.*
+
+Each card: endpoint, model, enabled, the key (write-only, with a SHOW peek at what you just typed), **CLEAR KEY**, and **TEST CONNECTION** — which actually talks to the provider (Ollama's own `/api/tags` health door with the model list back; a one-token chat ping for the OpenAI-compatible ones) and reports the latency and whether the model name is real. The ACTIVE card is the one the studio's direct relay dials, and switching it re-syncs the ENGINE & RELAY panel — one truth, two doors.
+
+#### The MCP server — an agent that operates the studio
+
+Prompt ping-pong exists because most AI chats cannot reach a local tool. Agents that can — Claude Desktop, Claude Code, Cursor, Windsurf, Zed, any MCP client — get the studio's real operations as 23 tools: `list_assets`, `get_asset`, `read_asset_source`, `plan_prompt`, `validate_plan`, `apply_plan`, `studio_do` (any plan op through the same executor), `slotmap`, `set_binding`, `scopes`, `list_textures`, `import_texture`, `query_assets`, `action_history`, `undo`, `redo`, `scene_save`, `animate_prompt`, `animate_apply`, `export_asset`, `catalog`, `health` and more. No logic lives in the adapter on purpose — the HTTP API is the one implementation, so the two can never disagree.
+
+```json
+{
+  "mcpServers": {
+    "designbridge-studio": {
+      "command": "python3",
+      "args": ["/ABSOLUTE/PATH/TO/mcp_server.py"]
+    }
+  }
+}
+```
+
+Start the studio first (`python3 studio_server.py`), point an MCP client at `mcp_server.py`, and the hammer icon appears. The settings page carries the exact snippets for Claude Desktop, Claude Code and Cursor with one-click copies. Full setup: [MCP_SETUP.md](MCP_SETUP.md).
 
 ---
-## What's new in 2026.12.2-5 — the world, the whole library, and the batch door on the selection
 
-- **THE WORLD BUILDER'S TEXTURES RESPECT THE PAST** — clicking a texture
-  arms a BRUSH: the next blocks you place wear it, nothing already placed
-  changes. SHIFT-click binds a whole material; PAINT applies the brush to
-  blocks that exist. Blocks carry the texture they were placed with.
-- **A CANVAS YOU CAN SEE** — a glass-shell border with corner posts draws
-  the volume on stage; the panel resizes it (X/Y/Z + presets) up to
-  **320 x 160 x 320**. The ghost preview shows the actual form, rotated.
-- **MOTION IN THE WORLD** — placed assets play their clips (picker +
-  speed per asset); tool 6 drags a GROUP (a tree, a wall) and the panel
-  gives it **wind, bob, spin, pulse or an exploded view**. The ops
-  vocabulary grew `sun`, `texture`, `group`/`anim`, and the transient
-  `sfx`/`vfx`/`projectile`/`camera` cues (played once, never saved).
-- **THE WORLD PROMPT CARRIES THE WORLD** — canvas, materials, what stands
-  where, what moves — and **every placeable asset in the library**,
-  grouped by folder, no 60-name page. Applying is saving.
-- **SELECT BATCH PROCESSES** — tick assets, open the ⋯ menu: every batch
-  operation aimed at exactly the selection (fix, restyle, map textures,
-  animate, copy contents, prompt, rename, export, delete).
-- **THE ERRORS BADGE** — a red pill in the header with the studio's
-  failing heads; click it for per-folder and per-asset counts, one click
-  from the round that fixes each scope. `GET /api/errors`.
-- **NOTES THAT PARSE** — the `note` statement is in the STRUCTURE
-  grammar; pasted answers are read for the AI's own one-liners (they
-  become the revision notes), `deviations:` lines, and
-  `{"signature":{...}}` objects (provenance, per asset). Revision cards
-  show the full date and an `Ⓐ model` chip.
-- **CUSTOM SFX** — `sfx <name> <voice>` in the model grammar (thump
-  slash boom chime whoosh laser roar blip, tuned by wave/freq/dur/
-  noise/...); events fire them, the viewport synthesises them with
-  WebAudio, no audio files.
-- **TEXTURE GROUPS** — saved named groups, filter chips in the library
-  and the world brush grid, and FROM LOCK seeds a group from a folder
-  style lock's palette by colour matching. `/api/texgroups`.
+## The JSON system
 
-## What's new in v2.3 — your data is safe, and the sidebar grew a second surface
+The studio's second language. Every interchange with an AI that can produce JSON — queries, plans, settings, slotmaps, world ops, tool contracts — is a versioned `db.*` document with one parser, one validator and one applier each. Explicit fields over implicit chains, every scope named, nothing silently dropped. The full catalogue lives in [JSON_FORMATS.md](JSON_FORMATS.md).
 
-- **THE DATABASE REBUILDS ITSELF** — the projects on disk were always the
-  truth; `studio.db` is only the index. On every boot the server imports
-  any project folder the database does not know and re-adopts assets the
-  database has under the wrong head, so a lost, corrupted or replaced
-  database heals itself on the next start. See `RESTORE_YOUR_DATA.md`.
-- **AUTOMATIC BACKUPS** — a rotating snapshot of the database plus every
-  project file lands in `workspace/backups/` on boot and every few hours
-  while the server runs. The SETUP tab has a BACKUPS card (back up now,
-  list, restore), and the CLI has `--backup-now` / `--list-backups` /
-  `--restore-backup`. The bundle zip itself carries no database, so
-  unzipping an update can never overwrite your workspace again.
-- **CAD ⇄ AUTOMATE, ONE SIDEBAR** — the AI round trip is the second
-  surface of the same right sidebar, behind a CAD/AUTOMATE toggle in the
-  header (or the A key, or the AUTOMATE key in the top rail). Same pod,
-  same width, same aspect ratio; nothing floats over the stage and the
-  collapse no longer leaves a glass ghost behind.
-- **PROMPTS, TWICE OVER** — the PROMPTS tab is back in the CAD engine
-  (the traditional shelf, untouched by automation), and a new popup
-  (Ctrl+P, or the PROMPTS key in the header) lists every prompt from
-  every role, accepts a pasted AI reply, recognises what it is — mapping,
-  plan, zones, block shapes, rename, pick list, or a design document,
-  junk prose and fences and all — and opens the door it belongs to,
-  prefilled.
-- **SINGLE ⇄ BATCH, ON EACH SECTION** — the prompts tab has a SINGLE/BATCH
-  toggle (one asset at a time vs. batch briefs, batch asset prompts,
-  plans), and the new BATCH MAPPING builder maps textures onto many
-  assets at once where EACH ASSET can carry a different mapping — its own
-  picked textures per colour slot, or a config from its folder, its
-  project, or the studio default. Same v2 JSON, previewed against the
-  real assets before anything is written.
-- **THE LAYOUT FITS THE SCREEN IT IS GIVEN** — the left pod runs the full
-  height of the window (clear of the header, a hand's margin below), the
-  hardware buffer folds to its title bar, and the pods trim themselves
-  proportionally on small windows so nothing is pushed off screen or
-  under anything else.
+| Format | What it carries | Doors |
+|---|---|---|
+| `db.settings.v1` | The whole settings tree — palette, animation defaults, scoped defaults, export mapping, engine — one section per scope | `/api/settings/ai`, `/api/settings/ai/apply`, the AI chip on every settings card |
+| `strata.slotmap.v2` | Texture bindings per asset; each slot may be a rich object — `{"tex", "projection": "triplanar" / "box" / "uv", "scale", "metallic", "roughness", "emissive"}` | `/api/slotmap/apply`, the bind modal, scoped defaults, MCP `slotmap`, `set_binding` |
+| `db.plan.v1` | The runbook: ordered ops — create, compile, restyle, resize, animate, customize, move, rename, scope, settings, slotmap, world, cleanup, query, scene | `/api/runbook/preview`, `/api/runbook/apply`, PLAN STUDIO, MCP `apply_plan`, `studio_do` |
+| `db.world.ops.v1` | Block-world operations with an expression language (compile-checked, with diagnostics) | `/api/world/apply`, the WORLD surface |
+| `db.query.v1` | The read side: `what`, `folder` + `depth`, `kind` lists, `search`, temporal predicates, `order` | `/api/query` (GET and POST), the plan `query` op, MCP `query_assets` |
+| `db.providers.v1` | AI provider profiles (endpoints, models, enabled) — keys live in the vault, never in the document | `/api/settings/providers` |
+| `db.vault.v1` | The encrypted key store itself | `studio/vault.py` (no HTTP door reads keys back) |
 
-## What's new in v2.2 — motion & vfx: the combat layer
+A temporal query, exactly as an AI would send it:
 
-- **ANIMATION EVENTS** — the Unity-events / Unreal-notifies idea in the DSL:
-  `event hit "impact" t=0.36 bone=sword` fires gameplay at a moment. Nine
-  types: hit, window, telegraph, fx, sfx, camera, footstep, projectile,
-  message. They play on the stage (diamonds on the scrubber, a live event
-  log), ride in the GLB extras, and export as a standalone **cue sheet**
-  (`_cues.json` + a CUES dock key) for FMOD/Wwise and gameplay code.
-- **PARTICLE FX** — eleven compiler-built archetypes (`spark burst ring
-  flash smoke trail muzzle beam projectile aura debris`) described by intent:
-  `fx hit_spark spark color=#ffd34d count=16`. A new viewport engine renders
-  them additively, with camera shake and synthesized cue blips.
-- **SCALE + EASE KEYS** — squash & stretch (`scale=(1,0.85,1)`) and game-feel
-  curves (`in_back`, `out`, `bounce`...). The viewport plays the curves; the
-  GLB export bakes them to dense linear keys so every engine sees the same
-  motion. Scale exports as real glTF scale channels.
-- **COMBAT TEACHING** — the animate brief now teaches attack anatomy
-  (anticipation -> strike -> recover), telegraphs for boss moves, hit
-  windows, and lists the rig's existing fx. The plan `animate` op carries
-  events + fx, and MCP gains `animate_prompt` / `animate_apply`.
+```json
+{ "op": "query", "what": "assets", "folder": "STRATA/MOBS/S0", "depth": 2,
+  "kind": ["model", "vfxbank"], "modified_within_days": 3,
+  "sort_by": "updated_at_desc" }
+```
 
-## What's new in v2.1 — plans, roles, scenes, MCP, and a much faster studio
+And the reply it gets is the same asset list the UI's activity calendar groups — one query language for humans, AIs and agents.
 
-- **THE PLAN (`strata.plan.v2`)** — one reply is a whole plan, walked page by
-  page in the new **Plan Runner**: machine steps (folders, assets, compiles,
-  bindings, scoped defaults) run on their own, and `ask_human` steps stop for
-  the operator to look, tick a checklist, pick a choice or type an answer.
-  Answers and step results go back to the AI as one `strata.plan.status.v1`
-  block, so the next round plans from the truth. A plan survives a reload
-  and resumes where it stopped. Plain `strata.runbook.v1` still works.
-- **RUN LINKS** — any plan encodes into one clickable URL
-  (`#run=...`, compressed in the browser). Works on any AI website that
-  renders links: click, the runner opens with the plan loaded.
-- **MCP SERVER** — `mcp_server.py` exposes the studio as MCP tools
-  (list/read assets, validate and run plans, slotmap, scopes, export) for
-  Claude Desktop, Claude Code, Cursor and any MCP client. See
-  [MCP_SETUP.md](MCP_SETUP.md).
-- **ROLE-BASED PROMPTS** — the prompt shelf reads for five different
-  assistants: chat artist, automation planner, materials specialist, world
-  builder, and a **zero-context coding agent** that gets the whole system
-  (grammars, protocols, the local HTTP API) in one briefing.
-- **SCENE MODE** — several assets on one stage: place from the library,
-  drag on the floor, turn and scale by hand or number, save and reload
-  scenes. The rail at the top switches BUILD · SCENE, and **AUTOMATE** (or
-  the `A` key) opens the AI round trip on its own wide panel.
-- **SCOPED DEFAULTS** — texture bindings, block-shape mode and target size
-  can be set once at a folder or project level and every asset there
-  inherits them (asset-level values still win). The mapping door and the
-  plan `scope` op both write them.
-- **MUCH FASTER** — the bootstrap ships head revisions only (a 60-asset
-  library went from ~1.2 MB to a few KB gzipped; histories load on demand),
-  Tailwind is precompiled (no CDN runtime JIT), three.js is vendored,
-  responses are gzipped with ETag revalidation, thumbnails render lazily
-  and cache, and server-side plan steps stopped re-exporting whole artifact
-  sets per revision (a 60-asset plan: 21 s -> 1.7 s).
-- **FIXED** — the `material.map.dispose is not a function` crash that froze
-  the studio after switching away from a textured asset (slot-mapped meshes
-  carry material *arrays*; disposal now handles them and never disposes the
-  shared texture cache).
+### Mapping detail
+
+Textures bind to geometry by **colour slot**, and the mapping tells the truth all the way down:
+
+- **A slot is a colour.** Every `box`'s `#RRGGBB` is a material slot. `strata.slotmap.v2` binds slots to texture assets — per asset, per folder scope, or project-wide — and every surface that shows a colour says what it is bound to, or that it is unmapped (the UNMAPPED UPDATER turns the unmapped list into one mapping round — it offers its update only when a texture configuration actually changes, never on its own). The batch mapping modal opens with the batch-edit selection already ticked, its COPY THE ASK covers exactly the ticked assets (a live note in the ask row says so), and every texture-source picker lists every folder with a texture in it or under it, ancestors included, with at-or-under counts.
+- **A binding can be a rich object.** `{"tex": "plate_rust", "projection": "triplanar", "scale": 1.0, "metallic": 0.8, "roughness": 0.45, "emissive": 0.0}` — the projection and PBR overrides ride the mesh payload and the materials sidecar to the engine. Projections: `triplanar`, `box`, `uv`.
+- **Imported images become PBR sets.** `import_texture` (HTTP and MCP) takes a PNG plus optional material/emissive maps; when the material map is omitted it is **auto-derived from the image's own luminance** — height normals from the luma gradient, roughness from the luma — so every imported PNG ships a PBR pair. An explicit pair always wins.
+- **DSL textures still compile.** A `texture` document paints a real tile and derives its own tangent-space material map (R,G = normal, B = metallic, A = roughness) — the layout a procedural-atlas engine expects.
+- **The mapping is visible everywhere it matters.** The slots card shows per-slot sources; the bind modal offers chips of real texture names and real colours; the AUDIT flags bindings whose texture vanished; the SCOPE view previews the batch bind per asset before anything is written.
+
+---
+
+## The small features (the ones that make it feel engineered)
+
+| | Feature | What it does |
+|---|---|---|
+| 🎚️ | **The shape budget at the create doors** | The CX 1-5 ladder (default 5 — the full 96-part budget) and the WT watertight toggle live where the prompt is born: the NEW ASSET modal and the CREATE door, synced to the folder they will file into; the card names WHICH scope governs the numbers. SETUP and SCOPE & BATCH keep the full versions — one ladder, four doors |
+| 🎬 | **Detached clip hover** | Hovering a clip previews in its own floating 240×240 renderer — cloned rig, event ticks on a timeline, muted-by-default audition — the main viewport is never hijacked |
+| 🔊 | **Name-keyed sfx voices** | `sfx_slam_heavy` is a low drop with a noise thump, `sfx_swing_heavy` a filtered sweep — ten voices keyed off the cue's name, zero audio files |
+| 📊 | **Compile telemetry** | Bank reports measure what effects DO: particle peaks, reach in stage units, peak luma, 5-frame ASCII filmstrips, dBFS / clipping / amplitude envelopes — an AI that cannot see the stage can still tune it |
+| ✂️ | **Big-copy splitting** | Copies that go back to an AI (session context, reports, the world prompt) split into numbered `.txt` files over the operator-set maximum, so no chat truncates the tail |
+| ⌨️ | **THE CONTROLS window** | Every key and gesture, searchable, with the scene keys remappable |
+| 🗝️ | **Tab persistence** | The right dock's tabs and the workspaces survive a reload; a dormant tab comes back populated |
+| 🎨 | **Palettes with a brain** | Save, activate, and audit palettes; the style audit snaps off-palette colours to the nearest LUT entry in one click |
+| 🔍 | **Find in source** | The finder searches asset sources with match counts and per-file jumps |
+| 🖥️ | **THE PROFILER** | FPS, draw stats and machine readout behind the header's FPS chip |
+| 🧭 | **Global popovers** | Popovers live in one fixed layer above every container, anchored to their buttons, clamped to the viewport, one at a time |
+| 📜 | **Changelog browser** | `/api/changelog` and the build stamp's window render the versioned changelog, one section per build |
+| 🗂️ | **Workspaces** | Named UI arrangements (which tabs, which widths, which panels) saved, loaded and switched |
+| 🔁 | **Undo everywhere** | Ctrl+Z walks the action ledger — assets, folders, bindings, settings, worlds, scenes, palettes, imports |
+| 🌗 | **One frozen stylesheet** | The Tailwind build is frozen and complete — the UI runs offline after first load, and every utility the markup uses is verified present by a check that fails the build if one is missing |
 
 ---
 
@@ -421,12 +281,10 @@ brief ─▶ prompt ─▶ [ any AI ] ─▶ source text ─▶ compile ─▶ c
                         └────── palette / bone tree / ASCII views ◀────┘
                                    + a real PNG preview for you
                                                                        ▼
-                     PNG · material map · glTF/GLB · engine JSON · STL · OBJ · SVG
+                     PNG · material map · glTF/GLB · engine JSON · STL · OBJ · SVG · WAV
 ```
 
 The whole engine is one file. Pure Python 3.8+, standard library only — so it pastes straight into an AI's code sandbox and runs on a bare machine with nothing installed.
-
----
 
 ## The loop
 
@@ -439,7 +297,7 @@ flowchart LR
     E --> F{"Linter and verifier"}
     F -->|"errors or warnings"| G["Text report<br/>line + fix + measurements<br/>+ ASCII ray-cast views"]
     G --> C
-    F -->|"PASS"| H["Exports<br/>PNG · glTF/GLB · OBJ · STL · SVG · JSON"]
+    F -->|"PASS"| H["Exports<br/>PNG · glTF/GLB · OBJ · STL · SVG · WAV · JSON"]
     H --> I["Human preview<br/>and asset in your engine"]
 ```
 
@@ -456,19 +314,19 @@ Three ideas make the loop work:
 | | Capability | Why it matters |
 |---|---|---|
 | 🧠 | **Prompt compiler** | Every prompt carries a role, a reasoning ladder, the complete grammar, real-world dimension anchors, a failure catalogue, a worked example, an output contract, and a self-check. Weak models produce valid assets instead of guesses. |
-| 🧩 | **Three asset tracks** | One language for 2D tiles, blocky animated 3D, and smooth parametric CAD. The first keyword routes the source automatically. |
+| 🧩 | **Five asset tracks** | One language for 2D tiles, blocky animated 3D, smooth parametric CAD, VFX banks and sound banks. The first keyword routes the source automatically. |
 | 🛡️ | **Tolerant parser** | Extracts `<<<DESIGN>>>` from chatter, strips markdown fences, repairs smart quotes, accepts `key: value` where the grammar allows it, and suggests the nearest token, key, layer, or bone when the model misspells one. |
 | 🔁 | **Blind-readable feedback** | Diagnostics carry a line, a message, and a fix. Measurements, palettes, bone trees, and ASCII views tell the model what it actually built. |
 | 👁️ | **Human-readable preview** | A pure-Python software renderer writes a real shaded PNG — no GPU, no browser, no image library. |
-| 🌿 | **Git-style studio** | Studio v2 stores projects, branches, commits, prompts, and chat history in SQLite with a filesystem mirror. Fork, merge, checkout, diff, restore. |
-| 🔌 | **Direct LLM relay** | Optional server-side bridge for OpenAI-compatible, Gemini, or Ollama endpoints — no browser CORS pain. Or use the manual copy/paste loop, which needs no key at all. |
-| 📦 | **Real formats** | GLB, OBJ, STL, SVG, PNG, material maps, recipe JSON, and engine-native box-model JSON. |
+| 🌿 | **Git-style studio** | Projects, branches, commits, prompts, and chat history in SQLite with a filesystem mirror. Fork, merge, checkout, diff, restore. |
+| 🔌 | **Direct LLM relay + MCP** | Optional server-side bridge for OpenAI-compatible, Gemini, or Ollama endpoints — with keys in the encrypted vault. Or 23 MCP tools for agents that can call them. |
+| 📦 | **Real formats** | GLB, OBJ, STL, SVG, PNG, material maps, recipe JSON, engine-native box-model JSON, WAV for sound banks, `.vfx.json` / `.sfx.json` for banks. |
 | 🪶 | **Zero dependencies** | The core and the studio server are pure Python standard library. Runs in an AI sandbox, a bare Fedora box, or a locked-down machine. |
-| 🎛️ | **Kind-routed stage** | The viewport renders by what the asset IS: meshes for models/props, cell grids for structures, a dark particle stage + transport bar for vfx banks, a waveform totem for sound banks — with `showcase` rigs, slow-mo and a pinned STAGE stack. |
-| 🗂️ | **Scoped folders** | Every folder is a scope: shape budget (CX 5 default), required animations, vfx/sfx policies — deep-merged up the ladder, audited and compile-ordered by the SCOPE & BATCH view. |
-| ⏱️ | **Temporal queries** | `modified_within_days`, `date_from/to`, `depth`, `kind` lists and `updated_at_desc` on every query door (HTTP, plan ops, MCP) — plus the HIST activity calendar. |
-| 🧪 | **Compile telemetry** | Bank reports measure what effects DO: particle peaks, reach, luma, ASCII filmstrips, dBFS/clipping/envelopes — an AI that cannot see the stage can still tune it. |
-| 🖼️ | **Image-as-texture** | `import_texture` registers AI-generated PNGs straight into the library with auto-derived PBR maps; per-slot projection/PBR overrides on every binding. |
+| 🎛️ | **Kind-routed stage** | The viewport renders by what the asset IS — with `showcase` rigs, slow-mo and a pinned STAGE stack. |
+| 🗂️ | **Scoped folders** | Every folder is a scope: shape budget, required animations, vfx/sfx policies — deep-merged, audited and compile-ordered. |
+| 📜 | **Action ledger** | Every mutation captured, documented and reversible, with UNDO BACK TO HERE and full MCP access. |
+| ⏱️ | **Temporal queries** | `modified_within_days`, `date_from/to`, `depth`, `kind` lists on every query door, plus the HIST activity calendar. |
+| 🖼️ | **Image-as-texture** | `import_texture` registers AI-generated PNGs with auto-derived PBR maps; per-slot projection/PBR overrides on every binding. |
 | ✅ | **Verified kernel** | 11 reference solids, 9 deliberate failures, 200 random outlines, PNG validation, and GLB accessor checks all run in `selftest`. |
 
 <a id="zero-dependencies"></a>
@@ -491,6 +349,8 @@ The first real statement in a source file picks the track. Each track has a tole
 | **2D texture** | `texture` | Pixel-art tiles, block faces, material sets | Albedo PNG, `@16x` PNG, material map, recipe JSON |
 | **Blocky 3D model** | `model` | Mobs, bosses, props with bones and keyframes | GLB, OBJ, box-model JSON, preview PNG |
 | **Smooth 3D prop** | `design` / `profile` | Printable parts, pipes, machines, vases | GLB, STL, OBJ, profile SVG, preview PNG |
+| **VFX bank** | `vfxbank` | Particle effects: sparks, bolts, ribbons, compound impacts | `.vfx.json`, per-effect telemetry |
+| **Sound bank** | `soundbank` | Named cues: thump, whoosh, chime, laser, roar, blip | WAV (sample-for-sample what plays), `.sfx.json` |
 
 <img src="docs/examples.png" alt="A blocky stalker model, a rusted iron texture, and a coffee mug prop, each compiled from text" width="100%">
 
@@ -509,11 +369,9 @@ scatter color=#4a7a3a amount=0.22 seed=3
 bevel light=#9a9a9a50 dark=#40404060
 ```
 
-The material PNG packs **R,G = tangent normal, B = metallic, A = roughness** — the layout a procedural-atlas engine expects. A `recipe.json` preserves the layer stack so the tile can be repainted at another resolution.
-
 ### `model` — blocky 3D with animation
 
-A model is coloured boxes grouped into named bones with pivots, plus keyframe animation. The pivot is the joint the bone rotates about, so a shoulder pivot sits at the top of the arm, not its centre.
+A model is coloured boxes grouped into named bones with pivots, plus keyframe animation, sockets for tip points, and events that fire fx/sfx by name.
 
 ```text
 model "husk_king"
@@ -527,13 +385,9 @@ animation "attack" loop=false
   key arm_r t=0.5 rot=(0,0,0)
 ```
 
-This is where mobs, bosses, and their attack animations come from. The GLB carries the bones and animation channels; the box-model JSON is a flat list a blocky-mob renderer can load directly.
-
-Keyframes accept the bone and the time in either order — `key arm_r t=0.25 rot=…`, `key arm_r 0.25 rot=…`, or `key 0.25 arm_r rot=…` — plus `at=`/`time=`/`frame=` (frames go through the clip's `fps`).
-
 ### `design` / `prop` — smooth parametric 3D
 
-Props are 2D profiles swept into 3D with `extrude`, `revolve`, or `loft`. Hollow objects put the void in the 2D profile, so parts are watertight by construction instead of by luck.
+Props are 2D profiles swept into 3D with `extrude`, `revolve`, or `loft`. Hollow objects put the void in the 2D profile, so parts are watertight by construction.
 
 ```text
 design "Twisted Vase" units=mm
@@ -543,7 +397,9 @@ profile shell
 solid body from=shell extrude h=180 twist=240 steps=90
 ```
 
-Use this track for pipes, brackets, enclosures, mugs, vases, machines, and ruin details. `designbridge.py tokens` lists manufacturing-aware values such as wall thickness, clearances, fillets, screw holes, and print-bed limits.
+### The banks — effects and sound as first-class assets
+
+A `vfxbank` is named effects — 14 motion families (`spark`, `burst`, `ring`, `flash`, `smoke`, `trail`, `muzzle`, `beam`, `projectile`, `aura`, `debris`, `bolt`, `ribbon`, …) with over-lifetime curves (`ramp=`, `size_curve=`, `drag=`, `hitstop_freeze=`) and compound groups whose layers carry `delay=` offsets. A `soundbank` is named cues across eight voices with the same group choreography. Both take the `showcase` directive, both compile to JSON + WAV, and both report telemetry an AI can tune against.
 
 ---
 
@@ -554,43 +410,22 @@ A naive request — *"write an OBJ of a mug"* — fails because the model has to
 | Layer | What it does |
 |---|---|
 | **Role** | Tells the model it cannot see, must not emit mesh data, and will receive a report it can use. |
-| **Reasoning ladder** | Function → generating view → construction strategy → dimension anchors → tolerance and wall → verify. Each rung produces a short written answer. |
+| **Reasoning ladder** | Function → generating view → construction strategy → dimension anchors → tolerance and wall → verify. |
 | **Complete grammar** | Every shape, operation, token, and placement rule. Nothing is left implicit. |
-| **Dimension anchors** | Real-world sizes: mug, hand, phone, M3 screw, USB-C, chair, desk, print bed. Sizes become believable. |
+| **Dimension anchors** | Real-world sizes: mug, hand, phone, M3 screw, USB-C, chair, desk, print bed. |
 | **Failure catalogue** | The six failures that actually happen, with their causes and repairs. |
-| **Worked example** | A mug built the right way, with the wall derived from a token and the cavity built by a revolve. |
-| **Output contract** | Source goes between `<<<DESIGN` and `>>>`, alone, with no markdown fence and no prose. Whole source every round, never a patch. |
-| **Self-check** | Silent questions before sending: are all profiles used, are inner dimensions derived, do the three extents match the committed size, could parts overlap? |
-| **Repair protocol** | Fix errors first, judge warnings, compare the views, resend the whole document, change one thing per round. |
-
-The prop prompt is about 11.7k characters; texture and model prompts are about 3k. They fit comfortably in free-tier context windows.
-
-### For models with a shell: `--runnable`
-
-If the AI can execute code — a local agent, a code interpreter, a CI bot — pass `--runnable`. The prompt then tells it to write `design.db`, run `check`, read the report, fix, and repeat until `STATUS: PASS`, then run `build`. That is a complete self-correcting asset agent with only one tool: a shell.
-
-```bash
-python3 designbridge.py prompt --kind prop --brief "a wall bracket for a 30mm pipe" --runnable
-```
+| **Worked example** | A mug built the right way, with the wall derived from a token. |
+| **Output contract** | Source goes between `<<<DESIGN` and `>>>`, alone. Whole source every round, never a patch. |
+| **Self-check + repair protocol** | Silent questions before sending; fix errors first, judge warnings, one change per round. |
+| **The real workspace** | The prompt states the real folder tree, the style lock, the shape budget, the bank vocabulary and the folder's vfx/sfx policy in force — so replies land in scope, in budget, filed somewhere that exists. |
 
 ### The parser meets the model halfway
 
-Chat models wrap answers in prose, use curly quotes, add markdown fences, and sometimes write `key: value` when the grammar says `key=value`. The parsers meet them halfway and log every repair, so the model can learn what it did:
-
-- extracts the `<<<DESIGN ... >>>` block
-- strips a markdown code fence
-- repairs smart quotes in texture and prop sources, plus dashes and full-width punctuation in prop sources
-- converts tabs to spaces in prop sources
-- accepts `key=value`, `key = value`, and `key: value` in prop sources
-- evaluates arithmetic and `$tokens` in prop sources
-- suggests the nearest valid token, key, layer, bone, or reference with edit distance
-- routes the source to the texture, model, or prop track by its first statement
-
----
+Chat models wrap answers in prose, use curly quotes, add markdown fences, and sometimes write `key: value` when the grammar says `key=value`. The parsers meet them halfway and log every repair: sentinel extraction, fence stripping, smart-quote and dash repair, tab conversion, `key: value` acceptance, arithmetic and `$token` evaluation, nearest-token suggestions, and track routing by first statement.
 
 ## The feedback is the product
 
-A compiler that only says *"invalid"* is useless to a blind model. DesignBridge reports like a patient reviewer.
+A compiler that only says *"invalid"* is useless to a blind model. DesignBridge reports like a patient reviewer — line-numbered diagnostics with a concrete fix and a stable code, measurements, per-part volumes, and three orthographic ASCII views where **each character is a ray fired through the solid, shaded by how much material it crossed**. A hollow part reads as a bright rim around a dim middle: that is how a model without eyes tells a vessel from a plug.
 
 ```text
 ==================================================================
@@ -603,37 +438,6 @@ ERRORS -- 1 blocking problem(s). Affected solids were not built.
           FIX: keep at least ${wall.thin} = 1.2mm; shrink the hole or grow the outer shape
 ```
 
-Passing reports add measurements, per-part volumes, and three orthographic views:
-
-```text
-MEASUREMENTS
-  profiles 2   solids 2   parts 2   triangles 848
-  bounding box   93.0 x 80.0 x 95.0 mm   (X x Y x Z)
-  volume         79.89 cm^3   (79894 mm^3)
-  every part closed   yes
-```
-
-The ASCII views are not ordinary wireframes. Each character is a ray fired through the solid, shaded by **how much material it crossed**. A hollow part reads as a bright rim around a dim middle. That single detail is how a model without eyes can tell a vessel from a plug.
-
-```text
-VIEWS -- three orthographic views. Shade = material along the ray.
-  FRONT  (X right, Z up, looking along Y)
-    |:#*++++============++++*#.....|
-    |:#*++++============++++*#.....|
-    |:#*++++============++++*#*.**.|
-```
-
-The report also includes:
-
-- **line-numbered diagnostics** with a concrete fix and a stable code (`WALL`, `SELFX`, `HOLE`, `TOKEN`, `KEY`, `REF`, `MANIFOLD`, `OVERLAP`, …)
-- **input repairs**, so the model sees when its formatting was fixed
-- **palette and layer order** for textures
-- **bone tree, pivots, and animation keys** for models
-- **profile previews** that mark the first and last point, so revolve paths can be checked
-- **change-since-last-round diffs** via `check --prev last.json --save-stats last.json`
-
-And for you — not the model — `build` exports a real colour preview PNG (or the albedo tile for a texture), and both Studios show it live.
-
 ---
 
 ## What you get
@@ -641,10 +445,10 @@ And for you — not the model — `build` exports a real colour preview PNG (or 
 | Kind | Universal formats | Engine-native |
 |---|---|---|
 | `texture` | `.png` albedo + `@16x.png` + `_material.png` | `.recipe.json` (repaint in your atlas) |
-| `model` | `.glb` (glTF 2.0) + `.obj` | `.boxmodel.json` (bones + cubes + pivots + animation) |
+| `model` | `.glb` (glTF 2.0) + `.obj` | `.boxmodel.json` (bones + cubes + pivots + animation + audiovisual manifest) |
 | `prop` | `.glb` + `.stl` + `.obj` + `_profiles.svg` | — |
-
-The GLB is validated: correct header, in-bounds accessors, animations encoded as glTF channels. The box-model JSON is a flat list of bones with pivots and coloured cubes, trivial to load in a blocky-mob renderer.
+| `vfxbank` | `.vfx.json` (every cue resolved, showcase linked) | per-effect telemetry in the report |
+| `soundbank` | `.wav` (the exact samples the studio plays) | `.sfx.json` |
 
 ---
 
@@ -661,25 +465,30 @@ graph TB
         M["ChatGPT · Gemini · Claude · local 7B<br/>no tool calling required"]
     end
 
+    subgraph Agents["MCP agents"]
+        AG["Claude Desktop · Claude Code · Cursor<br/>23 tools over stdio"]
+    end
+
     subgraph Studio["Studio v2"]
-        UI["index.html<br/>three.js viewport · branch DAG<br/>prompt workbench · 2D blueprints"]
-        SRV["studio_server.py<br/>stdlib HTTP · SQLite WAL"]
-        HIST["Projects · branches · commits<br/>chat history · thumbnails"]
+        UI["ui/ — the browser IDE<br/>kind-routed viewport · BANK tab · SCOPE view<br/>activity calendar · action ledger · panel manager"]
+        SRV["studio_server.py + studio/<br/>stdlib HTTP · SQLite WAL · the vault"]
+        HIST["Projects · branches · commits<br/>action ledger · thumbnails · timestamps"]
     end
 
     subgraph Core["designbridge.py — single file, stdlib only"]
-        P["Prompt compiler<br/>ladder · grammar · anchors · contract"]
-        X["Tolerant parser<br/>extract · repair · route"]
-        G["Geometry kernel<br/>earcut · extrude · revolve · loft"]
-        L["Linter and verifier<br/>manifold · volume · wall · clearance"]
-        V["Text reporter<br/>line + fix · measurements · ASCII views"]
-        E["Exporters<br/>GLB · OBJ · STL · SVG · PNG · JSON"]
-        R["Software renderer<br/>z-buffer PNG · ray-cast ASCII"]
+        P["Prompt compiler"]
+        X["Tolerant parser"]
+        G["Geometry kernel"]
+        L["Linter and verifier"]
+        V["Text reporter + telemetry"]
+        E["Exporters<br/>GLB · OBJ · STL · SVG · PNG · WAV · JSON"]
+        R["Software renderer"]
     end
 
     U --> UI
     UI <--> SRV
     SRV <--> HIST
+    AG <-->|"MCP over stdio"| SRV
     SRV --> P
     DEV --> P
     P -->|"engineered prompt"| M
@@ -700,31 +509,24 @@ graph TB
 | Component | Responsibility |
 |---|---|
 | `designbridge.py` | The whole engine: prompt compiler, parser, geometry kernel, linter, reporters, renderers, exporters, CLI, and built-in Studio v1. |
-| `studio_server.py` + `studio/` | Studio v2 server, now a package: thin entry plus focused modules (storage mixins, prompt builders, runbook executor, HTTP API). Imports `designbridge` automatically when present. |
-| `ui/` | The Studio browser UI: `index.html` layout, `css/`, and the ordered `js/` chain (01-api … 45-boot) that used to be one 12,000-line file. |
-| `index.html` | Studio v2 interface: three.js viewport, commit rail, branch map, orthographic blueprints, prompt workbench, diff/history tabs, settings. |
-| `examples/` | Ready-to-check sources for all three tracks. |
-| `GEOMETRY_GUIDE.md` | The full how-to-think guide for the parametric prop track. |
+| `studio_server.py` + `studio/` | Studio v2 server: thin entry plus focused modules — storage mixins (one per concern), prompt builders, runbook executor, the vault, HTTP API. See `studio/README_STUDIO.md` for the module map. |
+| `ui/` | The Studio browser UI: `index.html`, frozen `css/`, and the ordered `js/` chain (01-api … 109-settings-providers, 45-boot last). |
+| `mcp_server.py` + `studio/mcp.py` | The MCP adapter: 23 tools, stdio JSON-RPC, every call forwarded to the HTTP API. |
+| `examples/` | Ready-to-check sources for every track. |
+| `checks/` | The verify suites — one per round, all runnable, all green. |
 
 ---
 
 ## Quick start
 
-**Prerequisite:** Python 3.8 or newer for the core. Studio v2 uses modern type hints and needs Python 3.10 or newer. Nothing to `pip install`.
+**Prerequisite:** Python 3.8 or newer for the core. Studio v2 needs Python 3.10 or newer. Nothing to `pip install`.
 
 ```bash
-git clone https://github.com/RCZ88/Weld.git
-cd Weld
-
 # Verify the engine, linter, tessellator, PNG writer, and GLB exporter.
 python3 designbridge.py selftest
 # all good: 11 solids built and measured, 9 bad designs correctly rejected,
 # 200 random outlines tessellated exactly
-```
 
-Try a real example:
-
-```bash
 # Compile and print the report + three ASCII views.
 python3 designbridge.py check examples/husk_king.model.db
 
@@ -732,31 +534,18 @@ python3 designbridge.py check examples/husk_king.model.db
 python3 designbridge.py build examples/husk_king.model.db -o out/
 ```
 
-Try the other tracks:
-
-```bash
-python3 designbridge.py check examples/mossy_cobble.tex.db
-python3 designbridge.py build examples/mossy_cobble.tex.db -o out/
-
-python3 designbridge.py check examples/mug.db
-python3 designbridge.py build examples/mug.db -o out/
-```
-
-Start the built-in Studio:
-
-```bash
-python3 designbridge.py serve
-# open http://127.0.0.1:8765
-```
-
-Start Studio v2:
+Start the studio:
 
 ```bash
 python3 studio_server.py --workspace ./workspace
 # open http://127.0.0.1:8765
 ```
 
----
+Start the MCP server for an agent (studio first):
+
+```bash
+python3 mcp_server.py
+```
 
 ## Use it with a free-tier chat AI
 
@@ -780,261 +569,39 @@ python3 designbridge.py check golem.model.db
 python3 designbridge.py build golem.model.db -o out/
 ```
 
-Or do the same loop visually in Studio v2:
+Or do the same loop visually in the studio — copy the prompt from any surface's card, paste the reply into its paste door, read the report with the AI's help, export. The same loop works for whole batches ([the batch system](#the-batch-system)), whole folders ([SCOPE & BATCH](#scope--batch--folder-wide-work-one-door)), and agents ([MCP](#the-mcp-server-an-agent-that-operates-the-studio)).
 
-1. **Step 1 — Copy prompt.** The workbench assembles the current DSL, the compiler report, and your instruction.
-2. **Step 2 — Paste response.** Drop the AI's answer into the response box. The parser extracts the design even if it is wrapped in prose.
-3. **Compile.** The report and preview update. Fix errors, adjust the prompt, repeat.
-4. **Export.** Download GLB, OBJ, STL, JSON, a commit ZIP, or the full repository.
-
-### Paste this into any AI — the guided round
-
-The block below is written to be pasted *into* an AI assistant (a website chat, an IDE agent, anything with a text box) so that IT can guide YOU through DesignBridge. It tells the AI what DesignBridge is, what the loop is, and what to ask you for at each step. Copy everything between the fences and hand it over as the first message of a chat.
-
-```text
-You are helping me drive DESIGNBRIDGE — a local, browser-based game-asset
-studio that turns short text sources into real files (GLB, OBJ, STL, PNG,
-WAV). I run the studio app myself; you never need to open a URL or a tool.
-Work with me in this loop:
-
-1. NAME THE GOAL — ask me, in one line, what I want to exist (a mob, a
-   texture set, a building, a sound bank, a whole block world).
-2. PICK THE DOOR — from my goal, tell me which studio screen to use:
-   - one asset  -> the workbench: I copy the STEP 1 prompt and paste it to
-     you; you reply with one fenced source document.
-   - many assets or the whole library -> AUTOMATE / PLAN STUDIO: I copy
-     the plan prompt; you reply with a plan JSON (the prompt teaches the
-     ops: create, compile, restyle, resize, world, world.validate ...).
-   - a block world -> the WORLD surface, or a plan that places my assets.
-   - sounds -> a SOUND BANK: you write `soundbank` documents of named
-     cues (thump, whoosh, chime, laser, roar ...) tuned with numbers.
-3. ANSWER WITH A COMPLETE DOCUMENT — never a diff or a fragment. Wrap the
-   source in one fenced block and send the WHOLE thing every round.
-4. READ MY REPORTS BACK — after each paste I will give you the compiler
-   report or the plan preview. Treat FAIL lines as your own compile log:
-   fix them and resend. Iterate until the report says PASS / clean.
-5. MEASURE BEFORE YOU PLACE — before placing library assets in a world,
-   ask me for the size read of the candidates so placements are flush and
-   scaled right, never guessed.
-6. STOP AND ASK — if a name, a folder, a palette or a scope is ambiguous,
-   ask me instead of inventing. Exact names only: no fuzzy picks.
-
-Never claim to have exported, saved or compiled anything yourself. I am
-your hands; you are my engineer. When we finish a round, tell me which
-export format fits my goal (models -> .glb/.json, textures -> .png/.jpg,
-sound banks -> .wav zip, everything -> repo zip).
-
-When I paste your reply into the studio's INTAKE, the round lands in the
-IMPORT LEDGER (AUTOMATE -> IMPORTS) with each model's destination, and
-the studio's UNDO can roll the whole paste back in one step - so tell me
-in your reply if a document is meant to REPLACE an existing asset (I
-will pick REPLACE for it in the dialog) and sign your batch like:
-
-  "signature": {"by": "ChatGPT", "chat": "the chat link", "note": "what this round is"}
-```
-
-The same loop, shown as screenshots: copy the prompt (Plan Studio or Step 1) → paste it to any AI → paste the reply back into the studio (paste box or intake) → read the report with the AI's help → export.
-
-The optional **Direct LLM Relay** sends the prompt straight from the server to an OpenAI-compatible, Gemini, or Ollama endpoint — useful when your browser cannot call the provider because of CORS.
-
-> **No tool calling required.** If the model can type a `<<<DESIGN>>>` block, it can ship an asset. If it can also run a shell, add `--runnable` and let it compile itself.
-
----
-
-## The Studio
-
-There are two workbenches. Both are local, both save your work, and both export real files.
-
-
-### The studio, feature by feature — every screenshot below is real
-
-| | |
-|---|---|
-| **START NEW ASSET** — every track with its own card, the sound bank included. | <img src="docs/new-asset-dialog.png" alt="The START NEW ASSET dialog with VOXEL MODEL, CAD PROP, PBR TEXTURE, STRUCTURE, SOUND BANK and AUTO cards" width="100%"> |
-| **THE SOUND BANK CARD** — named cues with one-click PLAY, PLAY ALL, and the WAV download right on the card. What plays is, sample for sample, what the engine downloads. | <img src="docs/sfx-bank-card.png" alt="The SOUND BANK card listing cues with play buttons and a WAV export" width="100%"> |
-| **THE PLAN STUDIO** — one screen: the goal, the scope, the fields on the left; the live prompt with its COPY button and the paste-and-RUN box on the right. No tab dance. | <img src="docs/plan-studio.png" alt="The Plan Studio modal: task, presets, scope and fields on the left, the prompt and the paste box on the right" width="100%"> |
-| **THE SETTINGS PAGE** — one rail, every scope (engine, global, projects, folders), and per-scope editors: the palette, animation defaults, scoped defaults, the export format mapping, and the world builder's asset-list phase. | <img src="docs/settings-page.png" alt="The settings page with its scope rail and the export format mapping and world builder editors" width="100%"> |
-| **THE STUDIO AT 1366 (build 2026.12.5-4)** — the header un-crushed: identity on the left, THE SEARCH BAR flexible in the middle (130px at 1366, 480px at 2560 — it can never be squeezed again), edit actions on the right; the BUILD/SCENE/WORLD/AUTO rail in the bottom dock, with the tab chips riding the dock as a scrollable cluster. Zero overlapping controls, measured at 1280/1366/1920/2560. | <img src="docs/studio-2026.12.5-4.png" alt="The studio at 1366px: clean header with a visible search bar, left cartridge pod, CAD workbench on the right, mode rail and tabs in the bottom dock" width="100%"> |
-| **WORLD LIGHTING, BY HAND OR BY AI** — light zones with colour, reach, power, animation, the marker handle and the physical SIZE slider; GO TO flies you there and pings a beacon. | <img src="docs/world-lighting.png" alt="The world builder lighting card with zone rows and size sliders" width="100%"> |
-| **EXPORTS THAT SHOW THEIR WORK** — from eight assets up, the export is a job with a count, the current asset, an ETA and a working CANCEL. | <img src="docs/export-hud.png" alt="The export progress HUD showing 1 of 20 exported with a progress bar" width="100%"> |
-| **⌘K FROM ANYWHERE** — every action in the studio, searchable. | <img src="docs/command-palette.png" alt="The command palette" width="100%"> |
-
-### Studio v2 — the spatial CAD IDE
-
-```bash
-python3 studio_server.py \
-  --host 127.0.0.1 \
-  --port 8765 \
-  --workspace ./workspace
-```
-
-Open `http://127.0.0.1:8765`.
-
-- **Three.js viewport** — orbit, zoom, wireframe, auto-rotate, camera presets, animation playback, and thumbnail capture for every commit.
-- **Git-style history** — projects, branches, commits, parents, merges. Fork a branch, checkout an old commit, duplicate a project, diff revisions, restore source.
-- **Prompt workbench** — edit / new-take / fix modes, include-report and full-DSL context toggles, token estimate, prompt preview, clipboard copy, paste-response, compile.
-- **2D orthographic blueprints** — front, side, and top views beside the 3D stage.
-- **Diff and history tabs** — see what changed between commits and reuse an earlier prompt.
-- **Exports** — GLB, OBJ, STL, JSON, a per-commit ZIP, or a full-repository ZIP with every commit and its report.
-- **Direct LLM relay** — OpenAI-compatible, Gemini, or Ollama, configured in Settings.
-- **Persistence** — SQLite in WAL mode plus human-readable files on disk. UI settings, layout, API keys, chat history, and thumbnails survive restarts.
-
-Generated workspace:
-
-```text
-workspace/
-├── studio.db                  # projects, branches, commits, chat, settings
-├── settings.json              # redacted settings mirror
-└── projects/
-    └── <project>/commits/<commit>/
-        ├── source.dsl
-        ├── report.txt
-        ├── meta.json
-        ├── mesh.obj
-        └── thumb.png
-```
-
-> Studio v2 is an evolving front-end. The CLI is the source of truth for compiler diagnostics and production exports. Its 3D viewport is a parametric preview; open the exported GLB for exact geometry.
-
-### Studio v1 — the single-file workbench
-
-```bash
-python3 designbridge.py serve
-```
-
-Open `http://127.0.0.1:8765`.
-
-- **Left** — assets and a version history saved to disk. Every compile-and-save is a version with a note, timestamp, and pass/fail dot. Click any version to restore its source, report, and preview.
-- **Centre** — source editor, note field, Compile / Save, the right AI prompt for the current track, and one-click examples.
-- **Right** — a real colour preview rendered by the software rasterizer, plus the feedback report the AI reads.
-- **Export** — writes every file format to `export_v<n>/`.
-
-Projects live in `~/designbridge_studio/`. Override with `DESIGNBRIDGE_HOME`.
-
----
-
-## Language cheat sheet
-
-```text
-design "<name>" units=mm          first line of a prop document
-
-profile <name>                    a 2D shape, the source of all 3D
-  <shape>                         exactly one outer shape
-  hole <shape>                    zero or more holes inside it
-
-solid <name> from=<profile> extrude h=<mm> [taper=<deg>] [twist=<deg>]
-solid <name> from=<profile> revolve [angle=<deg>] [segments=<n>]
-solid <name> loft from=<profA> to=<profB> h=<mm>
-
-assembly                          optional placement block
-  part <solid> [at=(x,y,z)] [rot=(rx,ry,rz)] [scale=<n>] [mirror=x|y|z]
-
-note "<text>"                     record a decision you made on purpose
-```
-
-| Shapes | Values |
-|---|---|
-| `circle r=20` / `circle d=40` | numbers are millimetres: `40`, `40mm`, `2.5` |
-| `ellipse rx=40 ry=15` | design tokens: `$wall.std`, `$m3.hole`, `$clear.slip` |
-| `rect w=40 h=30 r=3` | arithmetic: `40-$wall.std*2`, `(0,0) (40-2.4,0)` |
-| `slot w=18 h=58` | angles in degrees: `rot=(0,90,0)`, `twist=240` |
-| `ngon n=6 r=45` | colours: `#rgb`, `#rrggbb`, `#rrggbbaa`, or names |
-| `poly (0,0) (80,0) (80,12) ...` | open `path` is only for `revolve` |
-
-A complete mug:
-
-```text
-design "Coffee Mug" units=mm
-profile body_section
-  path (0,0) (40,0) (40,95) (37.6,95) (37.6,4.8) (0,4.8)
-solid body from=body_section revolve segments=72
-```
-
-80 mm across, 95 mm tall, 2.4 mm wall, 4.8 mm floor — and watertight, because the cavity is part of the revolved profile.
-
-### CLI
-
-| Command | What it does |
-|---|---|
-| `prompt --kind <texture / model / prop> --brief "..."` | Print the engineered prompt for an AI. Add `--runnable` for agents with a shell. |
-| `check <file>` | Compile, lint, measure, render ASCII views, and print the report. `-` reads stdin. |
-| `build <file> -o out/` | Export every format for the track. `--force` exports despite errors. |
-| `guide` | Print the full how-to-think guide. |
-| `tokens` | List every design token and the build volume. |
-| `selftest` | Verify geometry, tessellation, linter diagnostics, PNG, and GLB. |
-| `serve` | Start the built-in Studio. |
+For models with a shell — a local agent, a code interpreter, a CI bot — pass `--runnable`: the prompt then tells the AI to write the source, run `check`, read the report, fix, and repeat until `STATUS: PASS`. A complete self-correcting asset agent with one tool: a shell.
 
 ---
 
 ## API reference
 
-Studio v2 exposes a small JSON API. Responses are JSON except for thumbnails and file exports, which are binary.
+Studio v2 exposes a JSON API (the same doors the UI and MCP use). Highlights; the full list lives in the source and `JSON_FORMATS.md`.
 
 | Method | Path | Purpose |
 |---|---|---|
-| `GET` | `/api/health` | Engine mode, database path. |
+| `GET` | `/api/health` | Engine mode, database path, build stamp. |
 | `GET` | `/api/bootstrap` | Full workspace: settings, projects, branches, commits, chat history. |
-| `GET` | `/api/settings` | Current UI, storage, and LLM settings. |
-| `PUT` | `/api/settings` | Patch and persist settings. |
-| `POST` | `/api/projects` | Create a project from `{name, track, brief}`. |
-| `POST` | `/api/projects/{id}/duplicate` | Duplicate a project with its full history. |
-| `PATCH` | `/api/projects/{id}` | Rename a project. |
-| `DELETE` | `/api/projects/{id}` | Delete a project and its artifacts. |
-| `POST` | `/api/checkout` | Move HEAD to a commit: `{projectId, commitId}`. |
-| `POST` | `/api/branches/fork` | Fork a branch: `{projectId, sourceCommitId, branchName}`. |
-| `POST` | `/api/branches/merge` | Merge a commit into `main`: `{projectId, sourceCommitId}`. |
-| `POST` | `/api/compile` | Extract DSL from an AI response, compile, and save a commit. |
-| `POST` | `/api/llm/run` | Relay a prompt to the configured LLM endpoint. |
-| `POST` | `/api/world` | Block worlds: `{action: list \| load \| save \| delete}`. |
+| `GET/PUT` | `/api/settings` | Read / patch and persist settings. |
+| `GET/POST` | `/api/settings/providers` | AI provider profiles (keys masked to hints; the vault's health). |
+| `POST` | `/api/settings/providers/save` | Save one card (endpoint/model/enabled/apiKey) or switch the active provider. |
+| `POST` | `/api/settings/providers/test` | Actually dial the provider; latency, model list, honest failure. |
+| `GET/POST` | `/api/mcp/info` | The MCP tools and client config snippets. |
+| `POST` | `/api/intake` | File a pasted batch — mixed kinds, dependency order, type ribbon. |
+| `POST` | `/api/compile` | Extract DSL from an AI response, compile, save a commit. |
+| `POST` | `/api/query` | The read side: `what`, `folder`+`depth`, `kind`, `search`, temporal predicates, `order`. |
+| `GET` | `/api/actions` | The action ledger: kind, search, date range, project, undone filters. |
+| `POST` | `/api/actions/undo-to` | Walk the stack back to a chosen row; refuses loudly at non-reversible rows. |
+| `POST` | `/api/undo` / `/api/redo` | One step each, ledger-aware. |
+| `POST` | `/api/llm/run` | Relay a prompt to the ACTIVE provider (key from the vault). |
 | `POST` | `/api/world/apply` | Apply a `db.world.ops.v1` document (preview with `apply:false`). |
-| `POST` | `/api/world/prompt` | The world-builder prompt, with your real asset names. |
-| `GET` | `/api/stats` | The studio, counted: assets, blocks, colours, lines, per-day series. |
-| `POST` | `/api/cleanup` | Scan or remove blank assets, failed-only assets, empty folders. |
-| `GET` | `/api/featurebrief` | The feature briefing prompt (what every build type can do). |
-| `GET` | `/api/toolsprompt` | The JSON tool-call contract (every format an agent can send). |
-| `GET` | `/api/query` | The read side: `what=assets\|tree\|asset\|textures\|locks\|scenes\|worlds\|sources\|automation\|stats`, with `folder`/`track`/`after`/`before`/`day`/`order` filters. |
-| `GET` | `/api/export/{project}/{commit}/{fmt}` | Download `glb`, `obj`, `stl`, `json`, or `zip`. |
-| `GET` | `/api/export/{project}/repo.zip` | Download the full repository archive. |
-| `GET` | `/api/thumb/{project}/{commit}` | Commit thumbnail PNG. |
+| `POST` | `/api/scope/audit` / `/api/scope/compile` | The SCOPE view's audit and COMPILE SCOPE. |
+| `POST` | `/api/textures/import` | `import_texture`: PNG + optional maps, PBR auto-derived. |
+| `GET` | `/api/export/{project}/{commit}/{fmt}` | Download `glb`, `obj`, `stl`, `json`, `zip`, `wav`... |
+| `GET` | `/api/export/{project}/repo.zip` | The full repository archive. |
 
-Compile request:
-
-```json
-{
-  "projectId": "stalker_mob",
-  "mode": "edit",
-  "userPrompt": "add shoulder pauldrons",
-  "rawAiResponse": "<<<DESIGN ... >>>",
-  "autoFork": true,
-  "includeReport": true,
-  "thumbnail": "data:image/png;base64,..."
-}
-```
-
-The response is the refreshed workspace state — the same shape as `/api/bootstrap`.
-
-For scripts and agents, the CLI also speaks JSON:
-
-```bash
-python3 designbridge.py check design.db --json
-```
-
-```json
-{
-  "kind": "prop",
-  "report": "STATUS: FAIL ...",
-  "diagnostics": [
-    {
-      "severity": "error",
-      "line": 2,
-      "message": "wall between hole 1 and the outside of 'p' is 0.50mm - too thin to print",
-      "fix": "keep at least ${wall.thin} = 1.2mm; shrink the hole or grow the outer shape",
-      "code": "WALL"
-    }
-  ],
-  "ok": false
-}
-```
+For scripts and agents, the CLI also speaks JSON: `python3 designbridge.py check design.db --json`.
 
 ---
 
@@ -1044,36 +611,22 @@ python3 designbridge.py check design.db --json
 .
 ├── designbridge.py          # compiler, CLI, linter, renderers, exporters, Studio v1
 ├── studio_server.py         # thin entry: python3 studio_server.py
+├── mcp_server.py            # the MCP adapter (studio/mcp.py holds the tools)
 ├── studio/                  # the server: storage mixins, prompts, runbook,
-│                            # styles, compile bridge, HTTP API (see
-│                            # studio/README_STUDIO.md for the module map)
+│                            # vault, settings, HTTP API (see README_STUDIO.md)
 ├── ui/                      # the Studio UI: index.html + css/ + js/ chain
-├── index.html               # Studio v2 three.js interface
-├── examples/
-│   ├── mossy_cobble.tex.db  # texture
-│   ├── gold_ore.tex.db      # texture
-│   ├── husk_king.model.db   # animated model
-│   ├── crate.model.db       # model
-│   ├── mug.db               # revolve prop
-│   ├── vase.db              # twisted prop
-│   ├── bracket.db           # prismatic prop
-│   └── box.db               # assembly with lid
-├── docs/                   # the screenshots this README shows (all real)
-│   ├── studio-v2.png        # the full studio: viewport, rail, workbench
-│   ├── new-asset-dialog.png # every track, SFX included
-│   ├── sfx-bank-card.png    # the sound bank card: cues, PLAY, WAV
-│   ├── plan-studio.png      # PLAN STUDIO: prompt + paste on one screen
-│   ├── settings-page.png    # the settings page with its scope rail
-│   ├── world-lighting.png   # world lighting zones, size sliders
-│   ├── export-hud.png       # the export progress HUD
-│   ├── command-palette.png  # ⌘K
-│   └── examples.png         # compiled-output samples
+├── checks/                  # per-round verify suites (all runnable, all green)
+├── examples/                # ready-to-check sources for every track
+├── docs/                    # the screenshots this README shows (all real)
+├── JSON_FORMATS.md          # the db.* document catalogue
+├── MCP_SETUP.md             # MCP client configuration
 ├── GEOMETRY_GUIDE.md        # how-to-think for the parametric prop track
-├── requirements.txt         # not needed by the stdlib core or studio server
+├── CHANGELOG.md             # every round, versioned YYYY.MM.DD-N
+├── COMMIT_LOG.md            # one commit message per build round, by day
 └── README.md
 ```
 
-Generated at runtime: `out/` for CLI exports, `workspace/` for Studio v2, and `~/designbridge_studio/` for the built-in Studio.
+Generated at runtime: `out/` for CLI exports, `workspace/` for Studio v2 (with `.dbvault.json` beside `studio.db`), and `~/designbridge_studio/` for the built-in Studio.
 
 ---
 
@@ -1084,14 +637,14 @@ Generated at runtime: `out/` for CLI exports, `workspace/` for Studio v2, and `~
 | **Language** | Python 3.8+ for the core, Python 3.10+ for Studio v2 (standard library only) |
 | **Geometry** | Custom ear-clipping triangulation with holes, manifold checks, volume and area measurement |
 | **3D output** | Custom glTF 2.0 binary writer, OBJ, STL |
-| **2D output** | Custom PNG encoder via `zlib`, material-map packer, SVG profile writer |
+| **2D / audio output** | Custom PNG encoder via `zlib`, material-map packer, SVG writer, WAV synthesizer |
 | **Rendering** | Software z-buffer rasterizer; volumetric ray casting for ASCII views |
-| **Studio v1** | `http.server`, JSON files on disk |
 | **Studio v2** | `ThreadingHTTPServer`, SQLite WAL, filesystem artifact mirror |
-| **Studio UI** | Static HTML, Tailwind CDN, three.js r128 |
+| **Studio UI** | Static HTML, frozen Tailwind build, three.js — no build step, no framework |
+| **Key storage** | `db.vault.v1`: PBKDF2-HMAC-SHA256 + HMAC counter-mode keystream + encrypt-then-MAC, 0600 |
 | **AI integration** | Prompt compiler, tolerant parser, line-numbered diagnostics, repair protocol |
-| **LLM relay** | OpenAI-compatible, Gemini, Ollama |
-| **Verification** | Built-in `selftest`: solids, volumes, diagnostics, tessellation, PNG, GLB |
+| **Agent integration** | MCP over stdio: 23 tools, one HTTP implementation behind them |
+| **Verification** | `selftest` (kernel) + the per-round `checks/` suites |
 
 ---
 
@@ -1103,22 +656,19 @@ Generated at runtime: `out/` for CLI exports, `workspace/` for Studio v2, and `~
 | **Ear-clipping triangulation** | Converts arbitrary simple polygons with holes into triangles |
 | **Hole bridging** | Connects holes to the outer ring so one triangulation handles the whole profile |
 | **Mesh topology** | Open-edge and inconsistent-edge checks decide whether a part is watertight |
-| **Solid of revolution** | Sweeps a profile around the Z axis, with optional partial angle |
-| **Extrusion with taper and twist** | Steps a profile along a path while scaling and rotating it |
-| **Lofting** | Blends one cross-section into another |
+| **Solid of revolution / extrusion / lofting** | Sweeps profiles into 3D with taper, twist and blending |
 | **Procedural noise** | Value noise and fractional Brownian motion for texture grain |
-| **Alpha compositing** | Layer painting with per-pixel RGBA |
 | **Software rasterization** | Projection, z-buffer, Lambert shading, and PNG output without a GPU |
 | **Volumetric ray casting** | Each ASCII character accumulates material crossed along a ray |
 | **glTF binary serialization** | Chunked GLB, accessors, buffer views, animations, node hierarchy |
 | **Quaternion / Euler transforms** | Bone animation channels and part placement |
-| **Tolerant parsing** | Sentinel extraction, fence stripping, smart-quote repair, `key: value` |
-| **Levenshtein suggestions** | "Did you mean `$wall.std`?" for tokens, keys, and references |
+| **Tolerant parsing** | Sentinel extraction, fence stripping, smart-quote repair, `key: value`, nearest-token suggestion |
 | **Version DAG** | Branches, commits, parents, merge parents, checkout, fork, merge |
 | **SQLite WAL** | Durable local storage with concurrent reads |
+| **Key derivation & authenticated encryption** | The vault: PBKDF2, PRF counter-mode keystream, encrypt-then-MAC from pure stdlib |
+| **Topological sort** | The batch compiler's dependency order: textures → banks → geometry → slotmaps |
+| **Deep-merge with precedence** | The scope ladder: closest scope wins, ancestors fill gaps |
 | **Prompt engineering** | Reasoning ladder, anchors, output contract, self-check, repair loop |
-| **Constrained generation** | The model writes a small DSL instead of unverifiable coordinates |
-| **HTTP / REST** | A dependency-free local API for the studio and external agents |
 
 ---
 
@@ -1130,16 +680,9 @@ all good: 11 solids built and measured, 9 bad designs correctly rejected,
 200 random outlines tessellated exactly
 ```
 
-`selftest` is not a smoke test. It checks:
+`selftest` checks 11 reference solids against known volumes, 9 malformed designs against the correct diagnostic, 200 random outlines for exact area conservation, a texture for a valid PNG and material map, and a model for a valid GLB with in-bounds accessors and its animation present.
 
-- **11 reference solids** against known volumes: tube, slot, rounded plate, multi-hole plate, concave outline, revolve, partial revolve, loft, twist, taper, ellipse.
-- **9 malformed designs** rejected with the correct diagnostic: self-crossing outline, hole outside outline, thin wall, taper that closes the form, unknown token, misspelled key, missing profile, extruding an open path, invalid revolve argument.
-- **200 random star-shaped outlines**, with up to four random holes each, tessellated to exact area conservation.
-- **A texture** painted to a valid PNG with a non-collapsed palette and a correctly sized material map.
-- **A model** exported to a GLB with a valid header, a matching buffer length, every accessor in bounds, and its animation present.
-- **Dispatcher routing** for texture, model, and prop sources.
-
-Try it with `-v` to see each check print as it runs.
+The studio adds the per-round suites in `checks/` — grammar, payloads, scope ladders, temporal queries, the vault, the frozen stylesheet's completeness (every utility class the UI uses must exist, or the check fails) — all runnable against a live server, all green before a round ships.
 
 ---
 
@@ -1149,54 +692,39 @@ Try it with `-v` to see each check print as it runs.
 - **No 3D booleans.** Hollow props put the hole in the 2D profile, so parts are watertight by construction, not by luck.
 - **The feedback is the product.** Errors carry a line number and a concrete fix. The ASCII views are ray casts through material, so a blind model can see inside a part.
 - **Teach the model how to think.** The prompt supplies a reasoning ladder, anchors, examples, and a contract — not just a grammar.
-- **The model never guesses a unit.** Millimetres, tokens, and dimension anchors keep sizes believable.
 - **Text is the source of truth.** DSL in, report out, history on disk. No opaque binary between the model and the result.
+- **One implementation per operation.** The HTTP API is the truth; the UI, the MCP tools and the plan runner are all doors onto it, so they can never disagree.
+- **Keys are secrets, not settings.** An API key lives in the encrypted vault or nowhere at all.
 - **Zero dependencies is a feature.** The same file runs in an AI sandbox, a bare server, and a locked-down build machine.
 
 ---
 
 ## Honest limits
 
-- **No 3D booleans.** Assembled prop parts are placed, not fused; overlaps are reported. There are no 3D fillets. Nothing organic — this is the blocky, prismatic, axisymmetric world, which is most of a voxel game.
-- **Texture generators are pattern-based.** There is no freehand pixel editing. You compose layers; you do not paint strokes.
-- **The preview is flat-shaded.** It is fine for judging form and colour, not for a beauty render. Open the GLB in Blender for that.
-- **Studio v2 is evolving.** Its viewport is a parametric preview, and the CLI remains the source of truth for diagnostics and production export.
-- **The Studio v2 UI needs a network on first load** for Tailwind and three.js. The compiler does not.
+- **No 3D booleans.** Assembled prop parts are placed, not fused; overlaps are reported. No 3D fillets. Nothing organic — the blocky, prismatic, axisymmetric world.
+- **Texture generators are pattern-based.** No freehand pixel editing; you compose layers.
+- **The preview is flat-shaded.** Fine for judging form and colour, not a beauty render — open the GLB in Blender for that.
 - **No skeletal weights yet.** Box models animate through bone transforms; smooth skinning is on the roadmap.
-
----
-
-## Roadmap
-
-1. **A vision critic.** Render the GLB, show the PNG to a multimodal model, feed its critique back as text. This is what closes the aesthetic gap.
-2. **An MCP server** wrapping `check` and `build`, for AIs that support tools.
-3. **A browser helper for free-tier chat UIs.** A bookmarklet or userscript that injects the current prompt and parses the response directly in ChatGPT or Gemini.
-4. **More texture generators.** Cellular stone, gradients along normals, tiling checks.
-5. **Skeletal weights** for smooth-skinned models. Box models already animate.
-6. **STRATA glue.** A tiny Java loader for `.boxmodel.json` and the texture recipe, so assets drop straight into the engine.
-7. **A hosted demo** with shareable project links.
+- **The Studio UI needs a network on first load** for Tailwind and three.js. The compiler does not.
 
 ---
 
 ## FAQ
 
 **Do I need an OpenAI or Gemini API key?**
-No. The default workflow is copy/paste between DesignBridge and any chat UI. The direct relay is optional.
+No. The default workflow is copy/paste between DesignBridge and any chat UI. The direct relay is optional — and when you do use it, the key lives in the encrypted vault, never in a settings file.
 
 **Does the AI need tool calling or function calling?**
-No. It only needs to write text. If it also has a shell, `--runnable` lets it compile and repair itself.
+No. It only needs to write text. If it has an MCP client, the studio becomes 23 tools; if it has a shell, `--runnable` lets it compile and repair itself.
 
 **Which models work?**
-Any model that can follow a structured prompt: GPT, Gemini, Claude, Llama, Mistral, Qwen, and local Ollama models. Weaker models benefit most from the reasoning ladder and the feedback loop.
+Any model that can follow a structured prompt: GPT, Gemini, Claude, Llama, Mistral, Qwen, opencode and local Ollama models. Weaker models benefit most from the reasoning ladder and the feedback loop.
 
 **Does it work offline?**
 The compiler, CLI, built-in Studio, and Studio v2 server are offline. The Studio v2 browser UI fetches Tailwind and three.js from a CDN on first load.
 
 **Is this a Blender replacement?**
 No. It is a generator and a feedback loop. Blender is where you refine, texture, rig, and render the result.
-
-**Can it make organic characters?**
-Not yet. It makes blocky mobs, hard-surface props, and axisymmetric vessels. Smooth skinning and organic sculpting are not in scope.
 
 **Why not just ask the model for an OBJ?**
 Because coordinate soup is the one thing text models are worst at, and a broken OBJ gives the model nothing to debug. A small DSL plus a compiler plus a text report gives it a chance to be correct.
@@ -1205,120 +733,32 @@ Because coordinate soup is the one thing text models are worst at, and a broken 
 
 ## Contributing
 
-Contributions that keep the project small and sharp are welcome:
-
-- Add an example for a track or a genre.
-- Add a `MUSTFAIL` case whenever you add a diagnostic.
-- Keep the core and studio server standard-library only.
-- Preserve the rule that every error carries a line number and a fix.
-- Run `python3 designbridge.py selftest` before opening a pull request.
-
-Good first issues: new texture layers, new prop tokens, better ASCII shading, more glTF validation, and small Studio v2 UX fixes.
-
----
+Contributions that keep the project small and sharp are welcome: add an example, add a `MUSTFAIL` case whenever you add a diagnostic, keep the core and studio server standard-library only, preserve the rule that every error carries a line number and a fix, and run `python3 designbridge.py selftest` (and the `checks/` suites) before opening a pull request.
 
 ## License
 
-No `LICENSE` file is present in this repository yet. That means the code is currently “all rights reserved” by default. If you intend to share it, accept contributions, or ship it in a product, add a license first — MIT and Apache-2.0 are common choices.
-
----
+No `LICENSE` file is present in this repository yet. That means the code is currently "all rights reserved" by default. If you intend to share it, accept contributions, or ship it in a product, add a license first — MIT and Apache-2.0 are common choices.
 
 ## Acknowledgments
 
 - The **Khronos Group** for the glTF 2.0 specification.
 - **three.js** and **Tailwind CSS** for the Studio v2 interface.
 - The ear-clipping approach popularized by **Mapbox earcut**, which inspired the triangulation strategy.
-- Python's `zlib`, `struct`, `sqlite3`, and `http.server` for making a zero-dependency stack possible.
+- Python's `zlib`, `struct`, `sqlite3`, `hashlib`, `hmac` and `http.server` for making a zero-dependency stack possible.
 - Every text model that tried to draw a mesh, failed, and made the case for a compiler.
 
 ---
+
+## What's new
+
+The full versioned history — every round, what it was about, what was verified — lives in [CHANGELOG.md](CHANGELOG.md), with one commit message per build round in [COMMIT_LOG.md](COMMIT_LOG.md).
+
+**Latest — `2026.12.17-4`, the console round:** the top bar re-cut to ONE errors pill (runtime + library counted together, scoped sections — LIBRARY / THIS ASSET — inside the drawer, the project's health as a red dot on the project button); the track pill, the mode switch, the engine chip and the CX strip left the header — the shape budget now lives at the doors where prompts are made (NEW ASSET and CREATE), the surface switch has one home (the slab's CAD/AUTO/SCENE/WORLD toggle); the right cluster's separate buttons joined into one segmented pill; the bottom dock slimmed to `w-fit` and folds its playback rack into a STATIC chip when the asset has no clips; the slab's history tab is TIME, the journal links to the timeline, and the VERSIONS window gained LATEST-STATE PROMPT — the handover that binds the next AI round to every asset's newest head; the batch mapping modal proves its preselection with a FROM YOUR SELECTION banner; and the build stamp is derived from `DB_BUILD` at boot so it can never disagree with `/api/health` again. Before it, `2026.12.17-3` (texture trust: the update ask fires on configuration changes only, batch preselection, the ask follows the ticks, whole-tree folder lists) and `2026.12.17-2` (the polish round: the frozen stylesheet completed, the draggable error center, PANELS + CLEAN UI, the AI PROVIDERS & MCP vault).
 
 <div align="center">
 
 **Text in. Assets out.**
 
-[Report a bug](https://github.com/RCZ88/Weld/issues) · [Request a feature](https://github.com/RCZ88/Weld/issues) · [Read the geometry guide](GEOMETRY_GUIDE.md)
+[The studio tour](#the-studio-feature-by-feature) · [The batch system](#the-batch-system) · [JSON formats](JSON_FORMATS.md) · [MCP setup](MCP_SETUP.md) · [Geometry guide](GEOMETRY_GUIDE.md) · [Changelog](CHANGELOG.md)
 
 </div>
-
-
-## v2.3 — the animation round
-
-Everything in this release answers the STRATA animation review and the
-operator's batch wishlist. **Your data is untouched**: no schema changes, no
-migrations, and the delivery zip still carries no database files - new
-features store their settings in the tables that already exist, and the undo
-history lives in `workspace/undo.json`, a file, never a table.
-
-### The grammar grew (backwards compatible)
-
-`socket fist_r bone=arm_r offset=(0,-12,0)` names tip points, so hits and fx
-land at the fist instead of the shoulder. `shake <bone> amp= freq=` is
-procedural tremor; `spin <bone> axis= rate=` is loop-safe constant rotation.
-Animation lines take `mirror=true` (write half a symmetric loop, get the
-other half), `close=true dur=` (end on the rest pose, guaranteed), and
-`fps=12` (stepped playback - animating on twos). Keys gained `color=#hex`
-tint flashes and `visible=false` pops. Events take `socket=`, `offset=`, and
-the hit params `dur= radius= dmg= knock= hitstop=`. New eases:
-`in_out_back`, `out_elastic`, `in_elastic`, `step`.
-
-### The report has eyes for motion
-
-Every clip now reads back as: a drawn event timeline, the dodge window with
-a fairness verdict (TIGHT / FAIR / HEAVY / BOSS), active time and hit
-params, the punish window, the biggest joint angle, keys-per-bone against
-the budget, the pose at every key, loop-closure status, and - for gaits -
-the ground speed the stride actually produces, so feet do not slide.
-
-### The animation lock (folder-scoped, like the style lock)
-
-Say once, on a folder: every model here ships with `idle - low twitchy
-breathing`, `walk - quick gait, stride matched to speed`, `death - deflate
-and collapse`... The lock is stated in every build prompt for assets in
-scope (the model AND its clips arrive in one answer - the seamless
-pipeline), restated in every ANIMATE round, and the compile report judges
-each revision against it: `[have] idle`, `[MISSING] walk`. Set it in the
-ANIMATE dialog, or with the runbook op
-`{"op":"anim_lock","level":"folder","path":"mobs","clips":[{"name":"idle","desc":"..."}]}`.
-
-### Batch on everything, including animate
-
-- **One batch prompt, not N.** BATCH NEW ASSETS now builds a single prompt:
-  the grammar is stated once per distinct track, the style lock once, the
-  briefs as a numbered list. No more N copies of the system briefing.
-- **Batch animate.** The ANIMATE dialog has a SINGLE / BATCH toggle. Pick
-  the rigs (or a whole folder), copy ONE prompt that teaches the grammar
-  once and lists every rig, and paste ONE answer back - each group starts
-  with `@asset <name>` and is merged into its own asset. A COVERAGE panel
-  reports which rigs are missing which required clips.
-- **Duplicate names ask.** Pasting a document whose name matches an existing
-  asset used to silently replace its head. Now nothing is written until you
-  choose per name: ADD AS NEW VERSION, CREATE A COPY, or SKIP - or apply
-  one choice to the whole batch.
-
-### Ctrl+Z / C / X / V for the library
-
-Copy/cut a selection, an asset, or a whole folder (right-click); paste into
-the folder with the green ring. Delete, rename, move, copy and folder
-renames are all journaled - one Ctrl+Z undoes the whole action, redo
-re-applies it. Deleted assets move to `workspace/trash/` with every row
-captured, so undo restores them complete with their revision history. The
-journal is a JSON file in the workspace; **studio.db is never restructured
-by an undo**.
-
-### Feel upgrades in the viewport
-
-Playback speed (0.25x-2x, persisted) scales the clock, the events and the
-fx. `hitstop=` freezes the attacker on the frame for a beat - the biggest
-feel booster there is. Trails and beams follow the bone they were fired
-from. sfx cues are synthesized per NAME now: `sfx_slam_heavy` is a low
-frequency drop with a noise thump, `sfx_swing_heavy` a filtered noise
-sweep, `sfx_footstep_a` a short thud - ten voices keyed off the cue's name,
-zero audio files. The style-lock note in BUILD collapsed to one line with a
-chevron and a DISMISS that remembers what it dismissed.
-
-### Runbook ops
-
-`move_folder` (rename/move a folder, everything under it follows, keeping
-sub-paths), `anim_lock` (set the required-clip lock for a scope), and
-`animate` now takes `assets` (many rigs, `@asset` groups in one step).

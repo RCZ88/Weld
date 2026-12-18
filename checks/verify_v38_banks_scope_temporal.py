@@ -290,7 +290,13 @@ section("static wiring: the UI the round added")
 html = open(os.path.join(ROOT, "ui", "index.html")).read()
 check("ui: BANK tab button", 'data-tab="bank"' in html and 'data-panel="bank"' in html)
 check("ui: bank transport bar", "bank-transport-cluster" in html and "bank-tp-host" in html)
-check("ui: quality strip", "header-quality-strip" in html and "header-cx-buttons" in html)
+# (2026.12.17-4) The strip's HOME moved: the header chip ("why is the
+# complexity here... the configuration should be when we make the
+# prompt") became the SHAPE BUDGET card in the create doors. The round's
+# substance - CX controls synced to the folder's scope - is verified in
+# its new home, and the scope write stays checked below.
+check("ui: quality strip (now the create doors' SHAPE BUDGET)",
+      "new-shape-budget" in html and "new-shape-cx" in html)
 check("ui: SCOPE door + modal", "open-scope-batch-btn" in html and "scope-batch-modal" in html)
 check("ui: clip hover popover", "clip-hover-pop" in html and "clip-hover-canvas" in html)
 check("ui: new modules included", all(f"ui/js/{m}" in html for m in

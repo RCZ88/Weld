@@ -35,6 +35,9 @@
     await loadTextureIntent();
     await loadSlots();
     await loadBlockPlan();
+    // (2026.12.18-5) the open asset's animation combos ride the same
+    // load: the SETUP card and the stage-bar chip repaint from them.
+    if (typeof loadCombos === 'function') { try { await loadCombos(); } catch {} }
     renderTexIntent();
     renderSlots();
   }

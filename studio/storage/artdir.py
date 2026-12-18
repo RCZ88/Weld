@@ -172,6 +172,7 @@ class ArtDirMixin:
         vid = (payload.get("id") or "").strip() or f"pal_{uuid.uuid4().hex[:8]}"
         body = payload.get("body") or ""
         inherit = 1 if payload.get("inherit", True) else 0
+        prev_row = self.capture_row("palettes", "id", vid)   # (2026.12.17-1)
         with self._connect() as conn:
             exists = conn.execute("SELECT id FROM palettes WHERE id=?", (vid,)).fetchone()
             if exists:
@@ -182,6 +183,16 @@ class ArtDirMixin:
                     "INSERT INTO palettes (id, project_id, name, body, inherit, active, created_at)"
                     " VALUES (?,?,?,?,?,?,?)",
                     (vid, pid, name, body, inherit, 0, now_iso()))
+        self.record_action(
+            "palette", f"palette '{name}' saved" + (" + activated" if payload.get("activate") else ""),
+            undo=self.restore_row_op("palettes", prev_row)
+                if prev_row else self.delete_row_op("palettes", "id", vid),
+            redo={"op": "restore_row", "table": "palettes",
+                  "row": {"id": vid, "project_id": pid, "name": name,
+                          "body": body, "inherit": inherit, "active": 0,
+                          "created_at": now_iso()}},
+            project_ids=[pid] if pid else None,
+            meta={"palette": name, "id": vid, "replaced": bool(prev_row)})
         if payload.get("activate"):
             self.activate_palette({"projectId": pid, "id": vid})
         return {"ok": True, "id": vid, "palettes": self.list_palettes(pid)}
@@ -191,10 +202,21 @@ class ArtDirMixin:
     def activate_palette(self, payload: dict) -> dict:
         pid = (payload.get("projectId") or "").strip()
         vid = (payload.get("id") or "").strip()
+        # (2026.12.17-1) reversible: the previous active flags ride the op.
+        with self._connect() as conn:
+            prev = {r["id"]: r["active"] for r in conn.execute(
+                "SELECT id, active FROM palettes WHERE project_id=?", (pid,)).fetchall()}
         with self._connect() as conn:
             conn.execute("UPDATE palettes SET active=0 WHERE project_id=?", (pid,))
             if vid:
                 conn.execute("UPDATE palettes SET active=1 WHERE id=? AND project_id=?", (vid, pid))
+        self.record_action(
+            "palette", f"palette '{vid or '(none)'}' activated",
+            undo={"op": "restore_rows", "table": "palettes", "rows": [
+                {"id": k, "active": v} for k, v in prev.items()]},
+            redo={"op": "noop"},
+            project_ids=[pid] if pid else None,
+            meta={"palette": vid, "before": prev})
         return {"ok": True, "palettes": self.list_palettes(pid)}
 
 
@@ -202,8 +224,15 @@ class ArtDirMixin:
     def delete_palette(self, payload: dict) -> dict:
         vid = (payload.get("id") or "").strip()
         pid = (payload.get("projectId") or "").strip()
+        prev_row = self.capture_row("palettes", "id", vid)   # (2026.12.17-1)
         with self._connect() as conn:
             conn.execute("DELETE FROM palettes WHERE id=?", (vid,))
+        self.record_action(
+            "palette", f"palette '{(prev_row.get('name') or vid)}' deleted",
+            undo=self.restore_row_op("palettes", prev_row) if prev_row else None,
+            redo=self.delete_row_op("palettes", "id", vid),
+            project_ids=[pid] if pid else None,
+            meta={"palette": vid})
         return {"ok": True, "palettes": self.list_palettes(pid)}
 
 
@@ -224,6 +253,9 @@ class ArtDirMixin:
 
     def set_lock(self, scope: str, body: str) -> dict:
         scope = (scope or "").strip()
+        # (2026.12.17-1) captured + reversible: the previous lock body (or
+        # its absence) rides the undo op.
+        prev_row = self.capture_row("style_locks", "scope", scope)
         with self._connect() as conn:
             if (body or "").strip():
                 conn.execute(
@@ -233,6 +265,17 @@ class ArtDirMixin:
                     (scope, body, now_iso()))
             else:
                 conn.execute("DELETE FROM style_locks WHERE scope=?", (scope,))
+        self.record_action(
+            "scope", f"style lock on {scope or 'studio'} " +
+            ("cleared" if not (body or "").strip() else f"set ({len(body)} chars)"),
+            undo=self.restore_row_op("style_locks", prev_row)
+                if prev_row else self.delete_row_op("style_locks", "scope", scope),
+            redo={"op": "restore_row", "table": "style_locks",
+                  "row": {"scope": scope, "body": body, "updated_at": now_iso()}}
+            if (body or "").strip() else
+            self.delete_row_op("style_locks", "scope", scope),
+            meta={"scope": scope, "chars": len(body or ""),
+                  "before": (prev_row or {}).get("body", "")[:120]})
         return {"ok": True, "locks": self.list_locks()}
 
 

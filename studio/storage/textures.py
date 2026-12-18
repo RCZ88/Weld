@@ -207,6 +207,33 @@ class TextureMixin:
 
 
 
+    def bind_slot(self, project_id: str, hex_color: str, texture) -> dict:
+        """(2026.12.17-1) THE ONE-BINDING DOOR - captured + reversible.
+
+        Used to live inline in the /api/slots/bind route, which meant no
+        other caller (MCP, plans, tests) could bind without re-implementing
+        the capture. Now the route, set_binding MCP tool and any future
+        door share this.
+        """
+        from studio.storage.scopes import slot_binding_plain
+        binds = self.get_meta(project_id, "slot_bindings") or {}
+        prev = dict(binds)
+        hx = str(hex_color or "").upper()
+        if texture:
+            binds[hx] = slot_binding_plain(texture)
+        else:
+            binds.pop(hx, None)
+        self.set_meta(project_id, "slot_bindings", binds)
+        self.record_action(
+            "binding", f"{hx} -> {texture if texture else '(flat)'}",
+            undo={"op": "set_project_meta", "projectId": project_id,
+                  "key": "slot_bindings", "value": prev},
+            redo={"op": "set_project_meta", "projectId": project_id,
+                  "key": "slot_bindings", "value": binds},
+            project_ids=[project_id],
+            meta={"hex": hx, "to": texture, "before": prev.get(hx)})
+        return self.asset_slots(project_id)
+
     def set_project_track(self, payload: dict) -> dict:
         """Change an asset's track after the fact, AUTO included.
 
@@ -219,13 +246,24 @@ class TextureMixin:
         if track not in TRACK_KINDS and track != "auto":
             raise ValueError(f"Unknown track {track!r}")
         with self._connect() as conn:
-            row = conn.execute("SELECT id FROM projects WHERE id=?", (pid,)).fetchone()
+            row = conn.execute(
+                "SELECT id, track FROM projects WHERE id=?", (pid,)).fetchone()
             if not row:
                 raise ValueError(f"No such asset {pid!r}")
+            prev = row["track"]
             conn.execute(
                 "UPDATE projects SET track=?, icon=?, updated_at=? WHERE id=?",
                 (track, TRACK_ICONS.get(track, "view_in_ar"), now_iso(), pid),
             )
+        # (2026.12.17-1) captured + reversible: the previous track rides
+        # the undo op (a dedicated op - the projects table is not row-
+        # restorable on purpose).
+        from studio.dsl import TRACK_ICONS as _ICONS
+        self.record_action(
+            "asset.track", f"track -> {track} on {pid}",
+            undo={"op": "set_track", "projectId": pid, "track": prev},
+            redo={"op": "set_track", "projectId": pid, "track": track},
+            project_ids=[pid], meta={"from": prev, "to": track})
         return self.get_bootstrap_state(full_ids=[pid])
 
 
@@ -356,6 +394,15 @@ class TextureMixin:
         if emissive_png and not png_dims(emissive_png):
             return {"ok": False, "error": "The emissive map is not a PNG."}
         self._ensure_imported_texture_cols()
+        # (2026.12.17-1) the PREVIOUS row is captured BEFORE the write - a
+        # capture after the INSERT saw the new row and "undo" restored it
+        # to itself.
+        with self._connect() as conn:
+            _prev_lookup = conn.execute(
+                "SELECT id FROM imported_textures WHERE lower(name)=?",
+                (name.lower(),)).fetchone()
+        prev_row = (self.capture_row("imported_textures", "id", _prev_lookup["id"])
+                    if _prev_lookup else {})
         with self._connect() as conn:
             clash = conn.execute(
                 "SELECT 1 FROM projects WHERE lower(name)=? LIMIT 1", (name.lower(),)
@@ -390,6 +437,36 @@ class TextureMixin:
                 replaced = False
             conn.commit()
         tiles = (w == h and w in (16, 32, 64, 128, 256))
+        # (2026.12.17-1) reversible: the PREVIOUS bytes ride the undo (a
+        # re-import), and the NEW bytes ride the redo (a first import) -
+        # both base64-wrapped in the op. PNGs over 512 KB are too heavy to
+        # carry in the journal, so they are recorded but marked not
+        # reversible with the reason (re-import to restore).
+        import base64 as _b64
+        _heavy = len(data) > 512 * 1024
+        redo_row = None
+        if not _heavy:
+            redo_row = {"id": tid, "name": name, "w": w, "h": h,
+                        "target": target, "note": note, "folder": folder,
+                        "created_at": now_iso(),
+                        "png": {"__b64__": _b64.b64encode(data).decode()},
+                        **({"material": {"__b64__": _b64.b64encode(mat).decode()}}
+                           if mat else {}),
+                        **({"emissive": {"__b64__": _b64.b64encode(emissive_png).decode()}}
+                           if emissive_png else {})}
+        self.record_action(
+            "texture.import",
+            f"imported texture '{name}' ({w}x{h}, {target})" +
+            (" - replaced the previous PNG" if replaced else ""),
+            undo=self.restore_row_op("imported_textures", prev_row)
+                if prev_row else self.delete_row_op("imported_textures", "id", tid),
+            redo={"op": "restore_row", "table": "imported_textures",
+                  "row": redo_row} if redo_row else {"op": "noop"},
+            reversible_note=("PNG over 512 KB - too heavy to journal; "
+                             "re-import to restore") if _heavy else "",
+            meta={"texture": name, "id": tid, "w": w, "h": h,
+                  "replaced": replaced, "target": target, "folder": folder,
+                  "bytes": len(data)})
         return {"ok": True, "id": tid, "name": name, "w": w, "h": h,
                 "replaced": replaced, "target": target, "folder": folder,
                 "materialMap": "given" if material_png is not None
@@ -448,6 +525,7 @@ class TextureMixin:
 
 
     def delete_imported_texture(self, tid: str) -> dict:
+        prev_row = self.capture_row("imported_textures", "id", tid)  # (2026.12.17-1)
         with self._connect() as conn:
             row = conn.execute(
                 "SELECT name FROM imported_textures WHERE id=?", (tid,)).fetchone()
@@ -455,6 +533,11 @@ class TextureMixin:
                 return {"ok": False, "error": "No such imported texture."}
             conn.execute("DELETE FROM imported_textures WHERE id=?", (tid,))
             conn.commit()
+        self.record_action(
+            "texture.delete", f"imported texture '{row['name']}' removed",
+            undo=self.restore_row_op("imported_textures", prev_row),
+            redo=self.delete_row_op("imported_textures", "id", tid),
+            meta={"texture": row["name"], "id": tid})
         # Anything still bound to it will now report `missing`, which is the
         # honest answer rather than a silently untextured surface.
         return {"ok": True, "name": row["name"]}
@@ -816,11 +899,24 @@ class TextureMixin:
                 continue
             cur = self.get_meta(t["id"], "slot_bindings") or {}
             if apply:
+                # (2026.12.17-1) reversible: the asset's whole previous
+                # binding map rides the undo op - one Ctrl+Z per asset in
+                # the batch, applied as one journal entry.
+                prev_binds = dict(cur)
                 for hx, tex in plan["bind"].items():
                     cur[hx] = tex
                 for hx in plan["clear"]:
                     cur.pop(hx, None)
                 self.set_meta(t["id"], "slot_bindings", cur)
+                self.record_action(
+                    "binding.batch", f"slotmap on {t['name']} ({len(plan['bind'])} bound, {len(plan['clear'])} cleared)",
+                    undo={"op": "set_project_meta", "projectId": t["id"],
+                          "key": "slot_bindings", "value": prev_binds},
+                    redo={"op": "set_project_meta", "projectId": t["id"],
+                          "key": "slot_bindings", "value": cur},
+                    project_ids=[t["id"]],
+                    meta={"asset": t["name"], "bound": plan["bind"],
+                          "cleared": plan["clear"], "before": prev_binds})
             entries = plan.get("entries") or []
             skipped += sum(1 for e in entries if e.get("state") == "skipped")
             warnings += sum(1 for e in entries
@@ -1067,7 +1163,17 @@ class TextureMixin:
             if want == c["on"]:
                 kept.append({"name": c["name"], "on": c["on"]})
                 continue
+            # (2026.12.17-1) captured + reversible per asset.
+            prev_flag = self.get_meta(c["id"], "block_shape") or {}
             self.set_meta(c["id"], "block_shape", {"on": want})
+            self.record_action(
+                "blockshape", f"block shape {'on' if want else 'off'} on {c['name']}",
+                undo={"op": "set_project_meta", "projectId": c["id"],
+                      "key": "block_shape", **({"value": prev_flag} if prev_flag else {})},
+                redo={"op": "set_project_meta", "projectId": c["id"],
+                      "key": "block_shape", "value": {"on": want}},
+                project_ids=[c["id"]],
+                meta={"asset": c["name"], "to": want, "from": c["on"]})
             changed.append({"name": c["name"], "on": want,
                             "reason": str(row.get("reason") or "")[:90]})
         return {"ok": True, "changed": changed, "unchanged": kept, "notes": notes}
@@ -1344,13 +1450,40 @@ class TextureMixin:
 
 
     def texture_scopes(self) -> list:
-        """The folders textures actually live in, for the scope picker."""
-        seen = {}
+        """Every folder a texture lives in - INCLUDING its ancestors.
+
+        (2026.12.17-3) The picker used to list only the EXACT folder each
+        texture sits in, so a texture in STRATA/Armor/S2/Textures offered
+        that leaf but not STRATA/Armor or STRATA - "some of the folders
+        are shown and some not". The rule the operator asked for is the
+        plain one: a folder that has a texture in it (or anywhere under
+        it) is an option. So every texture contributes its whole folder
+        path, one entry per segment, each carrying:
+
+          direct - textures sitting exactly in that folder
+          count  - textures at OR under it (what picking it offers)
+
+        Imported textures have no folder and belong to every scope, so
+        they are not counted in any folder's numbers.
+        """
+        tally = {}
         for t in self.list_textures():
-            f = t.get("folder") or ""
             if t.get("source") == "imported":
                 continue
-            seen[f] = seen.get(f, 0) + 1
-        out = [{"path": k, "count": v} for k, v in seen.items()]
-        out.sort(key=lambda d: (d["path"] == "", d["path"].lower()))
+            folder = (t.get("folder") or "").strip().strip("/")
+            if not folder:
+                continue
+            segs = folder.split("/")
+            for i in range(1, len(segs) + 1):
+                path = "/".join(segs[:i])
+                row = tally.setdefault(path, {"direct": 0, "count": 0})
+                if i == len(segs):
+                    row["direct"] += 1
+                row["count"] += 1
+        # Root-first (ancestors before their children), then alphabetical
+        # within a depth: STRATA reads above STRATA/Armor reads above
+        # STRATA/Armor/S2, and the picker reads like the tree it is.
+        out = [{"path": k, "count": v["count"], "direct": v["direct"]}
+               for k, v in tally.items()]
+        out.sort(key=lambda d: (d["path"].count("/"), d["path"].lower()))
         return out

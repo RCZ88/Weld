@@ -87,6 +87,55 @@ Two files changed: `index.html` and `studio_server.py`.
 ---
 
 
+## What's new in 2026.12.18-2 — the sound-and-light round, finished
+
+The full list is in `CHANGELOG.md`. The short version:
+
+- **A bank runs by itself.** The bank transport's PLAY no longer refuses
+  a hostless bank; the stage badges what it is showing ("plays
+  standalone" / the showcase host); the BANK tab has a SOUND / VISUAL
+  sub-page; the host picker leads with the showcase; the bank POLICIES
+  (vfx/sfx) are settable on the settings page, by hand and by AI.
+- **The model's vfx/sfx integration is PROVEN** (a 33-assertion browser
+  proof): a clip's events fire inline fx, bank cross-asset fx and sfx,
+  and a hit carrying both, with particles on stage and real WebAudio
+  cues at their authored frequencies; replay, one-shot parking, the
+  FX/SFX toggles and the event markers all verified. Two real bugs died
+  on the way: the dock's playback rack no longer stays folded when a
+  clip-carrying model's mesh lands (the transport was missing while the
+  clip auto-played), and the tree-card thumbnail now compiles WITH the
+  bank library, so models that fire bank fx/sfx get a face.
+- **The MAPPING answers to its name.** The SETUP tab's per-asset card
+  is **MAPPING — THIS ASSET** with three doors on it (CONFIGURE
+  DEFAULTS, MAP A BATCH, COPY THE ASK); the Project defaults row says
+  TEXTURE MAPPING / MAPPING; and both create doors (START NEW ASSET,
+  CREATE) carry a TEXTURE MAPPING row beside the SHAPE BUDGET,
+  resolving the folder's colour→texture ladder with CONFIGURE one click
+  away.
+- **The offline stylesheet is whole again** (the fallback generator
+  learned bracket alphas, dashless colour names, negative margins, ring
+  colours, full-token cursors and the bank-accent cross-products;
+  `tools/patch_tailwind_fallback.py --check` exits 0 and the v40/v41
+  fences pass).
+
+---
+
+## What's new in 2026.12.17-1 — the action ledger
+
+The full list is in `CHANGELOG.md`; per-day commit messages in
+`COMMIT_LOG.md`. The short version: every mutation now lands in THE
+ACTION LEDGER (one table: kind, label, from→to, reversible, undone);
+24 previously-silent doors (bindings, scope settings, worlds, scenes,
+palettes, folders, texture imports, checkouts, settings...) are
+reversible through 6 new generic undo ops; the TIME tab (HIST until
+2026.12.17-4) opens with the
+ledger panel (kind filters, search, UNDO BACK TO HERE); and MCP gained
+`action_history`, `undo`, `redo`, `set_binding`, `scene_save` and
+`studio_do` (any plan op, preview or apply). New doors:
+`POST /api/actions`, `POST /api/actions/undo-to`.
+
+---
+
 ## What's new in 2026.12.16-7 — the architecture round: the stage routes by what the asset IS, the folder becomes a scope, and time becomes a filter
 
 The full list is in `CHANGELOG.md` and the per-day commit messages are
@@ -105,8 +154,12 @@ in `COMMIT_LOG.md`. The short version:
   first cue is never lost; the scrubber fires the events it crosses.
 - **The clip hover is a detached mini renderer** — the main viewport's
   clip, pose and camera are never hijacked.
-- **The header's quality strip**: CX 1-5 (default 5) + WT, synced to
-  the folder's shape scope, one click from writing it.
+- **The shape budget at the create doors** (re-homed 2026.12.17-4):
+  CX 1-5 (default 5) + WT in the NEW ASSET modal and the CREATE
+  door, synced to the folder each will file into — one click from
+  writing the folder's own scope. SETUP and SCOPE & BATCH carry the
+  full versions; the header strip is gone (the bar answers no
+  configuration questions).
 - **Mixed batches compile in dependency order** (textures -> banks ->
   geometry -> slotmap), split correctly from named/JSON/bare fences,
   and report a horizontal type ribbon + typeCounts instead of a wall.

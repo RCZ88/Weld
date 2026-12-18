@@ -36,13 +36,15 @@
     // it IS the slab.
     root.innerHTML = `
       <div class="absolute inset-x-0 top-0 h-[1px] bg-gradient-to-r from-transparent via-white/35 to-transparent"></div>
-      <div class="flex items-center gap-2.5 px-4 pt-4 pb-3 border-b border-white/[0.08] min-w-0 shrink-0">
+      <div class="flex items-center gap-2.5 px-4 pt-4 pb-3 border-b border-white/[0.08] min-w-0 shrink-0"
+           data-desc="Builds the prompt for the open asset or plan, you copy it to your AI, and the reply is pasted back here to run - scope, roles and multi-step plans included. Hover shows this note; right-click locks it open."
+           data-desc-key="automate-panel">
         <div class="w-7 h-7 rounded-lg bg-white/10 border border-white/20 text-zinc-100 flex items-center justify-center shadow-inner shrink-0">
           <span class="material-symbols-outlined text-[15px]">bolt</span>
         </div>
         <div class="min-w-0">
-          <h2 class="font-mono text-xs font-semibold text-white tracking-wide uppercase">AI ROUND TRIP</h2>
-          <p class="font-mono text-[9.5px] text-zinc-400 tracking-wider">ROLES · PROMPTS · PLANS</p>
+          <h2 class="font-mono text-xs font-semibold text-white tracking-wide uppercase">Prompts &amp; Plans</h2>
+          <p class="font-mono text-[9.5px] text-zinc-400 tracking-wider">ASK · PASTE · RUN</p>
         </div>
       </div>
       <div class="flex items-center gap-1.5 px-4 py-2.5 border-b border-white/[0.08] shrink-0">
@@ -414,36 +416,16 @@
           : automateOpen ? 'smart_toy' : 'view_in_ar';
       }
     };
+    // (2026.12.6-3 → 2026.12.17-4) THE HEADER'S MODE CHIP IS GONE. The
+    // operator's verdict on the bar's BUILD/SCENE/WORLD/AI switch was
+    // plain: "what is this scenes toggle thing, world scene toggle on
+    // the top bar? I've already told you that you shouldn't include
+    // that." ONE home survives - the right slab's own CAD / AUTO /
+    // SCENE / WORLD segmented toggle (wired below in this same file),
+    // plus the A key and the command palette (Ctrl+K). _paintModeRail
+    // still runs: the SLAB's segmented control and the caret labels
+    // read it; nothing on the header does.
     window._paintModeRail();
-
-    // (2026.12.6-3) THE HEADER'S MODE CHIP is a real switch, not a dead
-    // readout: it opens the mode menu (the same four surfaces the dock's
-    // rail carries). The FPS chip beside it opens THE PROFILER.
-    const modeChip = document.getElementById('header-mode-chip');
-    if (modeChip && !modeChip.dataset.wired) {
-      modeChip.dataset.wired = '1';
-      modeChip.addEventListener('click', e => {
-        const r = modeChip.getBoundingClientRect();
-        const go = {
-          BUILD: () => { setSceneMode(false); if (window.__worldModeOn) setWorldMode(false); setAutomateOpen(false); },
-          SCENE: () => { setSceneMode(true); setAutomateOpen(false); },
-          WORLD: () => { setWorldMode(true); setAutomateOpen(false); },
-          AI: () => setAutomateOpen(true),
-        };
-        const worldOn = window.__worldModeOn === true;
-        openCtxMenu(r.left, r.bottom + 8, [
-          { label: (automateOpen || sceneModeOn || worldOn ? '' : '● ') + 'BUILD — one asset, the workbench',
-            icon: 'view_in_ar', run: go.BUILD },
-          { label: (sceneModeOn ? '● ' : '') + 'SCENE — several assets on one stage',
-            icon: 'theater_comedy', run: go.SCENE },
-          { label: (worldOn ? '● ' : '') + 'WORLD — the block canvas',
-            icon: 'deployed_code', run: go.WORLD },
-          { label: (automateOpen ? '● ' : '') + 'AI — the round trip surface',
-            icon: 'smart_toy', run: go.AI },
-        ]);
-        e.stopPropagation();
-      });
-    }
     const fpsChip = document.getElementById('header-fps-chip');
     if (fpsChip && !fpsChip.dataset.wired) {
       fpsChip.dataset.wired = '1';

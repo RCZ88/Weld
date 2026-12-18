@@ -806,6 +806,13 @@ def build_engineered_prompt(payload):
                          f"{' booms may reach ' + format(_sp['boom_max_gain'], '.2f') if _sp.get('boom_max_gain') is not None else ''}")
             if _sp.get("impact_max_dur"):
                 L.append(f"  Impact cues stay under {_sp['impact_max_dur']:.2f}s.")
+            # (2026.12.18-2) the SFX showcase host, mirroring the VFX line:
+            # where the AI is asked to demonstrate its bank. Optional - a
+            # bank without one plays standalone.
+            if _sp.get("default_showcase_model"):
+                L.append("  Name the showcase model: "
+                         + _sp["default_showcase_model"]
+                         + " (a real asset in this workspace)")
             extra.append("\n".join(L))
 
     prec = precedence_block(instruction or "", style_lock, dsl)

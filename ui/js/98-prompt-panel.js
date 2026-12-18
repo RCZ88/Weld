@@ -95,19 +95,20 @@
         const on = PACKER.picked.has(m.id);
         return `
         <label class="p-3 rounded-2xl flex items-start gap-2.5 cursor-pointer border transition-colors ${
-          on ? 'bg-violet-400/[0.09] border-violet-400/35'
+          on ? 'bg-violet-400/[0.16] border-violet-300/60 ring-1 ring-violet-300/30'
              : 'bg-white/[0.03] border-white/[0.08] hover:bg-white/[0.06]'}" data-packer-row="${m.id}">
           <span class="w-4 h-4 mt-0.5 rounded-md border flex items-center justify-center shrink-0 ${
-            on ? 'bg-violet-400 border-violet-300' : 'border-white/25 bg-black/30'}">
+            on ? 'bg-violet-400 border-violet-200 shadow-[0_0_8px_rgba(167,139,250,0.55)]' : 'border-white/25 bg-black/30'}">
             ${on ? '<span class="material-symbols-outlined text-[12px] text-black leading-none">check</span>' : ''}
           </span>
           <input type="checkbox" class="hidden" data-packer-check="${m.id}" ${on ? 'checked' : ''} />
           <span class="flex flex-col gap-0.5 min-w-0">
             <span class="flex items-center gap-2 min-w-0">
               <span class="font-mono text-[11px] font-semibold ${on ? 'text-violet-100' : 'text-zinc-100'} uppercase tracking-wide truncate">${escapeHtml(m.title)}</span>
+              ${on ? '<span class="font-mono text-[8px] font-bold px-1.5 py-0.5 rounded-full bg-violet-400/90 text-black shrink-0">IN THE PROMPT</span>' : ''}
               <span class="font-mono text-[9px] text-zinc-500 shrink-0">${(m.chars || 0).toLocaleString()} chars</span>
             </span>
-            <span class="font-mono text-[10px] text-zinc-400 leading-snug">${escapeHtml(m.blurb)}</span>
+            <span class="font-mono text-[10px] ${on ? 'text-violet-200/80' : 'text-zinc-400'} leading-snug">${escapeHtml(m.blurb)}</span>
           </span>
         </label>`;
       }).join('');
@@ -141,18 +142,35 @@
     if (row) {
       const onNow = PACKER.picked.has(id);
       row.className = `p-3 rounded-2xl flex items-start gap-2.5 cursor-pointer border transition-colors ${
-        onNow ? 'bg-violet-400/[0.09] border-violet-400/35'
+        onNow ? 'bg-violet-400/[0.16] border-violet-300/60 ring-1 ring-violet-300/30'
               : 'bg-white/[0.03] border-white/[0.08] hover:bg-white/[0.06]'}`;
       const box = row.querySelector('span.w-4');
       if (box) {
         box.className = `w-4 h-4 mt-0.5 rounded-md border flex items-center justify-center shrink-0 ${
-          onNow ? 'bg-violet-400 border-violet-300' : 'border-white/25 bg-black/30'}`;
+          onNow ? 'bg-violet-400 border-violet-200 shadow-[0_0_8px_rgba(167,139,250,0.55)]' : 'border-white/25 bg-black/30'}`;
         box.innerHTML = onNow
           ? '<span class="material-symbols-outlined text-[12px] text-black leading-none">check</span>' : '';
       }
-      const title = row.querySelector('span.font-semibold');
-      if (title) title.className = `font-mono text-[11px] font-semibold ${
-        onNow ? 'text-violet-100' : 'text-zinc-100'} uppercase tracking-wide truncate`;
+      // the IN THE PROMPT chip rides with the tick - repaint the title row
+      const titleRow = row.querySelector('span.flex > span.flex');
+      if (titleRow) {
+        const title = titleRow.querySelector('span.font-semibold');
+        const sizeChip = titleRow.querySelector('span.text-zinc-500');
+        const hadChip = !!titleRow.querySelector('span.px-1\\.5');
+        if (title) title.className = `font-mono text-[11px] font-semibold ${
+          onNow ? 'text-violet-100' : 'text-zinc-100'} uppercase tracking-wide truncate`;
+        if (onNow && !hadChip && sizeChip) {
+          const chip = document.createElement('span');
+          chip.className = 'font-mono text-[8px] font-bold px-1.5 py-0.5 rounded-full bg-violet-400/90 text-black shrink-0';
+          chip.textContent = 'IN THE PROMPT';
+          titleRow.insertBefore(chip, sizeChip);
+        } else if (!onNow && hadChip) {
+          titleRow.querySelector('span.px-1\\.5').remove();
+        }
+      }
+      const blurb = row.querySelector('span.leading-snug');
+      if (blurb) blurb.className = `font-mono text-[10px] ${
+        onNow ? 'text-violet-200/80' : 'text-zinc-400'} leading-snug`;
       const cb = row.querySelector('[data-packer-check]');
       if (cb) cb.checked = onNow;
     }

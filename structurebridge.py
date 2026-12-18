@@ -147,6 +147,158 @@ def rot_point_inv(m, p):
     return tuple(r[i] + 0.5 for i in range(3))
 
 
+# ---------------------------------------------------------------- semantic ori
+# (R8) ROT's order is frozen - `out.sort()` stays, because a numeric ori
+# is a byte on the wire and legacy documents must keep their meaning
+# byte-for-byte. What authors never had is NAMES for the matrices they
+# actually mean. SEMANTIC_ROT is written out in full on purpose: every
+# entry is a matrix you can check by hand against the compass axes the
+# grid itself uses (+X east, +Z north, +Y up), and semantic_ori()
+# composes them and returns the composed matrix's INDEX IN ROT, so the
+# packed cell record never changes shape.
+#
+# The trap the old stairs map fell into: ROT[1] is diag(-1,-1,1), a 180
+# degree roll about Z - a VERTICAL FLIP. It is not "east". The stair map
+# {north:0, east:1, south:2, west:3} handed facing=east that matrix and
+# the stair rendered upside-down (its own derived name for ori 1 is
+# "solid-high:north"). Facing is a yaw about +Y, and the yaw that faces
+# east is ROT[15] - which for the stair form renders identically to the
+# in-range ori 6 ("solid-low:east").
+SEMANTIC_ROT = {
+    # yaw about +Y (up): where a form's high side faces. north is +Z.
+    "identity":   ((1, 0, 0), (0, 1, 0), (0, 0, 1)),
+    "yaw_north":  ((1, 0, 0), (0, 1, 0), (0, 0, 1)),      # no turn
+    "yaw_east":   ((0, 0, 1), (0, 1, 0), (-1, 0, 0)),     # +90 about Y
+    "yaw_south":  ((-1, 0, 0), (0, 1, 0), (0, 0, -1)),    # 180 about Y
+    "yaw_west":   ((0, 0, -1), (0, 1, 0), (1, 0, 0)),     # -90 about Y
+    # lying axes (beams): where +Y (up) is carried to
+    "axis_y":     ((1, 0, 0), (0, 1, 0), (0, 0, 1)),      # stays upright
+    "axis_x":     ((0, 1, 0), (-1, 0, 0), (0, 0, 1)),     # roll 90 about Z
+    "axis_z":     ((1, 0, 0), (0, 0, -1), (0, 1, 0)),     # roll 90 about X
+    # flips: 180 degrees about the named world axis. flip_z is the
+    # upside-down that KEEPS a north-facing form facing north - it is
+    # ROT[1], the very matrix the old stairs map mistook for "east".
+    "flip_x":     ((1, 0, 0), (0, -1, 0), (0, 0, -1)),
+    "flip_y":     ((-1, 0, 0), (0, 1, 0), (0, 0, -1)),    # same as yaw_south
+    "flip_z":     ((-1, 0, 0), (0, -1, 0), (0, 0, 1)),
+}
+_ROT_INDEX = {m: i for i, m in enumerate(ROT)}
+_FACING_YAW = {"north": "yaw_north", "east": "yaw_east",
+               "south": "yaw_south", "west": "yaw_west"}
+_CANON_CACHE = {}
+
+
+def _matmul(a, b):
+    """a.b for the integer 3x3 tuples ROT is built from."""
+    return tuple(tuple(sum(a[i][k] * b[k][j] for k in range(3)) for j in range(3))
+                 for i in range(3))
+
+
+def _canonical_ori(form_id, rot_idx):
+    """The form's own orientation index for the shape ROT[rot_idx] renders.
+
+    A form's orientation count (FORMS[f][1]) is smaller than 24 whenever
+    the shape has symmetry - the stair has a half-turn symmetry, the
+    square column a quarter-turn - and its valid indices are
+    0..count-1, each indexing ROT directly. A semantic composition can
+    land anywhere in the 24; this walks back to the lowest in-range
+    index whose RENDERED shape is identical (face_grids samples the real
+    geometry, the same proof ORI_SEMANTICS uses). Returns None when the
+    form cannot express that shape at all - a square column cannot lie
+    along X within its 3 locked orientations, and saying so beats a
+    silent clamp."""
+    key = (form_id, rot_idx)
+    if key in _CANON_CACHE:
+        return _CANON_CACHE[key]
+    nori = FORMS[form_id][1]
+    hit = rot_idx if 0 <= rot_idx < nori else None
+    if hit is None:
+        want = face_grids(form_id, rot_idx)
+        for ori in range(nori):
+            if face_grids(form_id, ori) == want:
+                hit = ori
+                break
+    _CANON_CACHE[key] = hit
+    return hit
+
+
+def semantic_ori(form_name, facing=None, axis=None, flip=False,
+                 doc=None, line=0):
+    """Resolve facing=/axis=/flip= into an orientation index.
+
+    Composes the named matrices from SEMANTIC_ROT - axis first (the beam
+    lies down), then flip (upside-down, about the world Z axis), then
+    facing (the yaw that turns it to the compass) - looks the product up
+    in ROT, and canonicalises into the form's own valid orientation
+    range, so the value returned renders exactly the geometry asked for
+    while the packed record keeps its frozen layout. Numeric ori= never
+    passes through here and keeps its byte-for-byte meaning.
+
+    Returns 0 (with a diagnostic) when the request names something the
+    form cannot express.
+    """
+    fname = form_name if form_name in FORM_ID else "cube"
+    # Composition: axis, then flip, then facing - each new semantic
+    # multiplies from the LEFT, so in point order the beam lies down
+    # first, is inverted second, and is turned to the compass LAST (the
+    # yaw must rotate the already-flipped shape, or an upside-down
+    # east stair would come out facing west).
+    m = SEMANTIC_ROT["identity"]
+    if axis is not None:
+        key = "axis_" + str(axis).strip().lower()
+        if key not in SEMANTIC_ROT:
+            if doc is not None:
+                doc.err(line, f"axis={axis} is not x, y or z",
+                        "axis=x lays a beam east-west, axis=z north-south, "
+                        "axis=y is upright")
+            return 0
+        m = _matmul(SEMANTIC_ROT[key], m)
+    if flip:
+        m = _matmul(SEMANTIC_ROT["flip_z"], m)
+    if facing is not None:
+        f = str(facing).strip().lower()
+        if f not in _FACING_YAW:
+            if doc is not None:
+                doc.err(line, f"facing={facing} is not a compass direction",
+                        "facing=north|east|south|west - the direction the "
+                        "form's high side points")
+            return 0
+        m = _matmul(SEMANTIC_ROT[_FACING_YAW[f]], m)
+    idx = _ROT_INDEX.get(m, 0)
+    canon = _canonical_ori(FORM_ID[fname], idx)
+    if canon is None:
+        nori = FORMS[FORM_ID[fname]][1]
+        if doc is not None:
+            doc.err(line,
+                    f"{fname} cannot be oriented that way within its "
+                    f"{nori} locked orientation(s)",
+                    "the Core 12 orientation counts are locked with the "
+                    "engine; try another form, or a numeric ori= that "
+                    f"exists (0..{nori - 1})")
+        return 0
+    return canon
+
+
+def _resolve_ori(form_name, kw, doc, ln):
+    """ori= exactly as before, or the semantic facing=/axis=/flip= beside it.
+
+    The semantic keys are the author-facing way to say what the geometry
+    means without memorising wire indices; a numeric ori= keeps its
+    frozen meaning untouched. When both are given the semantic wins - it
+    is the more specific intent - and the clash is reported so nothing
+    changes silently."""
+    if not any(k in kw for k in ("facing", "axis", "flip")):
+        return ori_index(form_name, kw.get("ori", 0), doc, ln)
+    if str(kw.get("ori", "0")).strip() not in ("", "0") and doc is not None:
+        doc.warn(ln, "ori= was ignored because facing=/axis=/flip= is also set",
+                 "give either the numeric ori= or the semantic keys, not both")
+    return semantic_ori(
+        form_name,
+        facing=kw.get("facing"), axis=kw.get("axis"),
+        flip=str(kw.get("flip", "")).strip().lower() in ("1", "true", "yes"),
+        doc=doc, line=ln)
+
+
 # ---------------------------------------------------------------- shape contact
 # Cell-adjacency is NOT contact. A slab_half stacked under a slab_half leaves
 # a real half-cell gap between the two; a girder running beside a column
@@ -985,8 +1137,8 @@ def parse(text):
             _fname = (kw.get("form") or "cube").strip().lower()
             put(t[0], t[1], t[2], mat_id(kw.get("material")),
                 form_id(kw.get("form")),
-                ori_index(_fname if _fname in FORM_ID else "cube",
-                          kw.get("ori", 0), doc, ln),
+                _resolve_ori(_fname if _fname in FORM_ID else "cube",
+                             kw, doc, ln),
                 mat_id(kw.get("clad"), False) if kw.get("clad") else 0, mask,
                 int(kw.get("damage", 0)))
             continue
@@ -1000,7 +1152,7 @@ def parse(text):
                 doc.err(ln, "fill corners need three numbers each", "fill (0,0,0) (24,1,24)")
                 continue
             m, f = mat_id(kw.get("material")), form_id(kw.get("form"))
-            o = ori_index(FORMS[f][0], kw.get("ori", 0), doc, ln)
+            o = _resolve_ori(FORMS[f][0], kw, doc, ln)
             hollow = kw.get("hollow", "").lower() in ("1", "true", "yes")
             lo = [min(a[i], b[i]) for i in range(3)]
             hi = [max(a[i], b[i]) for i in range(3)]
@@ -1112,7 +1264,19 @@ def parse(text):
             m = mat_id(kw.get("material"))
             f = form_id(kw.get("form", "stair"))
             facing = kw.get("facing", "east").lower()
-            ori = {"north": 0, "east": 1, "south": 2, "west": 3}.get(facing, 0)
+            # (R8) facing= resolves through SEMANTIC_ROT, never a hand
+            # written index map. The old {north:0,east:1,south:2,west:3}
+            # handed facing=east ROT[1] - diag(-1,-1,1), a 180deg Z roll -
+            # so the stair rendered upside-down (and south/west pointed
+            # the wrong way too). The resolver composes the named yaw and
+            # canonicalises into the form's own range: for the stair form
+            # north/east/south/west resolve to 0/6/4/11, all upright
+            # ("solid-low"), and flip=true gives the inverted stair.
+            ori = semantic_ori(
+                FORMS[f][0], facing=facing,
+                flip=str(kw.get("flip", "")).strip().lower()
+                in ("1", "true", "yes"),
+                doc=doc, line=ln)
             rise = abs(b[1] - a[1]) or 1
             run = max(abs(b[0] - a[0]), abs(b[2] - a[2])) or 1
             steps = max(rise, run)
@@ -2324,6 +2488,18 @@ def export_json(doc, path):
     out = {
         "name": doc.name,
         "format": "strata.structure.v1",
+        # (R7, 2026.12.17-5) THE UNITS LINE - additive metadata, the same
+        # contract the model track's exports already carry
+        # (`units`/`voxPerMetre`). A structure's own unit is the CELL:
+        # `size` and every cell's `at` are cell counts, and one cell is
+        # one STRATA block is one metre - so cellsPerMetre is 1 and a
+        # 7-cell tree is 7 m, never 7/16 = 0.438. voxPerMetre states the
+        # SAME metre in the model track's voxels (16 vox = 1 m = 1 block)
+        # for consumers that mix tracks; it does NOT rescale cells. The
+        # cell records in `cells[].packed` are frozen and unchanged.
+        "units": "cells",
+        "cellsPerMetre": 1,
+        "voxPerMetre": 16,
         "size": [sx, sy, sz],
         "seed": doc.seed,
         "forms": [{"id": i, "name": f[0], "orientations": f[1], "support": f[3],

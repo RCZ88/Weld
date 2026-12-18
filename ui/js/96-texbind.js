@@ -147,7 +147,8 @@
               <span class="material-symbols-outlined text-[14px]">close</span>
             </button>
           </div>
-          <div class="flex-1 min-h-0 overflow-y-auto px-5 py-4 flex flex-col gap-3" id="texbind-body"></div>
+          <div class="flex-1 min-h-0 overflow-y-auto px-5 py-4 flex flex-col gap-3" id="texbind-body"
+               data-desc-key="texbind-studio"></div>
           <div class="px-5 py-3 border-t border-white/[0.08] flex items-center gap-2 shrink-0">
             <span class="font-mono text-[10px] text-zinc-500" id="texbind-tally"></span>
             <div class="flex-1"></div>
@@ -201,10 +202,11 @@
       const srcLabel = texScopeLabel(srcNow);
 
       body.innerHTML = `
-        <!-- WHAT THIS IS, in plain words. The old door was a title, a
-             format line and an empty box; this says what happens when
-             it fires, with the example drawn in the studio's chips. -->
-        <div class="rounded-xl border border-sky-400/25 bg-sky-400/[0.04] p-3 flex flex-col gap-1.5">
+        <!-- WHAT THIS IS - (2026.12.18-4) hidden at rest: the block below
+             is .db-desc, the hover pop (110-descriptions.js) floats it
+             while the operator is on this panel, and a right-click locks
+             it open. At rest the studio leads with its rows. -->
+        <div class="db-desc rounded-xl border border-sky-400/25 bg-sky-400/[0.04] p-3 flex flex-col gap-1.5">
           <div class="font-mono text-[10px] font-bold text-sky-200 uppercase tracking-wide">What this does</div>
           <div class="font-mono text-[9.5px] text-zinc-300 leading-relaxed">
             Every model and prop in <span class="text-zinc-100">${escapeHtml(scopeLabel)}</span> that carries a colour below
@@ -222,7 +224,11 @@
         <!-- WHERE THE TEXTURES COME FROM: the sourcing scope. (2026.12.16-6)
              MULTI-FOLDER: every folder is a toggleable chip - a batch that
              spans STRATA/Textures AND STRATA/Armor/S2/Textures sees both
-             catalogues at once. No chips on = the whole workspace. -->
+             catalogues at once. No chips on = the whole workspace.
+             (2026.12.17-3) THE LIST IS THE WHOLE TREE NOW: every folder
+             with a texture in it OR UNDER IT, ancestors included, each
+             with its at-or-under count - "some of the folders are shown
+             and some not" is over. -->
         <div class="rounded-xl border border-white/[0.09] bg-white/[0.02] p-3 flex flex-col gap-1.5">
           <div class="flex items-center gap-2">
             <span class="material-symbols-outlined text-[14px] text-zinc-400">folder_open</span>
@@ -232,12 +238,13 @@
           <div class="flex flex-wrap gap-1.5" id="texbind-src-chips">
             <button class="px-2.5 py-1 rounded-full border font-mono text-[9px] tactile-btn ${srcSel.length === 0 ? 'bg-white/[0.18] text-white border-white/30' : 'bg-black/40 text-zinc-400 border-white/[0.1] hover:bg-white/[0.1]'}" data-tb-src="">THE WHOLE WORKSPACE</button>
             ${texFolders.filter(f => f && f.path).map(f => `
-              <button class="px-2.5 py-1 rounded-full border font-mono text-[9px] tactile-btn ${srcSel.includes(f.path) ? 'bg-sky-400/20 text-sky-200 border-sky-400/40' : 'bg-black/40 text-zinc-400 border-white/[0.1] hover:bg-white/[0.1]'}" data-tb-src="${escapeHtml(f.path)}" title="${escapeHtml(f.path)} and everything under it">
+              <button class="px-2.5 py-1 rounded-full border font-mono text-[9px] tactile-btn ${srcSel.includes(f.path) ? 'bg-sky-400/20 text-sky-200 border-sky-400/40' : 'bg-black/40 text-zinc-400 border-white/[0.1] hover:bg-white/[0.1]'}" data-tb-src="${escapeHtml(f.path)}" title="${escapeHtml(f.path)} — ${f.direct || 0} texture(s) directly here, ${f.count} at or under it. Every folder with a texture in it or under it is on this list.">
                 ${escapeHtml(f.path)} <span class="opacity-60">${f.count}</span>
               </button>`).join('')}
           </div>
           <div class="flex items-center gap-2">
             <div class="flex-1 font-mono text-[9px] text-zinc-600 leading-snug">
+              Every folder with a texture in it or under it is listed · the count is textures at or under the folder ·
               Currently: <span class="text-zinc-400">${escapeHtml(srcLabel)}</span> · ${textures.length} texture(s) offered ·
               the setting layers like everything else (folder beats project beats studio)
             </div>
@@ -393,6 +400,11 @@
               ? `${scopeLabel} now offers textures from ${srcPicked.join(' + ')} (and below).`
               : `${scopeLabel} now offers textures from the whole workspace.`, 'ok');
           await loadTextures();
+          // (2026.12.17-3) A texture configuration just changed - the one
+          // trigger the update-the-unmapped ask fires from.
+          window.dispatchEvent(new CustomEvent('db:texconfig', { detail: {
+            label: `the texture sourcing for ${scopeLabel}`,
+          } }));
           if (typeof o.onSaved === 'function') { try { await o.onSaved(); } catch {} }
         } catch (err) { toast('COULD NOT SET THE SCOPE', err.message, 'err'); }
       });
@@ -419,6 +431,11 @@
             paintRows();
             root.querySelector('#texbind-tally').textContent =
               `${binds.length} binding(s) for ${scopeLabel}`;
+            // (2026.12.17-3) The AI round wrote a texture configuration -
+            // the one trigger the update-the-unmapped ask fires from.
+            window.dispatchEvent(new CustomEvent('db:texconfig', { detail: {
+              label: `the texture bindings for ${scopeLabel} (AI round)`,
+            } }));
             if (typeof o.onSaved === 'function') { try { await o.onSaved(); } catch {} }
           },
         });
@@ -442,6 +459,13 @@
         if (typeof rebuildStage === 'function') { try { rebuildStage(); } catch {} }
         toast('BINDINGS SAVED',
           `${Object.keys(value).length} binding(s) for ${scopeLabel}`, 'ok');
+        // (2026.12.17-3) A texture configuration just changed - the ONE
+        // trigger the update-the-unmapped ask fires from. Dispatched
+        // before the modal closes so the ask reads as the consequence of
+        // THIS save.
+        window.dispatchEvent(new CustomEvent('db:texconfig', { detail: {
+          label: `the texture bindings for ${scopeLabel}`,
+        } }));
         closeTexBind();
         if (typeof o.onSaved === 'function') { try { await o.onSaved(); } catch {} }
       } catch (err) { toast('SAVE FAILED', err.message, 'err'); }

@@ -308,6 +308,11 @@ def _clean_sfx_policy(value):
             out["impact_max_dur"] = max(0.01, min(4.0, float(value["impact_max_dur"])))
         except (TypeError, ValueError):
             pass
+    # (2026.12.18-2) the SFX showcase host, mirroring vfx_policy's field:
+    # the default model every new bank in the scope is heard against.
+    # Optional by design - a bank without a host plays standalone.
+    if value.get("default_showcase_model"):
+        out["default_showcase_model"] = str(value["default_showcase_model"])[:80]
     return out or None
 
 
@@ -539,6 +544,17 @@ class ScopeMixin:
             value = cleaned
         else:
             value = str(value or "").strip()
+        # (2026.12.17-1) THE ACTION LEDGER: every scoped-setting change is
+        # captured, documented and reversible - the previous value (or its
+        # absence) rides the undo op, so Ctrl+Z puts the scope ladder back.
+        try:
+            with self._connect() as conn:
+                prev_row = conn.execute(
+                    "SELECT value FROM scope_settings WHERE scope=? AND key=?",
+                    (scope, key)).fetchone()
+            prev = json.loads(prev_row["value"]) if prev_row else None
+        except Exception:
+            prev = None
         with self._connect() as conn:
             if value or value is False or value == {}:
                 conn.execute(
@@ -549,12 +565,39 @@ class ScopeMixin:
             else:
                 conn.execute("DELETE FROM scope_settings WHERE scope=? AND key=?",
                              (scope, key))
+        self.record_action(
+            "binding.scope" if key == "slot_bindings" else "scope",
+            f"scope {scope or 'studio'}: {key}" +
+            (" cleared" if not (value or value is False or value == {}) else " set"),
+            undo={"op": "set_scope_setting", "scope": scope, "key": key,
+                  **({"value": prev} if prev is not None else {})},
+            redo={"op": "set_scope_setting", "scope": scope, "key": key,
+                  "value": value if (value or value is False or value == {}) else ""},
+            meta={"scope": scope, "key": key, "from": prev, "to": value})
         return {"ok": True, "settings": self.list_scope_settings()}
 
     def clear_scope_setting(self, scope: str, key: str) -> dict:
+        scope = (scope or "").strip()
+        # (2026.12.17-1) reversible: the cleared value rides the undo op.
+        try:
+            with self._connect() as conn:
+                prev_row = conn.execute(
+                    "SELECT value FROM scope_settings WHERE scope=? AND key=?",
+                    (scope, key)).fetchone()
+            prev = json.loads(prev_row["value"]) if prev_row else None
+        except Exception:
+            prev = None
         with self._connect() as conn:
             conn.execute("DELETE FROM scope_settings WHERE scope=? AND key=?",
-                         ((scope or "").strip(), key))
+                         (scope, key))
+        if prev is not None:
+            self.record_action(
+                "scope", f"scope {scope or 'studio'}: {key} cleared",
+                undo={"op": "set_scope_setting", "scope": scope, "key": key,
+                      "value": prev},
+                redo={"op": "set_scope_setting", "scope": scope, "key": key,
+                      "value": ""},
+                meta={"scope": scope, "key": key, "from": prev, "to": None})
         return {"ok": True, "settings": self.list_scope_settings()}
 
     # ---- resolution -----------------------------------------------------
@@ -915,6 +958,9 @@ class SceneMixin:
             clean.append(entry)
         timeline = clean_timeline(payload.get("timeline"),
                                    [e["role"] for e in clean])
+        # (2026.12.17-1) reversible: the scene's previous row (or its
+        # absence) rides the undo op.
+        prev_row = self.capture_row("scenes", "id", sid)
         with self._connect() as conn:
             conn.execute(
                 "INSERT INTO scenes (id, name, items_json, timeline_json, updated_at) VALUES (?,?,?,?,?)"
@@ -922,10 +968,28 @@ class SceneMixin:
                 " items_json=excluded.items_json,"
                 " timeline_json=excluded.timeline_json, updated_at=excluded.updated_at",
                 (sid, name, json.dumps(clean), json.dumps(timeline), now_iso()))
+        self.record_action(
+            "scene", f"scene '{name}' saved ({len(clean)} placement(s))",
+            undo=self.restore_row_op("scenes", prev_row)
+                if prev_row else self.delete_row_op("scenes", "id", sid),
+            redo={"op": "restore_row", "table": "scenes",
+                  "row": {"id": sid, "name": name,
+                          "items_json": json.dumps(clean),
+                          "timeline_json": json.dumps(timeline),
+                          "updated_at": now_iso()}},
+            meta={"scene": sid, "name": name, "placements": len(clean)})
         return {"ok": True, "id": sid, "timeline": timeline,
                 "scenes": self.list_scenes()}
 
     def delete_scene(self, payload: dict) -> dict:
+        sid = (payload.get("id") or "").strip()
+        prev_row = self.capture_row("scenes", "id", sid)   # (2026.12.17-1)
         with self._connect() as conn:
-            conn.execute("DELETE FROM scenes WHERE id=?", ((payload.get("id") or "").strip(),))
+            conn.execute("DELETE FROM scenes WHERE id=?", (sid,))
+        self.record_action(
+            "scene", f"scene '{(prev_row.get('name') or sid)}' deleted",
+            undo=self.restore_row_op("scenes", prev_row) if prev_row else None,
+            redo=self.delete_row_op("scenes", "id", sid),
+            reversible_note="" if prev_row else "scene not found - nothing to undo",
+            meta={"scene": sid})
         return {"ok": True, "scenes": self.list_scenes()}

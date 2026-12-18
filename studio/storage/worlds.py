@@ -703,6 +703,9 @@ class WorldMixin:
         name = (payload.get("name") or "").strip() or "untitled world"
         world = self._normalize_world(payload.get("world") or payload)
         world["name"] = name
+        # (2026.12.17-1) captured + reversible: the world's PREVIOUS whole
+        # json rides the undo op, so a world-ops paste can be taken back.
+        prev_row = self.capture_row("worlds", "id", wid)
         with self._connect() as conn:
             row = conn.execute("SELECT created_at FROM worlds WHERE id=?", (wid,)).fetchone()
             conn.execute(
@@ -712,6 +715,15 @@ class WorldMixin:
                 " updated_at=excluded.updated_at",
                 (wid, name, json.dumps(world),
                  (row["created_at"] if row else _now()) or _now(), _now()))
+        self.record_action(
+            "world", f"world '{name}' saved ({len(world.get('blocks') or {})} block(s))",
+            undo=self.restore_row_op("worlds", prev_row)
+                if prev_row else self.delete_row_op("worlds", "id", wid),
+            redo={"op": "restore_row", "table": "worlds",
+                  "row": {"id": wid, "name": name, "world_json": json.dumps(world),
+                          "created_at": (row["created_at"] if row else _now()) or _now(),
+                          "updated_at": _now()}},
+            meta={"world": name, "id": wid, "blocks": len(world.get("blocks") or {})})
         return {"ok": True, "id": wid, "world": world, "worlds": self.list_worlds()}
 
     def load_world(self, payload: dict) -> dict:

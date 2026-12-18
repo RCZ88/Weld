@@ -91,7 +91,7 @@
       backLabel: 'PASTE THE JSON',
       back: () => document.getElementById('open-jsonpick-btn').click() },
     { id: 'slotmap', step: 12, kind: 'per-asset', title: 'MAP TEXTURES TO A MODEL',
-      what: 'Colours and the textures that may go on them, answered as JSON. Covers the selected assets, or the open one, or every model and prop in the project \u2014 one copy, one reply, however many assets. A building needs none of this: it names its textures in its own source.',
+      what: 'Colours and the textures that may go on them, answered as JSON. Covers exactly what you selected \u2014 or the open asset when nothing is selected \u2014 and never the whole library by itself. To map everything, use MAP A BATCH and tick all. A building needs none of this: it names its textures in its own source.',
       when: 'Once there are textures worth binding. Select several assets first to map a whole batch at once.',
       get: () => slotmapPromptFor(),
       backLabel: 'PASTE THE MAPPING',
@@ -247,14 +247,23 @@
       const back = p.back
         ? `<button class="px-2.5 py-1 rounded-full bg-emerald-400/15 hover:bg-emerald-400/25 border border-emerald-400/30 font-mono text-[10px] font-semibold text-emerald-200 tactile-btn" data-prompt-back="${p.id}">${escapeHtml(p.backLabel || 'PASTE RESULT')} →</button>`
         : '';
-      return `<div class="p-3 glass-card-item rounded-2xl flex flex-col gap-1.5">
+      /* (2026.12.18-4) THE CLUTTER FIX: the shelf's what/when paragraphs
+       * are descriptions now - hidden at rest, floating over the row on
+       * hover (110-descriptions.js), right-click locks one open. The row
+       * leads with its title and buttons; the prose explains on demand. */
+      const descHtml = `<p class="font-mono text-[10px] text-zinc-300 leading-snug">${escapeHtml(p.what)}</p>`
+        + `<p class="font-mono text-[9.5px] text-zinc-400 leading-snug mt-1.5"><span class="text-zinc-300">When:</span> ${escapeHtml(p.when)}</p>`;
+      // escapeHtml leaves quotes alone (text-context escaper), and this
+      // string rides an ATTRIBUTE - the quotes must go too, or the
+      // attribute truncates at the first class="".
+      const descAttr = escapeHtml(descHtml).replace(/"/g, '&quot;');
+      return `<div class="p-3 glass-card-item rounded-2xl flex flex-col gap-1.5"
+        data-desc-html="${descAttr}" data-desc-key="shelf-${p.id}">
         <div class="flex items-center gap-2 min-w-0">
           <span class="w-4 h-4 rounded-full bg-white/15 border border-white/20 font-mono text-[9.5px] font-bold text-zinc-100 flex items-center justify-center shrink-0">${p.step}</span>
           <span class="font-mono text-[11px] font-semibold text-white uppercase tracking-wide truncate">${escapeHtml(p.title)}</span>
           ${badge}
         </div>
-        <p class="font-mono text-[10px] text-zinc-400 leading-snug">${escapeHtml(p.what)}</p>
-        <p class="font-mono text-[9.5px] text-zinc-500 leading-snug"><span class="text-zinc-400">When:</span> ${escapeHtml(p.when)}</p>
         <div class="flex items-center gap-1.5 pt-0.5 flex-wrap">
           ${action}${peek}${back}
           <div class="flex-1"></div>
@@ -356,10 +365,62 @@
     on('batch-map-build-btn', () => openBatchMapping());
     on('batch-map-prompt-btn', async () => {
       try {
-        const txt = await withBusy('BUILDING THE PROMPT…', () => slotmapPromptFor());
+        // (2026.12.18-4) EVERYTHING IS A CHOICE, NEVER A FALLBACK. The
+        // batch door used to copy a whole-library ask whenever nothing
+        // was selected - the operator mapping one model got sixty
+        // assets. Now: the selection rides if there is one; with none,
+        // the operator explicitly confirms the EVERYTHING round through
+        // a gated dialog, and only then does the whole library ride.
+        const sel = (state.selection || []).filter(id => {
+          const q = state.projects[id];
+          return q && ['model', 'prop'].includes(resolvedTrack(q));
+        });
+        let txt;
+        if (sel.length) {
+          txt = await withBusy('BUILDING THE PROMPT…', () => slotmapPromptFor(sel));
+        } else {
+          // The honest count: models and props that can actually carry a
+          // mapping (have colour slots) - the same set the confirmed ask
+          // will list. A project without colours would make the dialog
+          // promise a number the ask cannot deliver.
+          let nAll = 0, nm = [];
+          try {
+            const r = await apiCall('/api/slotmap/prompt', {
+              method: 'POST', body: JSON.stringify({ batch: true, listOnly: true }),
+            });
+            nAll = (r.assets || []).length;
+            nm = (r.assets || []).map(a => a.name);
+          } catch { nAll = Object.values(state.projects || {})
+            .filter(p => ['model', 'prop'].includes(resolvedTrack(p))).length; }
+          const list = nm.length
+            ? nm.slice(0, 6).join(', ') + (nm.length > 6 ? ` +${nm.length - 6} more` : '')
+            : 'every model and prop with colours';
+          const go = await askConfirm({
+            title: 'COVER EVERYTHING?',
+            icon: 'texture',
+            bodyHtml: `<div class="font-mono text-[10.5px] text-zinc-300 leading-relaxed">
+              Nothing is selected. This ask covers <b class="text-white">EVERY model and prop that has colours</b>
+              (${nAll}): ${escapeHtml(list)}.<br><br>
+              The AI will be told to bind all of them. To map only some, cancel and
+              tick them in the library, or use <b class="text-white">BUILD A MAPPING</b>.</div>
+              <label class="flex items-start gap-2 mt-3 cursor-pointer">
+                <input type="checkbox" id="bm-whole-gate" class="accent-emerald-400 mt-0.5"/>
+                <span class="font-mono text-[10px] text-zinc-300">I want all ${nAll} of them in this mapping round</span>
+              </label>`,
+            confirmLabel: 'COPY THE EVERYTHING ASK',
+            gate: '#bm-whole-gate',
+          });
+          if (!go) return;
+          txt = await withBusy('BUILDING THE PROMPT…',
+            () => slotmapPromptFor(undefined, { whole: true }));
+        }
         if (!txt) return;
         await copyTextRobust(txt);
-        toast('PROMPT COPIED', 'Ask for one reply that names each asset and its own bind.', 'ok');
+        toast('PROMPT COPIED',
+          sel.length
+            ? `The ask covers your ${sel.length} selected asset(s) - each named, each with its own bind.`
+            : 'The ask covers every model and prop, as you confirmed. Paste the reply back here.',
+          'ok');
       } catch (err) { toast('COPY FAILED', err.message, 'err'); }
     });
     on('batch-runbook-btn', () => openRunbook());

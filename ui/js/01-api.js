@@ -57,26 +57,35 @@
   }
 
   function updateEngineBadge() {
-    const pill = document.getElementById('engine-status-pill');
+    // (2026.12.17-4) THE ENGINE PILL LEFT THE HEADER (it was one of the
+    // five chips crowding the search). Its truth now lives where it is
+    // asked: the SETTINGS page's engine card (lbl/dbEl/wsEl below) and
+    // the build stamp's TITLE, which carries the live state so the
+    // stamp is not just a version but a health readout.
+    const stamp = document.getElementById('build-stamp');
     const lbl = document.getElementById('settings-engine-label');
     const dbEl = document.getElementById('settings-db-path');
     const wsEl = document.getElementById('settings-workspace-dir');
-    // The pill carries the header's width-tier classes (hidden below
-    // 1600px). Rebuilding className wholesale used to strip them, so the
-    // pill popped back onto a cramped top bar and pushed NEW_ASSET off
-    // screen on narrow windows. They travel with every repaint instead.
-    const TIER = 'hidden min-[1600px]:inline';
+    const buildShort = (window.DB_BUILD || '').split('.').slice(1).join('.');
     if (API.LIVE) {
       const core = API.engine === 'DESIGNBRIDGE_CORE';
-      pill.textContent = core ? 'CORE · LIVE' : 'SQLITE · LIVE';
-      pill.className = `${TIER} font-mono text-[10px] font-semibold px-2 py-0.5 rounded-full bg-emerald-950/70 text-emerald-300 border border-emerald-500/35 cursor-pointer hover:text-white transition-colors`;
+      if (stamp) {
+        stamp.textContent = buildShort ? `BUILD ${buildShort}` : 'BUILD —';
+        stamp.title = `UI build ${window.DB_BUILD || '?'} · engine ${core ? 'DESIGNBRIDGE CORE · LIVE' : 'SQLITE · LIVE'}. Click for the changelog.`;
+        stamp.classList.toggle('text-emerald-300', true);
+        stamp.classList.toggle('text-red-300', false);
+      }
       if (lbl) {
         lbl.textContent = core ? 'DESIGNBRIDGE CORE (CONNECTED)' : 'SQLITE ONLY — designbridge.py not found';
         lbl.className = core ? 'font-bold text-emerald-300' : 'font-bold text-amber-300';
       }
     } else {
-      pill.textContent = 'NO SERVER';
-      pill.className = `${TIER} font-mono text-[10px] font-semibold px-2 py-0.5 rounded-full bg-red-950/60 text-red-300 border border-red-500/35 cursor-pointer hover:text-white transition-colors`;
+      if (stamp) {
+        stamp.textContent = buildShort ? `BUILD ${buildShort}` : 'BUILD —';
+        stamp.title = `UI build ${window.DB_BUILD || '?'} · NO SERVER — start studio_server.py. Click for the changelog.`;
+        stamp.classList.toggle('text-emerald-300', false);
+        stamp.classList.toggle('text-red-300', true);
+      }
       if (lbl) { lbl.textContent = 'NOT CONNECTED — start studio_server.py'; lbl.className = 'font-bold text-red-300'; }
     }
     if (dbEl) dbEl.textContent = API.dbPath || '—';

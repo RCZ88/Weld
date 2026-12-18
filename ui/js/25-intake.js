@@ -441,12 +441,11 @@
         `${rows.length} document${rows.length === 1 ? '' : 's'} · ${pass} compiling${failed ? ` · ${failed} with errors` : ''}`
         + (cleaned ? ` · ${cleaned} chatter line${cleaned === 1 ? '' : 's'} ignored (KEEP ONLY THE DSL)` : ''),
         failed ? 'warn' : 'ok');
-      // (2026.12.16-1) New assets just landed: if any arrived with colours
-      // nothing is bound to, the studio asks whether to update the mapping
-      // immediately (the library's established mapping is the suggestion).
-      if (typeof bmUnmappedCheck === 'function') {
-        setTimeout(() => bmUnmappedCheck({ ask: true }), 800);
-      }
+      // (2026.12.17-3) No post-intake ask. The update-the-unmapped popup
+      // fires ONLY from a texture configuration change (db:texconfig);
+      // pasting documents - the studio's most frequent action - must never
+      // be the thing that interrupts the operator. The batch mapping
+      // modal's row reports the unmapped state whenever it is opened.
     } catch (err) { toast('INTAKE FAILED', err.message, 'err'); }
     finally { btn.disabled = false; btn.textContent = 'FILE EVERYTHING'; }
   });

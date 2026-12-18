@@ -1048,7 +1048,10 @@
     document.getElementById('set-llm-provider').value = s.llmProvider || 'ollama';
     document.getElementById('set-llm-model').value = s.llmModel || '';
     document.getElementById('set-llm-endpoint').value = s.llmEndpoint || '';
-    document.getElementById('set-llm-apikey').value = s.llmApiKey || '';
+    // (2026.12.17-2) THE API KEY IS NO LONGER A PLAINTEXT FIELD HERE. It
+    // lives in the encrypted vault; this line only says whether the
+    // ACTIVE provider has one (asked politely, answered masked).
+    provKeyStatus();
     // (2026.12.16-1) the big-copies split settings.
     const spOn = document.getElementById('set-split-on');
     const spUnit = document.getElementById('set-split-unit');
@@ -1058,10 +1061,25 @@
     if (spMax) spMax.value = s.splitCopyMax || 20000;
     updateEngineBadge();
   }
+  /* The masked key status under the relay form: the vault answers
+   * hasKey + hint for the ACTIVE provider, never the key itself. */
+  async function provKeyStatus() {
+    const el = document.getElementById('set-llm-key-status');
+    if (!el || !API.LIVE) return;
+    try {
+      const v = await apiCall('/api/settings/providers', { method: 'POST', body: '{}' });
+      const p = (v.providers || {})[v.active];
+      el.textContent = p && p.hasKey
+        ? `${v.active} has a key in the vault (${p.keyHint}) — managed in AI PROVIDERS & MCP`
+        : `no key stored for ${v.active || 'the active provider'} — local runs often need none`;
+    } catch { el.textContent = 'stored encrypted in the key vault — never in the database or exports'; }
+  }
   function openSettings() { fillSettings(); setModal.classList.remove('hidden'); setModal.classList.add('flex'); }
   function closeSettings() { setModal.classList.add('hidden'); setModal.classList.remove('flex'); }
   document.getElementById('open-settings-btn').addEventListener('click', openSettings);
-  document.getElementById('engine-status-pill').addEventListener('click', openSettings);
+  // (2026.12.17-4) the engine-status-pill's click door went with the pill
+  // itself - the build stamp (which absorbed the engine readout into its
+  // title) opens the changelog, and SETTINGS is one segment over.
   document.getElementById('close-settings-btn').addEventListener('click', closeSettings);
   document.getElementById('cancel-settings-btn').addEventListener('click', closeSettings);
   setModal.addEventListener('click', e => { if (e.target === setModal) closeSettings(); });
@@ -1083,13 +1101,20 @@
       llmProvider: document.getElementById('set-llm-provider').value,
       llmModel: document.getElementById('set-llm-model').value.trim(),
       llmEndpoint: document.getElementById('set-llm-endpoint').value.trim(),
-      llmApiKey: document.getElementById('set-llm-apikey').value.trim(),
+      // (2026.12.17-2) no llmApiKey here: the key lives in the
+      // encrypted vault and is managed on the AI PROVIDERS & MCP page.
       splitCopyOn: document.getElementById('set-split-on').checked,
       splitCopyUnit: document.getElementById('set-split-unit').value,
       splitCopyMax: spMax,
     }, true);
     closeSettings();
     toast('SETTINGS SAVED', API.LIVE ? 'Written to the local SQLite store' : 'Session only — no server connected', API.LIVE ? 'ok' : 'warn');
+  });
+  // (2026.12.17-2) the vault door: the engine form's MANAGE KEYS button
+  // opens the AI PROVIDERS & MCP panel (109 owns it).
+  const provManage = document.getElementById('set-llm-key-manage');
+  if (provManage) provManage.addEventListener('click', () => {
+    if (typeof openProvidersPanel === 'function') openProvidersPanel();
   });
   document.getElementById('settings-refresh-btn').addEventListener('click', async () => {
     const ok = await boot();

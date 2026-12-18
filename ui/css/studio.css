@@ -719,12 +719,26 @@
     color: transparent !important;
     caret-color: #fff;
     -webkit-text-fill-color: transparent;
+    /* (2026.12.18-2) THE BLACK SHEET IS OFF. The global form-fields rule
+     * paints every textarea rgba(0,0,0,.6) (and .72 focused) with
+     * !important - an author-normal inline `background: transparent`
+     * can never beat it, so this overlay editor's colored backdrop was
+     * viewed THROUGH the textarea's own black fill: the editable code
+     * read as dark murk while the committed well rendered full-colour
+     * ("covered in a black sheet"). Same specificity war, won the same
+     * way: 0,1,1 + !important beats 0,0,1. The wrap carries the
+     * recessed-well look, so the editor now matches #dsl-well exactly. */
+    background: transparent !important;
+    background-image: none !important;
     /* (2026.12.15-4) the unified editor metrics - the floor every code
      * surface gets, even when its markup asked for 10.5px/1.4. */
     font-size: 12.5px !important;
     line-height: 1.7 !important;
     padding: 12px 14px !important;
     min-height: 96px;
+  }
+  .db-code > textarea:focus {
+    background-color: transparent !important;
   }
   .db-code > textarea::selection {
     background: rgba(96, 165, 250, 0.35);   /* visible on transparent glyphs */
@@ -2076,11 +2090,11 @@
     height: auto;
     min-height: 220px;
   }
-  /* The committed HEAD preview is the VIEW-ONLY one: dimmer text, the
-   * working draft above stays bright - "the committed one is supposed
-   * to be a little bit dim, showing you're only able to view it." */
-  #dsl-well .dsl-line { color: #8b93a1; }
-  #dsl-well .dsl-gutter { color: #4b5563; }
+  /* (2026.12.18-2) The deliberate dim on the committed well is GONE -
+   * the operator's ruling: "it shouldn't be dimmed in any case, for
+   * anything you can edit". The view-only well keeps the recessed
+   * background; its text and gutter now inherit the same zinc the live
+   * editor uses, and token colours were always their own classes. */
   #dsl-well-wrap {
     border-top: 1px dashed rgba(255, 255, 255, 0.1);
     padding-top: 6px;
@@ -2121,3 +2135,294 @@
   }
   .db-ann-row.hidden { display: none; }
   #dsl-well .db-ann-row { color: #cbd5e1; }
+
+  /* =====================================================================
+   * (2026.12.17-2) THE PANEL MANAGER - drag grips, dragged panels, and
+   * the PANELS popover's own buttons. A dragged panel must not animate
+   * (the error drawer's slide would fight the pointer every frame), so
+   * .db-panel-dragged turns the resting transition off for good until
+   * the panel is re-docked.
+   * ===================================================================== */
+  .db-drag-grip { cursor: grab; }
+  .db-drag-grip:active { cursor: grabbing; }
+  body.db-grabbing { cursor: grabbing; user-select: none; }
+  .db-panel-dragging {
+    transition: none !important;
+    box-shadow: 0 24px 70px rgba(0, 0, 0, 0.7);
+  }
+  .db-panel-dragged {
+    /* dragged + resting: keep the drawer's fade but never the slide,
+     * or the re-open animates from the old corner every time */
+    transition: opacity .2s ease !important;
+  }
+  /* the error center's header is the grip; the hint says so, quietly */
+  .ec-head .db-drag-hint {
+    display: flex; align-items: center;
+    color: rgba(161, 161, 170, 0.4);
+    cursor: grab;
+    padding: 2px 2px 2px 0;
+  }
+  .ec-head .db-drag-hint:hover { color: rgba(228, 228, 231, 0.9); }
+  .ec-head .db-drag-hint .material-symbols-outlined { font-size: 13px; }
+  .ec-drawer.db-panel-dragged.ec-open { transform: none; }
+  .ec-drawer.db-panel-dragging { transform: none; }
+
+  /* the PANELS popover's row actions */
+  .db-panels-act {
+    padding: 2px 7px;
+    border-radius: 999px;
+    font-family: var(--font-mono, ui-monospace, monospace);
+    font-size: 8.5px;
+    font-weight: 700;
+    letter-spacing: 0.02em;
+    color: #d4d4d8;
+    background: rgba(255, 255, 255, 0.06);
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    transition: background 120ms ease, color 120ms ease;
+    cursor: pointer;
+    flex-shrink: 0;
+  }
+  .db-panels-act:hover {
+    background: rgba(255, 255, 255, 0.16);
+    color: #fff;
+  }
+
+  /* (2026.12.17-2) THE AI PROVIDERS & MCP PANEL's active cards */
+  .prov-active-card {
+    display: flex; align-items: center; gap: 8px;
+    padding: 10px 12px;
+    border-radius: 16px;
+    background: rgba(255, 255, 255, 0.03);
+    border: 1px solid rgba(255, 255, 255, 0.1);
+    cursor: pointer;
+    transition: background 120ms ease, border-color 120ms ease;
+    min-width: 0;
+  }
+  .prov-active-card:hover { background: rgba(255, 255, 255, 0.07); }
+  .prov-active-card.prov-active-on {
+    background: rgba(167, 139, 250, 0.16);
+    border-color: rgba(196, 181, 253, 0.6);
+    box-shadow: 0 0 0 1px rgba(196, 181, 253, 0.3), 0 0 14px rgba(167, 139, 250, 0.18);
+  }
+
+  /* ===================================================================
+   * (2026.12.17-4) THE CONSOLE ROUND
+   * =================================================================== */
+
+  /* THE DOCK'S FOLDED RACK: when the open asset has no clips,
+   * #dock-anim-cluster carries data-anim="none" (paintDockAnimState,
+   * 15-render.js). The rack's middle - play button, clip chip, time
+   * readouts, scrubber, speed, fx, sfx - folds away and the STATIC chip
+   * (already toggled by the same painter) is all that remains of the
+   * dock's middle. The selectors are specific enough that a bank on
+   * stage (which hides this cluster for the transport anyway) and a
+   * clip-carrying asset (data-anim="clips") never match. */
+  #dock-anim-cluster[data-anim="none"] > #play-pause-btn,
+  #dock-anim-cluster[data-anim="none"] > #anim-chip-btn,
+  #dock-anim-cluster[data-anim="none"] > #anim-rack-cluster,
+  #dock-anim-cluster[data-anim="none"] > [title^="Playback speed"],
+  #dock-anim-cluster[data-anim="none"] > #vfx-fx-btn,
+  #dock-anim-cluster[data-anim="none"] > #vfx-sfx-btn {
+    display: none !important;
+  }
+
+  /* THE HEADER'S JOINED UTILITY PILL: the segments share one surface;
+   * the hover is a soft fill, not a new pill (that was the "small
+   * buttons, very much separated" look). */
+  #header-util-pill > button { transition: background 120ms ease, color 120ms ease; }
+  #header-util-pill > button:hover { background: rgba(255, 255, 255, 0.09); }
+  #header-util-pill > #header-tidy-slot > button { transition: background 120ms ease, color 120ms ease; }
+  #header-util-pill > #header-tidy-slot > button:hover { background: rgba(255, 255, 255, 0.09); }
+
+  /* THE PROJECT'S ERROR DOT on the header's project button: a quiet red
+   * pip that only exists when the library has failing head revisions. */
+  #top-project-dot { display: none; }
+  #top-project-dot.dot-on { display: inline-flex; }
+
+  /* THE BATCH MAPPING'S FROM-YOUR-SELECTION BANNER (54-batch-mapping.js):
+   * emerald-tinted, one row, chips truncate - proof of what came in. */
+  .bm-preselect-banner {
+    display: flex; align-items: center; gap: 8px;
+    padding: 8px 10px;
+    border-radius: 14px;
+    background: rgba(16, 185, 129, 0.07);
+    border: 1px solid rgba(16, 185, 129, 0.28);
+    min-width: 0;
+  }
+  .bm-preselect-chip {
+    display: inline-flex; align-items: center; gap: 5px;
+    padding: 2px 8px;
+    border-radius: 999px;
+    font-family: var(--font-mono, ui-monospace, monospace);
+    font-size: 8.5px;
+    font-weight: 600;
+    color: #d1fae5;
+    background: rgba(16, 185, 129, 0.12);
+    border: 1px solid rgba(16, 185, 129, 0.3);
+    white-space: nowrap;
+    max-width: 150px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    flex-shrink: 0;
+  }
+  .bm-preselect-chip img {
+    width: 18px; height: 18px;
+    border-radius: 5px;
+    object-fit: cover;
+    border: 1px solid rgba(255, 255, 255, 0.15);
+    flex-shrink: 0;
+  }
+
+  /* THE SHAPE BUDGET CARD in the create doors (new asset, batch create):
+   * the CX 1-5 ladder + WT toggle, matching the modal's card rhythm. */
+  .shape-budget-cx {
+    display: flex; align-items: center; gap: 3px;
+    padding: 3px;
+    border-radius: 12px;
+    background: rgba(0, 0, 0, 0.45);
+    border: 1px solid rgba(255, 255, 255, 0.07);
+  }
+  .shape-budget-cx button {
+    width: 26px; height: 22px;
+    border-radius: 8px;
+    font-family: var(--font-mono, ui-monospace, monospace);
+    font-size: 9.5px;
+    font-weight: 700;
+    color: #71717a;
+    background: rgba(255, 255, 255, 0.04);
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    cursor: pointer;
+    display: flex; align-items: center; justify-content: center;
+    transition: all 120ms ease;
+  }
+  .shape-budget-cx button:hover { color: #e4e4e7; }
+  .shape-budget-cx button.cx-on {
+    background: #34d399;
+    color: #09090d;
+    border-color: #6ee7b7;
+    box-shadow: 0 0 10px rgba(52, 211, 153, 0.35);
+  }
+  .shape-budget-wt {
+    font-family: var(--font-mono, ui-monospace, monospace);
+    font-size: 9px;
+    font-weight: 700;
+    padding: 4px 10px;
+    border-radius: 999px;
+    color: #71717a;
+    background: rgba(255, 255, 255, 0.04);
+    border: 1px solid rgba(255, 255, 255, 0.1);
+    cursor: pointer;
+    transition: all 120ms ease;
+    flex-shrink: 0;
+  }
+  .shape-budget-wt:hover { color: #e4e4e7; }
+  .shape-budget-wt.wt-on {
+    color: #6ee7b7;
+    background: rgba(52, 211, 153, 0.1);
+    border-color: rgba(52, 211, 153, 0.35);
+  }
+
+  /* THE ERROR DRAWER'S SCOPED SECTIONS (99-error-center.js): LIBRARY and
+   * THIS ASSET sit above the runtime journal, each visually a district -
+   * a titled block with its own rows and fix doors. */
+  .ec-scope-sec {
+    display: flex; flex-direction: column;
+    padding: 8px 9px;
+    border-radius: 14px;
+    background: rgba(255, 255, 255, 0.025);
+    border: 1px solid rgba(255, 255, 255, 0.07);
+    margin-bottom: 8px;
+    min-width: 0;
+  }
+  .ec-scope-sec .ec-detail { margin: 0; }
+
+  /* (2026.12.17-4) THE CONSOLE ROUND'S NEW UTILITIES - hand-compiled,
+   * verified missing by the token audit (the frozen snapshot predates
+   * them; without these the offline sheet silently no-ops them):
+   *   border-white/[0.04]  the error drawer's quiet asset rows
+   *   max-w-[880px]       the slimmed dock's width cap
+   *   min-w-[170px]       the shape budget note's floor
+   *   shadow-[0_0_8px_rgba(248,113,113,0.8)]  the project error dot's pip
+   */
+  .border-white\/\[0\.04\] { border-color: rgba(255, 255, 255, 0.04); }
+  .max-w-\[880px\] { max-width: 880px; }
+  .min-w-\[170px\] { min-width: 170px; }
+  .shadow-\[0_0_8px_rgba\(248\,113\,113\,0\.8\)\] { box-shadow: 0 0 8px rgba(248, 113, 113, 0.8); }
+
+  /* ==================================================================
+   * (2026.12.18-4) DESCRIPTIONS THAT SHUT UP - 110-descriptions.js
+   * Explanations hide by default, float over their panel on hover,
+   * and lock open on right-click. The inline .db-desc blocks keep
+   * their styling for the pop; at rest they cost zero rows.
+   * ============================================================== */
+  .db-desc { display: none !important; }
+
+  [data-desc] { position: relative; }
+
+  [data-desc].db-desc-host-pinned::after {
+    content: '';
+    position: absolute;
+    top: 6px; right: 6px;
+    width: 6px; height: 6px;
+    border-radius: 9999px;
+    background: rgba(52, 211, 153, 0.85);
+    box-shadow: 0 0 6px rgba(52, 211, 153, 0.7);
+    pointer-events: none;
+  }
+
+  .db-desc-pop {
+    position: fixed;
+    z-index: 9300;
+    display: none;
+    background: rgba(13, 15, 20, 0.94);
+    border: 1px solid rgba(255, 255, 255, 0.16);
+    border-radius: 14px;
+    box-shadow: 0 12px 40px rgba(0, 0, 0, 0.55), 0 0 0 1px rgba(255, 255, 255, 0.04);
+    backdrop-filter: blur(10px);
+    padding: 10px 12px 8px;
+    pointer-events: auto;
+    max-height: 60vh;
+    overflow: hidden auto;
+  }
+  .db-desc-pop.open { display: block; }
+  .db-desc-pop .db-desc-content {
+    font-family: var(--font-mono, ui-monospace, monospace);
+    font-size: 9.5px;
+    line-height: 1.55;
+    color: #d4d4d8;
+  }
+  .db-desc-pop .db-desc-foot {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin-top: 7px;
+    padding-top: 6px;
+    border-top: 1px solid rgba(255, 255, 255, 0.08);
+  }
+  .db-desc-pop .db-desc-hint {
+    font-family: var(--font-mono, ui-monospace, monospace);
+    font-size: 8px;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    color: #71717a;
+    white-space: nowrap;
+  }
+  .db-desc-pop .db-desc-pinstate {
+    font-family: var(--font-mono, ui-monospace, monospace);
+    font-size: 8px;
+    font-weight: 700;
+    letter-spacing: 0.06em;
+    color: #6ee7b7;
+    white-space: nowrap;
+  }
+  .db-desc-pop .db-desc-x {
+    width: 18px; height: 18px;
+    display: flex; align-items: center; justify-content: center;
+    border-radius: 9999px;
+    background: rgba(255, 255, 255, 0.06);
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    color: #a1a1aa;
+    cursor: pointer;
+  }
+  .db-desc-pop .db-desc-x:hover { background: rgba(255, 255, 255, 0.14); color: #fff; }
+  .db-desc-pop .db-desc-x .material-symbols-outlined { font-size: 12px; }

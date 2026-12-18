@@ -78,16 +78,11 @@
     texlibWarn(notes.join('  ·  '), notes.some(n => /error|not a PNG|skipped|already/i.test(n)) ? 'amber' : 'emerald');
     renderTexLib();
     toast('TEXTURES IMPORTED', `${pngs.length} file(s) in the library`, 'ok');
-    // (2026.12.16-1) New textures just landed: if any asset still has
-    // unmapped colours - or the new textures are not worn by anything
-    // yet - the studio asks whether to update the mapping immediately.
-    // Debounced so a multi-file drop asks once, not once per file.
-    if (typeof bmUnmappedCheck === 'function') {
-      clearTimeout(texlibUnmappedTimer);
-      texlibUnmappedTimer = setTimeout(() => bmUnmappedCheck({ ask: true }), 600);
-    }
+    // (2026.12.17-3) No post-import ask. Importing a texture is not a
+    // configuration change - the update-the-unmapped popup fires only
+    // from db:texconfig (a slot_bindings / texture_scope save), and the
+    // batch mapping modal's row reports the unmapped state on demand.
   }
-  let texlibUnmappedTimer = null;
 
   async function deleteImportedTexture(id, name) {
     const yes = await askConfirm({
@@ -114,8 +109,11 @@
 
   async function loadTexlibTargets() {
     try {
+      // (2026.12.18-4) listOnly: the picker needs the asset LIST, not a
+      // whole mapping prompt - the old call built the full ask text on
+      // every library open just to read sixty names out of it.
       const r = await apiCall('/api/slotmap/prompt', {
-        method: 'POST', body: JSON.stringify({ batch: true }),
+        method: 'POST', body: JSON.stringify({ batch: true, listOnly: true }),
       });
       texlibTargets = r.assets || [];
     } catch { texlibTargets = []; }
@@ -159,16 +157,17 @@
     }
     const ssel = document.getElementById('texlib-scope');
     if (ssel) {
+      // (2026.12.17-3) THE WHOLE TREE: every folder with a texture in it
+      // or under it, ancestors included, root-first. The number is
+      // textures AT OR UNDER the folder - what picking it offers.
       ssel.innerHTML = ['<option value="">everywhere in this workspace</option>']
-        // A root-folder entry would carry the same empty value as
-        // "everywhere" and read as a duplicate, and everywhere already
-        // covers it.
         .concat((texScopes || []).filter(sc => sc.path).map(sc =>
-          `<option value="${escapeHtml(sc.path)}"${sc.path === texScope ? ' selected' : ''}>`
-          + `${escapeHtml(sc.path || '(no folder)')} — ${sc.count}</option>`))
+          `<option value="${escapeHtml(sc.path)}"${sc.path === texScope ? ' selected' : ''} title="${escapeHtml(sc.path)} — ${sc.direct || 0} texture(s) directly here, ${sc.count} at or under it">`
+          + `${escapeHtml(sc.path)} — ${sc.count} at-or-under</option>`))
         .join('');
+      ssel.title = 'Every folder with a texture in it or under it is listed. The number is textures at or under the folder.';
       document.getElementById('texlib-scope-hint').textContent =
-        texScope ? `and everything under ${texScope}` : '';
+        texScope ? `and everything under ${texScope}` : 'every folder with a texture in it or under it';
     }
     const mine = all.filter(t => t.source === 'imported');
     const natural = all.filter(t => t.fits !== false).length;
@@ -317,8 +316,28 @@
     if (lib) lib.addEventListener('click', openTexLib);
     // Copy the mapping prompt from here, where the colours and the textures
     // are both already on screen - that is the moment you want it.
+    // (2026.12.18-4) THE ASK COVERS THE PICKED ASSET. This door used to
+    // copy a prompt where "every model and prop rides along" - sixty
+    // assets "for context" - so the AI mapped the whole library from a
+    // single model's mapping sheet. The ask now names the asset picked
+    // in THIS sheet (or the selection, or the open asset) and nothing
+    // else. The whole library is the batch door's job, behind its own
+    // explicit tick-all.
     const ask = document.getElementById('texlib-askai');
-    ask.addEventListener('click', () => copyShelfPrompt('slotmap', ask));
+    ask.addEventListener('click', async () => {
+      try {
+        const ids = texlibAsset ? [texlibAsset] : undefined;
+        const txt = await withBusy('BUILDING THE PROMPT…', () => slotmapPromptFor(ids));
+        if (!txt) return;
+        await copyTextRobust(txt);
+        ask.classList.add('bg-emerald-400/20');
+        setTimeout(() => ask.classList.remove('bg-emerald-400/20'), 700);
+        const nm = (texlibTargets.find(t => t.id === texlibAsset) || {}).name
+          || ((state.projects || {})[texlibAsset] || {}).name || 'the open asset';
+        toast('MAPPING ASK COPIED',
+          `covers ${nm} only - to map more, select the assets or use MAP A BATCH`, 'ok');
+      } catch (err) { toast('COPY FAILED', err.message, 'err'); }
+    });
     document.getElementById('texlib-asset').addEventListener('change', async (ev) => {
       texlibAsset = ev.target.value;
       texlibSlot = '';

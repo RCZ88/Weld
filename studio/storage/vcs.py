@@ -186,6 +186,17 @@ class VCSMixin:
         }
         (self._vcs_dir / f"{cid}.json").write_text(json.dumps(doc))
         self._vcs_write_head(cid)
+        # (2026.12.17-1) captured: a version commit is a point-in-time, not
+        # a state change to undo - but it belongs in the ledger with the
+        # rest of the story.
+        try:
+            self.record_action(
+                "vcs", f"version committed: {message[:80]}",
+                meta={"id": cid, "parent": prev, "changed": status["counts"],
+                      "message": message[:200]},
+                reversible_note="versions are restored through the VERSIONS window (vcs/restore), not Ctrl+Z")
+        except Exception:
+            pass
         # The commit is also a line in the automation history, so the
         # "what happened when" story has one timeline.
         try:

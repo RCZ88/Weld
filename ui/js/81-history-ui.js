@@ -147,6 +147,14 @@
           <button class="flex-1 flex items-center justify-center gap-1.5 py-2 rounded-full bg-white/[0.07] hover:bg-white/[0.15] border border-white/[0.12] font-mono text-[10px] font-bold text-zinc-100 tactile-btn disabled:opacity-35" id="hist-log-redo">
             <span class="material-symbols-outlined text-[13px]">redo</span><span>REDO</span>
           </button>
+          <!-- (2026.12.17-4) THE TIMELINE DOOR. "where is the history?
+               The timeline, the UI visualization for the timeline, is it
+               there?" It is - the TIME tab: the activity calendar, the
+               action ledger, this journal's bigger brother. One door
+               from the journal to it, so finding one finds the other. -->
+          <button class="flex-1 flex items-center justify-center gap-1.5 py-2 rounded-full bg-sky-400/15 hover:bg-sky-400/25 border border-sky-400/35 font-mono text-[10px] font-bold text-sky-200 tactile-btn" id="hist-log-timeline" title="The TIME tab: the activity calendar (what happened when), the action ledger (every mutation), and the prompt log">
+            <span class="material-symbols-outlined text-[13px]">calendar_month</span><span>OPEN THE TIMELINE</span>
+          </button>
         </div>
         <div class="font-mono text-[9px] text-zinc-500 leading-snug">
           Every row is one action the studio can walk back - whole pasted rounds included (one Ctrl+Z each). The journal lives as a plain file, workspace/undo.json.</div>
@@ -172,6 +180,12 @@
       if (!requireServer()) return;
       await window.CLIPBOARD.redo();
       histRefresh(); openHistoryLog(true);
+    });
+    root.querySelector('#hist-log-timeline').addEventListener('click', () => {
+      histLogClose();
+      try { switchRightTab('history'); } catch {}
+      const cal = document.getElementById('history-calendar');
+      if (cal) cal.scrollIntoView({ block: 'start', behavior: 'smooth' });
     });
     window.addEventListener('keydown', e => {
       if (e.key === 'Escape' && !root.classList.contains('hidden')) histLogClose();

@@ -47,10 +47,17 @@
   let dbPopHideFn = null;          // per-panel hide (class flip)
 
   /** Position a panel against an anchor's rectangle, viewport-clamped.
-   *  Prefer above; flip below when the panel does not fit; align the
-   *  left edges unless that would push past the right edge, then align
-   *  the right edges. The gap is 10px, the dock's own popover rhythm. */
-  function dbPopPlace(panel, anchor) {
+   *  THE DIRECTION IS THE ANCHOR'S, NOT A GUESS (2026.12.17-2): a
+   *  popover from the bottom console pops UP, away from the edge its
+   *  button lives on; a popover from the top bar hangs DOWN beneath
+   *  its button - "it should be coming from the top bar, hanging down
+   *  from it relative to the anchor". `prefer` is 'up' | 'down' |
+   *  'auto'; auto reads the anchor's own place on the screen (top
+   *  fifth -> down, bottom third -> up, otherwise up - the dock's
+   *  rhythm). Flips when there is no room, clamps to the viewport,
+   *  aligns the left edges unless that would push past the right edge,
+   *  then aligns the right edges. The gap is 10px. */
+  function dbPopPlace(panel, anchor, prefer) {
     const ar = anchor.getBoundingClientRect();
     const pr = panel.getBoundingClientRect();
     const vw = window.innerWidth, vh = window.innerHeight;
@@ -58,10 +65,22 @@
     // paint: display:none boxes have no geometry to clamp against.
     let left = ar.left;
     if (left + pr.width > vw - 12) left = Math.max(12, ar.right - pr.width);
-    let above = ar.top - pr.height - 10;
-    let top = above;
-    if (above < 10 && ar.bottom + pr.height + 10 < vh - 10) {
-      top = ar.bottom + 10;                    // flip below - there is room
+    let dir = prefer || 'auto';
+    if (dir === 'auto') {
+      const cy = ar.top + ar.height / 2;
+      dir = cy < vh * 0.20 ? 'down' : (cy > vh * 0.66 ? 'up' : 'up');
+    }
+    let top;
+    if (dir === 'down') {
+      top = ar.bottom + 10;                       // hang below the anchor
+      if (top + pr.height > vh - 10 && ar.top - pr.height - 10 >= 10) {
+        top = ar.top - pr.height - 10;            // no room below: flip up
+      }
+    } else {
+      top = ar.top - pr.height - 10;              // pop above the anchor
+      if (top < 10 && ar.bottom + pr.height + 10 < vh - 10) {
+        top = ar.bottom + 10;                     // no room above: flip below
+      }
     }
     top = Math.max(10, Math.min(top, vh - pr.height - 10));
     panel.style.left = Math.round(left) + 'px';
@@ -88,15 +107,16 @@
     dbPopClose();                               // one popover at a time
     dbPopOpenPanel = panel;
     dbPopAnchor = anchor || null;
+    const prefer = o.prefer || panel.dataset.popPrefer || 'auto';
     panel.classList.remove('hidden');
     panel.classList.add('db-pop-open');
-    dbPopPlace(panel, dbPopAnchor || panel);
+    dbPopPlace(panel, dbPopAnchor || panel, prefer);
     // The placement is repeated once the browser has applied the show,
     // because a panel that was hidden since boot measures its wrap
     // width from the first frame - a scrollbar or a wrapped row can
     // change the height between the two calls.
     requestAnimationFrame(() => {
-      if (dbPopOpenPanel === panel) dbPopPlace(panel, dbPopAnchor || panel);
+      if (dbPopOpenPanel === panel) dbPopPlace(panel, dbPopAnchor || panel, prefer);
     });
     if (typeof o.onOpen === 'function') { try { o.onOpen(panel); } catch {} }
     return true;
@@ -165,17 +185,19 @@
    * ------------------------------------------------------------------ */
   (function wireDockPopovers() {
     const pairs = [
-      // [button id, panel id]
-      ['dock-view-btn',    'dock-view-pop'],
-      ['dock-display-btn', 'dock-display-pop'],
-      ['dock-light-btn',   'dock-light-pop'],
+      // [button id, panel id, prefer] - the dock lives at the bottom,
+      // so its popovers pop UP from their buttons; the top bar's hang
+      // DOWN (the PANELS popover passes its own 'down' at the call).
+      ['dock-view-btn',    'dock-view-pop',    'up'],
+      ['dock-display-btn', 'dock-display-pop', 'up'],
+      ['dock-light-btn',   'dock-light-pop',   'up'],
     ];
-    pairs.forEach(([btnId, popId]) => {
+    pairs.forEach(([btnId, popId, prefer]) => {
       const btn = document.getElementById(btnId);
       if (!btn) return;
       btn.addEventListener('click', e => {
         e.stopPropagation();
-        dbPopToggle(popId, btn);
+        dbPopToggle(popId, btn, { prefer });
       });
     });
     // A preset click inside the VIEW popover keeps it open - operators

@@ -454,8 +454,33 @@ class StorageBase:
 
 
 
+    # (2026.12.17-1) Pure view-state keys ride the settings save but are
+    # not worth a ledger row each (which tab is open, which asset...). The
+    # rest are real settings changes and are captured + reversible.
+    VIEW_STATE_KEYS = {
+        "activeProjectId", "activeRightTab", "activeMode", "activeClip",
+        "dockCollapsed", "libView", "leftPodCollapsed", "rightSlabCollapsed",
+        "sortDir", "sortBy", "libraryAnim", "selectMode", "searchText",
+        "verSelection", "activeWorkspaceId", "autoFork", "dockTab",
+    }
+
     def update_settings(self, patch: dict) -> dict:
         ts = now_iso()
+        # (2026.12.17-1) capture the previous values of the REAL keys.
+        prev = {}
+        try:
+            with self._connect() as conn:
+                for k in patch:
+                    r = conn.execute(
+                        "SELECT value_json FROM ui_settings WHERE key=?",
+                        (str(k),)).fetchone()
+                    if r:
+                        try:
+                            prev[str(k)] = json.loads(r["value_json"])
+                        except Exception:
+                            prev[str(k)] = r["value_json"]
+        except Exception:
+            prev = {}
         with self._connect() as conn:
             for k, v in patch.items():
                 conn.execute(
@@ -465,6 +490,21 @@ class StorageBase:
                     (str(k), json.dumps(v), ts),
                 )
             self._flush_settings_json(conn)
+        real = {k: v for k, v in patch.items()
+                if str(k) not in self.VIEW_STATE_KEYS}
+        if real:
+            try:
+                self.record_action(
+                    "setting",
+                    "settings changed: " + ", ".join(sorted(real)[:6]) +
+                    (" ..." if len(real) > 6 else ""),
+                    undo={"op": "set_settings",
+                          "values": {k: prev.get(k) for k in real
+                                     if k in prev}},
+                    redo={"op": "set_settings", "values": real},
+                    meta={"keys": sorted(real), "from": prev, "to": real})
+            except Exception:
+                pass
         return self.get_settings()
 
 

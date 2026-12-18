@@ -37,6 +37,8 @@ studio/
     exports.py            exports, zips, mesh json, LLM relay
     scopebatch.py         (2026.12.16-7) the SCOPE & BATCH audits + the
                           dependency-ordered folder compile
+    actions.py            (2026.12.17-1) THE ACTION LEDGER - one row per
+                          mutation, capture helpers, filters, undo-to
   telemetry.py            (2026.12.16-7) compile telemetry: fx filmstrips
                           + particle/luma ceilings, sfx dBFS + envelopes
   vfxbank.py / soundbank.py
@@ -100,6 +102,8 @@ Everything the UI calls is in `http_api.py`. The newer ones:
 | `POST /api/scope/compile` | (2026.12.16-7) COMPILE SCOPE: every asset under the folder re-verified in dependency order (textures -> banks -> geometry), in place |
 | `POST /api/textures/import` | (2026.12.16-7) the AI's texture door: name + folder + base64 PNG (+ optional material/emissive PNGs); the material map auto-derives from luminance when omitted |
 | `GET /api/query` | (2026.12.16-7) the temporal operators: `modified_within_days`, `created_within_days`, `date_from/to`, `folder`+`depth`, `kind` lists, `sort_by=updated_at_desc` |
+| `POST /api/actions` | (2026.12.17-1) THE ACTION LEDGER - every mutation, filtered by kind/date/project/search/undone |
+| `POST /api/actions/undo-to` | (2026.12.17-1) roll the whole undo stack back to a chosen ledger row |
 
 ## Regeneration checks
 

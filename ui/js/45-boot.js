@@ -94,14 +94,28 @@
   updatePlayIcon();
   markTrackCards();
   setCameraPreset('iso', true);
+  // (2026.12.17-4) THE STAMP CAN NEVER LIE AGAIN. The header's build
+  // stamp used to be hand-typed HTML ("BUILD 12.17-2" shipped inside a
+  // 12.17-3 bundle, which is exactly how "which build am I running?"
+  // stopped having one answer). The text is derived from DB_BUILD at
+  // boot - the same constant /api/health reports. updateEngineBadge
+  // re-derives it (and adds the engine state to the title) once the
+  // server answers.
+  (function paintBuildStamp() {
+    const stamp = document.getElementById('build-stamp');
+    if (!stamp) return;
+    const short = (window.DB_BUILD || '').split('.').slice(1).join('.');
+    stamp.textContent = short ? `BUILD ${short}` : 'BUILD —';
+    stamp.title = `UI build ${window.DB_BUILD || '?'} — click for the changelog.`;
+  })();
   boot().then(() => {
     // A plan left unfinished last session can be resumed where it stopped.
     if (typeof offerSavedPlan === 'function') offerSavedPlan();
-    // (2026.12.16-1) The once-per-boot unmapped check: assets that arrived
-    // with colours nothing is bound to (a copy into a folder, an intake
-    // round from another machine) get ONE ask - "update them now?" - and
-    // only when the unmapped set changed since the last ask.
-    if (typeof bmUnmappedCheck === 'function') {
-      setTimeout(() => bmUnmappedCheck({ ask: true }), 4000);
-    }
+    // (2026.12.17-3) THE BOOT ASK IS GONE. "that popup should only show
+    // after we update the settings style configuration of a folder and
+    // not for every single time i open the system" - the update-the-
+    // unmapped ask now fires from exactly ONE trigger: a texture
+    // configuration actually changing (db:texconfig, 54-batch-mapping.js).
+    // The batch mapping modal's own row still reports the unmapped state
+    // quietly whenever it is opened.
   });

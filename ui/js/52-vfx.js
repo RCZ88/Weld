@@ -216,6 +216,17 @@
       if (!fxOn) return;
       init();
       if (!inited) return;
+      // (2026.12.17-2) A GROUP def is its layers with their millisecond
+      // offsets: one cue, layered choreography. The model track's events
+      // fire bank group names exactly like plain fx names.
+      if (def.kind === 'group' && Array.isArray(def.layers)) {
+        def.layers.forEach(l => {
+          const wait = Math.max(0, (+l.delay || 0)) * 1000;
+          if (wait <= 8) spawnFx(l, pos, dirOverride);
+          else setTimeout(() => spawnFx(l, pos, dirOverride), wait);
+        });
+        return;
+      }
       const dirRaw = dirOverride || def.dir || [0, 1, 0];
       const dir = new THREE.Vector3(dirRaw[0] || 0, dirRaw[1] || 0, dirRaw[2] || 0);
       if (dir.lengthSq() < 1e-6) dir.set(0, 1, 0);
@@ -586,6 +597,16 @@
      * No audio files, no loading, no licensing - numbers to sound. */
     function playSfxDef(def, speed) {
       if (!sfxOn || !def) return;
+      // (2026.12.17-2) A GROUP cue is its layers with their millisecond
+      // offsets - fire one cue and the choreography plays itself.
+      if (def.kind === 'group' && Array.isArray(def.layers)) {
+        def.layers.forEach(l => {
+          const wait = Math.max(0, (+l.delay || 0)) * 1000 / Math.max(0.25, +speed || 1);
+          if (wait <= 8) playSfxDef(l, speed);
+          else setTimeout(() => playSfxDef(l, speed), wait);
+        });
+        return;
+      }
       // (2026.12.16-5) the sfx totem on stage jumps when a cue plays -
       // the bank's own display reacts to its own sound.
       if (window.__bankPulse) { try { window.__bankPulse(def); } catch {} }
@@ -715,13 +736,39 @@
       logEvent(ev);
       const params = ev.params || {};
       const fxDefs = (typeof state !== 'undefined' && state.mesh && state.mesh.fx) || {};
-      const def = params.fx ? fxDefs[params.fx] : null;
+      // (2026.12.18-2) `event fx "pop"` (no params.fx) resolves by its own
+      // name too - the manifest's rule; the old lookup only ever read
+      // params.fx, so a bare fx event spawned nothing.
+      const def = params.fx ? fxDefs[params.fx]
+        : (ev.type === 'fx' && fxDefs[ev.name] ? fxDefs[ev.name] : null);
       const pos = (ctx.bonePos && ctx.bonePos.clone ? ctx.bonePos.clone()
         : new THREE.Vector3(0, (ctx.radius || 20) * 0.35, 0));
       // A live position callback means the effect can FOLLOW: trails and
       // beams redrawn from the bone each frame read as attached to the
       // limb instead of left behind wherever it fired.
       const getPos = ctx.getPos || null;
+      // (2026.12.18-2) ANY EVENT CAN CARRY fx=. The spawn used to live
+      // inside case 'fx' alone, so `event hit "impact" t=0.3 fx=pop` - a
+      // shape the compiler itself teaches - crossed silently with zero
+      // particles (the switch's default just broke). The def was already
+      // resolved above; now whatever the event type, a resolved fx def
+      // spawns (the audiovisual manifest has always counted it as one).
+      const fxName = params.fx || (ev.type === 'fx' ? ev.name : '');
+      const useDef = def || (fxName ? fxDefs[fxName] : null);
+      if (useDef && ev.type !== 'fx' && ev.type !== 'projectile') {
+        try {
+          if (useDef.kind === 'trail' && getPos) {
+            emitters.push({ def: useDef, getPos, fixed: pos.clone(),
+              rate: Math.max(8, (useDef.count || 3) * 9),
+              ttl: useDef.life || 0.25, elapsed: 0, spread: useDef.spread || 0 });
+          } else if (useDef.kind === 'beam' && getPos) {
+            followBeams.push({ def: useDef, getPos, dir: params.dir || useDef.dir || [0, 0, -1],
+                               ttl: useDef.life || 0.25, elapsed: 0 });
+          } else {
+            spawnFx(useDef, pos, params.dir);
+          }
+        } catch {}
+      }
       switch (ev.type) {
         case 'fx':
           if (def) {

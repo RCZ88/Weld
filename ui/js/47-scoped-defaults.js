@@ -128,8 +128,9 @@
       <div class="mt-1.5 flex flex-col gap-2">
         <div>
           <div class="flex items-center gap-1.5">
-            <span class="font-mono text-[9.5px] text-zinc-400 uppercase tracking-wider">texture bindings</span>
-            <button type="button" class="font-mono text-[9px] text-zinc-500 hover:text-white underline tactile-btn" id="defaults-bind-edit" title="Open the texture bindings studio: plain-words setup, colour → texture rows, the sourcing folder, and the AI round-trip">BINDINGS…</button>
+            <span class="font-mono text-[9.5px] text-zinc-400 uppercase tracking-wider">texture mapping</span>
+            <span class="font-mono text-[8.5px] text-zinc-600">colour → texture, by scope</span>
+            <button type="button" class="font-mono text-[9px] text-zinc-500 hover:text-white underline tactile-btn" id="defaults-bind-edit" title="Open the mapping studio: plain-words setup, colour → texture rows, the sourcing folder, and the AI round-trip">MAPPING…</button>
             ${bindRow ? `<button type="button" class="font-mono text-[9px] text-zinc-600 hover:text-red-300 underline tactile-btn" id="defaults-bind-clear">CLEAR</button>` : ''}
           </div>
           <div class="flex flex-wrap gap-1 mt-1">${bindChips || '<span class="font-mono text-[9.5px] text-zinc-600">none set — assets bind their own</span>'}</div>
@@ -216,6 +217,11 @@
       });
       await loadScopedDefaults(); loadAssetMeta(); renderSlots(); rebuildStage();
       toast('DEFAULTS CLEARED', `bindings for ${editing} removed`, 'ok');
+      // (2026.12.17-3) A texture configuration just changed - the one
+      // trigger the update-the-unmapped ask fires from.
+      window.dispatchEvent(new CustomEvent('db:texconfig', { detail: {
+        label: `the texture bindings for ${editing} (cleared)`,
+      } }));
     });
     host.querySelectorAll('[data-defaults-bs]').forEach(b =>
       b.addEventListener('click', async () => {
@@ -258,9 +264,9 @@
     card.id = 'defaults-card';
     card.innerHTML = `
       <div class="flex items-center gap-2">
-        <span class="material-symbols-outlined text-[14px] text-zinc-400">layers</span>
+        <span class="material-symbols-outlined text-[14px] text-zinc-400">grid_goldenratio</span>
         <span class="font-mono text-[11px] font-bold text-white uppercase tracking-wide">Project defaults</span>
-        <span class="font-mono text-[9px] text-zinc-600">by folder &amp; project</span>
+        <span class="font-mono text-[9px] text-zinc-600">mapping &amp; more, by folder &amp; project</span>
       </div>
       <div id="defaults-body" class="flex flex-col gap-1.5"></div>`;
     host.appendChild(card);

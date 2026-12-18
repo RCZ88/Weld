@@ -408,7 +408,21 @@ class ExportMixin:
                 return got
             try:
                 commit = self._commit_row(project_id, commit_id)
-                result = compile_source(commit["dsl"] or "")
+                # (2026.12.18-2) THE LIBRARY RIDES THE THUMBNAIL COMPILE
+                # TOO. A model whose events fire fx=/sfx= from a BANK
+                # asset compiled fine on the stage (mesh_json passes the
+                # bank vocabulary) but failed HERE - compile_source with
+                # no library rejects "event references unknown fx" - so
+                # the very models that use the cross-asset reuse were the
+                # ones whose tree cards had no face (and the console
+                # logged the 404). Same flattened map mesh_json builds.
+                try:
+                    _libs = self.library_bank_defs()
+                except Exception:
+                    _libs = {"fx": {}, "sfx": {}, "models": []}
+                _flat = {"fx": {n: v["def"] for n, v in (_libs.get("fx") or {}).items()},
+                         "sfx": {n: v["def"] for n, v in (_libs.get("sfx") or {}).items()}}
+                result = compile_source(commit["dsl"] or "", library=_flat)
                 if not result.ok:
                     return None
                 cdir = self.projects_dir / project_id / "commits" / commit_id
@@ -1017,7 +1031,19 @@ class ExportMixin:
         provider = (settings.get("llmProvider") or "ollama").lower()
         endpoint = (settings.get("llmEndpoint") or "").strip()
         model = (settings.get("llmModel") or "").strip()
-        api_key = (settings.get("llmApiKey") or "").strip()
+        # (2026.12.17-2) THE KEY COMES FROM THE VAULT. The plaintext
+        # llmApiKey setting is scrubbed on first vault open (migrated
+        # into the encrypted store), so the vault is the one place the
+        # relay looks; the legacy field stays only as a fallback for a
+        # workspace restored from a very old backup.
+        api_key = ""
+        try:
+            from studio.vault import open_vault
+            api_key = open_vault(self).get(f"llm:{provider}") or ""
+        except Exception:
+            pass
+        if not api_key:
+            api_key = (settings.get("llmApiKey") or "").strip()
 
         if not endpoint:
             raise ValueError("LLM endpoint URL is not configured in Studio Settings.")

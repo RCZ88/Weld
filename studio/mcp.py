@@ -220,6 +220,70 @@ TOOLS = [
         }},
     },
     {
+        "name": "action_history",
+        "description": "THE ACTION LEDGER - every mutation the studio performed, documented: "
+                       "bindings, scope settings, worlds, scenes, settings, folders, palettes, "
+                       "texture imports, revisions, intakes, plans. Each row says what changed "
+                       "(from -> to in meta) and whether it is reversible. Filter by kind, "
+                       "date, project, free text.",
+        "inputSchema": {"type": "object", "properties": {
+            "kind": {"type": "string", "description": "e.g. binding, scope, world, scene, setting, intake"},
+            "search": {"type": "string"},
+            "date_from": {"type": "string", "description": "YYYY-MM-DD"},
+            "date_to": {"type": "string", "description": "YYYY-MM-DD"},
+            "limit": {"type": "number"},
+        }},
+    },
+    {
+        "name": "undo",
+        "description": "Undo the most recent action (the same Ctrl+Z the studio has). "
+                       "Every journaled action is reversible - bindings, scopes, worlds, "
+                       "scenes, settings, revisions, intakes.",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "redo",
+        "description": "Redo the most recently undone action.",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "set_binding",
+        "description": "Bind one colour slot to a texture - on one asset (projectId) or as a "
+                       "scoped default (scope='dir:<folder>' / '' for the studio). The value "
+                       "may be a texture name or the rich object "
+                       "{tex, projection, scale, metallic, roughness, emissive}. Reversible.",
+        "inputSchema": {"type": "object", "properties": {
+            "hex": {"type": "string", "description": "#RRGGBB"},
+            "texture": {"type": "string", "description": "texture name, or empty to clear"},
+            "projectId": {"type": "string"},
+            "scope": {"type": "string", "description": "dir:<folder> for a scoped default"},
+        }, "required": ["hex"]},
+    },
+    {
+        "name": "studio_do",
+        "description": "THE GENERIC DOOR: run any single plan op against the studio - create, "
+                       "compile, animate, customize, delete, copy, move, move_folder, rename, "
+                       "resize, restyle, role, scope, settings, slotmap, style_lock, anim_lock, "
+                       "blockshape, texture_intent, track, folder, world, cleanup, query... "
+                       "The step JSON is one step of the runbook plan format "
+                       '(e.g. {"op":"move","assets":["tower"],"folder":"village"}). '
+                       "Pass apply=false for a dry-run preview. This is the same executor the "
+                       "plan runner uses - full validation, previews and the action ledger.",
+        "inputSchema": {"type": "object", "properties": {
+            "step": {"type": "object", "description": "one plan step: {op: ..., ...params}"},
+            "apply": {"type": "boolean", "description": "false = preview (default true)"},
+        }, "required": ["step"]},
+    },
+    {
+        "name": "scene_save",
+        "description": "Save a scene - a list of placements ({asset, commit?, pos:[x,y,z], rotY?, scale?, role?}). "
+                       "Reversible through the action ledger.",
+        "inputSchema": {"type": "object", "properties": {
+            "name": {"type": "string"},
+            "items": {"type": "array", "items": {"type": "object"}},
+        }, "required": ["name", "items"]},
+    },
+    {
         "name": "animate_prompt",
         "description": "The animation prompt for a model asset's current revision: its real bones, "
                        "pivots, existing clips/fx, and the full motion syntax (rot/pos/scale keys, "
@@ -442,6 +506,62 @@ def _tool_query_assets(args):
         f"updated {str(a.get('updated') or '')[:10]}" for a in rows)
 
 
+def _tool_action_history(args):
+    r = _call("POST", "/api/actions", {k: v for k, v in args.items() if v})
+    rows = r.get("actions") or []
+    head = (f"{r.get('count', len(rows))} of {r.get('total', '?')} action(s)"
+            + (f" · kinds: {json.dumps(r.get('kinds') or {})}" if not args.get("kind") else ""))
+    lines = [head]
+    for a in rows:
+        lines.append(f"[{a.get('at', '')[:16]}] {a.get('kind')} · {a.get('label')}"
+                     + (" · REVERSIBLE" if a.get("reversible") else "")
+                     + (" · (undone)" if a.get("undone") else ""))
+    return "\n".join(lines)
+
+
+def _tool_undo(args):
+    r = _call("POST", "/api/undo")
+    return (f"Undone: {r.get('label')}. {r.get('note', '')}"
+            if r.get("ok") else f"Nothing to undo: {r.get('error')}")
+
+
+def _tool_redo(args):
+    r = _call("POST", "/api/redo")
+    return (f"Redone: {r.get('label')}. {r.get('note', '')}"
+            if r.get("ok") else f"Nothing to redo: {r.get('error')}")
+
+
+def _tool_set_binding(args):
+    if args.get("scope") is not None and not args.get("projectId"):
+        r = _call("POST", "/api/scopes/set", {
+            "scope": args["scope"], "key": "slot_bindings",
+            "value": {args["hex"]: args.get("texture") or ""}})
+        return json.dumps(r, indent=2)[:4000]
+    pid = args.get("projectId") or _pid_of(args.get("asset") or "")
+    r = _call("POST", "/api/slots/bind", {
+        "projectId": pid, "hex": args["hex"],
+        "texture": args.get("texture") or ""})
+    out = {"ok": r.get("ok"), "asset": pid, "hex": args.get("hex"),
+           "texture": args.get("texture")}
+    return json.dumps(out, indent=2)[:4000]
+
+
+def _tool_studio_do(args):
+    step = args.get("step") or {}
+    apply = args.get("apply", True)
+    plan = {"format": "db.runbook.v1", "steps": [step]}
+    r = _call("POST", "/api/runbook/preview" if not apply else "/api/runbook/apply",
+              {"text": json.dumps(plan)})
+    return json.dumps(r, indent=2)[:12000]
+
+
+def _tool_scene_save(args):
+    r = _call("POST", "/api/scenes/save", {
+        "name": args.get("name") or "", "items": args.get("items") or []})
+    return json.dumps({k: r.get(k) for k in ("ok", "id")},
+                      indent=2)[:2000] + " (reversible through the action ledger)"
+
+
 def _tool_animate_prompt(args):
     r = _call("POST", "/api/animate/prompt", {
         "projectId": _pid_of(args["asset"]),
@@ -483,6 +603,12 @@ HANDLERS = {
     "list_textures": _tool_list_textures,
     "import_texture": _tool_import_texture,
     "query_assets": _tool_query_assets,
+    "action_history": _tool_action_history,
+    "undo": _tool_undo,
+    "redo": _tool_redo,
+    "set_binding": _tool_set_binding,
+    "studio_do": _tool_studio_do,
+    "scene_save": _tool_scene_save,
     "export_asset": _tool_export,
     "animate_prompt": _tool_animate_prompt,
     "animate_apply": _tool_animate_apply,

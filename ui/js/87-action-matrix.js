@@ -364,7 +364,7 @@
           'Paste the answer back on the amber APPLY button')}
         ${door('checklist', 'BATCH CUSTOMIZE', 'strata.customize.v1: one JSON for folder + selected assets — animation, style, textures, shapes, sizes, formats, names', 'OPEN', amCopyRun('customize'),
           'Copy the ask → paste the answer → preview → apply')}
-        ${door('animation', 'THE ANIMATE ROUND', 'clips-only round trip for one rig or a whole folder, judged against the resolved animation lock', 'OPEN', amCopyRun('animate'),
+        ${door('animation', 'THE ANIMATE ROUND', 'animation prompt for one rig or a whole folder, judged against the resolved animation lock', 'OPEN', amCopyRun('animate'),
           'Every clip with keys, events, fx and sfx')}
         ${door('texture', 'BATCH MAPPING', 'colour → texture bindings for a whole set in one JSON', 'OPEN', amCopyRun('mapping'),
           'Every named colour, every library texture')}

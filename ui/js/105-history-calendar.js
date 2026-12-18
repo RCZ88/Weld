@@ -211,5 +211,10 @@
     renderChatHistory = function () {
       _origRenderChatHistory();
       renderCalendar();
+      // (2026.12.17-1) the ACTION LEDGER paints with the HIST tab too -
+      // the one list of everything, above the prompt log.
+      if (typeof renderActionLedger === 'function') {
+        try { renderActionLedger(); } catch {}
+      }
     };
   }

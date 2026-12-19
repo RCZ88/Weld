@@ -1060,6 +1060,19 @@
    * holding the floor at its content width. */
   #dock-anim-cluster { min-width: 0; }
   #dock-anim-cluster .flex-1 { min-width: 0; }
+  /* (2026.12.18-6) THE TIMELINE KEEPS A REAL, VISIBLE LENGTH. "when I say
+   * the timeline should be made shorter, I meant by like a half - you
+   * completely made it so short it doesn't fit the timeline at all. The
+   * line should be visible and have some length, just not occupy the
+   * whole width." The track now has a FLOOR and a CAP: never the whole
+   * dock (the old max-w-5xl scrubber), never a sliver (the 15-3 squeeze)
+   * - roughly half the dock, always scrubbable. */
+  #anim-rack-cluster { flex: 1 1 auto; }
+  #anim-rack-track {
+    flex: 0 1 380px;
+    min-width: 200px;
+    max-width: 460px;
+  }
   /* (2026.12.6-1) The db-tabs-visible shed rules are GONE along with the
    * in-dock tabs bar: the corner bar never rides the dock, so the anim
    * cluster keeps its clip chip and its speed selector at every width.
@@ -2011,6 +2024,34 @@
   }
   .ec-mini-btn:hover { background: rgba(255, 255, 255, 0.13); color: #fff; }
   .ec-mini-on { background: rgba(251, 191, 36, .18); border-color: rgba(251, 191, 36, .4); color: #fcd34d; }
+  /* (2026.12.19-1) the kind switch buttons + count chips from the 12.18-6
+     error-center rework - they shipped unstyled, which the tailwind --check
+     flagged as unrecognized tokens. Same family voice as .ec-mini-btn. */
+  .ec-kind-btn {
+    font-family: ui-monospace, monospace;
+    font-size: 8.5px; font-weight: 700; letter-spacing: .05em;
+    color: #a1a1aa;
+    background: rgba(255, 255, 255, 0.05);
+    border: 1px solid rgba(255, 255, 255, 0.1);
+    border-radius: 999px;
+    padding: 3px 8px;
+    display: inline-flex; align-items: center; gap: 4px;
+    cursor: pointer; flex-shrink: 0;
+  }
+  .ec-kind-btn:hover { background: rgba(255, 255, 255, 0.13); color: #fff; }
+  .ec-kind-btn.ec-kind-on {
+    background: rgba(244, 63, 94, 0.14);
+    border-color: rgba(244, 63, 94, 0.4);
+    color: #fda4af;
+  }
+  .ec-kind-chip {
+    font-family: ui-monospace, monospace;
+    font-size: 8.5px; font-weight: 700;
+    color: #fda4af;
+    background: rgba(244, 63, 94, 0.16);
+    border-radius: 999px;
+    padding: 1px 5px;
+  }
   .ec-body {
     flex: 1 1 auto; min-height: 0;
     overflow-y: auto;

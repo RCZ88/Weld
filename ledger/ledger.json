@@ -1,0 +1,203 @@
+{
+ "ledger_version": 1,
+ "updated": "2026.12.20-7",
+ "root": "/home/z/my-project",
+ "note": "The round-by-round claim ledger. Sources of truth: strata/CHANGELOG.md sections (what each round claimed), download/ (which zips and evidence dirs exist), and the repo tree itself (what actually shipped). Evidence is indexed, never copied: ledger/evidence/evidence_index.json. Validated by ledger/checker.py.",
+ "rounds": [
+  {
+   "stamp": "2026.12.18-3",
+   "claimed": [
+    "h9-option-d-verified-no",
+    "h9-option-a-documentation",
+    "h9-option-b-filed-1.1",
+    "byte-compat-probe-kit",
+    "asset-backlog-10-structures"
+   ],
+   "status": "shipped-zipped",
+   "audit": {
+    "h9-option-d-verified-no": "implemented",
+    "h9-option-a-documentation": "implemented",
+    "h9-option-b-filed-1.1": "implemented",
+    "byte-compat-probe-kit": "implemented",
+    "asset-backlog-10-structures": "implemented"
+   },
+   "note": "The H9 ruling executed. Option D verified NO (17 assertions, /home/z/my-project/scripts/a2_h9_ruling.py); option A shipped as strata/ORIENTATION_AND_STAMP_ROTATION.md; option B filed for 1.1 with its re-export list; strata/tools/byte_compat_probe/ shipped (MATCH x10, exit 0); 10 structures authored with exports to download/round_2026_12_18_3_assets/. Zip: strata_designbridge_2026.12.18-3.zip.",
+   "evidence": "download/round_2026_12_18_3_evidence"
+  },
+  {
+   "stamp": "2026.12.18-4",
+   "claimed": [
+    "slotmap-scope-rule",
+    "mapping-surfaces-named",
+    "descriptions-hover-lock"
+   ],
+   "status": "shipped-zipped",
+   "audit": {
+    "slotmap-scope-rule": "implemented",
+    "mapping-surfaces-named": "implemented",
+    "descriptions-hover-lock": "implemented"
+   },
+   "note": "The ask covers what is selected: /api/slotmap/prompt scope rule end to end, every mapping surface named for what it does (strata/ui/js/110-descriptions.js + the .db-desc contract), descriptions hide by default / hover to show / right-click to lock. Proof: /home/z/my-project/scripts/a2_scope_proof_184.py (27), a2_desc_proof_184.py (22), a2_dom_audit_184.py, a2_uiqa_184.py. Zip: strata_designbridge_2026.12.18-4.zip.",
+   "evidence": "download/round_2026_12_18_4_evidence"
+  },
+  {
+   "stamp": "2026.12.18-5",
+   "claimed": [
+    "combo-data-model",
+    "combo-stage-player",
+    "combo-ui-sandbox",
+    "combo-ai-round-trip",
+    "combo-batch-door"
+   ],
+   "status": "shipped-zipped",
+   "audit": {
+    "combo-data-model": "implemented",
+    "combo-stage-player": "implemented",
+    "combo-ui-sandbox": "implemented",
+    "combo-ai-round-trip": "implemented",
+    "combo-batch-door": "implemented"
+   },
+   "note": "Animation combos as a per-asset preset: strata.animcombo.v1 over asset_meta, the stage player, the SETUP card + editor modal + stage-bar chip, the AI round trip, the batch door. Proof: /home/z/my-project/scripts/a2_combo_proof_185.py (27 assertions, run twice). Zero exported bytes change. Zip: strata_designbridge_2026.12.18-5.zip.",
+   "evidence": "download/round_2026_12_18_5_evidence"
+  },
+  {
+   "stamp": "2026.12.18-6",
+   "claimed": [
+    "B",
+    "F",
+    "H",
+    "A",
+    "G",
+    "I",
+    "C",
+    "D",
+    "E",
+    "K"
+   ],
+   "status": "claimed-never-shipped",
+   "audit": {
+    "B": "implemented",
+    "F": "implemented",
+    "H": "implemented",
+    "C": "implemented",
+    "A": "partial",
+    "D": "partial",
+    "G": "missing",
+    "I": "missing",
+    "E": "missing",
+    "K": "missing"
+   },
+   "note": "The 18-6 closeout was claimed but never stamped, zipped or committed; G/I/E/K never existed in the tree.",
+   "evidence": "download/round_2026_12_18_5_evidence"
+  },
+  {
+   "stamp": "2026.12.19-1",
+   "claimed": [
+    "flora-intake-cleaner",
+    "flora-names-fences",
+    "flora-batch-citizen",
+    "flora-error-lines",
+    "flora-style-locks",
+    "flora-compiler-truth",
+    "flora-manual",
+    "titans-4xl",
+    "flora-proof"
+   ],
+   "status": "shipped-zipped",
+   "audit": {
+    "flora-intake-cleaner": "implemented",
+    "flora-names-fences": "implemented",
+    "flora-batch-citizen": "implemented",
+    "flora-error-lines": "implemented",
+    "flora-style-locks": "implemented",
+    "flora-compiler-truth": "implemented",
+    "flora-manual": "implemented",
+    "titans-4xl": "implemented",
+    "flora-proof": "implemented"
+   },
+   "note": "The nature round: the five flora pipeline fixes (intake cleaner, names + fences, first-class batch citizen, real error lines, per-asset style locks), the florabridge hardening (four silent approximations gone), strata/FLORA_SYNTAX_REFERENCE.md rewritten, and the four XL titans (tree_sluice_cedar_xl, tree_abyssal_mangrove_xl, tree_conduit_strangler_xl, tree_rift_helix_banyan_xl) with check reports. Proof: /home/z/my-project/scripts/fixbatch_flora_probe.py 27/27. Zip: strata_designbridge_2026.12.19-1.zip - shipped and zipped, but never committed to git.",
+   "evidence": "download/round_2026_12_19_nature_rd/evidence"
+  },
+  {
+   "stamp": "2026.12.19-2",
+   "claimed": [
+    "blockform-titan-correction",
+    "TASK0-collision-resolution",
+    "DB-T1 routing table",
+    "DB-T3 four titans 0 errors",
+    "DB-T4 silhouette gate",
+    "DB-T5 mesh budget verdicts",
+    "DB-T6 byte-compat 10/10",
+    "UI-debts G I A D E K",
+    "float props x3",
+    "shared ledger",
+    "zip-always contract"
+   ],
+   "status": "shipped-zipped",
+   "audit": {
+    "G": "fixed this round (profiler storage+freeze fallback)",
+    "I": "fixed this round (fuzzy palette + combo entries)",
+    "A": "fixed this round (feeds newest-first)",
+    "D": "fixed this round (audio state chip + honest blocked feedback)",
+    "E": "fixed this round (kind-wide bank aggregation)",
+    "K": "fixed this round (ledger/ tree + checker + verify_v43)",
+    "titans": "four structure docs, 0 errors, silhouette gate passed"
+   },
+   "note": "The 18-6 debts paid, the four titans re-authored as block-form STRUCTURES, flora XL retired, routing law published, byte-compat 10/10, committed and zipped.",
+   "evidence": "download/round_2026_12_19_2_titans_blockform"
+  },
+  {
+   "stamp": "2026.12.19-6",
+   "claimed": [
+    "v2 spec/cue serialization (spec_json/cue_json/effect_seconds/cue_seconds)",
+    "payload: banks list BOTH generations (gen v2 spec + gen v1 def)",
+    "payload: model merge fx2/sfx2 + v1-index name registration",
+    "113-fx2-engine: FX2 renders every v2 effect statement + FX2Cue synth",
+    "114-fx-showcase: all vfx + all sfx fire on every asset type",
+    "emitter sculpture retired -> anchor pad",
+    "one FX toggle gates both engines; fx2/sfx2 resolve first",
+    "bank tab + mini previews render v2 rows",
+    "verify_v44 (80) + regressions + driven browser self-test",
+    "tailwind gate clean (sky-900 rule, db-mode-pill marker)"
+   ],
+   "status": "shipped-zipped",
+   "audit": {
+    "payload": "pure-v2 bank lists effects/cues with specs (pre-fix shipped 0)",
+    "stage": "pad + live particles + dynamic light visible in capture; vision model confirms glowing sparks falling to the pad",
+    "everywhere": "showcase fires on model, texture, structure, flora, prop and bank alike; chip carries pause/next",
+    "sound": "v2 cue synth plays through StudioAudio; context running after gesture; sample layers approximated (stated)",
+    "regressions": "v38 63, v36 65, v37 54, prompt ops, geometry policy, split blocks - all pass; v1 banks byte-identical"
+   },
+   "note": "The FX are the display: the v2 grammar finally renders in the browser, the sculpture is retired, and the stage shows every vfx + every sfx on every asset type.",
+   "evidence": "download/round_2026_12_19_6_fx_render"
+  },
+  {
+   "stamp": "2026.12.20-7",
+   "claimed": [
+    "strict 7 document keywords; prop/props + <<<DESIGN>>> rejected loudly (receipt rows, never silent)",
+    "parenthesis-aware lexer: curves/ramps with internal spaces, chained dir=cone=N, multi-clause fields (98 -> 1 error on the real bank)",
+    "two-pass fire linker (both declaration orders) + named FIRE-TARGET warnings",
+    "structured diagnostics on every commit; FAIL+error_count>0 with empty rows impossible; repair prompt carries every {line, code, message, fix}",
+    "report states its verdict, carries the error sections, prints example=, one-line filmstrip frames (all 34 effects, 27.6 KB), early t=0.03/0.08 sampling, reach in m",
+    "kind- and folder-scoped palettes (innermost wins; applies-to/off markers; armor never rides weapon VFX)",
+    "partial bank payloads on FAIL + schema markers + runtime schema check with exact key paths",
+    "named missing-dep warnings (showcase model, sockets, sheets, fired names) with safe fallbacks",
+    "FX2: procedural sprite atlas + real 16-frame flipbooks + instanced 3D debris + 16 units/metre unit law",
+    "global audio mute (master gain node, every producer routed)",
+    "persistent tabs/window layout in ui_state.json through /api/ui/state (survives reloads AND version changes) + per-window state snapshots",
+    "multi-document compile guard; per-kind batch prompt budgets + LANGUAGE FENCE",
+    "verify_v45 (82) + v44 80 + v38/v36/v37 + split-blocks + prompt ops + tailwind gate"
+   ],
+   "status": "shipped-zipped",
+   "audit": {
+    "real_reply": "the strata_signature paste: 98 errors -> 1 (the honest lp_gloom_strip overage, now named in report + repair prompt)",
+    "weapons": "all 4 weapon names register as MODEL assets end-to-end; prop-shaped replies refuse with the exact fix",
+    "repair": "the broken-bank round exports its exact NUM row; '(carries no error lines)' is unreachable",
+    "palette": "the Dam Keeper hexes are absent from vfx lock renders; VFX PALETTE sections and applies-to markers reach banks",
+    "viewport": "a failing bank renders its parsed effects with compileErrors named; textures/shapes/flipbooks are procedural, distinct per kind"
+   },
+   "note": "The pipeline audit: extractor, parser, diagnostics, palette scope, report transport and the viewport contract - fixed against the operator's real batch, verified with a regression suite built on that same reply.",
+   "evidence": "download/round_2026_12_20_7_pipeline"
+  }
+ ]
+}

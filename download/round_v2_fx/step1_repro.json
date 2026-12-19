@@ -1,0 +1,27 @@
+{
+  "expected_documents": [
+    "hydro_lance_harpoon",
+    "lumen_prism_projector",
+    "slag_caster_mortar",
+    "strata_signature_bank",
+    "strata_signature_fx",
+    "voltaic_rail_carbine"
+  ],
+  "recovered_documents": [
+    "strata_signature_fx"
+  ],
+  "dropped_by_splitter": [
+    "hydro_lance_harpoon",
+    "lumen_prism_projector",
+    "slag_caster_mortar",
+    "strata_signature_bank",
+    "voltaic_rail_carbine"
+  ],
+  "per_doc": {
+    "strata_signature_fx": {
+      "status": "PASS",
+      "errors": 0,
+      "warnings": 0
+    }
+  }
+}

@@ -251,6 +251,16 @@
       const on = b.dataset.tab === tab;
       b.className = `right-tab-btn flex-1 py-1 px-1.5 rounded-full font-mono text-[10.5px] tactile-btn ${on ? 'font-semibold bg-white/15 text-white border border-white/20' : 'font-medium text-zinc-400 hover:text-zinc-200'}`;
     });
+    // (2026.12.18-6) the clock key at the rail's end is NOT a .right-tab-btn
+    // (it must keep its icon shape), so it is painted by hand: lit when the
+    // history panel it opens is the active one.
+    const histBtn = document.getElementById('history-rail-btn');
+    if (histBtn) {
+      const on = tab === 'history';
+      histBtn.className = 'w-7 h-7 rounded-full flex items-center justify-center tactile-btn shrink-0 '
+        + (on ? 'bg-white/15 text-white border border-white/20'
+              : 'text-zinc-400 hover:text-zinc-200 hover:bg-white/[0.08]');
+    }
     document.querySelectorAll('.right-tab-panel').forEach(p => {
       const on = p.dataset.panel === tab;
       p.classList.toggle('hidden', !on);
@@ -267,6 +277,8 @@
     switchRightTab(b.dataset.tab);
     if (b.dataset.tab === 'prompts') renderPromptShelf();
   }));
+  const historyRailBtn = document.getElementById('history-rail-btn');
+  if (historyRailBtn) historyRailBtn.addEventListener('click', () => switchRightTab('history'));
 
   // The two that set the AI up for the whole chat, in order, as one paste.
   document.getElementById('copy-setup-pair-btn').addEventListener('click', async e => {
@@ -1201,6 +1213,22 @@
       { label: 'Toggle left pod', kbd: '[', icon: 'dock_to_right', run: () => pods.toggle('left') },
       { label: 'Toggle right pod', kbd: ']', icon: 'dock_to_left', run: () => pods.toggle('right') },
     ];
+    /* (2026.12.19-2) THE OPEN ASSET'S ANIMATION COMBOS in the palette.
+     * One entry per saved preset, and NO dead row when the asset has
+     * none. The list is the same one the combo card reads
+     * (state.animCombos, kept fresh by loadCombos() in 111-anim-combos.js
+     * on every asset switch and mutation), and PLAYING goes through
+     * comboStart(name) - the exact door the combo card's PLAY button and
+     * the stage-bar COMBO chip use - so the steps, the holds and the
+     * fired VFX/SFX behave identically. */
+    if (p) (state.animCombos || []).forEach(cb => base.push({
+      label: `Combo: ${cb.label || cb.name} — ${p.name}`, kbd: '', icon: 'queue_play_next',
+      run: () => {
+        if (typeof comboStart === 'function' && comboStart(cb.name)) {
+          toast('COMBO RUNNING', `${cb.name} - the stage plays the steps in order.`, 'ok');
+        }
+      },
+    }));
     Object.values(state.projects).forEach(x => base.push({
       label: `Open asset → ${x.name} (${x.track})`, kbd: '', icon: x.icon || 'view_in_ar',
       run: () => {
@@ -1216,9 +1244,40 @@
     }));
     return base;
   }
+  /* (2026.12.19-2) LENIENT PALETTE MATCHING. The old filter was a strict
+   * substring test, so "texlib" found the texture library but "txlib" or
+   * "opn ass" found nothing at all. Now the query and every label are
+   * normalized (lowercase, runs of non-alphanumerics collapsed to one
+   * space) and ranked in four tiers: exact match, then prefix, then the
+   * query starting a word inside the label, then a character subsequence
+   * whose consecutive runs beat scattered picks. An entry matching none
+   * of the tiers drops out; an empty query keeps the full list in its
+   * own order. */
+  function cmdNorm(s) {
+    return String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+  }
+  function cmdScore(labelNorm, qNorm) {
+    if (labelNorm === qNorm) return 1000;                      // (a) exact
+    if (labelNorm.startsWith(qNorm)) return 500;               // (b) prefix
+    if ((' ' + labelNorm).includes(' ' + qNorm)) return 300;   // (c) word start
+    // (d) subsequence: every query char in order; adjacent hits stack a
+    // bonus that never crosses the word-start band, so the tiers hold.
+    let li = 0, prev = -2, streaks = 0;
+    for (let qi = 0; qi < qNorm.length; qi++) {
+      const at = labelNorm.indexOf(qNorm[qi], li);
+      if (at < 0) return 0;                                    // a char is missing
+      if (at === prev + 1) streaks += 1;
+      prev = at; li = at + 1;
+    }
+    return 100 + Math.min(streaks * 8, 190);
+  }
   function renderCmd() {
-    const q = cmdInput.value.trim().toLowerCase();
-    const items = commands().filter(c => c.label.toLowerCase().includes(q));
+    const q = cmdNorm(cmdInput.value);
+    const items = commands()
+      .map((c, i) => ({ c, i, score: q ? cmdScore(cmdNorm(c.label), q) : 1 }))
+      .filter(x => x.score > 0)
+      .sort((a, b) => b.score - a.score || a.i - b.i)
+      .map(x => x.c);
     cmdList.innerHTML = items.map((c, i) => `
       <button class="cmd-item w-full flex items-center justify-between px-3 py-2 rounded-xl hover:bg-white/[0.08] font-mono text-[11px] text-zinc-200 hover:text-white text-left transition-colors" data-idx="${i}">
         <span class="flex items-center gap-2.5"><span class="material-symbols-outlined text-[15px] text-zinc-400">${escapeHtml(c.icon)}</span>${escapeHtml(c.label)}</span>

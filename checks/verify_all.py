@@ -230,6 +230,32 @@ code, boot = jreq("GET", "/api/bootstrap")
 names = {p["name"] for p in boot["projects"].values()}
 check("probes removed", not ({"plan_probe2", "legacy_probe", "plan_probe"} & names))
 
+# ---------------------------------------------------------------- shared ledger (2026.12.19-2)
+# verify_all has no script-discovery list (this file is the live-server API
+# suite), so the serverless v43 shared-ledger check rides along here as a
+# minimal additive block - appended before the summary, same
+# exit-nonzero-on-fail contract as the other round suites.
+import subprocess
+from pathlib import Path
+_v43 = subprocess.run(
+    [sys.executable, str(Path(__file__).resolve().parent / "verify_v43_shared_ledger.py")],
+    capture_output=True, text=True)
+print(_v43.stdout.rstrip())
+if _v43.stderr.strip():
+    print(_v43.stderr.rstrip())
+check("verify_v43_shared_ledger exits 0", _v43.returncode == 0, f"exit {_v43.returncode}")
+
+# ---------------------------------------------------------------- fx render round (2026.12.19-6)
+# THE FX ARE THE DISPLAY: the v2 spec serialization, the payload exposure,
+# the stage pad, the FX2 engine + showcase wiring - serverless, additive.
+_v44 = subprocess.run(
+    [sys.executable, str(Path(__file__).resolve().parent / "verify_v44_fx_render.py")],
+    capture_output=True, text=True)
+print(_v44.stdout.rstrip())
+if _v44.stderr.strip():
+    print(_v44.stderr.rstrip())
+check("verify_v44_fx_render exits 0", _v44.returncode == 0, f"exit {_v44.returncode}")
+
 print()
 print(f"{len(PASS)} passed, {len(FAIL)} failed")
 if FAIL:

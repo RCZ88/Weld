@@ -109,16 +109,39 @@ CONTRACT: one fenced flora document; notes carry the plan; every float is
           geometry; sizes follow 16 px = 1 m.
 ```
 
-## 7. WORKED EXAMPLE
+## 7. WORKED EXAMPLES (all verified PASS/PASS by the real compiler)
 
-`(moved) flora_prototypes/tree_sluice_cedar_m.flora` — wind-bent cedar: the plan is in
-its header notes, six buttress roots embed 1.6 px, four branches leave the
-trunk at 42/58/72/86 % and every canopy lobe is centred on a branch tip,
-moss rides the shaded flank, no floats. Compile: syntax PASS, geometry PASS,
-one connected component. `(moved) flora_prototypes/tree_abyssal_mangrove_m.flora`
-proves the same system on a different body: stilt roots arcing from 30 % up
-an S-curved trunk, hanging fronds, a biolum float declared with its reason.
+- **FLORA_SYNTAX_REFERENCE.md** carries a complete worked example
+  (`tree_manual_example`) covering every part type: trunk, root, branch,
+  canopy (with `at2=`), moss, shelf, needles, frond, vine, a declared
+  float, and material placement. It was compiled before it was pasted.
+- **The four XL titans** (2026.12.19, the nature R&D round) demonstrated
+  the playbook at monument scale — 24-31 m trees, 22-35 parts each, all
+  syntax PASS + geometry PASS:
+  `tree_sluice_cedar_xl` (S1: wind-bent pyramid cedar, buttress + knee
+  ring, spray sets), `tree_abyssal_mangrove_xl` (S2: S-curved trunk on
+  stilt arches over open water, biolum frond veils, declared spore
+  motes), `tree_conduit_strangler_xl` (S3: a RING of fig stems around a
+  hollow court with a snapped deadwood core, a glowing sap column grown
+  up the bark, rust brackets, a declared conduit shard), and
+  `tree_rift_helix_banyan_xl` (S4: rift-torsioned helical trunk, a
+  spiral skirt of staggered aerial-root rings, ember-gold dome, drifting
+  aether lamps and ember motes — both declared floats).
+  **RETIRED AS ASSETS (2026.12.19-2):** the block-form tree correction
+  re-authored all four as STRUCTURE-track documents (the canon routes
+  every `_m/_l/_xl` tree to block cells — see
+  `docs/TREE_TRACK_ROUTING.md` and the RETIREMENT_NOTICE in their
+  folder). They remain the FLORA track's XL engineering references; do
+  not paste them under the landmark names.
+- What they teach that the M prototypes could not: at XL scale the tube
+  gap rule and the 4-angle surface sampling bite — see THE GAP RULE and
+  the growth-canopy pattern in FLORA_SYNTAX_REFERENCE.md. The ten-point
+  plan rides each titan's `note` lines; read one before designing your
+  own XL. **The block-form successors** (2026.12.19-2,
+  `download/round_2026_12_19_2_titans_blockform/`) carry the same force
+  identities as countable cell offsets — read THOSE before designing any
+  landmark tree.
 
-> NOTE (v14): the flora prototype trees were moved OUT of this bundle at the
-> operator's request - they are AI-generated review artefacts, not studio
+> NOTE (v14): the flora prototype trees were moved OUT of this bundle at
+> the operator's request - they are AI-generated review artefacts, not studio
 > content. They now live beside the bundle in `flora_prototypes/`.

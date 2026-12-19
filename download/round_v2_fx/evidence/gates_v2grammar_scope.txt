@@ -1,0 +1,51 @@
+== 1. worked vfx v2 example (operator section 8, verbatim) ==
+has v2 statements: True
+name: strata_impact_v2_fx | effects: ['maul_ground_impact', 'maul_shock_ring', 'maul_dust_column', 'ember_rest']
+errors: 0 warnings: 1
+   [WARN] effect 'maul_ground_impact': predicted reach 46.3 m exceeds cull=40.0 - it pops out of existence mid-air
+   maul_ground_impact: peak=60/220 quads=41 lights=1 attack=58ms tail=950ms det=PASS readsLight=[]
+   maul_shock_ring: peak=30/40 quads=24 lights=0 attack=0ms tail=550ms det=PASS readsLight=[]
+   maul_dust_column: peak=9/24 quads=9 lights=0 attack=62ms tail=950ms det=PASS readsLight=[]
+   ember_rest: peak=8/60 quads=8 lights=0 attack=0ms tail=1400ms det=PASS readsLight=[]
+
+== 2. worked sfx v2 example ==
+name: strata_impact_v2_bank | cues: ['maul_impact']
+errors: 0 warnings: 0
+   maul_impact: voices=1/3 loudness=-15.8 peak=4.2 centroid=3017 clipping=FAIL
+
+== 3. over-budget effect must be a compile ERROR ==
+   codes: ['BUDGET']
+
+== 4. unknown ease must ERROR naming the line ==
+   curve errors: ["age size=curve=(0:1@woozle,: bad stop '(0:1@woozle'"]
+
+== 5. v1 + v2 coexistence in ONE bank ==
+   name: mixed_fx fx(v1): ['v1_spark'] groups: ['v1_impact'] effects(v2): ['v2_puff'] showcase: demo_rig
+   errors: 0 []
+   v2_puff: peak=6/40 det=PASS
+   v1_spark: peak=12/24 det=None
+   v1_impact: peak=31/39 det=None
+
+ALL V2 GATE CHECKS DONE
+==================================================================
+library: [('bloom_wisp_m', 'STRATA/mobs'), ('hydro_spear_w', 'STRATA/weapons'), ('rift_maul_w', 'STRATA/weapons'), ('stalker_mob_m', 'STRATA/mobs')]
+
+== scoped plan ==
+scope stamp: STRATA/weapons | visible: 2 of 7
+  stage    ok=True weapons only
+  find     ok=True 2 asset(s) in STRATA/weapons/
+  rename   ok=False REFUSED (scope): rename names 'stalker_mob_m' in 'STRATA/mobs', outside the session's folder sco
+  move     ok=False REFUSED (scope): move names 'stalker_mob_m' in 'STRATA/mobs', outside the session's folder scope
+  rename   ok=True rename 1 asset(s): hydro_spear_w -> hydro_spear_w_v2
+find detail (scoped): 2 asset(s) in STRATA/weapons/
+findings: {None}
+
+after apply, names: ['bloom_wisp_m', 'coffee_mug', 'hydro_spear_w_v2', 'rift_maul_w', 'rusted_iron', 'stalker_mob', 'stalker_mob_m']
+
+== unscoped plan ==
+scope stamp: ''
+rename row: True rename 1 asset(s): stalker_mob_m -> stalker_mob_m_v2
+
+mobs-scoped find: {None}
+
+SCOPE GATE: PASS

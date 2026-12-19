@@ -831,6 +831,25 @@ class ExportMixin:
         except Exception as exc:
             return {"ok": False, "error": str(exc), "kind": "none"}
         if not result.ok:
+            # (2026.12.20-7) A FAILING BANK STILL SHOWS ITS VFX. The old
+            # door returned ok:False for ANY compile error, so the 98-error
+            # bank rendered NOTHING on the stage - the operator asked
+            # "where is the proper fucking VFX" while the effects existed
+            # and only a few statements were broken. For bank tracks, when
+            # the document PARSED into effects/cues at all, the payload
+            # rides WITH the compile errors named (the viewport renders
+            # every effect that exists and the error center shows the
+            # rows). Geometry tracks keep the honest hard refusal.
+            if getattr(result, "kind", "") in ("vfx", "sfx"):
+                doc = getattr(result, "doc", None)
+                n_rows = len(getattr(doc, "effects", {}) or {}) \
+                    + len(getattr(doc, "fx", {}) or {}) \
+                    + len(getattr(doc, "cues", {}) or {}) \
+                    + len(getattr(doc, "sfx", {}) or {})
+                if n_rows:
+                    partial = self._bank_partial_payload(result, _libs, project_id)
+                    if partial:
+                        return partial
             # A FAIL with zero syntax errors is a GEOMETRY fail (a floating
             # flora part, a disconnected structure): saying "0 compile
             # errors" would read as a contradiction instead of the verdict.
@@ -850,14 +869,28 @@ class ExportMixin:
         if result.kind == "sfx":
             # A bank is heard, not seen: the cues ride the mesh payload and
             # the viewport door plays them (same synth the WAV export uses).
+            # (2026.12.19-6) THE V2 CUES RIDE TOO: a pure-v2 soundbank
+            # (cue/layer/osc/env/filter/lfo/mod) parses into doc.cues,
+            # which this payload never exposed - the browser saw an EMPTY
+            # cue list and the bank read as silent. Both generations are
+            # listed now: gen 'v2' rows carry the full spec (the client
+            # synthesises it), 'v1' rows carry the resolved def.
             from designbridge import sfx_resolved
             from studio.sfxgen import sfx_wav_duration
             from studio.soundbank import group_payload as sfx_group_payload
+            from studio.vfx2 import cue_json, cue_seconds
             cues = []
+            for nm, c in (getattr(result.doc, "cues", None) or {}).items():
+                sj = cue_json(c)
+                if sj:
+                    cues.append({"name": nm, "gen": "v2", "voice": "v2",
+                                 "def": None, "spec": sj,
+                                 "seconds": cue_seconds(c)})
             for nm, d in (getattr(result.doc, "sfx", None) or {}).items():
                 r = sfx_resolved(d)
-                cues.append({"name": nm, "voice": r.get("voice"),
-                             "def": r, "seconds": sfx_wav_duration(r)})
+                cues.append({"name": nm, "gen": "v1", "voice": r.get("voice"),
+                             "def": r, "spec": None,
+                             "seconds": sfx_wav_duration(r)})
             cues.sort(key=lambda c: c["name"])
             out = {"ok": True, "kind": "sfx", "triangles": 0,
                    "cues": cues,
@@ -874,16 +907,35 @@ class ExportMixin:
             # payload and the viewport door renders them - on the card as a
             # looping mini preview, on the stage with one click (84-vfx-
             # bank-card.js, same VFX.spawnFx the events fire through).
+            # (2026.12.19-6) THE V2 EFFECTS RIDE TOO - the fix for "why is
+            # it still showing that stupid circle pyramid": a pure-v2 bank
+            # (effect/emit/spawn/age/field/render/light/at/on) parses into
+            # doc.effects, which this payload never exposed, so the browser
+            # got an EMPTY list and the stage fell back to its decorative
+            # sculpture. Both generations are listed now: gen 'v2' rows
+            # carry the full serialized spec (113-fx2-engine.js renders
+            # every statement), 'v1' rows carry the resolved def exactly
+            # as before.
             from designbridge import fx_resolved
             from studio.vfxbank import group_payload as vfx_group_payload
+            from studio.vfx2 import spec_json, effect_seconds
             effects = []
+            for nm, sp in (getattr(result.doc, "effects", None) or {}).items():
+                sj = spec_json(sp)
+                if sj:
+                    effects.append({"name": nm, "gen": "v2",
+                                    "shape": (sp.get("render") or {}).get("kind")
+                                             or "billboard",
+                                    "def": None, "spec": sj,
+                                    "seconds": effect_seconds(sp)})
             for nm, d in (getattr(result.doc, "fx", None) or {}).items():
                 r = fx_resolved(d)
-                effects.append({"name": nm, "shape": r.get("kind"),
-                                "def": r,
+                effects.append({"name": nm, "gen": "v1", "shape": r.get("kind"),
+                                "def": r, "spec": None,
                                 "seconds": round(float(r.get("life") or 0.4), 3)})
             effects.sort(key=lambda e: e["name"])
             out = {"ok": True, "kind": "vfx", "triangles": 0,
+                   "schema": "strata.vfx.payload/2",
                    "effects": effects,
                    "notes": list(getattr(result.doc, "notes", []) or []),
                    "bank": getattr(result.doc, "name", "") or ""}
@@ -892,6 +944,7 @@ class ExportMixin:
             if groups:
                 out["groups"] = groups
             out.update(self._showcase_payload(result.doc, _libs))
+            out["missing"] = self._bank_missing_warnings(result)
             return out
         out = mesh_payload(result)
         # (2026.12.16-5) THE BANK MERGE. A model's events may name effects
@@ -919,6 +972,22 @@ class ExportMixin:
                        if n not in own_sfx}
                 if src:
                     out["sfxSources"] = src
+        # (2026.12.19-6) THE V2 BANK MERGE. A model's events may fire a v2
+        # bank effect or cue by name (fx=maul_ground_impact where that
+        # effect lives in a v2 vfxbank): the specs ride the payload as
+        # fx2/sfx2 and the client renders the REAL recipe (113-fx2-engine).
+        if result.kind in ("model", "prop") and \
+                ((_libs.get("fx2") or {}) or (_libs.get("sfx2") or {})):
+            try:
+                out["fx2"] = {n: v["spec"] for n, v in (_libs.get("fx2") or {}).items()
+                              if v.get("spec")}
+            except Exception:
+                pass
+            try:
+                out["sfx2"] = {n: v["spec"] for n, v in (_libs.get("sfx2") or {}).items()
+                               if v.get("spec")}
+            except Exception:
+                pass
         out.update(_slot_payload(self, project_id, result.kind))
         # (2026.12.16-7) THE AUDIOVISUAL MANIFEST. "Every model displays
         # its complete audiovisual footprint" - every fx and sfx the model
@@ -951,6 +1020,168 @@ class ExportMixin:
                 g["texTarget"] = t.get("target") or "block"
                 g["texSource"] = t.get("source") or "authored"
         return out
+
+
+    # ------------------------------------------------------------------
+    # (2026.12.20-7) THE NAMED MISSING-DEPENDENCY WARNINGS + the partial
+    # bank payload. The operator's list of what a bank references that the
+    # batch did not ship: showcase models/sockets/anims, field attractor
+    # sockets, flipbook sheets. Every one is NAMED here - the client renders
+    # safe fallbacks and pushes these rows into the error center, so the
+    # preview never crashes and never silently pretends the dependency
+    # existed.
+    # ------------------------------------------------------------------
+    _BUILTIN_SHEETS = ("steam_puff_4x4", "smoke_column_4x4")
+
+    def _bank_missing_warnings(self, result) -> list:
+        """[{kind, name, effect, fix}] for everything a bank references
+        that the workspace does not have. Sheets name the procedural
+        fallback; sockets name the showcase host they were looked up on."""
+        rows = []
+        try:
+            doc = getattr(result, "doc", None)
+            if doc is None:
+                return rows
+            tex_names = set()
+            try:
+                tex_names = {t.get("name") for t in self.list_textures()}
+            except Exception:
+                pass
+            warned = set()
+            for nm, sp in (getattr(doc, "effects", None) or {}).items():
+                sheet = (sp.get("render") or {}).get("sheet") or ""
+                if sheet and sheet not in tex_names:
+                    key = ("sheet", sheet)
+                    if key not in warned:
+                        warned.add(key)
+                        builtin = sheet in self._BUILTIN_SHEETS
+                        rows.append({
+                            "kind": ("flipbook sheet (procedural builtin)"
+                                     if builtin else "flipbook sheet"),
+                            "name": sheet, "effect": nm,
+                            "fix": ("the preview plays the BUILT-IN procedural "
+                                    "flipbook for '" + str(sheet) + "' - real "
+                                    "authored frames will look better. Author the "
+                                    "sheet as a texture asset named '" + str(sheet) + "'"
+                                    if builtin else
+                                    "the preview falls back to the procedural "
+                                    "smoke flipbook; author the sheet as a texture "
+                                    "asset named '" + str(sheet) + "' for the real frames")})
+                at = ((sp.get("field") or {}).get("attract") or {}).get("at") or ""
+                if at and re.match(r"^[a-z][a-z0-9_]*$", str(at)):
+                    key = ("socket", at)
+                    if key not in warned:
+                        warned.add(key)
+                        rows.append({
+                            "kind": "field socket", "name": at, "effect": nm,
+                            "fix": "the attractor pins to the effect origin when "
+                                   "the showcase host has no socket '" + str(at) + "'"})
+                for a in (sp.get("at_fires") or []):
+                    at2 = a.get("at") or ""
+                    if at2 and re.match(r"^[a-z][a-z0-9_]*$", str(at2)):
+                        key = ("socket", at2)
+                        if key not in warned:
+                            warned.add(key)
+                            rows.append({
+                                "kind": "fire socket", "name": at2, "effect": nm,
+                                "fix": "the child effect fires at the parent origin "
+                                       "when socket '" + str(at2) + "' is missing"})
+            for row in rows:
+                row["severity"] = "warning"
+        except Exception:
+            pass
+        return rows
+
+    def _bank_partial_payload(self, result, _libs, project_id: str) -> dict:
+        """The bank payload for a document that PARSED but did not compile.
+
+        ok:true so the viewport runs; `compileErrors` carries the first
+        twelve {line, code, message, fix} rows (the error center shows the
+        full set from the commit's params.diagnostics), `partial: true`
+        tells the client to badge the stage. Nothing is fabricated: every
+        row is a real parsed effect/cue from the same doc that failed.
+        """
+        try:
+            if getattr(result, "kind", "") == "sfx":
+                from designbridge import sfx_resolved
+                from studio.sfxgen import sfx_wav_duration
+                from studio.soundbank import group_payload as sfx_group_payload
+                from studio.vfx2 import cue_json, cue_seconds
+                cues = []
+                for nm, c in (getattr(result.doc, "cues", None) or {}).items():
+                    sj = cue_json(c)
+                    if sj:
+                        cues.append({"name": nm, "gen": "v2", "voice": "v2",
+                                     "def": None, "spec": sj,
+                                     "seconds": cue_seconds(c)})
+                for nm, d in (getattr(result.doc, "sfx", None) or {}).items():
+                    r = sfx_resolved(d)
+                    cues.append({"name": nm, "gen": "v1", "voice": r.get("voice"),
+                                 "def": r, "spec": None,
+                                 "seconds": sfx_wav_duration(r)})
+                if not cues:
+                    return {}
+                cues.sort(key=lambda c: c["name"])
+                out = {"ok": True, "kind": "sfx", "triangles": 0,
+                       "schema": "strata.sfx.payload/2", "partial": True,
+                       "cues": cues,
+                       "notes": list(getattr(result.doc, "notes", []) or []),
+                       "bank": getattr(result.doc, "name", "") or ""}
+                groups = sfx_group_payload(result.doc)
+                if groups:
+                    out["groups"] = groups
+                out.update(self._showcase_payload(result.doc, _libs))
+                out["compileErrors"] = self._result_error_rows(result)
+                out["missing"] = []
+                return out
+            from designbridge import fx_resolved
+            from studio.vfxbank import group_payload as vfx_group_payload
+            from studio.vfx2 import spec_json, effect_seconds
+            effects = []
+            for nm, sp in (getattr(result.doc, "effects", None) or {}).items():
+                sj = spec_json(sp)
+                if sj:
+                    effects.append({"name": nm, "gen": "v2",
+                                    "shape": (sp.get("render") or {}).get("kind")
+                                             or "billboard",
+                                    "def": None, "spec": sj,
+                                    "seconds": effect_seconds(sp)})
+            for nm, d in (getattr(result.doc, "fx", None) or {}).items():
+                r = fx_resolved(d)
+                effects.append({"name": nm, "gen": "v1", "shape": r.get("kind"),
+                                "def": r, "spec": None,
+                                "seconds": round(float(r.get("life") or 0.4), 3)})
+            if not effects:
+                return {}
+            effects.sort(key=lambda e: e["name"])
+            out = {"ok": True, "kind": "vfx", "triangles": 0,
+                   "schema": "strata.vfx.payload/2", "partial": True,
+                   "effects": effects,
+                   "notes": list(getattr(result.doc, "notes", []) or []),
+                   "bank": getattr(result.doc, "name", "") or ""}
+            groups = vfx_group_payload(result.doc)
+            if groups:
+                out["groups"] = groups
+            out.update(self._showcase_payload(result.doc, _libs))
+            out["compileErrors"] = self._result_error_rows(result)
+            out["missing"] = self._bank_missing_warnings(result)
+            return out
+        except Exception:
+            return {}
+
+    @staticmethod
+    def _result_error_rows(result, limit: int = 12) -> list:
+        rows = []
+        for chan, src in (("syntax", getattr(result, "syntax_errors", None) or []),
+                          ("system", getattr(result, "system_errors", None) or [])):
+            for d in src:
+                if isinstance(d, (list, tuple)) and len(d) >= 5:
+                    rows.append({"severity": "error", "channel": chan,
+                                 "line": int(d[1] or 0), "code": str(d[4]),
+                                 "message": str(d[2])[:300], "fix": str(d[3])[:300]})
+                if len(rows) >= limit:
+                    return rows
+        return rows
 
 
 

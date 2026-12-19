@@ -105,9 +105,10 @@ pm = (js_dir / "108-panel-mgr.js").read_text(encoding="utf-8")
 if "header-tidy-slot" not in pm:
     fails.append("108-panel-mgr does not target the tidy slot")
 
-# the TIME tab + timeline door
-if 'data-tab="history">TIME<' not in html.replace("\n", " "):
-    fails.append("the history tab is not labeled TIME")
+# the history door: (2026.12.18-6) TIME stopped being a page type - the
+# clock key on the rail carries the action ledger / calendar / prompt log.
+if 'id="history-rail-btn"' not in html or 'data-tab="history"' not in html:
+    fails.append("the history clock key is missing from the rail")
 if "hist-log-timeline" not in (js_dir / "81-history-ui.js").read_text(encoding="utf-8"):
     fails.append("the journal's timeline door is missing")
 if "vcs-copy-latest-btn" not in (js_dir / "74-project-vcs.js").read_text(encoding="utf-8"):
@@ -174,7 +175,7 @@ def _live():
         with urllib.request.urlopen(f"{base}/", timeout=3) as r:
             page = r.read().decode("utf-8")
         for token in ["header-util-pill", "header-tidy-slot", "top-project-dot",
-                      "dock-static-chip", "new-shape-budget", 'data-tab="history">TIME<',
+                      "dock-static-chip", "new-shape-budget", 'id="history-rail-btn"',
                       f"DB_BUILD = '{DB}'"]:
             if token.replace("\n", " ") not in page.replace("\n", " "):
                 fails.append(f"live: served page missing {token!r}")

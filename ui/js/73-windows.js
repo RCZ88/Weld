@@ -35,12 +35,102 @@
   // build-stamp reset below - the guard against a browser that last ran
   // an older window system and still holds its remembered states.
   const DB_BUILD = window.DB_BUILD || '';
+
+  /* ===================================================================
+   * (2026.12.20-7) THE SERVER-SIDE LAYOUT DATABASE
+   *
+   * The operator's demand, verbatim: "the tabs must be saved into a
+   * PERSISTENT DATABASE so that when I reload, or a new version changes,
+   * it still opens the tabs - to the exact state of that tab when it was
+   * minimized or saved." localStorage alone broke BOTH halves: a reload
+   * only kept what the same build had stamped, and the build-stamp reset
+   * deliberately WIPED every window key on a version change. The layout
+   * now lives in the WORKSPACE (ui_state.json, through /api/ui/state),
+   * which survives zips, restores and version swaps; localStorage is the
+   * fast local mirror. Writes are debounced sections; the boot merge is
+   * one GET that lands before the operator can click anything.
+   * =================================================================== */
+  const DB_UI_STATE = (() => {
+    let merged = false;
+    const dirty = {};
+    let putTimer = null;
+
+    function _put() {
+      putTimer = null;
+      const sections = Object.keys(dirty);
+      if (!sections.length) return;
+      const body = {};
+      sections.forEach(s => { body[s] = dirty[s]; delete dirty[s]; });
+      try {
+        apiCall('/api/ui/state/save', {
+          method: 'POST',
+          body: JSON.stringify({ state: body }),
+        }, true).catch(() => {});
+      } catch {}
+    }
+
+    function queue(section, data) {
+      dirty[section] = data;
+      if (putTimer) clearTimeout(putTimer);
+      putTimer = setTimeout(_put, 700);
+    }
+
+    function get() {
+      try {
+        return apiCall('/api/ui/state', { method: 'GET' }, true)
+          .then(res => (res && res.ok && res.state) ? res.state : null)
+          .catch(() => null);
+      } catch { return Promise.resolve(null); }
+    }
+
+    /** Merge the server's layout into the local stores at boot. The
+     * server is the database - its tabs/positions WIN when present, and
+     * the first run on a fresh workspace pushes the local layout UP. */
+    function mergeAtBoot() {
+      return get().then(server => {
+        merged = true;
+        if (!server) return;
+        try {
+          if (server.tabs && Object.keys(server.tabs).length) {
+            dbTabs = server.tabs;
+            try { localStorage.setItem(DB_TABS_STORE, JSON.stringify(server.tabs)); } catch {}
+            dbTabNormalizeBoot();
+            dbTabRender();
+          } else {
+            dbTabSave();          // nothing up there yet - push what is here
+          }
+          if (server.positions && typeof server.positions === 'object') {
+            Object.keys(server.positions).forEach(k => {
+              if (k === 'tabs' || k === 'build' || k === 'restoreTabs') return;
+              try { localStorage.setItem(DB_WIN_STORE + k,
+                    JSON.stringify(server.positions[k])); } catch {}
+            });
+          }
+        } catch {}
+      });
+    }
+    return { queue, get, mergeAtBoot, get merged() { return merged; } };
+  })();
+
   function dbWinLoad(key) {
     try { return JSON.parse(localStorage.getItem(DB_WIN_STORE + key) || 'null'); }
     catch { return null; }
   }
   function dbWinSave(key, data) {
     try { localStorage.setItem(DB_WIN_STORE + key, JSON.stringify(data)); } catch {}
+    // the workspace copy rides along, debounced: a snapshot of every
+    // position key is cheap (a handful of windows) and version-proof
+    try {
+      const snap = {};
+      for (let i = 0; i < localStorage.length; i++) {
+        const k = localStorage.key(i);
+        if (!k || !k.startsWith(DB_WIN_STORE)) continue;
+        if (k === DB_TABS_STORE || k.endsWith('.build') || k.endsWith('restoreTabs')) continue;
+        const v = localStorage.getItem(k);
+        if (v) snap[k.slice(DB_WIN_STORE.length)] = JSON.parse(v);
+      }
+      DB_UI_STATE.queue('positions', snap);
+    } catch {}
   }
 
   /** Clamp a rectangle fully inside the viewport (with a margin), so a
@@ -690,10 +780,60 @@
     try {
       const clean = {};
       Object.keys(dbTabs).forEach(k => {
-        if (!k.startsWith('mem:')) clean[k] = dbTabs[k];
+        if (!k.startsWith('mem:')) {
+          // (2026.12.20-7) THE STATE SNAPSHOT: for every live VISIBLE card,
+          // capture the tab's own "exact state" - its scroll positions and
+          // the resume payload (the plan runner's text) - so a restore
+          // lands where the operator left it. A hidden card reads
+          // scrollTop 0, so closing a window must not overwrite the good
+          // snapshot the minimize captured.
+          const card = dbTabCards.get(k);
+          if (card && card.offsetParent !== null) {
+            const t = dbTabs[k];
+            t.state = dbTabCaptureState(card, t.modal || '');
+            t.ts = Date.now();
+          }
+          clean[k] = dbTabs[k];
+        }
       });
       localStorage.setItem(DB_TABS_STORE, JSON.stringify(clean));
+      // THE DATABASE COPY: the workspace file is the store that survives
+      // reloads AND version changes; localStorage is the fast mirror.
+      DB_UI_STATE.queue('tabs', clean);
     } catch {}
+  }
+
+  /** (2026.12.20-7) What "the exact state of that tab" means, captured at
+   * save/minimize: the scrollTop of every scrollable in the card (DOM
+   * order is stable per modal), plus any module-registered resume data
+   * (the plan runner's text). Restore applies them in the same order. */
+  function dbTabCaptureState(card, modalId) {
+    const st = { scroll: [] };
+    try {
+      card.querySelectorAll('.overflow-y-auto, .overflow-auto').forEach(el => {
+        st.scroll.push(Math.round(el.scrollTop || 0));
+      });
+    } catch {}
+    const resume = dbTabCaptureResume(card, modalId);
+    if (resume) st.resume = resume;
+    return st;
+  }
+
+  /** Apply a captured state back onto a freshly reopened card. */
+  function dbTabRestoreState(key) {
+    const t = dbTabs[key];
+    const st = t && t.state;
+    if (!st || !Array.isArray(st.scroll)) return;
+    setTimeout(() => {
+      const card = dbTabCards.get(key);
+      if (!card) return;
+      try {
+        const els = card.querySelectorAll('.overflow-y-auto, .overflow-auto');
+        els.forEach((el, i) => {
+          if (i < st.scroll.length && st.scroll[i] > 0) el.scrollTop = st.scroll[i];
+        });
+      } catch {}
+    }, 80);
   }
   function dbTabEsc(s) {
     return String(s == null ? '' : s)
@@ -834,6 +974,11 @@
     // runner's text, and anything else a popup carries with it.
     const resume = dbTabCaptureResume(card, t.modal || card.dataset.winModal);
     if (resume) t.resume = resume;
+    // (2026.12.20-7) THE FULL STATE SNAPSHOT, captured BEFORE the card is
+    // hidden (a display:none card reads scrollTop 0): the scroll of every
+    // panel in the window rides with the tab, and the restore lands the
+    // operator exactly where they were.
+    t.state = dbTabCaptureState(card, t.modal || '');
     dbTabSave();
     const modal = dbWinModalEl(card);
     if (modal) { modal.classList.add('hidden'); modal.classList.remove('flex'); }
@@ -888,6 +1033,9 @@
     }
     const handle = dbWinFindHeader(card);
     if (card.dataset.winFolded === '1' && handle) applyFold(card, handle, false, null);
+    // (2026.12.20-7) land the captured state: the scroll positions the
+    // tab had when it was minimized or last saved.
+    dbTabRestoreState(key);
     dbTabSave();
     dbTabRender();
   }
@@ -1263,35 +1411,26 @@
   }
 
   /* Wire at boot: the DOM is static by the time the script chain runs. */
-  /* BUILD-STAMP RESET. A browser that last ran an OLDER build can still
-   * hold that build's window state - saved folds, saved positions, a tab
-   * store from a different window system - and every one of those keys
-   * is what "the popup is still closed and I cannot expand it" looked
-   * like. When the running build does not match the stamp in storage,
-   * every window key is dropped once and the studio starts CLEAN, the
-   * same as a fresh browser. A cache that kept serving old JS is also
-   * fixed at the source: ui/index.html version-tags every script with
-   * ?v=<build>, so a new build can never inherit an old script from the
-   * HTTP cache. */
+  /* BUILD-STAMP RESET (2026.12.20-7: NO LONGER A WIPE).
+   *
+   * The old reset dropped EVERY designbridge.win.* key when the build
+   * stamp changed - which is exactly how a version change threw the
+   * operator's tabs away. The stamp is still recorded (telemetry, and a
+   * marker for the merge below), but the LAYOUT ITSELF now lives in the
+   * workspace database and the local mirror: tabs and positions survive
+   * a version change by design. Only the legacy malformed keys (the
+   * 'dyn'/'::'/fold spellings of pre-per-popup-identity builds) are
+   * still purged, by dbWinDropLegacyKeys below. */
   const DB_BUILD_KEY = DB_WIN_STORE + 'build';
   (function dbWinBuildStampReset() {
     let prev = null;
     try { prev = localStorage.getItem(DB_BUILD_KEY); } catch {}
-    // No stamp at all is a PRE-stamp build (2026.12.4-4 and older): that
-    // browser last ran an older window system, so its remembered state is
-    // reset too. Any build change resets, including the very first one.
-    if (prev !== DB_BUILD) {
-      try {
-        const kill = [];
-        for (let i = 0; i < localStorage.length; i++) {
-          const k = localStorage.key(i);
-          if (k && k.startsWith(DB_WIN_STORE)) kill.push(k);
-        }
-        kill.forEach(k => localStorage.removeItem(k));
-      } catch {}
-      dbTabs = {};
-    }
     try { localStorage.setItem(DB_BUILD_KEY, DB_BUILD); } catch {}
+    if (prev && prev !== DB_BUILD) {
+      // A version change happened: pull the layout from the workspace DB
+      // (it outranks the local mirror exactly when the mirror is stale).
+      try { DB_UI_STATE.mergeAtBoot(); } catch {}
+    }
   })();
   /* One-time legacy cleanup: builds before the per-popup identity shared
    * the key "dyn" across every dynamic popup, and older builds restored a
@@ -1318,6 +1457,11 @@
     if (handle) applyFold(card, handle, false, null);
   });
   dbTabPrune();
+  // (2026.12.20-7) THE WORKSPACE MERGE: the server's ui_state.json wins
+  // over the local mirror whenever it holds tabs, so a reload - and a
+  // VERSION CHANGE - bring the operator's tabs back, exactly as they
+  // were, from the persistent database.
+  try { DB_UI_STATE.mergeAtBoot(); } catch {}
   window.dbWindowizeCard = dbWindowizeCard;   // for future modules
   window.dbWinResetAll = dbWinResetAll;       // console escape hatch
   window.dbTabs = dbTabs;                     // inspect the tab store

@@ -75,10 +75,12 @@
     try {
       const { text, pages, cursor, results, answers, taskGroupId, taskTitle,
               sessionId, roundNumber, sessionDirective, sessionDirectiveSummary,
-              _roundRecorded, _inheritedGroup, _sessionViewOnly } = planState;
+              _roundRecorded, _inheritedGroup, _sessionViewOnly,
+              scopeFolder } = planState;
       let payload = JSON.stringify({ text, pages, cursor, results, answers, taskGroupId, taskTitle,
               sessionId, roundNumber, sessionDirective, sessionDirectiveSummary,
-              _roundRecorded, _inheritedGroup, _sessionViewOnly });
+              _roundRecorded, _inheritedGroup, _sessionViewOnly,
+              scopeFolder });
       // Read ops can carry big data (inspected sources, query pages); a
       // plan too big for localStorage would save NOTHING, so the data is
       // the first thing to go - re-running a read page brings it back.
@@ -90,6 +92,25 @@
       }
       localStorage.setItem(PLAN_STORE_KEY, payload);
     } catch {}
+  }
+
+  /* (2026.12.19-4) THE SCOPE CHIP: what the automation session was
+   * limited to, straight off the report's stamp. Cosmetic by design -
+   * never break a run for it.
+   */
+  function planScopeNote(r) {
+    try {
+      const host = document.getElementById('plan-scope-chip');
+      if (!host) return;
+      const sc = r.scope || {};
+      if (!sc.folder) { host.classList.add('hidden'); return; }
+      host.classList.remove('hidden');
+      host.textContent = 'SCOPE ' + sc.folder + ' · ' +
+        (sc.visibleAssets ?? '?') + '/' + (sc.totalAssets ?? '?') +
+        ' assets · writes outside are REFUSED';
+      host.title = 'This automation session is limited to the folder ' + sc.folder +
+        '. Reads report only what is inside it; writes outside are refused.';
+    } catch { /* the chip is cosmetic; never break a run for it */ }
   }
 
   function planLoadSaved() {
@@ -173,6 +194,7 @@
             <span class="font-mono text-[11px] font-bold text-white uppercase tracking-wider">The plan</span>
           </div>
           <div class="font-mono text-[9px] text-zinc-500 px-4 pb-2" id="plan-title">—</div>
+          <div class="font-mono text-[9px] px-4 pb-2 hidden text-sky-300 bg-sky-950/40 rounded mx-3 mb-1 py-1 px-2 border border-sky-900" id="plan-scope-chip"></div>
           <div class="flex-1 overflow-y-auto px-2 pb-2 flex flex-col gap-1" id="plan-rail"></div>
           <div class="p-2 border-t border-white/[0.08] flex flex-col gap-1">
             <button id="plan-copy-status" class="w-full px-3 py-1.5 rounded-xl bg-emerald-400/15 hover:bg-emerald-400/25 border border-emerald-400/30 font-mono text-[10px] font-bold text-emerald-200 tactile-btn">COPY STATUS FOR THE AI</button>
@@ -223,7 +245,7 @@
     let r;
     try {
       r = await withBusy('CHECKING THE PLAN…', () => apiCall('/api/runbook/preview', {
-        method: 'POST', body: JSON.stringify({ text: raw }),
+        method: 'POST', body: JSON.stringify({ text: raw, scopeFolder: opts.scopeFolder || '' }),
       }));
     } catch (err) {
       document.getElementById('plan-page-body').innerHTML =
@@ -268,8 +290,21 @@
       inGroup.title = planState.taskTitle;
     }
     if (inGroup.id && !inGroup.title) inGroup.title = 'automation task';
+    // (2026.12.19-4) THE FOLDER SCOPE: the plan may declare scopeFolder;
+    // the operator's pick (opts.scopeFolder) overrides it, and a relay
+    // continuation inherits the previous round's fence like the task group.
+    let inScope = '';
+    try {
+      const gm2 = raw.match(/\{[\s\S]*\}/);
+      const j2 = gm2 ? JSON.parse(gm2[0]) : null;
+      if (j2 && typeof j2 === 'object') inScope = String(j2.scopeFolder || '').trim();
+    } catch { /* prose around the json */ }
+    if (opts.scopeFolder) inScope = String(opts.scopeFolder).trim();
+    if (!inScope && planState && planState.scopeFolder && planState.text !== raw) {
+      inScope = planState.scopeFolder;      // the relay loop keeps its fence
+    }
     planState = {
-      text: raw, pages, cursor: 0,
+      text: raw, pages, cursor: 0, scopeFolder: inScope,
       taskGroupId: inGroup.id, taskTitle: inGroup.title,
       // THE FULL ROW, data and all. A read op's answer (findings, query
       // pages, inspected sources, validation issues) rides the report
@@ -821,7 +856,7 @@
   async function runPlanRange(from, to, page) {
     const r = await withBusy(`RUNNING STEP ${from}…`, () => apiCall('/api/runbook/apply', {
       method: 'POST', body: JSON.stringify({ text: planState.text, from, to,
-        taskGroupId: planState.taskGroupId || '', taskTitle: planState.taskTitle || '' }),
+        taskGroupId: planState.taskGroupId || '', taskTitle: planState.taskTitle || '', scopeFolder: planState.scopeFolder || '' }),
     }));
     if (!r.ok) { showPlanError(page, r.error || 'the plan could not be run'); return; }
     absorbPlanResult(r, { range: [from, to] });
@@ -830,7 +865,7 @@
   async function runPlanPage(p) {
     const r = await withBusy('RUNNING THE PAGE…', () => apiCall('/api/runbook/apply', {
       method: 'POST', body: JSON.stringify({ text: planState.text, from: p.from, to: p.to,
-        taskGroupId: planState.taskGroupId || '', taskTitle: planState.taskTitle || '' }),
+        taskGroupId: planState.taskGroupId || '', taskTitle: planState.taskTitle || '', scopeFolder: planState.scopeFolder || '' }),
     }));
     if (!r.ok) { showPlanError(p, r.error || 'the plan could not be run'); return; }
     absorbPlanResult(r);
@@ -842,7 +877,7 @@
     while (i < pages.length && pages[i].kind !== 'ask') {
       const r = await withBusy(`RUNNING PAGE ${i + 1}…`, () => apiCall('/api/runbook/apply', {
         method: 'POST', body: JSON.stringify({ text: planState.text, from: pages[i].from, to: pages[i].to,
-          taskGroupId: planState.taskGroupId || '', taskTitle: planState.taskTitle || '' }),
+          taskGroupId: planState.taskGroupId || '', taskTitle: planState.taskTitle || '', scopeFolder: planState.scopeFolder || '' }),
       }));
       if (!r.ok) { showPlanError(pages[i], r.error || 'the plan could not be run'); return; }
       absorbPlanResult(r, { advanceTo: i + 1 });
@@ -852,6 +887,12 @@
   }
 
   async function absorbPlanResult(r, opts = {}) {
+    // (2026.12.19-4) the scope stamp rides every result; the chip says
+    // what the fence WAS, refused steps say REFUSED (scope) in their rows.
+    if (r.scopeFolder !== undefined) {
+      if (planState) planState.scopeFolder = r.scopeFolder || planState.scopeFolder || '';
+      planScopeNote(r);
+    }
     // write each row's FULL outcome back into the plan's step results -
     // the detail, and the DATA of every read op (findings, query pages,
     // inspected sources, validation issues), so the report carries it.

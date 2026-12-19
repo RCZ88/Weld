@@ -13,9 +13,18 @@
  *     the last two minutes) - a leak reads as a ramp, a healthy session
  *     as sawteeth, and the number under it is the same
  *     performance.memory the browser reports.
+ *   - SITE STORAGE, from navigator.storage.estimate(): usage and quota
+ *     for the origin - the footprint EVERY modern browser reports,
+ *     Firefox and Zen included, so the modal has no Chrome-only dead
+ *     ends (2026.12.19-2). Where performance.memory is missing the heap
+ *     card folds away and this one carries the footprint alone.
  *   - LONG TASKS, from the PerformanceObserver: every time the main
  *     thread stalls over 50ms the freeze shows up here with its cost -
- *     "it keeps freezing" becomes a list of causes, not a feeling.
+ *     "it keeps freezing" becomes a list of causes, not a feeling. No
+ *     PerformanceObserver longtask support (Firefox, Zen, Safari)? The
+ *     lag/raf meter derives the freezes instead: a frame delta over
+ *     max(250ms, 3x the rolling median) IS the stall (2026.12.19-2),
+ *     plus a rolling freezes-per-60s counter.
  *   - EVENT-LOOP LAG: the honest cheap CPU proxy. A 250ms timer drifts
  *     by however long the loop was busy; the median and worst say how
  *     the page FEELS without waiting for a freeze.
@@ -36,13 +45,21 @@
     /* ---- heap history: one sample a second, two minutes of ramp ------- */
     const HEAP_SAMPLES = 120;
     let heapHist = [];
-    let longTasks = [];          // [{ms, at}] newest last, capped at 12
+    let longTasks = [];          // [{ms, at, src}] newest last, capped at 40
     let lagSamples = [];         // event-loop drift, rolling 40
     let timer = null;
     let obs = null;
     let lagTimer = 0;
     let lagDue = 0;
     let open = false;
+    // (2026.12.19-2) THE FIREFOX/ZEN HALF OF THE INSTRUMENT: true once the
+    // longtask observer actually attached (Chrome family). Gates the rAF
+    // fallback so one stall is never counted twice on a Chromium browser.
+    let ltActive = false;
+    // (2026.12.19-2) the storage estimate state - see sampleStorage().
+    let storeLast = null;        // {usage, quota, at} from the last estimate
+    let storeBusy = false;       // one estimate in flight at a time
+    let storeNextAt = 0;         // throttle: the quota manager is async, not free
 
     function heapNow() {
       const m = performance.memory;
@@ -55,7 +72,54 @@
         heapHist.push(h.used);
         if (heapHist.length > HEAP_SAMPLES) heapHist.shift();
       }
+      sampleStorage();           // (2026.12.19-2) the every-browser footprint
       if (open) paintLive();
+    }
+
+    /* ---- (2026.12.19-2) site storage: the footprint EVERY browser reports.
+     * performance.memory is Chrome-family only, which used to leave
+     * Firefox/Zen operators staring at a dead 'n/a in this browser' row.
+     * navigator.storage.estimate() is the cross-family answer: usage and
+     * quota for the origin, refreshed every few seconds - a footprint
+     * that only climbs reads as a ramp, exactly like the heap sparkline
+     * it stands in for. No persist()/persisted() games, just the truth. */
+    function sampleStorage() {
+      if (storeBusy || Date.now() < storeNextAt) return;
+      if (!(navigator.storage && navigator.storage.estimate)) return;
+      storeBusy = true;
+      storeNextAt = Date.now() + 5000;
+      navigator.storage.estimate().then(est => {
+        storeBusy = false;
+        if (est && (est.usage != null || est.quota != null)) {
+          storeLast = {
+            usage: Math.max(0, +est.usage || 0),
+            quota: Math.max(0, +est.quota || 0),
+            at: Date.now(),
+          };
+          if (open) paintLive();
+        }
+      }).catch(() => { storeBusy = false; });
+    }
+
+    function paintStorage() {
+      const card = document.getElementById('prof-storage-card');
+      if (!card) return;
+      // No dead cards either: if even this API is missing, the card folds.
+      const hasApi = !!(navigator.storage && navigator.storage.estimate);
+      card.style.display = hasApi ? '' : 'none';
+      if (!hasApi || !storeLast) return;
+      const pct = storeLast.quota > 0
+        ? Math.min(100, (storeLast.usage / storeLast.quota) * 100) : 0;
+      document.getElementById('prof-storage-now').textContent =
+        fmtBytes(storeLast.usage) + ' of ' + fmtBytes(storeLast.quota) + ' used';
+      const bar = document.getElementById('prof-storage-bar');
+      if (bar) bar.style.width = pct.toFixed(1) + '%';
+      const q = document.getElementById('prof-storage-quota');
+      if (q) q.textContent = 'quota ' + fmtBytes(storeLast.quota)
+        + ' · sampled ' + new Date(storeLast.at).toLocaleTimeString();
+      const p = document.getElementById('prof-storage-pct');
+      if (p) p.textContent =
+        (storeLast.usage > 0 && pct < 0.1 ? '<0.1' : pct.toFixed(1)) + '% used';
     }
 
     /* ---- long tasks: the freezes, measured --------------------------- */
@@ -64,12 +128,13 @@
       try {
         obs = new PerformanceObserver(list => {
           list.getEntries().forEach(e => {
-            longTasks.push({ ms: Math.round(e.duration), at: Date.now() });
+            longTasks.push({ ms: Math.round(e.duration), at: Date.now(), src: 'lt' });
             if (longTasks.length > 40) longTasks.shift();
             if (open) paintLive();
           });
         });
         obs.observe({ entryTypes: ['longtask'] });
+        ltActive = true;   // (2026.12.19-2) attached without throwing: Chromium
       } catch { obs = null; }   // not every browser lets us watch
     }
 
@@ -84,6 +149,45 @@
         if (lagSamples.length > 40) lagSamples.shift();
         lagDue = now + 250;
       }, 250);
+    }
+
+    /* ---- (2026.12.19-2) lag-derived freezes: the Firefox/Zen path -------
+     * PerformanceObserver 'longtask' does not exist outside the Chrome
+     * family, so there the freeze log used to read clean no matter how
+     * hard the loop stalled. The lag/raf meter already proves the loop's
+     * health; now it COUNTS: a frame whose delta exceeds max(250ms, 3x
+     * the rolling median dt) is a freeze - same log, same counters, plus
+     * the rolling 60s figure the operator actually asked for. Runs only
+     * where the longtask observer is unavailable, so a Chromium session
+     * never counts one stall twice. */
+    let rafOn = false;
+    let rafLast = 0;
+    const rafDts = [];           // rolling frame deltas, last 120 frames
+    function rafFreezeWatch(ts) {
+      if (!rafOn) return;
+      if (rafLast) {
+        const dt = ts - rafLast;
+        // A hidden tab's multi-second gap is a gap, not a freeze - skip it
+        // before it poisons the median window or the log.
+        if (dt < 5000) {
+          rafDts.push(dt);
+          if (rafDts.length > 120) rafDts.shift();
+          // dt > max(250, 3x median) - the median check only runs past the
+          // 250ms floor, so a healthy frame costs one subtraction.
+          if (dt > 250 && dt > median(rafDts) * 3) {
+            longTasks.push({ ms: Math.round(dt), at: Date.now(), src: 'lag' });
+            if (longTasks.length > 40) longTasks.shift();
+            if (open) paintLive();
+          }
+        }
+      }
+      rafLast = ts;
+      requestAnimationFrame(rafFreezeWatch);
+    }
+    function watchRafFreezes() {
+      if (rafOn || ltActive) return;   // longtask already covers this browser
+      rafOn = true;
+      requestAnimationFrame(rafFreezeWatch);
     }
 
     function fmtBytes(n) {
@@ -133,7 +237,7 @@
             </span>
             <div class="min-w-0">
               <h2 class="font-mono text-xs font-bold text-white tracking-wide">THE PROFILER</h2>
-              <p class="font-mono text-[9.5px] text-zinc-500 tracking-wider">RAM · CPU · FREEZES — MEASURED LIVE</p>
+              <p class="font-mono text-[9.5px] text-zinc-500 tracking-wider">RAM · STORAGE · CPU · FREEZES — MEASURED LIVE</p>
             </div>
             <div class="flex-1"></div>
             <button class="w-7 h-7 rounded-full bg-white/[0.07] hover:bg-white/[0.16] border border-white/10 flex items-center justify-center text-zinc-300 hover:text-white tactile-btn shrink-0" data-prof-close="1" title="Close (Esc)">
@@ -141,7 +245,7 @@
             </button>
           </div>
 
-          <div class="flex flex-col gap-1.5 p-3 rounded-2xl bg-black/50 border border-white/[0.08]">
+          <div class="flex flex-col gap-1.5 p-3 rounded-2xl bg-black/50 border border-white/[0.08]" id="prof-heap-card">
             <div class="flex items-baseline gap-2">
               <span class="font-mono text-[9.5px] text-zinc-500 uppercase tracking-wider">JS heap</span>
               <span class="font-mono text-[9px] text-zinc-600" id="prof-heap-note">sampled every second · 2 min window</span>
@@ -157,7 +261,27 @@
             </div>
           </div>
 
-          <div class="grid grid-cols-3 gap-1.5">
+          <!-- (2026.12.19-2) SITE STORAGE - the every-browser footprint.
+               Same card bones as the heap: the number, a bar, the bounds.
+               On Firefox/Zen (no performance.memory) the heap card above
+               folds away and this one carries the footprint alone. -->
+          <div class="flex flex-col gap-1.5 p-3 rounded-2xl bg-black/50 border border-white/[0.08]" id="prof-storage-card">
+            <div class="flex items-baseline gap-2">
+              <span class="font-mono text-[9.5px] text-zinc-500 uppercase tracking-wider">Site storage</span>
+              <span class="font-mono text-[9px] text-zinc-600" id="prof-storage-note">navigator.storage.estimate · Firefox &amp; Zen report it too</span>
+              <span class="flex-1"></span>
+              <span class="font-mono text-[13px] font-bold text-emerald-300" id="prof-storage-now">—</span>
+            </div>
+            <div class="h-[5px] rounded-full bg-black/60 border border-white/[0.08] overflow-hidden">
+              <div id="prof-storage-bar" style="height:100%;width:0%;background:linear-gradient(90deg,#6ee7b7,#34d399);transition:width .3s ease"></div>
+            </div>
+            <div class="flex items-center justify-between font-mono text-[9px] text-zinc-600">
+              <span id="prof-storage-quota">quota —</span>
+              <span id="prof-storage-pct">— %</span>
+            </div>
+          </div>
+
+          <div class="grid grid-cols-4 gap-1.5">
             <div class="p-2 rounded-xl bg-white/[0.04] border border-white/[0.07] flex flex-col gap-0.5">
               <span class="font-mono text-[8.5px] text-zinc-500 uppercase tracking-wider">Loop lag med</span>
               <span class="font-mono text-[12px] font-semibold text-zinc-100" id="prof-lag-med">— ms</span>
@@ -169,9 +293,14 @@
               <span class="font-mono text-[8px] text-zinc-600">how the page feels</span>
             </div>
             <div class="p-2 rounded-xl bg-white/[0.04] border border-white/[0.07] flex flex-col gap-0.5">
-              <span class="font-mono text-[8.5px] text-zinc-500 uppercase tracking-wider">Freezes &gt;50ms</span>
+              <span class="font-mono text-[8.5px] text-zinc-500 uppercase tracking-wider">Freezes</span>
               <span class="font-mono text-[12px] font-semibold text-zinc-100" id="prof-lt-count">0</span>
               <span class="font-mono text-[8px] text-zinc-600" id="prof-lt-worst">worst —</span>
+            </div>
+            <div class="p-2 rounded-xl bg-white/[0.04] border border-white/[0.07] flex flex-col gap-0.5">
+              <span class="font-mono text-[8.5px] text-zinc-500 uppercase tracking-wider">Freezes / 60s</span>
+              <span class="font-mono text-[12px] font-semibold text-zinc-100" id="prof-lt-60s">0</span>
+              <span class="font-mono text-[8px] text-zinc-600">rolling window</span>
             </div>
           </div>
 
@@ -198,17 +327,20 @@
           <div class="p-3 rounded-2xl bg-black/50 border border-white/[0.08] flex flex-col gap-1.5">
             <div class="flex items-center justify-between">
               <span class="font-mono text-[9.5px] text-zinc-500 uppercase tracking-wider">Freeze log</span>
-              <span class="font-mono text-[8.5px] text-zinc-600">every main-thread stall over 50ms, this session</span>
+              <span class="font-mono text-[8.5px] text-zinc-600" id="prof-lt-src">every main-thread stall, this session</span>
             </div>
             <div class="flex flex-col gap-0.5 max-h-[110px] overflow-y-auto font-mono text-[9.5px]" id="prof-lt-log">
-              <div class="text-zinc-600 px-1 py-1.5">No long task has fired yet — the loop is clean.</div>
+              <div class="text-zinc-600 px-1 py-1.5">No freeze has fired yet — the loop is clean.</div>
             </div>
           </div>
 
           <div class="font-mono text-[8.5px] text-zinc-600 leading-relaxed">
-            The heap meter is Chrome-family only (performance.memory); the loop lag and
-            freeze log work everywhere. A heap that only ever climbs, over minutes, is a
-            leak worth reporting; sawteeth are the garbage collector doing its job.
+            The heap sparkline needs performance.memory (Chrome family); the site storage
+            card and the freeze log work everywhere — Firefox and Zen included, where
+            freezes are derived from frame deltas over max(250ms, 3× the rolling median)
+            instead of the longtask observer. A heap or storage figure that only ever
+            climbs, over minutes, is a leak worth reporting; sawteeth are the garbage
+            collector doing its job.
           </div>
         </div>`;
       document.body.appendChild(root);
@@ -251,6 +383,12 @@
       const root = document.getElementById('profiler-modal');
       if (!root || !open) return;
       const h = heapNow();
+      // (2026.12.19-2) NO DEAD 'n/a' ROWS: without performance.memory the
+      // heap card folds away entirely and the site storage card below
+      // carries the footprint - Firefox and Zen get real numbers, not an
+      // apology. With performance.memory (Chrome family) both cards show.
+      const heapCard = document.getElementById('prof-heap-card');
+      if (heapCard) heapCard.style.display = h ? '' : 'none';
       if (h) {
         document.getElementById('prof-heap-now').textContent = fmtBytes(h.used);
         document.getElementById('prof-heap-cap').textContent = '/ ' + fmtBytes(h.cap);
@@ -270,14 +408,26 @@
             + (Math.abs(d) < 0.02 ? '' : (d * 100).toFixed(0) + '% over the window');
           t.className = 'font-mono text-[9px] ' + (d > 0.08 ? 'text-amber-300' : 'text-zinc-600');
         }
-      } else {
-        document.getElementById('prof-heap-now').textContent = 'n/a in this browser';
       }
+      paintStorage();
       document.getElementById('prof-lag-med').textContent = median(lagSamples) + ' ms';
       document.getElementById('prof-lag-worst').textContent = (lagSamples.length ? Math.max(...lagSamples) : 0) + ' ms';
       document.getElementById('prof-lt-count').textContent = String(longTasks.length);
       document.getElementById('prof-lt-worst').textContent = longTasks.length
         ? 'worst ' + Math.max(...longTasks.map(t => t.ms)) + 'ms' : 'worst —';
+      // (2026.12.19-2) the rolling figure: how many freezes landed in the
+      // last 60 seconds - the number that says "it is happening NOW",
+      // whether the entries came from longtask or from the rAF fallback.
+      const nowMs = Date.now();
+      const el60 = document.getElementById('prof-lt-60s');
+      if (el60) el60.textContent =
+        String(longTasks.filter(t => nowMs - t.at < 60000).length);
+      // Say WHICH meter is feeding the log - an honest log names its
+      // instrument: the observer on Chromium, frame deltas everywhere else.
+      const src = document.getElementById('prof-lt-src');
+      if (src) src.textContent = ltActive
+        ? 'longtask observer · every stall over 50ms, this session'
+        : 'frame deltas over max(250ms, 3× median) · no longtask support here';
       const log = document.getElementById('prof-lt-log');
       if (log) {
         const rows = longTasks.slice(-10).reverse();
@@ -285,9 +435,10 @@
           ? rows.map(t => `<div class="flex items-center gap-2 px-1 py-0.5 rounded bg-white/[0.03]">
               <span class="w-1 h-1 rounded-full ${t.ms > 200 ? 'bg-red-400' : 'bg-amber-300'} shrink-0"></span>
               <span class="text-zinc-300 w-14 shrink-0">${t.ms} ms</span>
-              <span class="text-zinc-600">${new Date(t.at).toLocaleTimeString()}</span>
+              <span class="text-zinc-600 flex-1">${new Date(t.at).toLocaleTimeString()}</span>
+              <span class="text-zinc-600 text-[8px] shrink-0">${t.src === 'lag' ? 'LAG' : 'TASK'}</span>
             </div>`).join('')
-          : '<div class="text-zinc-600 px-1 py-1.5">No long task has fired yet — the loop is clean.</div>';
+          : '<div class="text-zinc-600 px-1 py-1.5">No freeze has fired yet — the loop is clean.</div>';
       }
       paintQuality();
     }
@@ -302,7 +453,9 @@
       window.__profFullRate = true;
       if (!timer) timer = setInterval(sample, 1000);
       watchLongTasks();
+      watchRafFreezes();      // (2026.12.19-2) the Firefox/Zen freeze path
       watchLag();
+      storeNextAt = 0;        // force a fresh storage read while watched
       sample();
       paintLive();
     }
@@ -313,6 +466,16 @@
       open = false;
       window.__profFullRate = false;
     }
+
+    /* (2026.12.19-2) START THE FREEZE METERS AT LOAD, NOT AT FIRST OPEN:
+     * the operator opens the profiler BECAUSE something stuttered - the
+     * stutter that prompted the trip must already be in the log, and the
+     * rolling 60s counter is only honest if it was counting all along.
+     * The longtask observer covers the Chrome family; the rAF fallback
+     * covers Firefox, Zen and everyone else. Both calls are idempotent,
+     * so openProfiler() repeating them changes nothing. */
+    watchLongTasks();
+    watchRafFreezes();
 
     return { open: openProfiler, close, paintLive };
   })();

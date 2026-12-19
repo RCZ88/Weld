@@ -48,6 +48,40 @@ def _av_counts(result) -> dict:
         return {}
 
 
+def _commit_diagnostics(result, status: str, error_count, report: str) -> dict:
+    """(2026.12.20-7) THE STRUCTURED DIAGNOSTICS EVERY COMMIT CARRIES.
+
+    `diagnostics: {system: [{line, code, message, fix}], syntax: [...]}`
+    rides the commit's params so the repair round, the error center and
+    every read op get the exact rows instead of scraping the report text.
+
+    THE LAW THIS ENFORCES: a revision may NEVER be written FAIL with an
+    EMPTY error list while `error_count > 0` - the count and the rows come
+    from the same doc, and if the rows somehow came back empty the count
+    is rewritten to zero and a stub row explains the discrepancy loudly
+    (that is a studio bug, and it is reported as one).
+    """
+    diag = {"system": [], "syntax": []}
+    for chan, rows in (("system", getattr(result, "system_errors", None) or []),
+                       ("syntax", getattr(result, "syntax_errors", None) or [])):
+        for d in rows:
+            if isinstance(d, (list, tuple)) and len(d) >= 5:
+                diag[chan].append({"line": int(d[1] or 0), "code": str(d[4]),
+                                   "message": str(d[2]), "fix": str(d[3])})
+    n_rows = len(diag["system"]) + len(diag["syntax"])
+    if (status or "").upper().startswith("FAIL") and int(error_count or 0) > 0 \
+            and n_rows == 0:
+        first = next((l for l in (report or "").splitlines()
+                      if "[ERROR]" in l or "[SYNTAX]" in l), "")
+        diag["syntax"].append({"line": 0, "code": "DIAG-MISSING",
+                              "message": (first.strip() or
+                                          f"the revision is FAIL with {error_count} "
+                                          "error(s) but the compiler returned no "
+                                          "diagnostic rows - report it as a studio bug"),
+                              "fix": "the report tab carries the full text"})
+    return diag
+
+
 class CompileMixin:
     """The compile + save doors."""
     """Compile + commit pipeline and artifacts."""
@@ -271,10 +305,13 @@ document arrives, so a document that fails here fails there too.
 
         Shared by the normal revision round and by REPLACE-THE-HEAD: both
         want the same measured geometry and the same report blocks, they
-        just file the result differently.
+        just file the result differently. The full CompileResult is
+        stashed on `self._last_compile_result` so the caller can persist
+        the structured diagnostics (2026.12.20-7).
         """
         try:
             result = self._compile_dsl(track, dsl, None, style)
+            self._last_compile_result = result
             status, report = result.status, result.report
             errors, bounds, struct, anim = result.errors, result.bounds, result.struct, result.anim
             style = normalize_style(style)
@@ -292,6 +329,7 @@ document arrives, so a document that fails here fails there too.
             return {"status": status, "report": report, "errors": errors,
                     "bounds": bounds, "struct": struct, "anim": anim}
         except Exception as exc:
+            self._last_compile_result = None
             return {
                 "status": "FAIL", "errors": 1, "bounds": "-", "struct": "-",
                 "anim": "static",
@@ -353,12 +391,17 @@ document arrives, so a document that fails here fails there too.
             if not head:
                 raise ValueError("The asset has no head revision to replace")
             res = self._compile_raw(proj["track"], dsl, payload.get("style"))
+            params = _av_counts(getattr(self, "_last_compile_result", None))
+            params["diagnostics"] = _commit_diagnostics(
+                getattr(self, "_last_compile_result", None), res["status"],
+                res["errors"], res["report"])
             conn.execute(
                 """UPDATE commits SET time=?, status=?, note=?, bounds=?, struct=?,
-                                       anim=?, errors=?, report=?, dsl=?, created_at=?
+                                       anim=?, errors=?, report=?, dsl=?, params_json=?, created_at=?
                    WHERE id=? AND project_id=?""",
                 (now_hhmm(), res["status"], note, res["bounds"], res["struct"],
-                 res["anim"], res["errors"], res["report"], dsl, ts,
+                 res["anim"], res["errors"], res["report"], dsl,
+                 json.dumps(params), ts,
                  head["id"], project_id),
             )
             conn.execute("UPDATE projects SET updated_at=? WHERE id=?", (ts, project_id))
@@ -511,6 +554,14 @@ document arrives, so a document that fails here fails there too.
             except Exception as exc:
                 status, errors = "FAIL", 1
                 bounds, struct, anim = "-", "-", "static"
+                # (2026.12.19) The compiler can RAISE instead of returning a
+                # FAIL doc (a malformed tuple, an unpack error). `result`
+                # must still exist or the commit row below dies on an
+                # UnboundLocalError - which meant a document that crashed
+                # the compiler was never filed at all, diagnostics and all.
+                # _av_counts(None) is {} (its own guard), so the commit is
+                # written as FAIL with the real error in the report.
+                result = None
                 report = (
                     "STATUS: FAIL   1 error(s)\n\nERRORS\n"
                     f"  [ERROR] input: {exc}\n"
@@ -533,7 +584,15 @@ document arrives, so a document that fails here fails there too.
                 # (2026.12.16-7) THE AUDIOVISUAL COUNTS ride the commit's
                 # params, so the library cards can badge BONES / CLIPS / FX /
                 # SFX without fetching a mesh payload per row.
-                "params": _av_counts(result), "report": report, "dsl": dsl, "thumbnail": thumb_url,
+                # (2026.12.20-7) THE STRUCTURED DIAGNOSTICS ride too - the
+                # exact {line, code, message, fix} rows for the repair
+                # round and the error center, and the guarantee that a
+                # FAIL revision NEVER carries an empty error list while
+                # its error_count says otherwise.
+                "params": {**(_av_counts(result)),
+                           "diagnostics": _commit_diagnostics(
+                               result, status, errors, report)},
+                "report": report, "dsl": dsl, "thumbnail": thumb_url,
             }
 
             conn.execute(

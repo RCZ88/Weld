@@ -25,6 +25,17 @@
  *   demo poses the host rig through the clip and fires the bank's cues
  *   at the event frames.
  *
+ * (2026.12.19-2) THE KIND-WIDE AGGREGATION. The cue list no longer shows
+ *   only the open bank's cues: it unions EVERY bank of the same kind in
+ *   the library. Each sibling's head payload is fetched client-side
+ *   through the same /api/mesh door the stage already uses (no new
+ *   server endpoint) and cached by COMMIT id - a re-compile moves the
+ *   head to a new id and so refreshes itself, while switching views,
+ *   pills and sub-pages never refetches. Every card carries a chip
+ *   naming its bank; the filter pills are one-per-bank over the union;
+ *   a bank that will not read is named in a one-line notice. The
+ *   transport still plays the OPEN bank exactly as it always has.
+ *
  * Part of the ordered ui/js/*.js chain: these files share one global
  * scope, so anything defined in an earlier file is visible here.
  * Load order is defined by ui/index.html and must not be changed.
@@ -57,30 +68,200 @@
 
   function bankCues() {
     // One list for both kinds: [{name, kind: 'fx'|'sfx'|'group', def,
-    // seconds, layers?}] - the transport, the filters and the cards all
-    // read this single shape.
+    // seconds, layers?, bank, bankPid, open}] - the transport, the filters
+    // and the cards all read this single shape. (2026.12.19-2) This is the
+    // OPEN bank only - the transport's source, exactly as before; the
+    // tab's cue list reads unionBankCues() for the whole kind instead.
     const m = state.mesh;
     if (!bankActive()) return [];
+    const out = bankCuesFromPayload(m, state.activeProjectId,
+                                    bankLabelOf(m, getActiveProject()), true);
+    out.sort((a, b) => a.name.localeCompare(b.name));
+    return out;
+  }
+
+  /* ---- (2026.12.19-2) THE KIND-WIDE AGGREGATION ----------------------
+   * The cue list used to be the OPEN bank's alone. It now unions every
+   * bank of the same kind in the library: each sibling's head payload is
+   * fetched through the same /api/mesh door the stage uses
+   * (05-stage-core.js:830 - no server endpoint was needed) and kept in a
+   * module-level cache keyed by COMMIT id. A bank that will not read is
+   * named in a one-line notice - no silent gaps, no dead spinners. The
+   * transport keeps playing the OPEN bank exactly as it always has.
+   * ------------------------------------------------------------------ */
+  const BANK_KIND_MESHES = new Map();   // commit id -> {status, payload, error, name, pid}
+
+  function bankLabelOf(m, p) {
+    return (m && m.bank) || (p && p.name) || '';
+  }
+
+  function bankCuesFromPayload(m, pid, label, isOpen) {
+    // The one extractor every list shares: cues + compound groups off a
+    // compiled bank payload (the same shape /api/mesh hands the stage),
+    // each cue tagged with the bank it came from.
+    // (2026.12.19-6) V2 ROWS RIDE TOO: gen 'v2' rows carry the full spec
+    // (FX2/FX2Cue render it), 'v1' rows keep the resolved def.
     const out = [];
+    if (!m || !m.ok || !(m.kind === 'vfx' || m.kind === 'sfx')) return out;
     const isVfx = m.kind === 'vfx';
     for (const e of (isVfx ? m.effects : m.cues) || []) {
-      const edits = BANK_STATE.sliderEdits[e.name] || {};
+      const edits = BANK_STATE.sliderEdits[pid + '|' + e.name] || {};
       const def = Object.assign({}, e.def, edits);
       out.push({name: e.name, kind: isVfx ? 'fx' : 'sfx', def,
-                seconds: e.seconds || 0.2, shape: e.shape || e.voice || ''});
+                spec: e.spec || null, gen: e.gen || (e.spec ? 'v2' : 'v1'),
+                seconds: e.seconds || 0.2, shape: e.shape || e.voice || '',
+                bank: label, bankPid: pid, open: !!isOpen});
     }
     for (const [gname, g] of Object.entries(m.groups || {})) {
       out.push({name: gname, kind: 'group', def: null,
                 layers: g.layers || [], seconds: g.seconds || 0.3,
-                shape: `group · ${(g.layers || []).length} layers`});
+                shape: `group · ${(g.layers || []).length} layers`,
+                bank: label, bankPid: pid, open: !!isOpen});
     }
-    out.sort((a, b) => a.name.localeCompare(b.name));
     return out;
+  }
+
+  function bankSiblingEntries(sub) {
+    // Every same-kind bank except the open one, in library order, with
+    // its cache entry (or null when it has not been asked for yet).
+    return bankProjectsOfKind(sub)
+      .filter(b => b.id !== state.activeProjectId)
+      .map(b => {
+        const cid = (headCommitOf(b) || {}).id || '';
+        const key = cid || (b.id + ':nohead');
+        return {b, cid, ent: BANK_KIND_MESHES.get(key) || null};
+      });
+  }
+
+  function unionBankCues() {
+    // ONE list for the WHOLE kind: the open bank first (its mesh is
+    // already the stage payload - no fetch), then every sibling whose
+    // head payload is cached OK. Siblings still loading or failed are
+    // left for the notice to name.
+    const m = state.mesh;
+    const out = bankCuesFromPayload(m, state.activeProjectId,
+                                    bankLabelOf(m, getActiveProject()), true);
+    const sub = (m && m.kind === 'vfx') ? 'visual' : 'sound';
+    for (const {b, ent} of bankSiblingEntries(sub)) {
+      if (ent && ent.status === 'ok') {
+        out.push(...bankCuesFromPayload(ent.payload, b.id, ent.name, false));
+      }
+    }
+    out.sort((a, b) => a.name.localeCompare(b.name)
+      || (a.bank || '').localeCompare(b.bank || ''));
+    return out;
+  }
+
+  function bankUnionSubtitle(sub, libCount) {
+    // The tab's count line on the open shelf: the open bank plus its
+    // same-kind siblings, sized by the union.
+    const openLabel = bankLabelOf(state.mesh, getActiveProject());
+    const sibs = Math.max(0, libCount - 1);
+    const cues = unionBankCues();
+    const tail = ` · ${cues.length} cue(s)`;
+    return sibs
+      ? `${openLabel} + ${sibs} more ${sub === 'sound' ? 'sound' : 'vfx'} bank(s)${tail}`
+      : `${openLabel}${tail}`;
+  }
+
+  async function fetchBankKindMesh(b, cid) {
+    // One sibling's head payload through the same door the stage uses.
+    // Failures are cached too, with their reason: a bank that will not
+    // compile is named in the notice, never silently skipped.
+    const entry = {status: 'loading', payload: null, error: '',
+                    name: b.name, pid: b.id};
+    BANK_KIND_MESHES.set(cid, entry);
+    try {
+      const ex = await apiCall('/api/mesh/' + encodeURIComponent(b.id)
+        + '/' + encodeURIComponent(cid));
+      if (ex && ex.ok && (ex.kind === 'sfx' || ex.kind === 'vfx')) {
+        entry.status = 'ok';
+        entry.payload = ex;
+      } else {
+        entry.status = 'fail';
+        entry.error = (ex && ex.error) || 'not a compiling bank payload';
+      }
+    } catch (err) {
+      entry.status = 'fail';
+      entry.error = (err && err.message) || 'request failed';
+    }
+    return entry;
+  }
+
+  function ensureBankKindMeshes(sub) {
+    // Ask for every sibling not yet cached. A 'loading' entry is already
+    // in flight - its own completion repaints the tab - so this is
+    // idempotent: switching views, pills and sub-pages never refetches.
+    for (const {b, cid, ent} of bankSiblingEntries(sub)) {
+      if (!cid) {
+        if (!ent) BANK_KIND_MESHES.set(b.id + ':nohead',
+          {status: 'fail', payload: null, error: 'no head commit yet',
+           name: b.name, pid: b.id});
+        continue;
+      }
+      if (ent) continue;
+      fetchBankKindMesh(b, cid).then(() => renderBankTab());
+    }
+  }
+
+  function bankAggNotice(sub) {
+    // The honest lines under the showcase row: which same-kind banks
+    // could not be read (amber, with the reason) and which are still
+    // being read (plain zinc - it resolves, it is not a spinner).
+    const failed = [], pending = [];
+    for (const {b, ent} of bankSiblingEntries(sub)) {
+      if (!ent) { pending.push(b.name); continue; }
+      if (ent.status === 'fail') failed.push({name: b.name, why: ent.error});
+      else if (ent.status === 'loading') pending.push(b.name);
+    }
+    return {failed, pending};
+  }
+
+  function bankAggNoticeHtml(notice) {
+    if (!notice.failed.length && !notice.pending.length) return '';
+    const rows = [];
+    if (notice.failed.length) {
+      rows.push(`
+      <div class="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-black/40 border border-amber-400/20">
+        <span class="material-symbols-outlined text-[12px] text-amber-300 shrink-0">warning</span>
+        <span class="font-mono text-[8.5px] text-amber-300/80 leading-relaxed">Could not read ${notice.failed.length} bank(s) — ${notice.failed.map(f =>
+          `${escapeHtml(f.name)} (${escapeHtml(f.why || 'unreadable')})`).join(', ')} — their cues are not in this list.</span>
+      </div>`);
+    }
+    if (notice.pending.length) {
+      rows.push(`
+      <div class="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-black/40 border border-white/[0.07]">
+        <span class="material-symbols-outlined text-[12px] text-zinc-500 shrink-0">downloading</span>
+        <span class="font-mono text-[8.5px] text-zinc-500">Reading ${notice.pending.length} more bank(s)…</span>
+      </div>`);
+    }
+    return rows.join('');
+  }
+
+  function cueKey(c) {
+    // The card wiring's unique handle: two banks can share a cue name, so
+    // every data attribute and every slider edit is keyed by bank AND
+    // name. The edits map uses the same key inside bankCuesFromPayload.
+    return (c.bankPid || '') + '|' + (c.name || '');
+  }
+
+  function transportCues() {
+    // (2026.12.19-2) THE TRANSPORT PLAYS THE OPEN BANK, exactly as it
+    // always has. The pills now name banks, so the same rule that scopes
+    // the list scopes the transport: ALL or the open bank's own pill
+    // plays every open cue; a sibling's pill hides them with an honest
+    // NOTHING TO PLAY - the transport is the open bank's instrument, the
+    // cards audition the rest of the kind.
+    const cues = bankCues();
+    const f = BANK_STATE.filter;
+    return f === 'ALL' ? cues : cues.filter(c => c.bank === f);
   }
 
   function fireCue(cue, at) {
     // One cue through the viewport's own engines - groups fire their
     // layers with their millisecond offsets, exactly like the export.
+    // (2026.12.19-6) A V2 row fires its SPEC (FX2/FX2Cue) - the real
+    // recipe, every statement rendered - before any v1 fallback.
     if (cue.kind === 'group') {
       (cue.layers || []).forEach(layer => {
         const delay = (parseFloat(layer.delay) || 0) / Math.max(0.25, BANK_STATE.speed);
@@ -88,7 +269,25 @@
       });
       return;
     }
+    if (cue.spec && cue.kind === 'sfx' && window.FX2Cue) {
+      try { FX2Cue.playCue(cue.spec, { speed: BANK_STATE.speed }); return; } catch {}
+    }
+    if (cue.spec && cue.kind === 'fx' && window.FX2) {
+      let pos = at;
+      if (!(pos instanceof THREE.Vector3)) pos = new THREE.Vector3(0, 8, 0);
+      try { FX2.play(cue.spec, pos.clone(), { bank: _bankSpecMap() }); return; } catch {}
+    }
     fireLayer(cue.def, at);
+  }
+
+  /** The open payload's v2 effect map (name -> spec) - what at/on fires
+   *  resolve against when the transport plays a v2 effect. */
+  function _bankSpecMap() {
+    const m = state.mesh;
+    if (!m || !m.ok) return null;
+    const out = {};
+    for (const e of (m.effects || [])) if (e.spec) out[e.name] = e.spec;
+    return out;
   }
 
   function fireLayer(def, at) {
@@ -137,7 +336,6 @@
     const list = document.getElementById('bank-list');
     if (!list) return;
     const m = state.mesh;
-    const p = getActiveProject();
     const on = bankActive();
     // (2026.12.18-2) THE SUB-PAGE. The bank tab is ONE room with TWO
     // shelves: SOUND and VISUAL. Opening a bank selects its own shelf;
@@ -150,6 +348,9 @@
     if (openKind && BANK_STATE._subFor !== state.activeProjectId) {
       BANK_STATE._subFor = state.activeProjectId;
       BANK_STATE.subpage = openKind;
+      // (2026.12.19-2) a freshly opened bank starts unfiltered: the pill
+      // the previous view left behind must not scope its first look.
+      BANK_STATE.filter = 'ALL';
     }
     const sub = BANK_STATE.subpage || 'sound';
     paintSubpageToggle(sub);
@@ -160,7 +361,7 @@
     const libCount = countBanksOfKind(sub);
     document.getElementById('bank-tab-sub').textContent = on
       ? (sub === openKind
-          ? `${m.bank || (p && p.name) || ''} · ${bankCues().length} cue(s)`
+          ? bankUnionSubtitle(sub, libCount)
           : `${libCount} ${sub === 'sound' ? 'sound' : 'visual'} bank(s) in the library`)
       : (libCount ? `${libCount} ${sub === 'sound' ? 'sound' : 'visual'} bank(s) in the library`
                   : 'open a vfxbank or soundbank asset');
@@ -172,10 +373,16 @@
       renderFilterPills([]);
       return;
     }
-    const cues = bankCues();
+    // (2026.12.19-2) THE LIST IS THE WHOLE KIND'S, not the open bank's
+    // alone. The union renders immediately from what is cached (the open
+    // bank first - its mesh is already here, no fetch), the not-yet-read
+    // siblings are asked for once, and the tab repaints itself as each
+    // payload lands. Failures are named, never silently skipped.
+    ensureBankKindMeshes(sub);
+    const cues = unionBankCues();
     renderFilterPills(cues);
     const visible = cues.filter(c => BANK_STATE.filter === 'ALL'
-      || c.name.startsWith(BANK_STATE.filter));
+      || c.bank === BANK_STATE.filter);
     // every render rebuilds the preview registry (84's shared loop drops
     // the old canvases on its next tick)
     if (typeof _vpPreviews !== 'undefined') _vpPreviews.length = 0;
@@ -183,9 +390,11 @@
     // model, which socket/bone, which clip, loop or not - and the honest
     // amber line when part of it does not fit that model.
     const showcaseRow = bankShowcaseRow(m);
+    const notice = bankAggNotice(sub);
+    const cards = visible.map((c, i) => cueCard(c, i)).join('');
     list.innerHTML = (showcaseRow || '')
-      + visible.map((c, i) => cueCard(c, i)).join('')
-      || '<div class="font-mono text-[10px] text-zinc-600 px-2 py-4">No cues under this filter.</div>';
+      + bankAggNoticeHtml(notice)
+      + (cards || '<div class="font-mono text-[10px] text-zinc-600 px-2 py-4">No cues under this filter.</div>');
     wireCueCards(list, visible);
 
     // auto-select the tab when the OPEN ASSET becomes a bank - once per
@@ -288,28 +497,32 @@
 
   function cueCard(c, i) {
     const isGroup = c.kind === 'group';
-    const pinned = BANK_STATE.pinned.some(x => x.name === c.name);
+    const key = cueKey(c);
+    const pinned = BANK_STATE.pinned.some(x => cueKey(x) === key);
     const accent = c.kind === 'sfx' ? 'sky' : (isGroup ? 'fuchsia' : 'amber');
-    const edits = BANK_STATE.sliderEdits[c.name] || {};
+    const edits = BANK_STATE.sliderEdits[key] || {};
     return `
-    <div class="rounded-xl bg-black/40 border border-white/[0.07] flex flex-col" data-bank-cue="${escapeHtml(c.name)}">
+    <div class="rounded-xl bg-black/40 border border-white/[0.07] flex flex-col" data-bank-cue="${escapeHtml(key)}">
       <div class="flex items-center gap-2 px-2 py-1.5">
-        ${c.kind === 'fx' ? `<canvas data-bk-prev="${escapeHtml(c.name)}" width="108" height="44" class="rounded-lg bg-black/50 border border-white/[0.06] cursor-pointer shrink-0" title="Click to fire '${escapeHtml(c.name)}' on the stage"></canvas>` : ''}
-        <button data-bk-play="${escapeHtml(c.name)}" class="w-6 h-6 rounded-full bg-${accent}-400/15 hover:bg-${accent}-400/30 border border-${accent}-400/30 text-${accent}-200 flex items-center justify-center tactile-btn shrink-0" title="Play this cue">
+        ${c.kind === 'fx' ? `<canvas data-bk-prev="${escapeHtml(key)}" width="108" height="44" class="rounded-lg bg-black/50 border border-white/[0.06] cursor-pointer shrink-0" title="Click to fire '${escapeHtml(c.name)}' on the stage"></canvas>` : ''}
+        <button data-bk-play="${escapeHtml(key)}" class="w-6 h-6 rounded-full bg-${accent}-400/15 hover:bg-${accent}-400/30 border border-${accent}-400/30 text-${accent}-200 flex items-center justify-center tactile-btn shrink-0" title="Play this cue">
           <span class="material-symbols-outlined text-[13px]">${c.kind === 'sfx' ? 'volume_up' : 'bolt'}</span></button>
         <div class="min-w-0 flex-1 flex flex-col gap-0.5">
           <div class="flex items-center gap-1.5">
             <span class="font-mono text-[10.5px] text-zinc-100 truncate" title="${escapeHtml(c.name)}">${escapeHtml(c.name)}</span>
             <span class="px-1 py-px rounded bg-${accent}-400/10 border border-${accent}-400/20 font-mono text-[8px] text-${accent}-300/90 uppercase shrink-0">${escapeHtml(String(c.shape).split(' ')[0])}</span>
           </div>
-          <span class="font-mono text-[8.5px] text-zinc-500 truncate">${cueSummary(c)}</span>
+          <span class="flex items-center gap-1 min-w-0">
+            ${bankChipHtml(c)}
+            <span class="font-mono text-[8.5px] text-zinc-500 truncate">${cueSummary(c)}</span>
+          </span>
         </div>
         <span class="font-mono text-[8.5px] text-zinc-500 shrink-0">${(c.seconds || 0).toFixed(2)}s</span>
-        <button data-bk-loop="${escapeHtml(c.name)}" class="w-6 h-6 rounded-full text-zinc-500 hover:text-white flex items-center justify-center tactile-btn shrink-0" title="Loop this cue until clicked again">
+        <button data-bk-loop="${escapeHtml(key)}" class="w-6 h-6 rounded-full text-zinc-500 hover:text-white flex items-center justify-center tactile-btn shrink-0" title="Loop this cue until clicked again">
           <span class="material-symbols-outlined text-[13px]">replay</span></button>
-        <button data-bk-stage="${escapeHtml(c.name)}" class="px-2 h-6 rounded-full ${pinned ? 'bg-amber-400/85 text-zinc-950' : 'bg-amber-400/15 hover:bg-amber-400/30 border border-amber-400/30 text-amber-200'} font-mono text-[9px] font-bold tactile-btn shrink-0" title="Pin to the STAGE stack - fires with every STACKED beat">
+        <button data-bk-stage="${escapeHtml(key)}" class="px-2 h-6 rounded-full ${pinned ? 'bg-amber-400/85 text-zinc-950' : 'bg-amber-400/15 hover:bg-amber-400/30 border border-amber-400/30 text-amber-200'} font-mono text-[9px] font-bold tactile-btn shrink-0" title="Pin to the STAGE stack - fires with every STACKED beat">
           ${pinned ? '✓' : '+'} STAGE</button>
-        <button data-bk-edit="${escapeHtml(c.name)}" class="w-6 h-6 rounded-full text-zinc-500 hover:text-white flex items-center justify-center tactile-btn shrink-0" title="Live parameter sliders">
+        <button data-bk-edit="${escapeHtml(key)}" class="w-6 h-6 rounded-full text-zinc-500 hover:text-white flex items-center justify-center tactile-btn shrink-0" title="Live parameter sliders">
           <span class="material-symbols-outlined text-[13px]">tune</span></button>
       </div>
       ${isGroup ? `
@@ -321,7 +534,7 @@
             <span class="truncate">${escapeHtml(cueSummary({def: l}))}</span>
           </div>`).join('')}
       </div>` : ''}
-      <div class="hidden px-3 pb-2 pt-1 border-t border-white/[0.05] flex-col gap-1.5" data-bk-sliders="${escapeHtml(c.name)}">
+      <div class="hidden px-3 pb-2 pt-1 border-t border-white/[0.05] flex-col gap-1.5" data-bk-sliders="${escapeHtml(key)}">
         ${sliderRow(c, 'life', 0.02, 2, 0.01, edits.life)}
         ${sliderRow(c, 'size', 0.2, 20, 0.1, edits.size)}
         ${sliderRow(c, 'count', 1, 64, 1, edits.count)}
@@ -332,6 +545,16 @@
     </div>`;
   }
 
+  function bankChipHtml(c) {
+    // (2026.12.19-2) THE PROVENANCE CHIP - which bank the cue came from.
+    // Same fuchsia "from a bank" language the AV drawer's rows use; the
+    // full name rides the title, the pill with the same name filters to it.
+    const nm = String(c.bank || '');
+    if (!nm) return '';
+    const short = nm.length > 14 ? nm.slice(0, 13) + '…' : nm;
+    return `<span class="px-1 py-px rounded bg-fuchsia-400/10 border border-fuchsia-400/20 font-mono text-[8px] text-fuchsia-300/90 shrink-0" title="from the bank '${escapeHtml(nm)}'${c.open ? ' (the open bank)' : ''}">${escapeHtml(short)}</span>`;
+  }
+
   function sliderRow(c, key, lo, hi, step, val) {
     const def = (c.kind === 'group' ? (c.layers || [])[0] : c.def) || {};
     const cur = val != null ? val : (def[key] != null ? def[key] : '');
@@ -340,9 +563,9 @@
       <div class="flex items-center gap-2">
         <span class="font-mono text-[8.5px] text-zinc-500 w-11 shrink-0">${escapeHtml(key)}</span>
         <input type="range" min="${lo}" max="${hi}" step="${step}" value="${cur}"
-          data-bk-slider="${escapeHtml(c.name)}:${escapeHtml(key)}"
+          data-bk-slider="${escapeHtml(cueKey(c))}:${escapeHtml(key)}"
           class="flex-1 h-1 accent-amber-400 cursor-pointer">
-        <span class="font-mono text-[8.5px] text-zinc-400 w-10 text-right shrink-0" data-bk-sval="${escapeHtml(c.name)}:${escapeHtml(key)}">${(+cur).toFixed(2)}</span>
+        <span class="font-mono text-[8.5px] text-zinc-400 w-10 text-right shrink-0" data-bk-sval="${escapeHtml(cueKey(c))}:${escapeHtml(key)}">${(+cur).toFixed(2)}</span>
       </div>`;
   }
 
@@ -360,12 +583,24 @@
   function renderFilterPills(cues) {
     const host = document.getElementById('bank-filter-pills');
     if (!host) return;
-    const prefixes = [];
+    // (2026.12.19-2) ONE PILL PER BANK, derived from the union. The old
+    // name-prefix pills could only ever cover the open bank's cue names;
+    // across a whole kind they collapse into shared prefixes ('sfx_'
+    // everywhere) and cap out at 12. A bank pill isolates ONE bank's cues
+    // and matches the provenance chip on every card, so the filter says
+    // exactly what the list is already labelling. The open bank leads.
+    const openLabel = bankActive() ? bankLabelOf(state.mesh, getActiveProject()) : '';
+    const banks = [];
+    if (openLabel && cues.some(c => c.bank === openLabel)) banks.push(openLabel);
     for (const c of cues) {
-      const pre = c.name.includes('_') ? c.name.split('_')[0] + '_' : '';
-      if (pre && !prefixes.includes(pre)) prefixes.push(pre);
+      if (c.bank && c.bank !== openLabel && !banks.includes(c.bank)) banks.push(c.bank);
     }
-    const all = ['ALL', ...prefixes.slice(0, 12)];
+    // a filter whose pill is gone (a bank renamed away, a payload that
+    // will not read) must never sit as a dead filter
+    if (cues.length && BANK_STATE.filter !== 'ALL' && !banks.includes(BANK_STATE.filter)) {
+      BANK_STATE.filter = 'ALL';
+    }
+    const all = ['ALL', ...banks];
     host.innerHTML = all.map(p => `
       <button data-bk-filter="${escapeHtml(p)}" class="px-2 py-0.5 rounded-full font-mono text-[8.5px] font-bold tactile-btn border ${
         BANK_STATE.filter === p
@@ -379,16 +614,20 @@
   }
 
   function wireCueCards(list, cues) {
-    const byName = Object.fromEntries(cues.map(c => [c.name, c]));
+    // (2026.12.19-2) the wiring is keyed by cueKey (bank AND name): two
+    // banks can share a cue name, and a bare-name lookup would wire the
+    // first bank's card to the second bank's cue. The same key drives the
+    // slider edits map inside bankCuesFromPayload.
+    const byKey = Object.fromEntries(cues.map(c => [cueKey(c), c]));
     list.querySelectorAll('[data-bk-play]').forEach(b =>
       b.addEventListener('click', () => {
-        const c = byName[b.dataset.bkPlay];
-        if (c) { fireCue(c, cueAnchor()); toast('CUE PLAYED', `${c.name} · ${c.shape}`, 'ok'); }
+        const c = byKey[b.dataset.bkPlay];
+        if (c) { fireCue(c, cueAnchor()); toast('CUE PLAYED', `${c.name}${c.bank ? ' · ' + c.bank : ''} · ${c.shape}`, 'ok'); }
       }));
     list.querySelectorAll('[data-bk-loop]').forEach(b => {
       let timer = 0;
       b.addEventListener('click', () => {
-        const c = byName[b.dataset.bkLoop];
+        const c = byKey[b.dataset.bkLoop];
         if (!c) return;
         if (timer) {
           clearInterval(timer); timer = 0;
@@ -405,10 +644,10 @@
     });
     list.querySelectorAll('[data-bk-stage]').forEach(b =>
       b.addEventListener('click', () => {
-        const name = b.dataset.bkStage;
-        const c = byName[name];
+        const key = b.dataset.bkStage;
+        const c = byKey[key];
         if (!c) return;
-        const idx = BANK_STATE.pinned.findIndex(x => x.name === name);
+        const idx = BANK_STATE.pinned.findIndex(x => cueKey(x) === key);
         if (idx >= 0) BANK_STATE.pinned.splice(idx, 1);
         else BANK_STATE.pinned.push(c);
         renderBankTab(); renderStageStack();
@@ -433,10 +672,16 @@
     // canvas, paused when the tab is hidden and emptied when it leaves
     // the DOM. Click fires the real cue.
     list.querySelectorAll('canvas[data-bk-prev]').forEach(cv => {
-      const cue = byName[cv.dataset.bkPrev];
+      const cue = byKey[cv.dataset.bkPrev];
       if (!cue || typeof _vpPreviews === 'undefined' || typeof _vpEmit !== 'function') return;
+      // (2026.12.19-6) a v2 row previews from its SPEC (translated to the
+      // toy's def shape by 84) - a pure-v2 bank no longer previews as a
+      // generic default burst.
+      const def = cue.def
+        || (typeof _vpDefFromSpec === 'function' ? _vpDefFromSpec(cue.spec) : null)
+        || {};
       const sim = { canvas: cv, ctx: cv.getContext('2d'),
-                    def: cue.def || {}, parts: [], t: 0 };
+                    def, parts: [], t: 0 };
       try { _vpEmit(sim, sim.def, 0.016); } catch {}
       _vpPreviews.push(sim);
       cv.addEventListener('click', () => fireCue(cue, cueAnchor()));
@@ -462,8 +707,7 @@
     if (playAll && !playAll._wired) {
       playAll._wired = true;
       playAll.addEventListener('click', () => {
-        const cues = bankCues().filter(c =>
-          BANK_STATE.filter === 'ALL' || c.name.startsWith(BANK_STATE.filter));
+        const cues = transportCues();
         if (!cues.length) {
           // (2026.12.18-2) a silent no-op reads as "doesn't work at all"
           toast('NOTHING TO PLAY', 'No cues in this bank match the filter.', 'warn');
@@ -630,7 +874,7 @@
     const host = document.getElementById('bank-stage-stack');
     if (!host) return;
     host.innerHTML = BANK_STATE.pinned.map(c => `
-      <span class="px-1.5 py-0.5 rounded-full bg-amber-400/15 border border-amber-400/30 font-mono text-[8.5px] font-bold text-amber-200 whitespace-nowrap">${escapeHtml(c.name)}</span>`).join('');
+      <span class="px-1.5 py-0.5 rounded-full bg-amber-400/15 border border-amber-400/30 font-mono text-[8.5px] font-bold text-amber-200 whitespace-nowrap" title="from the bank '${escapeHtml(c.bank || '')}'">${escapeHtml(c.name)}</span>`).join('');
   }
 
   /* ---- the showcase demo ---------------------------------------------- */
@@ -683,8 +927,9 @@
     // clock - each cue at its scheduled beat, LOOP repeats the schedule,
     // the speed slider paces it - through the same fireCue/cueAnchor
     // door the cards use. This is the SFX/VFX "runs individually" floor.
-    const cues = bankCues().filter(c =>
-      BANK_STATE.filter === 'ALL' || c.name.startsWith(BANK_STATE.filter));
+    // (2026.12.19-2) transportCues(): the OPEN bank under the current
+    // pill, exactly the old rule - never the sibling banks' cues.
+    const cues = transportCues();
     if (!cues.length) {
       toast('NOTHING TO PLAY', 'This bank has no cues yet.', 'warn');
       return;
@@ -900,14 +1145,19 @@
         const [kind, name] = b.dataset.avPlay.split(':');
         const defs = (kind === 'fx' ? state.mesh.fx : state.mesh.sfx) || {};
         const def = defs[name];
-        if (!def) { toast('NOT ON THIS ASSET', `${name} is not in the current payload - refresh the stage.`, 'warn'); return; }
+        // (2026.12.19-6) the v2 spec rides the same manifest rows
+        const spec2 = (kind === 'fx' ? state.mesh.fx2 : state.mesh.sfx2) || {};
+        const sp = spec2[name];
+        if (!def && !sp) { toast('NOT ON THIS ASSET', `${name} is not in the current payload - refresh the stage.`, 'warn'); return; }
         if (kind === 'fx') {
           const at = cueAnchor();
-          if (window.VFX) { try { VFX.spawnFx(Object.assign({}, def), at); } catch {} }
-          toast('EFFECT FIRED', `${name} · ${def.kind || ''}`, 'ok');
+          if (sp && window.FX2) { try { FX2.play(sp, at); } catch {} }
+          else if (window.VFX) { try { VFX.spawnFx(Object.assign({}, def), at); } catch {} }
+          toast('EFFECT FIRED', `${name} · ${sp ? 'v2 spec' : (def.kind || '')}`, 'ok');
         } else {
-          if (window.VFX) { try { VFX.playSfxDef(def, 1); } catch {} }
-          toast('CUE PLAYED', `${name} · ${def.voice || ''}`, 'ok');
+          if (sp && window.FX2Cue) { try { FX2Cue.playCue(sp); } catch {} }
+          else if (window.VFX) { try { VFX.playSfxDef(def, 1); } catch {} }
+          toast('CUE PLAYED', `${name} · ${sp ? 'v2 spec' : (def.voice || '')}`, 'ok');
         }
       }));
   };

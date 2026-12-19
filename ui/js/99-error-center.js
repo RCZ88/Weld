@@ -45,7 +45,29 @@
    * =================================================================== */
   const EC_STORE = 'designbridge.errcenter.v1';
   const EC_MAX_HISTORY = 100;
-  const ecState = { entries: [], history: [], muted: false, view: 'live', seq: 0 };
+  /* (2026.12.18-6) TWO FEEDS, NOT ONE. "the model errors from the project
+   * should not be combined with the system errors of parsing or any
+   * external errors that is not related to the model - they're two
+   * different things, it shouldn't be on the same popup." The live view
+   * is split: MODEL (the project's own content - compile errors, replies
+   * that name clips the rig does not have, texture binds that miss every
+   * colour, failing head revisions) and SYSTEM (the studio's plumbing -
+   * a network call that failed, a paste whose JSON never parsed, a
+   * script error). Both feeds run NEWEST ON TOP. */
+  const ecState = { entries: [], history: [], muted: false, view: 'system', seq: 0 };
+
+  /* Classification for callers that do not say: content words make it a
+   * MODEL problem, plumbing words make it SYSTEM - and plumbing wins a
+   * tie, because "network error while saving the asset" is still the
+   * network's fault. Known sites pass kind explicitly. */
+  const EC_SYSTEM_RE = /network|fetch|timeout|econn|refused|unreachable|offline|no server|http 5\d\d|\b50[0-4]\b|\b404\b|parse|json|syntax|unexpected (token|end)|quota|localstorage|clipboard|api |upload|download|script error|promise rejected/i;
+  const EC_MODEL_RE = /compile|revision|asset|clip|socket|bone|slot|mapping|combo|anim|texture|wears|bindings|missing|unknown (clip|socket|bone|texture|effect|cue|voice)|not one of|does not (exist|have|compile)|rejected|did not apply/i;
+  function ecClassify(title, detail) {
+    const s = `${title || ''}\n${detail || ''}`;
+    if (EC_SYSTEM_RE.test(s)) return 'system';
+    if (EC_MODEL_RE.test(s)) return 'model';
+    return 'system';
+  }
 
   (function ecLoad() {
     try {
@@ -55,6 +77,12 @@
         ecState.history = Array.isArray(raw.history) ? raw.history.slice(0, EC_MAX_HISTORY) : [];
         ecState.muted = !!raw.muted;
         ecState.seq = raw.seq || 0;
+        /* the old store predates the split: its 'live' view becomes SYSTEM
+         * and every stored entry is classified once, on load. */
+        ecState.view = (raw.view === 'model' || raw.view === 'history') ? raw.view : 'system';
+        [...ecState.entries, ...ecState.history].forEach(e => {
+          if (e.kind !== 'model' && e.kind !== 'system') e.kind = ecClassify(e.title, e.detail);
+        });
       }
     } catch { /* a broken store is an empty store */ }
   })();
@@ -124,6 +152,10 @@
         <button id="ec-min" class="ec-mini-btn" title="Minimize - the errors stay, the drawer folds away"><span class="material-symbols-outlined text-[12px]">remove</span></button>
       </div>
       <div class="ec-tools">
+        <div class="flex items-center rounded-full bg-black/40 border border-white/10 overflow-hidden shrink-0" title="Two different things: MODEL = the project's own content (compile, validation, mapping). SYSTEM = the studio's plumbing (network, JSON, scripts). Newest on top in both.">
+          <button id="ec-kind-model" class="ec-kind-btn" title="The project's own troubles - compile errors, replies that fail validation, failing head revisions">MODEL <span id="ec-kind-model-n">0</span></button>
+          <button id="ec-kind-system" class="ec-kind-btn" title="External and system errors - network, wrong JSON, script faults. Newest on top">SYSTEM <span id="ec-kind-system-n">0</span></button>
+        </div>
         <input id="ec-search" placeholder="filter…" spellcheck="false"
           class="w-24 bg-black/50 border border-white/[0.1] rounded-full px-2.5 py-1 font-mono text-[9.5px] text-zinc-200 placeholder-zinc-600 focus:outline-none focus:border-white/25 min-w-0"/>
         <button id="ec-view" class="ec-mini-btn" title="Past errors - kept after dismissal">HISTORY</button>
@@ -141,8 +173,14 @@
 
     root.querySelector('#ec-min').addEventListener('click', () => errorCenter.minimize());
     root.querySelector('#ec-view').addEventListener('click', () => {
-      ecState.view = ecState.view === 'live' ? 'history' : 'live';
+      ecState.view = ecState.view === 'history' ? 'system' : 'history';
       errorCenter.paint();
+    });
+    root.querySelector('#ec-kind-model').addEventListener('click', () => {
+      ecState.view = 'model'; errorCenter.paint();
+    });
+    root.querySelector('#ec-kind-system').addEventListener('click', () => {
+      ecState.view = 'system'; errorCenter.paint();
     });
     root.querySelector('#ec-mute').addEventListener('click', () => {
       ecState.muted = !ecState.muted; ecSave(); errorCenter.paint();
@@ -151,11 +189,13 @@
                       : 'The drawer slides open when a new error lands.', 'ok');
     });
     root.querySelector('#ec-clear').addEventListener('click', () => {
-      if (ecState.view === 'live') {
-        ecState.entries.forEach(e => ecToHistory(e));
-        ecState.entries = [];
-      } else {
+      if (ecState.view === 'history') {
         ecState.history = [];
+      } else {
+        ecState.entries
+          .filter(e => e.kind === ecState.view)
+          .forEach(e => ecToHistory(e));
+        ecState.entries = ecState.entries.filter(e => e.kind !== ecState.view);
       }
       ecSave(); errorCenter.paint();
     });
@@ -171,10 +211,27 @@
     return root;
   }
 
+  /* (2026.12.19-2) The arrival counter inside an entry id ("ec42" → 42) -
+   * the tiebreak that keeps same-millisecond landings in true arrival
+   * order when the feeds sort by time. */
+  function ecArrival(e) {
+    return Number(String((e && e.id) || '').replace(/^ec/, '')) || 0;
+  }
+
   function ecVisible() {
     const q = (document.getElementById('ec-search') || {}).value || '';
     const f = q.trim().toLowerCase();
-    const rows = ecState.view === 'live' ? ecState.entries : ecState.history;
+    const rows = ecState.view === 'history' ? ecState.history
+      : ecState.entries.filter(e => e.kind === ecState.view);
+    // (2026.12.19-2) NEWEST ON TOP, as the pills and the sub-line promise:
+    // both live feeds render by when the error LAST fired (a re-fired
+    // twin refreshes its stamp, so it is fresh again), ties broken by
+    // arrival. History is untouched - it unshifts, so it is already
+    // newest-first. The sort runs on the filtered copy; the store itself
+    // keeps arrival order for eviction and persistence.
+    if (ecState.view !== 'history') {
+      rows.sort((a, b) => (b.atTs || 0) - (a.atTs || 0) || ecArrival(b) - ecArrival(a));
+    }
     return f ? rows.filter(e =>
       (`${e.title} ${e.detail} ${e.source}`).toLowerCase().includes(f)) : rows;
   }
@@ -182,6 +239,7 @@
   function ecFormat(e) {
     return [
       'DESIGNBRIDGE ERROR — ' + (e.title || 'unnamed'),
+      'kind: ' + (e.kind === 'model' ? 'MODEL (the project\'s content)' : 'SYSTEM (external / studio plumbing)'),
       'when: ' + (e.at || '') + (e.source ? '    where: ' + e.source : ''),
       (e.detail || '').trim() || '(no detail)',
     ].join('\n');
@@ -196,26 +254,28 @@
     const hasGoto = typeof e.goto === 'function'
       || (e.surfaceId && DB_TAB_OPENERS && DB_TAB_OPENERS[e.surfaceId]);
     const warn = e.tone === 'warn';
+    const isModel = e.kind === 'model';
     return `
       <div class="ec-entry ${warn ? 'ec-entry-warn' : ''}" data-ec-idx="${idx}">
         <div class="flex items-center gap-1.5 min-w-0">
           <span class="material-symbols-outlined text-[13px] ${warn ? 'text-amber-300' : 'text-red-300'} shrink-0">${warn ? 'warning' : 'report'}</span>
+          <span class="ec-kind-chip ${isModel ? 'ec-kind-model' : 'ec-kind-system'}" title="${isModel ? "MODEL - the project's own content" : 'SYSTEM - external / studio plumbing'}">${isModel ? 'MODEL' : 'SYSTEM'}</span>
           <span class="font-mono text-[10.5px] font-bold ${warn ? 'text-amber-200' : 'text-red-200'} truncate flex-1">${escapeHtml(e.title || 'ERROR')}</span>
           <span class="font-mono text-[8.5px] text-zinc-600 shrink-0" title="${escapeHtml(e.at || '')}">${hhmm}</span>
         </div>
         ${e.source ? `<div class="font-mono text-[8.5px] text-violet-300/90 truncate" title="where this error surfaced">⌁ ${escapeHtml(e.source)}</div>` : ''}
         <div class="ec-detail" id="ec-detail-${idx}">${escapeHtml(e.detail || '')}</div>
         <div class="flex items-center gap-1 flex-wrap pt-0.5">
-          <button class="ec-act ec-act-main" data-ec-copy="${idx}" title="Copy the whole error - title, time, source, detail - ready to paste to your AI">
+          <button class="ec-act ec-act-main" data-ec-copy="${idx}" title="Copy the whole error - kind, title, time, source, detail - ready to paste to your AI">
             <span class="material-symbols-outlined text-[11px]">content_copy</span>COPY</button>
           ${hasGoto ? `<button class="ec-act" data-ec-goto="${idx}" title="Reopen the window this error came from">
             <span class="material-symbols-outlined text-[11px]">my_location</span>GO TO SOURCE</button>` : ''}
           ${typeof e.fixPaste === 'function' ? `<button class="ec-act" data-ec-fix="${idx}" title="Open the paste door for this round - put the corrected response here">
             <span class="material-symbols-outlined text-[11px]">content_paste</span>PASTE A FIX</button>` : ''}
           <div class="flex-1"></div>
-          ${ecState.view === 'live'
-            ? `<button class="ec-act" data-ec-dismiss="${idx}" title="Move to history - it stays searchable there">DISMISS</button>`
-            : `<button class="ec-act" data-ec-del="${idx}" title="Delete from history">DELETE</button>`}
+          ${ecState.view === 'history'
+            ? `<button class="ec-act" data-ec-del="${idx}" title="Delete from history">DELETE</button>`
+            : `<button class="ec-act" data-ec-dismiss="${idx}" title="Move to history - it stays searchable there">DISMISS</button>`}
         </div>
       </div>`;
   }
@@ -235,12 +295,61 @@
     } catch { return null; }
   }
 
+  /** (2026.12.19-2) When a census asset's head revision landed - joined
+   *  from the client's own project objects, because the /api/errors
+   *  census carries no timestamps. 0 when the asset is unknown to the
+   *  client or its commit is unstamped (an old store). */
+  function ecHeadAt(assetId) {
+    try {
+      const p = (state.projects || {})[assetId];
+      const cs = (p && p.commits) || [];
+      const c = cs.find(x => x.id === p.headCommitId) || cs[0];
+      const t = c && (c.createdAt || c.at);
+      return t ? (Date.parse(t) || 0) : 0;
+    } catch { return 0; }
+  }
+
+  /** (2026.12.20-7) The STRUCTURED diagnostic rows off the head commit:
+   * `c.params.diagnostics` - {system: [{line, code, message, fix}],
+   * syntax: [...]} - persisted at compile time. Rendered as exact
+   * `line N: [CODE] message` rows, channel-tagged, with the fix indented
+   * under each. Falls back to the old /error/i report scrape only for
+   * commits that predate the structured rows. A FAILING revision can
+   * no longer show "the count with no explanation". */
+  function ecCommitDiagLines(c) {
+    const rows = [];
+    try {
+      const diag = (c && c.params && c.params.diagnostics) || {};
+      for (const d of (diag.syntax || []))
+        rows.push(`line ${d.line || 0}: [${d.code || 'SYNTAX'}] ${d.message || ''}` + (d.fix ? `\n           fix: ${d.fix}` : ''));
+      for (const d of (diag.system || []))
+        rows.push(`line ${d.line || 0}: [${d.code || 'SYSTEM'}] ${d.message || ''}` + (d.fix ? `\n           fix: ${d.fix}` : ''));
+    } catch { /* no params at all - the scrape below is the fallback */ }
+    if (rows.length) return rows.slice(0, 12);
+    return String((c && c.report) || '').split('\n')
+      .filter(l => /error/i.test(l)).slice(0, 5);
+  }
+
   function ecScopedSectionsHtml() {
     let html = '';
     /* --- LIBRARY: failing head revisions, per folder, fixable ------- */
     const lib = (typeof ERRS !== 'undefined' && ERRS && ERRS.total > 0) ? ERRS : null;
     if (lib) {
-      const folderRows = (lib.folders || []).slice(0, 8).map(f => `
+      /* (2026.12.19-2) NEWEST FIRST HERE TOO: a failing head revision is
+       * a commit, and commits are stamped - the freshest break leads its
+       * section. The stamp is joined per asset (ecHeadAt); an unstamped
+       * row keeps census order, after the stamped ones. Folder rows
+       * inherit the newest stamp among their member assets. */
+      const assets = (lib.assets || []).map((a, i) => ({ a, i, t: ecHeadAt(a.id) }))
+        .sort((x, y) => (y.t - x.t) || (x.i - y.i));
+      const fAt = {};
+      assets.forEach(r => {
+        const k = r.a.folder || '(unfiled)';
+        fAt[k] = Math.max(fAt[k] || 0, r.t);
+      });
+      const folders = (lib.folders || []).map((f, i) => ({ f, i, t: fAt[f.folder] || 0 }))
+        .sort((x, y) => (y.t - x.t) || (x.i - y.i));
+      const folderRows = folders.slice(0, 8).map(({ f }) => `
         <div class="flex items-center gap-2 px-2 py-1 rounded-lg bg-black/30 border border-white/[0.05] min-w-0">
           <span class="material-symbols-outlined text-[11px] text-zinc-500 shrink-0">folder</span>
           <span class="font-mono text-[9px] text-zinc-300 truncate flex-1" title="${escapeHtml(f.folder)}">${escapeHtml(f.folder)}</span>
@@ -248,7 +357,7 @@
           <span class="font-mono text-[9px] font-bold text-red-300 shrink-0">${f.errors} err</span>
           <button data-ec-fixfolder="${escapeHtml(f.folder === '(unfiled)' ? '' : f.folder)}" class="ec-act" title="One repair prompt for every broken asset in this folder">FIX FOLDER</button>
         </div>`).join('');
-      const assetRows = (lib.assets || []).slice(0, 10).map(a => `
+      const assetRows = assets.slice(0, 10).map(({ a }) => `
         <div class="flex items-center gap-2 px-2 py-1 rounded-lg bg-black/20 border border-white/[0.04] min-w-0">
           <button data-ec-errs-open="${escapeHtml(a.id)}" class="font-mono text-[9px] text-zinc-200 hover:text-white truncate flex-1 text-left tactile-btn" title="Open this asset where its report lives">${escapeHtml(a.name)}</button>
           <span class="font-mono text-[8px] text-zinc-600 shrink-0">${escapeHtml(a.folder || 'unfiled')} · ${escapeHtml(a.track)}</span>
@@ -272,8 +381,7 @@
     /* --- THIS ASSET: the open asset's own compile problems ---------- */
     const c = ecActiveCommit();
     if (c && c.errors) {
-      const lines = String(c.report || '').split('\n')
-        .filter(l => /error/i.test(l)).slice(0, 5);
+      const lines = ecCommitDiagLines(c);
       const p = getActiveProject();
       html += `
         <div class="ec-scope-sec">
@@ -318,7 +426,7 @@
     if (ac) ac.addEventListener('click', async () => {
       const c = ecActiveCommit();
       if (!c) return;
-      const lines = String(c.report || '').split('\n').filter(l => /error/i.test(l));
+      const lines = ecCommitDiagLines(c);
       try {
         await copyTextRobust([
           `DESIGNBRIDGE STUDIO - the open asset's compile problems (${c.errors} error(s)):`,
@@ -341,51 +449,65 @@
     const view = root.querySelector('#ec-view');
     const mute = root.querySelector('#ec-mute');
     const sub = root.querySelector('#ec-sub');
-    if (view) view.textContent = ecState.view === 'live' ? 'HISTORY' : 'LIVE';
+    const nModel = ecState.entries.filter(e => e.kind === 'model').length;
+    const nSystem = ecState.entries.filter(e => e.kind === 'system').length;
+    if (view) view.textContent = ecState.view === 'history' ? 'LIVE' : 'HISTORY';
     if (mute) {
       mute.textContent = ecState.muted ? 'MUTED' : 'MUTE';
       mute.classList.toggle('ec-mini-on', ecState.muted);
     }
-    if (sub) sub.textContent = ecState.view === 'live'
-      ? `${ecState.entries.length} live · errors stay here until you dismiss them`
-      : `${ecState.history.length} past error(s) · kept for reference`;
+    // (2026.12.18-6) the kind pills carry their own counts - the number
+    // of MODEL and SYSTEM entries waiting - and light up for the feed
+    // that is on.
+    ['model', 'system'].forEach(k => {
+      const btn = root.querySelector('#ec-kind-' + k);
+      if (!btn) return;
+      const on = ecState.view === k;
+      btn.classList.toggle('ec-kind-on', on);
+      const n = root.querySelector('#ec-kind-' + k + '-n');
+      if (n) n.textContent = String(k === 'model' ? nModel : nSystem);
+    });
+    if (sub) sub.textContent = ecState.view === 'history'
+      ? `${ecState.history.length} past error(s) · kept for reference`
+      : ecState.view === 'model'
+        ? `${nModel} model error(s) · the project's own content · newest on top`
+        : `${nSystem} system error(s) · external & studio plumbing · newest on top`;
     const lc = root.querySelector('#ec-live-count');
-    if (lc) lc.textContent = ecState.view === 'live'
-      ? `${ecState.entries.length} LIVE` : `${ecState.history.length} KEPT`;
+    if (lc) lc.textContent = ecState.view === 'history'
+      ? `${ecState.history.length} KEPT`
+      : `${ecState.view === 'model' ? nModel : nSystem} LIVE`;
     const rows = ecVisible();
-    // (2026.12.17-4) THE SCOPED SECTIONS, above the runtime journal -
-    // "the project error needs to be put at the project stuff and so
-    // on": LIBRARY (failing head revisions, per folder and per asset,
-    // with the fix rounds) and THIS ASSET (the open asset's own compile
-    // problems, with the copy door). Live view only - HISTORY is the
-    // runtime journal's own past.
-    const sections = ecState.view === 'live' ? (ecScopedSectionsHtml() || '') : '';
+    // (2026.12.17-4) THE SCOPED SECTIONS... (2026.12.18-6) they are
+    // MODEL-feed furniture now: LIBRARY and THIS ASSET are the project's
+    // own troubles, so they open with the MODEL pill and never share a
+    // page with a network error again.
+    const sections = ecState.view === 'model' ? (ecScopedSectionsHtml() || '') : '';
     body.innerHTML = sections + (rows.length
-      ? rows.map((e, i) => ecEntryHtml(e, ecState.entries.indexOf(e) >= 0 && ecState.view === 'live'
-          ? ecState.entries.indexOf(e) : i)).join('')
+      ? rows.map((e, i) => ecEntryHtml(e, ecState.view === 'history'
+          ? ecState.history.indexOf(e) : ecState.entries.indexOf(e))).join('')
       : (sections ? '' : `<div class="ec-empty">
            <span class="material-symbols-outlined text-[20px] text-zinc-700">verified</span>
-           <div class="font-mono text-[10px] text-zinc-500">${ecState.view === 'live' ? 'No live errors. Everything dismissed is in HISTORY.' : 'Nothing in the history yet.'}</div>
+           <div class="font-mono text-[10px] text-zinc-500">${ecState.view === 'history' ? 'Nothing in the history yet.' : ecState.view === 'model' ? 'No model errors - the project compiles, its replies validate. System errors live on the SYSTEM pill.' : 'No system errors. The project\'s own troubles live on the MODEL pill.'}</div>
          </div>`));
     ecWireScopedSections();
     body.querySelectorAll('[data-ec-copy]').forEach(b => b.addEventListener('click', async () => {
-      const e = ecState.view === 'live' ? ecState.entries[Number(b.dataset.ecCopy)]
-                                        : ecState.history[Number(b.dataset.ecCopy)];
+      const e = ecState.view === 'history' ? ecState.history[Number(b.dataset.ecCopy)]
+                                        : ecState.entries[Number(b.dataset.ecCopy)];
       if (!e) return;
       try {
         await copyTextRobust(ecFormat(e));
-        copyResultToast('clipboard', 'ERROR COPIED', 'Title, time, source and detail - paste it to your AI.');
+        copyResultToast('clipboard', 'ERROR COPIED', 'Kind, title, time, source and detail - paste it to your AI.');
       } catch (err) { toast('COPY FAILED', err.message, 'err'); }
     }));
     body.querySelectorAll('[data-ec-goto]').forEach(b => b.addEventListener('click', () => {
-      const e = ecState.view === 'live' ? ecState.entries[Number(b.dataset.ecGoto)]
-                                        : ecState.history[Number(b.dataset.ecGoto)];
+      const e = ecState.view === 'history' ? ecState.history[Number(b.dataset.ecGoto)]
+                                        : ecState.entries[Number(b.dataset.ecGoto)];
       if (!e) return;
       ecGoTo(e);
     }));
     body.querySelectorAll('[data-ec-fix]').forEach(b => b.addEventListener('click', () => {
-      const e = ecState.view === 'live' ? ecState.entries[Number(b.dataset.ecFix)]
-                                        : ecState.history[Number(b.dataset.ecFix)];
+      const e = ecState.view === 'history' ? ecState.history[Number(b.dataset.ecFix)]
+                                        : ecState.entries[Number(b.dataset.ecFix)];
       if (e && typeof e.fixPaste === 'function') {
         try { e.fixPaste(); } catch (err) { toast('PASTE DOOR FAILED', err.message, 'err'); }
       }
@@ -423,18 +545,21 @@
   function ecPaintBadge() {
     const pill = document.getElementById('error-center-btn');
     if (!pill) return;
-    // (2026.12.17-4) ONE COUNT, EVERY SCOPE: runtime entries (live, this
-    // file) + the library's failing head revisions (ERRS census). The
-    // title breaks the number down so the pill never has to.
+    // ONE COUNT, EVERY SCOPE: runtime entries (live, this file, split
+    // MODEL / SYSTEM) + the library's failing head revisions (ERRS
+    // census). The title breaks the number down so the pill never has
+    // to - by feed, because the feeds are different things now.
     const lib = (typeof ERRS !== 'undefined' && ERRS && ERRS.total > 0) ? ERRS.total : 0;
-    const n = ecState.entries.length + lib;
+    const nModel = ecState.entries.filter(e => e.kind === 'model').length;
+    const nSystem = ecState.entries.filter(e => e.kind === 'system').length;
+    const n = nModel + nSystem + lib;
     pill.classList.toggle('hidden', n === 0);
     pill.classList.toggle('flex', n > 0);
     const c = document.getElementById('error-center-count');
     if (c) c.textContent = String(n);
     pill.title = n === 0
-      ? 'ERRORS — every scope, one drawer: runtime failures, failing head revisions (the library), and the open asset\'s compile problems.'
-      : `${n} error(s) — ${ecState.entries.length} runtime · ${lib} library. Click: every scope, every fix door.`;
+      ? 'ERRORS — two feeds, one drawer: MODEL (the project\'s own content) and SYSTEM (network, JSON, script faults).'
+      : `${n} error(s) — ${nModel} model · ${nSystem} system · ${lib} library. Click: both feeds, every fix door.`;
     pill.className = pill.className
       .replace(/bg-(red|white)\/\[?\.?[0-9]+\]?/, n > 0 ? 'bg-red-500/15' : 'bg-white/[0.06]')
       .replace(/text-(red|zinc)-[0-9]+/, n > 0 ? 'text-red-200' : 'text-zinc-300')

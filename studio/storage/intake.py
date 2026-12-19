@@ -26,7 +26,8 @@ from urllib.parse import unquote, urlparse
 from studio.dsl import (TRACK_KINDS, detect_kind_from_source, document_name,
                         clean_dsl_text,
                         normalize_folder, parse_ai_signature, parse_asset_notes,
-                        split_documents)
+                        split_documents, split_documents_audited,
+                        split_typed_blocks)
 from studio.util import now_iso
 
 
@@ -517,11 +518,28 @@ class IntakeMixin:
         target = (payload.get("projectId") or "").strip()
         note = (payload.get("note") or "").strip()
 
-        docs = split_documents(text)
+        # (2026.12.19-5) THE AUDITED, TYPED SPLIT. The splitter reports its
+        # OWN failures beside the documents (systemDiagnostics, the studio's
+        # channel), and every document now arrives carrying its own TYPE
+        # and declared ID from its own first line - a vfxbank is filed as
+        # a vfxbank, never "a model" because a generic reader guessed.
+        blocks, system_diags = split_typed_blocks(text)
+        docs = [b["body"] for b in blocks]
+        block_types = {pos: (b.get("type") or "") for pos, b in enumerate(blocks)}
+        # (2026.12.20-7) REJECTED HEADERS (`prop`/`props`): the block is
+        # recovered for the receipt but NOTHING is filed - the row says
+        # exactly why, in the error text, so the round can be re-pasted with
+        # `model`/`design` headers. Never a silent skip. `heads` carries
+        # the ORIGINAL header word (before the cleaner can strip it) so the
+        # refusal names what the model actually wrote.
+        block_rejects = {pos: (b.get("reject") or "") for pos, b in enumerate(blocks)}
+        block_heads = {pos: (b.get("head") or "") for pos, b in enumerate(blocks)}
         if not docs:
             raise ValueError(
                 "No design documents found in that text. A document starts with "
-                "`model`, `design` or `texture`, ideally inside a fenced block."
+                "`model`, `design`, `texture`, `structure` or `flora` (a bank "
+                "opens with `soundbank`/`vfxbank`), ideally inside a fenced "
+                "block."
             )
         # KEEP ONLY THE DSL. A pasted .txt round carries the AI's chatter -
         # "Here are the 4 models", "1. tower - the keep", "Batch count: 4" -
@@ -532,12 +550,21 @@ class IntakeMixin:
         clean_mode = str(payload.get("clean", "true")).strip().lower() \
             not in ("false", "0", "no", "off")
         cleaned_lines = 0
+        # (2026.12.19) PER-DOCUMENT dropped counts, so the receipt can say
+        # WHICH document lost lines - one aggregate for the whole paste hid
+        # a flora document stripped to its skeleton behind three chatter
+        # lines dropped off a model. Keyed on the paste position; the sort
+        # below carries the position along so the count follows its own
+        # document into the result rows.
+        dropped_by_pos = {}
         if clean_mode:
             cleaned_docs = []
-            for d in docs:
+            for pos, d in enumerate(docs):
                 c, n = clean_dsl_text(d)
                 cleaned_lines += n
                 cleaned_docs.append(c if c.strip() else d)
+                if c.strip():
+                    dropped_by_pos[pos] = n
             docs = cleaned_docs
         # The AI's own commentary: the one-line summary under each
         # '## <asset>' header, the deviations, and - when it signs its
@@ -591,6 +618,12 @@ class IntakeMixin:
         # "versions" mode keeps its paste order semantics per asset.
         dsl_docs.sort(key=lambda pd: (_CLASS_ORDER.get(_dk(pd[1]) or "model", 2), pd[0]))
         docs = [d for _pos, d in dsl_docs]
+        doc_cleaned = [dropped_by_pos.get(_pos, 0) for _pos, _d in dsl_docs]
+        # the block's own declared type, following its document through the
+        # dependency sort so the receipt row says what the reply really held
+        doc_types = [block_types.get(_pos, "") or "" for _pos, _d in dsl_docs]
+        doc_rejects = [block_rejects.get(_pos, "") or "" for _pos, _d in dsl_docs]
+        doc_heads = [block_heads.get(_pos, "") or "" for _pos, _d in dsl_docs]
 
         with self._connect() as conn:
             rows = conn.execute("SELECT id, name FROM projects").fetchall()
@@ -602,13 +635,16 @@ class IntakeMixin:
         # ---- the ask gate: no decision, no write --------------------------
         # Collisions an explicit decision (or an explicit dup policy) does not
         # cover stop the whole intake. Better one more click than a replaced
-        # asset nobody asked about.
+        # asset nobody asked about. A REJECTED document never asks: it is not
+        # going to be written, so it cannot collide.
         if mode == "auto" and dup == "ask":
             collisions = []
             for i, doc in enumerate(docs, 1):
                 name = document_name(doc)
                 if doc.strip().startswith("{"):
                     continue      # (2026.12.16-7) a slotmap JSON binds, it never collides
+                if i - 1 < len(doc_rejects) and doc_rejects[i - 1]:
+                    continue      # rejected headers never reach the write
                 pid = by_name.get(name, "")
                 if not pid:
                     continue
@@ -675,7 +711,8 @@ class IntakeMixin:
         # per-document try inside the loop keeps every failure local, so the
         # flag is always cleared by the reset after the loop.
         self._journal_suppress = True
-        for i, doc in enumerate(docs, 1):
+        for i, (doc, doc_dropped, doc_type, doc_reject, doc_head) in enumerate(
+                zip(docs, doc_cleaned, doc_types, doc_rejects, doc_heads), 1):
             name = document_name(doc)
             # The job's heartbeat: which document, how far in. The UI shows
             # this as "3 / 12 · tower_keep" while the batch compiles.
@@ -684,7 +721,24 @@ class IntakeMixin:
                     progress(i - 1, len(docs), name or f"document {i}")
                 except Exception:
                     pass
-            kind = detect_kind_from_source(doc) or "model"
+            kind = doc_type or detect_kind_from_source(doc) or "model"
+            # (2026.12.20-7) A REJECTED HEADER never files: the row is the
+            # explicit error the operator asked for, and the reply can be
+            # fixed and re-pasted. This is the loud end of the strict
+            # keyword law - the opposite of the silent drop it replaces.
+            if doc_reject:
+                _head = doc.strip().splitlines() or [""]
+                head_word = doc_head or (_head[0].split()[0] if _head[0].split() else "")
+                results.append({
+                    "index": i, "name": name or head_word or f"document {i}",
+                    "projectId": "", "kind": kind, "blockType": doc_type,
+                    "route": "rejected", "tag": "", "status": "FAIL",
+                    "errors": 1,
+                    "error": f"rejected: the document opens with "
+                             f"'{head_word}' - not a valid keyword. {doc_reject}",
+                    "cleanedLines": doc_dropped,
+                })
+                continue
             # The model's own one-liner for THIS asset beats every generic
             # label: it is what the revision history should say. The key is
             # the document's own name (the contract's '## <asset name>');
@@ -721,6 +775,7 @@ class IntakeMixin:
                                 "index": i, "name": name, "projectId": "", "kind": kind,
                                 "route": "skipped", "tag": "", "status": "SKIP",
                                 "errors": 0, "error": "skipped by duplicate choice",
+                                "cleanedLines": doc_dropped,
                             })
                             continue
                         elif how == "replace":
@@ -740,10 +795,11 @@ class IntakeMixin:
                                 signed_pids.append(pid)
                             results.append({
                                 "index": i, "name": name or pid, "projectId": pid,
-                                "kind": kind, "route": "replace",
+                                "kind": kind, "blockType": doc_type,
+                                "route": "replace",
                                 "tag": rep["tag"], "status": rep["status"],
                                 "errors": rep["errors"], "error": "",
-                                "prevHead": _prev,
+                                "prevHead": _prev, "cleanedLines": doc_dropped,
                             })
                             continue
                         # how == "version" (or the ask gate already returned)
@@ -785,15 +841,19 @@ class IntakeMixin:
                             (pid,)).fetchone()
                 results.append({
                     "index": i, "name": name or pid, "projectId": pid, "kind": kind,
+                    "blockType": doc_type,
                     "route": route, "tag": c["tag"] if c else "",
                     "status": c["status"] if c else "FAIL",
                     "errors": c["errors"] if c else 1, "error": "",
                     "commitId": c["id"] if c else "",
+                    "cleanedLines": doc_dropped,
                 })
             except Exception as exc:
                 results.append({
                     "index": i, "name": name or f"document {i}", "projectId": "", "kind": kind,
+                    "blockType": doc_type,
                     "route": "skipped", "tag": "", "status": "FAIL", "errors": 1, "error": str(exc),
+                    "cleanedLines": doc_dropped,
                 })
 
         # ONE action, ONE undo step - the composite entry. The flag reset
@@ -878,6 +938,17 @@ class IntakeMixin:
         boot["typeCounts"] = _tc
         boot["batchFolder"] = folder if batch_id else ""
         boot["cleanedLines"] = cleaned_lines
+        # (2026.12.19-4) The studio's own handling of this reply, in its own
+        # channel: [channel, line, message, fix, code]. The UI badge shows
+        # these separately from any compile errors, and the receipt names
+        # them so "4 of 6 documents arrived" can never masquerade as "the
+        # compile failed".
+        if system_diags:
+            boot["systemDiagnostics"] = system_diags
+            boot["message"] = (boot.get("message") or "") + (
+                f" [system: {len(system_diags)} handling note(s) - "
+                + "; ".join(d[2][:90] for d in system_diags)
+                + "]")
         if ai_sig:
             boot["signature"] = ai_sig
         if progress:

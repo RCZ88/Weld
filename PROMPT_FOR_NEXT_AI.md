@@ -2,7 +2,7 @@
 
 > This is the handoff prompt for any AI session that picks the project up
 > next. Paste this whole file as your first message. It describes what the
-> system IS right now (build `2026.12.15-4`), what was just verified by
+> system IS right now (build `2026.12.20-7`), what was just verified by
 > actually driving the app, and the rules that must never be broken.
 
 ## WHO YOU ARE IN THIS PROJECT
@@ -11,8 +11,8 @@ You are the design half of a two-part CAD pipeline called **STRATA
 DesignBridge Studio**. The human is a RELAY, not an operator: you decide,
 they copy your JSON between chats and the studio. Therefore every studio
 capability must remain a JSON op the AI can plan for (format
-`strata.plan.v2`), every read op returns full data in the report, and every
-stop is a copy-ready page. That architecture is LAW — see APP_STATE_SPEC.md
+`strata.plan.v2`), every read op returns full data in the report, and
+every stop is a copy-ready page. That architecture is LAW — see APP_STATE_SPEC.md
 §2.
 
 ## WHAT THE SYSTEM IS (one paragraph)
@@ -23,17 +23,154 @@ The AI writes small declarative text documents (never geometry);
 WAVs); every compile returns a plain-text report that is the AI's eyes.
 `florabridge.py` compiles flora (trees/plants) as connected organic geometry;
 `studio/soundbank.py` compiles SOUND BANKS and `studio/vfxbank.py` compiles
-VFX BANKS as their own asset tracks. Studio (`studio_server.py`,
-stdlib-only Python 3 + `ui/` JS chain, no build step, no npm) is the
-operator's cockpit: library, prompt engineering, batch rounds, a block
-world builder with a lighting rig, scene timelines, and the Run-a-Plan
-protocol. Start it with:
+VFX BANKS as their own asset tracks; `studio/vfx2.py` compiles the v2
+bank grammar (effect/emit/spawn/age/field/render/light/at/on and
+cue/layer/osc/env/filter/lfo/mod) with compile-time budgets and
+deterministic telemetry. Studio (`studio_server.py`, stdlib-only Python 3
++ the `ui/` JS chain, no build step, no npm) is the operator's cockpit:
+library, prompt engineering, batch rounds, a block world builder with a
+lighting rig, scene timelines, and the Run-a-Plan protocol. Start it with:
 
 ```
 python3 studio_server.py --port 8765 --workspace ./workspace
 ```
 
-## THE CURRENT BUILD: 2026.12.15-4 — the creator's round
+## THE CURRENT BUILD: 2026.12.20-7 — the asset pipeline, whole
+
+The operator's audit of the STRATA signature-weapons batch found SIX
+failure areas, all reproduced on the real reply before fixing:
+a `prop`-keyword weapons round silently mis-filed (strict 7 keywords now;
+`prop`/`props` and `<<<DESIGN>>>` wrappers refuse LOUDLY with receipt
+rows), a naive `key=value` regex caused 97 of the bank's 98 errors
+(parenthesis-aware lexer now: curves with internal spaces, chained
+`dir=cone=N`, multi-clause `field` lines keep vortex/attract strengths
+distinct), FAIL revisions exported as "(carries no error lines)"
+(structured {line, code, message, fix} diagnostics now persist on every
+commit and ride the repair prompt; FAIL+count>0 with empty rows is
+impossible), the report disagreed with the validator and cut off at
+effect #31 (the report now states its verdict, carries the error
+sections, prints all effects with one-line filmstrip frames at
+t=0.03/0.08, and no cap truncates it), the Dam Keeper armor palette was
+locked onto weapon VFX (palettes are KIND- and FOLDER-scoped with
+`palette applies to:` / `palette off for:` / `VFX PALETTE:` markers;
+innermost palette wins), and the viewport refused failing banks while
+rendering every particle as the same glow (a failing bank now ships a
+PARTIAL payload so its parsed effects render; the FX2 engine draws a
+procedural atlas - muzzle flares, noise smoke/steam, embers, sparks,
+shards, rings, REAL 16-frame flipbooks - plus instanced 3D debris, at
+16 stage units per metre; missing showcase models/sockets/sheets/fired
+names are NAMED warnings with safe fallbacks). Also new: a GLOBAL AUDIO
+MUTE (one master gain node, every producer routed through it), the TAB
+STRIP + window positions + per-window state snapshots persist to
+`ui_state.json` in the workspace through `/api/ui/state` (they survive
+reloads AND version changes - the build-stamp reset no longer wipes
+them), the workbench compile door refuses multi-document pastes with
+the exact document list, and batch prompts carry per-kind budgets + a
+LANGUAGE FENCE so mixed-kind selections never merge grammars.
+
+Verify with: `python3 checks/verify_v45_pipeline.py` (82 checks on the
+real reply), `checks/verify_v44_fx_render.py` (80), and the standing
+loop (`verify_all.py <port>`, `ledger/checker.py`,
+`tools/patch_tailwind_fallback.py --check`). Evidence:
+`download/round_2026_12_20_7_pipeline/`. Full round story: `CHANGELOG.md`
+§2026.12.20-7.
+
+## THE PREVIOUS BUILD: 2026.12.19-6 — the FX are the display
+
+The operator's audit of the v2 FX round: the grammar compiled and the
+evaluator measured, but the SPECS NEVER LEFT THE SERVER — a pure-v2 bank
+arrived at the browser as an EMPTY effect list, the stage fell back
+ to
+its decorative emitter sculpture ("that stupid circle pyramid"), effects
+only ever fired on button clicks, and a pure-v2 soundbank read as
+silent. All four fixed in one round (CHANGELOG.md §2026.12.19-6):
+
+- `studio/vfx2.py`: `spec_json()`/`cue_json()` serialize the whole v2
+  recipe JSON-safe (emits/shapes/windows/bursts, spawn ranges + dir
+  modes, age curves + color ramps, all fields, render kinds, light,
+  at/on fires; cue layers osc/env/filter/lfo/pan, mods, at-actions,
+  variance, bus).
+- `/api/mesh` on a bank lists BOTH generations per row (`gen:'v2'` with
+  `spec`, `gen:'v1'` with the resolved def); a MODEL payload merges
+  `fx2`/`sfx2` (name → spec) from every workspace bank and event
+  `fx=`/`sfx=` resolves through them FIRST. v2 names also register in
+  the v1 library index (stub defs marked `v2: true`) so model events
+  compile.
+- `ui/js/113-fx2-engine.js` (new): `FX2` renders EVERY effect statement
+  (shapes, rate windows with tracks, bursts, spawn ranges, age curves,
+  all fields incl. ground collide, sprite + trail render kinds, real
+  PointLight with flicker, at/on child fires cross-bank, loop/seed);
+  `FX2Cue` synthesises v2 cues (osc/noise, AHDSR, filters, LFOs, pan/
+  spread, variance, buses with ducking) through the shared StudioAudio.
+- `ui/js/114-fx-showcase.js` (new): THE STAGE SHOWCASE — every vfx
+  bank's effects fire on the stage in rotation (open bank first) with
+  one soundbank cue per fire, on EVERY asset type; HUD chip bottom-left
+  with pause/next; persists as `fxShowcaseOn`; the stage FX/SFX toggles
+  gate it.
+- The emitter sculpture is RETIRED (`buildVfxEmitter` is now a small
+  anchor pad the effects land on; the sfx waveform totem stays — it is
+  an honest level meter). One FX toggle gates both engines; `clearStage`
+  clears both; the bank tab lists/previews/fires v2 rows through FX2.
+- Proof: `checks/verify_v44_fx_render.py` (80 checks) + regressions
+  (v38 63, v36 65, v37 54, prompt ops, geometry policy, split blocks)
+  + a DRIVEN browser self-test (fresh workspace, v2 banks + model; pad
+  with live particles and dynamic light, model event door firing the v2
+  recipe, bank tab cards firing, audio running, zero page errors; a
+  vision-model read of the capture confirms visible sparks — see
+  `download/round_2026_12_19_6_fx_render/`).
+
+## THE OPEN ROUND (next session's first job): strata.plan.v2 / report.v2
+
+`studio/readops.py` (the shared read contract: view=names|summary|meta|
+full, fields allowlist, limit/offset/next, max_chars, severity/issue_code
+filters) and `studio/strict.py` (the strict audit: socket-space, ground
+y<0, track mismatch, name drift, failing-bank references, empty-body,
+clip vocabulary) are IN THE TREE AND STILL INERT — nothing imports them
+yet. The plan.v2 upgrade round wires them into the runbook, the
+validator and the prompt builders: hard `task_scope` fences (no
+whole-library dumps on focused tasks), `barrier` steps (relay/ask_human
+pause the plan cleanly, no downstream mutating steps before the human
+answers), surgical edit ops (the AI stops rewriting whole documents),
+`expectedRev`/idempotency (no `_2` copies, no double bumps), deps/
+where_used in reports, scoped prompt injection. The operator's bar for
+that round: "IMPROVE THE PROMPTS AND THE SYSTEM and then test it
+yourself and see if it's confusing to use or not. ONLY STOP WHEN IT'S
+SUPER CLEAR FOR AN AI TO USE IT."
+
+## THE PREVIOUS BUILD: 2026.12.19-5 — typed multi-block splitting
+
+The operator's audit of the parsing/splitting agent, on a reply holding
+4 `model` definitions + 1 `vfxbank` + 1 `soundbank`: the legacy splitter
+filed only the fenced banks, labelled the vfxbank "first model" and the
+soundbank "SECOND MODEL"; and the intake cleaner silently stripped every
+v2 bank statement inside the banks it did recover (`effect/emit/spawn/
+age/field/render/at/track` and `cue/osc/filter/env/lfo/mod` deleted;
+`vfxbank/showcase/note/light/layer/key` orphaned). 19-4 fixed the dropped
+sentinels; 19-5 finishes the class:
+
+- `studio/dsl.py: split_typed_blocks()` is the new core. Every recovered
+  span AND the bare text are cut on top-level declarations, so N
+  documents in one fence become N documents - each carrying `type`,
+  declared `id`, verbatim `body`, `start`, `how`. Bank bodies ride
+  VERBATIM through the cleaner (`clean_dsl_text` never touches a
+  vfx/sfx document); `_carve_bare_source` is kind-aware (indented lines
+  are children, never prose); `sfx`/`fx`/`vfx` only open a bank when
+  nothing is open, so a model's own sfx lines never split it.
+- `studio/storage/intake.py` files from the typed blocks; every receipt
+  row carries `blockType`.
+- Proof: `checks/test_split_typed_blocks.py` (5 cases), the real intake
+  and the live HTTP door on the operator's uploaded reply - 6/6 filed,
+  banks verbatim (21/21, 16/16 lines), all PASS. Suites re-run: v38 63,
+  v36 65, v37 54, prompt ops, geometry policy, filing options.
+- LANDED INERT, WIRED NEXT ROUND: `studio/readops.py` (the shared read
+  contract view/fields/limit/offset/next/max_chars + the hard task_scope
+  fence) and `studio/strict.py` (socket-space, ground y<0, track
+  mismatch, name drift, failing-bank references, empty-body, clip
+  vocabulary). The plan.v2 upgrade (task_scope enforcement, barrier
+  relay, surgical ops, deps/where_used, scoped prompt injection) is the
+  open round that wires them.
+
+## THE PREVIOUS BUILD: 2026.12.15-4 — the creator's round
 
 The operator's round report (full detail in CHANGELOG.md §2026.12.15-4;
 the creator-experience audit with the ranked next rocks is

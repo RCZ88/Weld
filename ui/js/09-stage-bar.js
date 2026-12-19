@@ -402,9 +402,20 @@
     }
     const vfxActive = !!(window.VFX && VFX.active);
     if (window.VFX) { try { VFX.tick(dt); } catch {} }
+    // (2026.12.19-6) THE V2 ENGINE + THE STAGE SHOWCASE tick on the same
+    // loop: FX2 renders every strata.vfx.v2 statement, the showcase fires
+    // ALL vfx + ALL sfx on every asset type. Both count as activity so
+    // the idle throttle never freezes a live stage.
+    let showcaseMoved = 0;
+    if (window.FX2) { try { FX2.tick(dt); } catch {} }
+    if (window.__fxShowcaseTick) {
+      try { showcaseMoved = window.__fxShowcaseTick(dt) || 0; } catch {}
+    }
+    const fx2Active = !!(window.FX2 && FX2.active);
     if (autoRotate) { orb.az += dt * 0.45; applyCamera(); }
     // What is actually moving this frame decides whether the stage is idle.
-    if (playing || autoRotate || vfxActive || worldMoved || sceneMoved
+    if (playing || autoRotate || vfxActive || fx2Active || showcaseMoved
+        || worldMoved || sceneMoved
         || scrubbing || window.__profFullRate) stageLastActivity = now;
     window.__stageIdle = (now - Math.max(stageLastActivity, stageLastPointer)) > 1800;
     if (window.__stageIdle && (now - stageLastRenderAt) < 100) {

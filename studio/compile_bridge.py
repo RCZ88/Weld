@@ -56,11 +56,24 @@ class CompileResult:
       geometry - do the shapes actually connect, rest on the ground, and
                  stay inside the volume ("ok" / "warn" / "fail")
       visual   - review notes that need eyes, never a hard block
-    A plan that compiles clean but fails geometry is NOT ready."""
+    A plan that compiles clean but fails geometry is NOT ready.
+
+    (2026.12.19-4) THE ERROR-CLASS SPLIT. Every result now carries BOTH
+    channels separately, because they answer different questions:
+      system_errors  - the studio's own handling failed (splitter dropped
+                       documents, cleaner ate legal lines, the compiler
+                       crashed). OUR bug; reported even when the document
+                       itself is clean.
+      syntax_errors   - the document's grammar failed. The author's bug.
+    `errors` stays the syntax count for every existing caller; the split
+    lists are additive so no caller changes meaning.
+    """
 
     __slots__ = ("kind", "doc", "status", "report", "errors", "warnings",
                  "bounds", "struct", "anim", "ok",
-                 "verdicts")
+                 "verdicts",
+                 "system_errors", "syntax_errors",
+                 "system_warnings", "author_warnings")
 
     def __init__(self, kind, doc, status, report, errors, warnings, bounds, struct, anim,
                  verdicts=None):
@@ -71,6 +84,56 @@ class CompileResult:
         self.errors, self.warnings = errors, warnings
         self.bounds, self.struct, self.anim = bounds, struct, anim
         self.ok = status == "PASS"
+        # (2026.12.19-4) filled by _attach_error_split; empty lists mean
+        # "nothing went wrong on that channel", never "unknown".
+        self.system_errors, self.syntax_errors = [], []
+        self.system_warnings, self.author_warnings = [], []
+
+
+def _attach_error_split(result: CompileResult) -> CompileResult:
+    """Fill the two channels from the doc and stamp them into the report.
+
+    One place, called on EVERY return path, so no track can accidentally
+    ship single-channel again. The report gets a section appended only
+    when that section's header is not already in it - several report
+    builders print their own diagnostics inline, and a clean document
+    must read clean (no section, no noise).
+    """
+    from studio import errors as errmod
+    if result.doc is None:
+        return result
+    sys_rows, syn_rows, sys_warns, aut_warns = errmod.split_doc_diags(result.doc)
+    result.system_errors = sys_rows
+    result.syntax_errors = syn_rows
+    result.system_warnings = sys_warns
+    result.author_warnings = aut_warns
+    text = (result.report or "")
+    block = errmod.sections_text(result.doc).rstrip()
+    if block:
+        # Split the block into headed sections; append each section the
+        # report does not already carry (by its header line).
+        heads = ("SYSTEM ERRORS", "SYNTAX ERRORS", "SYSTEM NOTES", "AUTHOR NOTES")
+        chunks, current = [], None
+        for line_txt in block.split("\n"):
+            hit = next((h for h in heads if line_txt.startswith(h)), None)
+            if hit:
+                if current:
+                    chunks.append(current)
+                current = [line_txt]
+            elif current is not None:
+                current.append(line_txt)
+        if current:
+            chunks.append(current)
+        for ch in chunks:
+            if ch[0] not in text:
+                text = text.rstrip() + "\n\n" + "\n".join(ch).rstrip()
+        result.report = text
+    if sys_rows:
+        result.verdicts["system"] = "FAIL"
+    else:
+        result.verdicts["system"] = "PASS"
+    result.verdicts.setdefault("syntax", "PASS" if result.status == "PASS" else "FAIL")
+    return result
 
 
 
@@ -110,7 +173,53 @@ def compile_source(dsl: str, style: dict = None, library: dict = None) -> Compil
     ({"fx": {...}, "sfx": {...}}) when the caller knows it - storage's
     compile doors pass it so a model's events may reference effects that
     live in bank assets, and the mesh payload can merge their numbers in.
+
+    (2026.12.19-4) THE WRAPPER. Two rules, enforced here for every track
+    at once:
+      1. a compiler CRASH is a SYSTEM error, never a document error -
+         the old shape dressed a studio traceback as "[ERROR] input:",
+         which is precisely the class-mixing the operator rejected.
+      2. every successful result passes through _attach_error_split, so
+         the system/syntax channels exist on every track or none.
     """
+    from studio import errors as errmod
+    try:
+        result = _compile_source_routed(dsl, style, library)
+    except Exception as exc:                    # noqa: BLE001 - the honest
+        # boundary: the studio broke, not the document.             # channel
+        crash = errmod.crash_row(f"compile_source({detect_kind_from_source(strip_sentinels(dsl)) or '?'})",
+                                 exc)
+        doc = _CrashDoc(crash)
+        report = ("STATUS: FAIL   1 system error(s)\n\n"
+                   "SYSTEM ERRORS - the studio's own handling (our bug, not the document's)\n"
+                   f"  [SYSTEM] {crash[2]}\n"
+                   "          fix: report this with the source that triggered it\n")
+        result = CompileResult("model", doc, "FAIL", report, 0, 0,
+                               "-", "-", "static",
+                               {"syntax": "PASS", "system": "FAIL",
+                                "geometry": "unchecked", "visual": "unchecked"})
+        result.system_errors = [crash]
+        result.syntax_errors = []
+        return result
+    return _attach_error_split(result)
+
+
+class _CrashDoc:
+    """A doc-shaped placeholder for the crash path: carries the system
+    rows where split_doc_diags expects them, so the UI and the reports
+    read it like any other doc."""
+
+    def __init__(self, crash_row):
+        self.errors = []
+        self.warnings = []
+        self.system_errors = [crash_row]
+        self.system_warnings = []
+
+
+def _compile_source_routed(dsl: str, style: dict = None, library: dict = None) -> CompileResult:
+    """The pre-2026.12.19-4 compile_source body, unchanged in behaviour.
+
+    Routing only - the wrapper above owns the error-class contract."""
     if db_core is None:
         raise RuntimeError(
             "designbridge.py was not importable, so nothing can be compiled. "
@@ -157,6 +266,31 @@ def compile_source(dsl: str, style: dict = None, library: dict = None) -> Compil
         # statements the model track knows, standing alone. It compiles
         # like any other document, previews its cues in the viewport door,
         # and exports real WAV files through the same renderer.
+        #
+        # (2026.12.19-4) THE V2 GRAMMAR: a bank carrying v2 statements
+        # (cue/track/layer-with-osc...) parses through studio.vfx2, which
+        # ALSO runs the v1 statements unchanged - additive, one report,
+        # one set of channels, and the audio analysis (voices, LUFS-ish,
+        # centroid, clipping, layer offsets) rides the compile.
+        from studio.vfx2 import has_v2_statements
+        if has_v2_statements(body):
+            from studio.vfx2 import parse_bank_v2, analyze_bank, v2_report, bank_seconds_v2
+            doc = parse_bank_v2(body, "sfx")
+            analyze_bank(doc)
+            report = v2_report(doc)
+            errors = len(doc.errors)
+            warnings = len(doc.warnings)
+            verdicts = {
+                "syntax": "PASS" if errors == 0 else "FAIL",
+                "geometry": "n/a (sound)",
+                "visual": "listen" if (doc.cues or doc.sfx) else "no cues",
+            }
+            return CompileResult(
+                "sfx", doc, "PASS" if errors == 0 else "FAIL", report,
+                errors, warnings,
+                f"{bank_seconds_v2(doc)} s of sound",
+                f"{len(doc.cues)} cue(s) v2 + {len(doc.sfx)} v1",
+                f"{len(doc.cues) + len(doc.sfx)} cue(s)", verdicts)
         from studio.soundbank import parse_soundbank, soundbank_report, bank_seconds
         doc = parse_soundbank(body)
         report = soundbank_report(doc)
@@ -179,6 +313,32 @@ def compile_source(dsl: str, style: dict = None, library: dict = None) -> Compil
         # alone. It compiles like any other document, previews its effects
         # live on the card and the stage, and exports engine-readable JSON
         # through the same resolver the events fire from.
+        #
+        # (2026.12.19-4) THE V2 GRAMMAR: a bank carrying v2 statements
+        # (effect/track/emit...) parses through studio.vfx2 with the full
+        # static analysis: predictedPeak/Quads/Lights vs budget= (over
+        # budget is an ERROR), the three-beat envelope with reads-light
+        # flags, deterministic filmstrips under seed=, and v1 statements
+        # in the same bank still parsing through the v1 parser.
+        from studio.vfx2 import has_v2_statements
+        if has_v2_statements(body):
+            from studio.vfx2 import parse_bank_v2, analyze_bank, v2_report, bank_seconds_v2
+            doc = parse_bank_v2(body, "vfx")
+            analyze_bank(doc)
+            report = v2_report(doc)
+            errors = len(doc.errors)
+            warnings = len(doc.warnings)
+            verdicts = {
+                "syntax": "PASS" if errors == 0 else "FAIL",
+                "geometry": "n/a (particles)",
+                "visual": "preview" if (doc.effects or doc.fx) else "no effects",
+            }
+            return CompileResult(
+                "vfx", doc, "PASS" if errors == 0 else "FAIL", report,
+                errors, warnings,
+                f"{bank_seconds_v2(doc)} s of effects",
+                f"{len(doc.effects)} fx v2 + {len(doc.fx)} v1",
+                f"{len(doc.effects) + len(doc.fx)} fx", verdicts)
         from studio.vfxbank import parse_vfxbank, vfxbank_report, bank_seconds
         doc = parse_vfxbank(body)
         report = vfxbank_report(doc)

@@ -47,8 +47,13 @@ class LibraryMixin:
 
         Local definitions always win when a name collides: the merge in
         mesh_json puts the asset's own fx/sfx over these.
+
+        (2026.12.19-6) "fx2"/"sfx2" carry the V2 SPEC of every bank
+        effect/cue (serialized by studio.vfx2.spec_json/cue_json), so a
+        model's events can fire a v2 bank effect by name and the
+        viewport renders the real recipe - not just the v1 defs.
         """
-        out = {"fx": {}, "sfx": {}, "models": []}
+        out = {"fx": {}, "sfx": {}, "fx2": {}, "sfx2": {}, "models": []}
         try:
             boot = self.get_bootstrap_state()
         except Exception:
@@ -68,6 +73,38 @@ class LibraryMixin:
                 kind = ""
             if kind == "sfx":
                 try:
+                    from studio.vfx2 import has_v2_statements
+                    if has_v2_statements(dsl):
+                        from studio.vfx2 import (parse_bank_v2, cue_json,
+                                                 spec_json as _spec_json)
+                        v2doc = parse_bank_v2(dsl, "sfx")
+                        for nm, c in (v2doc.cues or {}).items():
+                            out["sfx2"].setdefault(nm, {
+                                "spec": cue_json(c),
+                                "bank": proj.get("name") or pid,
+                                "projectId": pid,
+                                "commitId": head.get("id") or ""})
+                            # (2026.12.19-6) THE NAME REGISTERS IN THE V1
+                            # INDEX TOO: a model event's sfx=<v2 cue> must
+                            # resolve at compile time (the check is
+                            # membership in library['sfx']); the stub is
+                            # marked v2 so every consumer knows the real
+                            # recipe lives in sfx2.
+                            out["sfx"].setdefault(nm, {
+                                "def": {"voice": "v2bank", "v2": True,
+                                        "dur": 0.4, "gain": 0.8},
+                                "bank": proj.get("name") or pid,
+                                "projectId": pid,
+                                "commitId": head.get("id") or ""})
+                        for nm, sp in (v2doc.effects or {}).items():
+                            out["fx2"].setdefault(nm, {
+                                "spec": _spec_json(sp),
+                                "bank": proj.get("name") or pid,
+                                "projectId": pid,
+                                "commitId": head.get("id") or ""})
+                except Exception:
+                    pass
+                try:
                     from studio.soundbank import parse_soundbank, group_payload
                     from designbridge import sfx_resolved
                     doc = parse_soundbank(dsl)
@@ -86,6 +123,34 @@ class LibraryMixin:
                 except Exception:
                     pass
             elif kind == "vfx":
+                try:
+                    from studio.vfx2 import has_v2_statements
+                    if has_v2_statements(dsl):
+                        from studio.vfx2 import parse_bank_v2, spec_json, cue_json
+                        v2doc = parse_bank_v2(dsl, "vfx")
+                        for nm, sp in (v2doc.effects or {}).items():
+                            out["fx2"].setdefault(nm, {
+                                "spec": spec_json(sp),
+                                "bank": proj.get("name") or pid,
+                                "projectId": pid,
+                                "commitId": head.get("id") or ""})
+                            # (2026.12.19-6) same registration as the cues:
+                            # the name resolves at compile time, the stub
+                            # is marked v2, the real recipe rides fx2.
+                            out["fx"].setdefault(nm, {
+                                "def": {"kind": "v2bank", "v2": True,
+                                        "count": 1, "life": 0.4},
+                                "bank": proj.get("name") or pid,
+                                "projectId": pid,
+                                "commitId": head.get("id") or ""})
+                        for nm, c in (v2doc.cues or {}).items():
+                            out["sfx2"].setdefault(nm, {
+                                "spec": cue_json(c),
+                                "bank": proj.get("name") or pid,
+                                "projectId": pid,
+                                "commitId": head.get("id") or ""})
+                except Exception:
+                    pass
                 try:
                     from studio.vfxbank import parse_vfxbank, group_payload
                     from designbridge import fx_resolved

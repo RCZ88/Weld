@@ -316,7 +316,13 @@ class ScopeBatchMixin:
                     row["after"] = result.status
                     row["errors"] = result.errors
                     row["warnings"] = result.warnings
-                    row["report"] = result.report[:20000]
+                    # (2026.12.20-7) NO 20000-CHAR CAP. The slice cut big
+                    # bank reports MID-LINE (a 34-effect v2 bank measures
+                    # ~27 KB; the cut dropped every effect after #16 with
+                    # no marker, and the operator read a complete report).
+                    # The full report rides the row AND the commit now;
+                    # the report itself is compact enough to transport.
+                    row["report"] = result.report
                     if a["head"]:
                         conn.execute(
                             "UPDATE commits SET status=?, errors=?, report=?, "

@@ -164,6 +164,9 @@
   function clearStage() {
     if (!HAS3D) return;
     if (window.VFX) { try { VFX.clear(); } catch {} }
+    // (2026.12.19-6) the v2 engine clears with the same door - a stage
+    // rebuild must not leave orphan particles floating over the new asset.
+    if (window.FX2) { try { FX2.clear(); } catch {} }
     while (assetRoot.children.length) {
       const c = assetRoot.children[0];
       assetRoot.remove(c);
@@ -661,40 +664,46 @@
   }
 
   function buildVfxEmitter(payload) {
+    /* (2026.12.19-6) THE SCULPTURE IS RETIRED - "why is it still showing
+     * that stupid circle pyramid". A vfx bank with no showcase host no
+     * longer gets a decorative torus + icosahedron pretending to be an
+     * emitter: it gets a small honest ANCHOR PAD - a flat disc with a ring
+     * that flares when an effect actually fires (__fxPulse) - and the
+     * effects themselves are the display: the stage showcase fires every
+     * effect of the bank on and around this pad, continuously. */
     const grp = new THREE.Group();
+    const pad = new THREE.Mesh(
+      new THREE.CylinderGeometry(4.2, 4.8, 0.5, 28),
+      new THREE.MeshStandardMaterial({ color: 0x1c1917, roughness: 0.7,
+        metalness: 0.2 }));
+    pad.position.y = 0.25;
+    grp.add(pad);
     const ring = new THREE.Mesh(
-      new THREE.TorusGeometry(6, 0.35, 10, 48),
+      new THREE.TorusGeometry(3.4, 0.16, 8, 40),
       new THREE.MeshStandardMaterial({ color: 0xf59e0b, roughness: 0.3,
-        metalness: 0.4, emissive: 0x92400e, emissiveIntensity: 0.7 }));
+        metalness: 0.4, emissive: 0x92400e, emissiveIntensity: 0.45 }));
     ring.rotation.x = Math.PI / 2;
-    ring.position.y = 8;
+    ring.position.y = 0.62;
     grp.add(ring);
-    const plinth = new THREE.Mesh(
-      new THREE.CylinderGeometry(2.4, 3, 1.2, 20),
-      new THREE.MeshStandardMaterial({ color: 0x292524, roughness: 0.65 }));
-    plinth.position.y = 0.6;
-    grp.add(plinth);
-    const core = new THREE.Mesh(
-      new THREE.IcosahedronGeometry(1.1, 0),
+    const mark = new THREE.Mesh(
+      new THREE.OctahedronGeometry(0.7, 0),
       new THREE.MeshStandardMaterial({ color: 0xfbbf24, roughness: 0.25,
-        emissive: 0xb45309, emissiveIntensity: 0.9,
-        flatShading: true }));
-    core.position.y = 8;
-    grp.add(core);
+        emissive: 0xb45309, emissiveIntensity: 0.8, flatShading: true }));
+    mark.position.y = 1.6;
+    grp.add(mark);
     let flare = 0, t = 0;
     window.__bankDisplayTick = (dt) => {
       t += dt;
       flare = Math.max(0, flare - dt * 2.4);
-      ring.rotation.z = t * 0.6;
-      ring.scale.setScalar(1 + flare * 0.35);
-      core.rotation.y = t * 1.4; core.rotation.x = t * 0.8;
-      core.scale.setScalar(1 + flare * 0.8);
-      core.material.emissiveIntensity = 0.7 + flare * 2.4;
-      return flare > 0.01;
+      ring.scale.setScalar(1 + flare * 0.4);
+      ring.material.emissiveIntensity = 0.35 + flare * 2.2;
+      mark.rotation.y = t * 1.1;
+      mark.position.y = 1.6 + Math.sin(t * 2.0) * 0.22 + flare * 0.9;
+      return flare > 0.01 || true;      // the pad idles alive - effects land on it
     };
     window.__fxPulse = () => { flare = Math.min(2.4, flare + 1.2); };
-    modelRadius = 12;
-    modelCentreY = 6;
+    modelRadius = 7;
+    modelCentreY = 2;
     partMeshes = {};
     return grp;
   }
@@ -728,6 +737,24 @@
     }
     window.__bankHost = null;
     paintBankStageBadge(payload, null);
+    // (2026.12.20-7) THE NAMED MISSING-HOST WARNING: the pad is an honest
+    // fallback, and now it SAYS SO - the error center gets one row naming
+    // the showcase model the batch did not ship, so "the bank plays on the
+    // anchor pad" is a stated decision, never a silent substitute.
+    if (payload.example && window.errorCenter && window.errorCenter.report) {
+      try {
+        window.errorCenter.report({
+          title: 'VFX BANK "' + (payload.bank || 'bank') + '" - showcase model "'
+                 + payload.example + '" is not in the workspace',
+          detail: 'The bank was authored to fire on "' + payload.example + '" '
+                  + '(showcase socket ' + (payload.socket || '(none)') + ', anim '
+                  + (payload.anim || '(none)') + '), but no asset by that name '
+                  + 'compiles. The effects play on the anchor pad instead. File '
+                  + 'the showcase model, or drop the showcase= line.',
+          tone: 'warn',
+        });
+      } catch {}
+    }
     assetRoot.add(payload.kind === 'sfx'
       ? buildSfxTotem(payload) : buildVfxEmitter(payload));
   }
@@ -915,6 +942,11 @@
     renderComponents();
     updateScopeRow();
     updateHardwarePanel();
+    // (2026.12.19-6) THE STAGE SHOWCASE FOLLOWS EVERY REBUILD: banks may
+    // have recompiled (new head commit = new cache key) and the on-stage
+    // radius changed, so the orbit re-anchors. The showcase itself runs
+    // on EVERY asset type - this is just the refresh door.
+    if (window.__fxShowcaseStageRebuilt) { try { window.__fxShowcaseStageRebuilt(); } catch {} }
   }
 
   /* --- ORBIT CAMERA ----------------------------------------------------

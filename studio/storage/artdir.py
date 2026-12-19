@@ -329,7 +329,15 @@ class ArtDirMixin:
         level that covers the folder, whether it carries a lock, and the
         layered text an asset inside it would receive. The innermost level
         with a body is the one the UI marks as winning for its own scope.
+
+        (2026.12.20-7) INNERMOST PALETTE WINS. The joined text used to
+        concatenate every level verbatim, so a Weapons folder's own
+        palette was OVERLAID on the project-root armour palette and the
+        prompt carried two competing palettes. The layering keeps every
+        level's RULES but keeps the palette only from the innermost level
+        that declares one.
         """
+        from studio.palette import layer_lock_texts
         stored = {l["scope"]: l["body"] for l in self.list_locks()}
         if self.SCOPE_ALL not in stored and (fallback or "").strip():
             stored[self.SCOPE_ALL] = fallback
@@ -339,7 +347,7 @@ class ArtDirMixin:
             chain.append({"scope": sc, "label": self.lock_label(sc),
                           "set": bool(body), "body": body})
         return {"chain": chain,
-                "text": "\n\n".join(c["body"] for c in chain if c["set"]),
+                "text": layer_lock_texts([c["body"] for c in chain if c["set"]]),
                 "innermost": next((c["scope"] for c in reversed(chain) if c["set"]), None)}
 
 
@@ -363,19 +371,24 @@ class ArtDirMixin:
         art directions could only have one of them. Scoped, the house style
         stays at the top and a project or a folder adds to it - which is the
         same inheritance the region palettes already use.
+
+        (2026.12.20-7) INNERMOST PALETTE WINS here too: the palette rides
+        only from the most specific scope that declares one.
         """
+        from studio.palette import layer_lock_texts
         stored = {l["scope"]: l["body"] for l in self.list_locks()}
         if self.SCOPE_ALL not in stored and (fallback or "").strip():
             stored[self.SCOPE_ALL] = fallback      # the old global setting
-        parts, used = [], []
+        used = []
+        bodies = []
         for sc in self.scopes_for_asset(project_id):
             body = (stored.get(sc) or "").strip()
             if not body:
                 continue
             used.append({"scope": sc, "label": self.lock_label(sc)})
-            parts.append(body if sc == self.SCOPE_ALL
-                         else f"# {self.lock_label(sc).upper()}\n{body}")
-        return {"text": "\n\n".join(parts), "applied": used}
+            bodies.append(body if sc == self.SCOPE_ALL
+                           else f"# {self.lock_label(sc).upper()}\n{body}")
+        return {"text": layer_lock_texts(bodies), "applied": used}
 
 
 

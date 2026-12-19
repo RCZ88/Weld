@@ -4,11 +4,675 @@ Versions are `YYYY.MM.DD-N` (N = subversion within the day). The same
 stamp shows in the UI header, `/api/health`, and `/api/changelog`, so
 "which build is running?" always has one answer.
 
-# DesignBridge Studio — Changelog
+## 2026.12.20-7 — THE ASSET PIPELINE, WHOLE: the six failure areas of the strata_signature round, fixed and verified
 
-Versions are `YYYY.MM.DD-N` (N = subversion within the day). The same
-stamp shows in the UI header, `/api/health`, and `/api/changelog`, so
-"which build is running?" always has one answer.
+### The problem this version is about
+
+The operator's audit of the STRATA signature-weapons batch, in their own
+framing: an LLM reply that defined 4 weapons + 2 banks ingested only 2
+assets; the batch repair prompt said a FAIL revision "carries no error
+lines"; the V2 Bank Report passed determinism and budget yet the
+revision was marked FAIL with 98 errors; the report cut off mid-line at
+effect #31; the armor palette was locked onto weapon VFX; and the
+viewport showed an error instead of the effects.
+
+### What was broken, with the receipts (reproduced on the REAL reply)
+
+1. **THE EXTRACTOR** — `studio/dsl.py`: `prop`/`props` were accepted
+   document keywords and the name regex did not know the word, so every
+   `prop <weapon>` block was typed "prop" and NAMED "prop"; `<<<DESIGN
+   ...>>>` wrappers were recovered with no error row anywhere.
+2. **THE TOKENIZER** — `studio/vfx2.py:82 _KV_RE`: the value alternation
+   only matched a parenthesized group when the value STARTED with `(`,
+   so `size=curve=(0:0.4@back_out, 0.35:1.25@smooth, 1:0.0@ease_in)`
+   truncated at the first space. One regex = 63 CURVE + 34 RAMP = 97 of
+   the 98 errors. The 98th is real: lp_gloom_strip predicts peak 37
+   against budget=36 (at-fire children count half).
+3. **THE FIELD PARSER** — one clause per line: `field vortex axis=(1,0,0)
+   strength=6.0 radius=0.6 attract at=spool_socket strength=5.0` kept
+   ONE strength (the last, 5.0) and dropped the attract clause whole.
+4. **THE REPAIR EXPORT** — `studio/prompts.py _error_lines` matched only
+   the legacy `[ERROR]`/`FIX:` shapes; the v2 report prints
+   `[SYNTAX] line N: ...` + `fix:`, so every v2 FAIL exported as "(the
+   revision is marked FAIL but carries no error lines)".
+5. **THE REPORT TRANSPORT** — `scopebatch.py` capped reports at 20000
+   chars (mid-line cuts) and the filmstrip printed 9 lines per frame
+   (35 KB for the real bank), blowing every paste cap at effect #31.
+   The report also never said PASS or FAIL — so the row said FAIL(98)
+   while the report read healthy.
+6. **THE PALETTE SCOPE** — `style_lock_text` rendered ONE lock chain for
+   every asset kind; a 12-colour Dam Keeper armor palette rode every
+   STRATA/Weapons VFX repair prompt.
+7. **THE VIEWPORT** — `/api/mesh` refused ANY failing bank outright
+   (98 errors = "nothing to display"); the renderer drew SI-authored
+   numbers (gravity 9.8, radius 0.6 m) at raw voxel scale (16x too
+   small); every particle was the same radial glow; `sheet=`,
+   `at=socket`, missing showcase models and unknown fired names were
+   silent.
+
+### What shipped
+
+- **STRICT KEYWORDS + LOUD REFUSALS** (`dsl.py`, `intake.py`): the seven
+  valid document keywords (model design texture structure flora
+  soundbank vfxbank); `prop`/`props` blocks are recovered but REJECTED -
+  an explicit receipt row (route "rejected", the exact fix text), never
+  filed, never silent; every `<<<DESIGN>>>` occurrence gets a
+  SENTINEL-DEPRECATED system row naming its line; the workbench compile
+  door refuses multi-document pastes with the exact document list and
+  points at INTAKE (the "compiled into one thing" complaint).
+- **THE PARENTHESIS-AWARE LEXER** (`vfx2.py`): ordered flat token stream
+  - values keep internal spaces, chained `dir=cone=55` rides whole,
+  quotes honoured, duplicates preserved. Multi-clause field lines walk
+  clause by clause (vortex.strength 6.0 AND attract.strength 5.0 stay
+  distinct; a duplicate key INSIDE one clause is a loud DUP error).
+- **THE TWO-PASS LINKER** (`vfx2.py _link_fires`): fires resolve against
+  the bank's complete name set regardless of declaration order; a name
+  missing from THIS bank is a NAMED FIRE-TARGET warning (cross-bank
+  fires are legal - the client resolves across the workspace registry).
+- **STRUCTURED DIAGNOSTICS EVERYWHERE** (`compile.py`, `prompts.py`,
+  `http_api.py`, `99-error-center.js`): every commit persists
+  `params.diagnostics = {system:[], syntax:[]}` of exact
+  {line, code, message, fix} rows; a FAIL revision with error_count>0
+  and an empty list is impossible by construction (a DIAG-MISSING stub
+  names the studio bug); the repair prompt reads the structured rows
+  first and the export cap rose 10 -> 240 lines; `/api/lint` now speaks
+  both diagnostic shapes so a bank draft lints as loudly as a model.
+- **REPORT = STATUS** (`vfx2.py v2_report`, `scopebatch.py`,
+  `fx2_eval.py`): the report states its verdict first (same rows the
+  status counted), carries the error sections, prints `example=`, joins
+  every filmstrip frame to ONE line (35 KB -> 27.6 KB, all 34 effects
+  print, no caps anywhere), and samples frames at t=0.03/0.08 first so a
+  75 ms muzzle flash is captured alive, reach in metres.
+- **SCOPED PALETTES** (`palette.py`, `artdir.py`, `prompts.py`): palette
+  sections are KIND-scoped (geometry by default, emissive banks OUT
+  unless `palette applies to: vfx` or a `VFX PALETTE:` section;
+  `palette off for:` opts out) and FOLDER-scoped (innermost palette
+  replaces, rules still layer) - the armor palette no longer bleeds onto
+  weapon VFX.
+- **THE VIEWPORT CONTRACT** (`exports.py`, `113-fx2-engine.js`,
+  `05-stage-core.js`, `114-fx-showcase.js`): a FAILING bank still ships
+  a PARTIAL payload (parsed effects render, `compileErrors` named);
+  `schema: strata.vfx.payload/2` markers + a runtime schema check that
+  prints the exact missing key path; missing showcase models, attractor
+  sockets, fired names and flipbook sheets are NAMED warnings in the
+  error center with safe fallbacks (origin pins, procedural smoke);
+  clicking a bank fires its first effect immediately.
+- **THE PROPER VFX RENDERER** (`113-fx2-engine.js`): one procedural
+  1024px atlas - starburst muzzle flares, noise-textured smoke and steam
+  puffs, hot embers, spark streaks, shock rings, faceted shards, bolt
+  cores, plus TWO REAL 16-frame flipbooks (steam_puff_4x4,
+  smoke_column_4x4); per-particle cell + in-shader rotation (spinning
+  shards); an instanced 3D debris pool (tumbling low-poly chunks for
+  kind=mesh / heavy oriented debris); the unit law 16 stage units per
+  metre applied to every SI number (sizes, speeds, forces, lights);
+  attractors pin to NAMED sockets through the showcase host.
+- **THE GLOBAL MUTE** (`52-vfx.js`, `index.html`, `45-boot.js`): one
+  master gain node in StudioAudio; every v1 voice, every v2 cue bus and
+  every blip routes through it; `#vfx-mute-btn` in the dock, persisted
+  like every toggle; the v2 cue path no longer bypasses the SFX gate.
+- **PERSISTENT TABS** (`73-windows.js`, `uistate.py`, `http_api.py`): the
+  tab strip, window positions and per-window state snapshots (scroll
+  positions, the plan runner's text) live in `ui_state.json` in the
+  WORKSPACE through `/api/ui/state` - they survive reloads AND version
+  changes (the build-stamp reset no longer wipes the layout), with
+  localStorage as the fast mirror; restore lands each window where it
+  was.
+- **PROMPT LANGUAGE FENCES** (`prompts.py build_batch_prompt`): per-kind
+  style locks and shape budgets under each grammar heading; the clips
+  block is scoped "FOR THE MODEL ASSETS ONLY"; a LANGUAGE FENCE clause
+  in the output contract (one grammar per fence, never two).
+
+### Proof
+
+`checks/verify_v45_pipeline.py` (82 checks, all on the real reply):
+extractor (6/6 typed blocks, 4 weapons register as models end-to-end,
+prop+sentinel loud), parser (98 -> 1 errors, distinct clause strengths,
+both-order fires, sfx arrows), diagnostics (structured rows on the
+commit, repair prompt carries every line, FAIL+empty impossible), palette
+(kind + folder scoping, opt-in/out markers), report (status line,
+post-#31 effects print, early filmstrip, 27.6 KB), client contract
+(schema keys, partial payload, named missing deps, units, ui-state
+round-trip). Regressions: v44 80/80, v38 63/63, v36 65/65, v37 54/54,
+split-blocks 0 failures, prompt ops, geometry policy,
+`patch_tailwind_fallback.py --check` clean, `verify_all.py` 42/43 (the
+one failure is v43's PRE-EXISTING historical-evidence rows - the 19-6
+download/ dirs are not in this sandbox; nothing this round touched).
+
+Evidence: `download/round_2026_12_20_7_pipeline/`.
+
+## 2026.12.19-6 — THE FX ARE THE DISPLAY: v2 banks render and sound, the sculpture is retired, the stage shows everything always
+
+### The problem this version is about
+
+The operator's audit of the v2 FX round, verbatim in spirit: "WHATS THE
+FUCK IS THAT FX? WHERES THE PROPER REVAMP FOR IT? why is it still not
+showing the visual effects at all and just shows that stupid circle
+pyramid shit? why is it only showing on the preview display? wheres the
+fix for the sound effect? wheres the proper feature for the visual
+effect so that the AI has full customization? it should always show no
+matter what model or type of model that I am in - it should show all the
+VFX and all the SFX, and the preview the same as when I am on the sfx or
+vfx item type."
+
+Four structural bugs, all confirmed in the live tree before this round:
+
+| # | Bug | What the operator saw |
+|---|-----|----------------------|
+| 1 | `mesh_json` exposed only `doc.fx`/`doc.sfx` — the v2 halves (`doc.effects`/`doc.cues`) never left the server | A pure-v2 bank arrived as `effects: []` / `cues: []`: the bank tab was empty, the stage fell back to the decorative emitter sculpture. The AI's full-customization grammar compiled and measured - and then turned into a floating torus. |
+| 2 | No v2 renderer existed client-side: `spawnFx` knows 11 v1 kinds, nothing of emit/spawn/age/field/render/light | Even where a spec existed, nothing could draw it. |
+| 3 | Effects fired ONLY on button clicks (STAGE / PLAY ALL / clip events) | "Only showing on the preview display" - the stage itself never showed anything, on any asset type. |
+| 4 | Same silent-empty class on the sound side | A pure-v2 soundbank (cue/layer/osc/env/filter/lfo) read as silent - "wheres the fix for the sound effect". |
+
+### What changed
+
+**THE SERIALIZATION (`studio/vfx2.py`)** — `spec_json()` / `cue_json()`
+turn a parsed v2 spec/cue into a JSON-safe dict: emits (shape +
+parameter, rate window, bursts, life/speed ranges, baked rate tracks),
+spawn ranges + dir modes, age curves incl. color ramps, fields
+(gravity/wind/drag/turbulence/vortex/attract/collide/buoyancy), render
+kind/blend/flipbook, light (color/intensity-or-track/radius/flicker),
+at_fires/on_fires; cues carry layers (osc or noise colour, AHDSR env,
+filter, LFO, pan/spread, unison/detune), mods, at-actions, variance,
+bus/duck. `effect_seconds()` / `cue_seconds()` give honest durations for
+scheduling.
+
+**THE PAYLOAD (`studio/storage/exports.py`, `studio/storage/library.py`)**
+— a vfx bank's `effects` list now carries BOTH generations per row:
+`gen:'v2'` rows with the full `spec`, `gen:'v1'` rows with the resolved
+def exactly as before (shape unchanged for v1 consumers). Same for sfx
+`cues`. A model's mesh payload merges `fx2`/`sfx2` (name -> spec) from
+every workspace bank, and the v2 names ALSO register in the v1 library
+index (a stub def marked `v2: true`), so a model event's
+`fx=maul_ground_impact` resolves at compile time instead of erroring -
+and the viewport renders the REAL recipe, because the client checks fx2
+first.
+
+**THE V2 ENGINE (`ui/js/113-fx2-engine.js`, new)** — `FX2` renders every
+effect statement: emit shapes (point/sphere/ring/box/cone), rate windows
+with track-scaled curves, bursts, spawn ranges (speed/size/life/spin/
+alpha0, dir=cone/sphere/axis/vec), age curves (size/alpha/color/spin/
+drag/gravityScale/emissive), every field incl. ground collide with
+bounce/friction/kill, render kinds (billboard/oriented/velocity/mesh/
+flipbook/fog/decal/distortion/light as sprites; ribbon/beam/bolt as real
+THREE.Line trails), blend modes (additive + alpha pools), `light` as a
+pooled real THREE.PointLight with flicker and intensity tracks, `at fire`
+children and `on birth|death|collide fire` reactions (cross-bank, via
+the showcase registry), loop/dur/seed with a seeded RNG. `FX2Cue`
+synthesises v2 cues through the shared StudioAudio context: per-layer
+oscillators and coloured noise, exponential AHDSR, biquad filters with
+env sweeps (mod env_* -> cutoff rides the same door), LFOs, stereo pan /
+unison spread, variance jitter, buses with duckOther, at-action fires.
+Stated approximations (sample layers -> filtered noise; ease names on
+baked tracks -> linear segments) are labelled in the source, and the
+compile report remains the measurement authority.
+
+**THE STAGE SHOWCASE (`ui/js/114-fx-showcase.js`, new)** — the operator's
+"always, everywhere" directive as code: EVERY vfx bank's effects fire on
+the stage in rotation (the open bank's first), one soundbank cue per
+fire, on EVERY asset type - model, texture, structure, flora, prop,
+bank: same showcase, same preview. Positions orbit whatever is on stage
+(the model's own radius; a bank keeps them close to the pad). A HUD chip
+bottom-left names the firing effect with counts and carries pause/next;
+the state persists as `fxShowcaseOn` (default ON); the stage's FX/SFX
+toggles still gate it. Sibling payloads are fetched through the same
+`/api/mesh` door the stage uses, cached by commit id - a re-compile
+moves the head to a new id, so the cache refreshes itself.
+
+**THE STAND-IN IS RETIRED (`ui/js/05-stage-core.js`)** — `buildVfxEmitter`
+is no longer a floating torus + icosahedron "pretending to be an
+emitter": it is a small anchor pad (disc + pulse ring + bobbing mark)
+that flares through `__fxPulse` when effects actually fire on it. The
+effects themselves are the display. The sound bank keeps its waveform
+totem (it is an honest level meter), and both kinds get the showcase.
+
+**ONE TOGGLE, BOTH ENGINES (`ui/js/52-vfx.js`)** — the stage FX button
+gates the v1 recipes AND FX2 behind the same click; `clearStage` clears
+both; `fireEvent` resolves a named fx through `fx2` FIRST (so a model
+event fires the real v2 recipe), `playSfx` resolves through `sfx2` first.
+The bank tab (`102`) rows carry `spec`/`gen` and every fire door (STAGE,
+PLAY ALL, transport, the manifest cards) routes v2 rows through
+FX2/FX2Cue; the mini previews (`84`) preview FROM the spec
+(`_vpDefFromSpec` translates the recipe to the toy's def shape); the
+card's STAGE button fires the spec at the camera's look point.
+
+### Proof
+
+- `checks/verify_v44_fx_render.py` (new, 80 checks, all pass):
+  serialization of every statement (incl. baked tracks and light
+  flicker), the payload exposure on a real workspace (a pure-v2 bank
+  lists its effects/cues with specs - the pre-fix build shipped 0), the
+  model fx2/sfx2 merge, the v1 paths unchanged, the retired sculpture,
+  the engine/showcase wiring, node --check on every touched module.
+- Regressions: verify_v38 (63/63), verify_v36 (65/65 - the bank display
+  checks still pass; the anchor pad keeps the `buildVfxEmitter` name and
+  the `__fxPulse` flare), verify_v37 (54/54), verify_prompt_ops,
+  test_geometry_policy, test_split_typed_blocks - all green.
+- BROWSER SELF-TEST (driven, not asserted): a fresh workspace with a v2
+  vfxbank (3 effects: a looping forge spawner, a three-beat impact with
+  light + scheduled ring, an oriented shock ring), a v2 soundbank (2
+  cues) and a model firing both by name. Verified in a real browser:
+  the showcase collects 3 fx + 2 sfx and fires on boot; the bank stage
+  shows the PAD with effects landing on it (84 live particles, the
+  impact's dynamic light washing the floor - 239k warm pixels in the
+  viewport region); switching to the model keeps the showcase firing
+  around it AND the model's own event door fires the v2 recipe (170
+  particles through fx2); the bank tab lists all 3 v2 cards with mini
+  previews and clicking one fires through FX2 (16 -> 44 live); the v2
+  cue synth plays without errors and the audio context runs; zero page
+  errors. A vision-model read of the capture confirms visible glowing
+  amber sparks falling toward the pad with floor glow - the effect, not
+  a placeholder.
+
+## 2026.12.19-5 — TYPED MULTI-BLOCK SPLITTING: no more dropped models, no more stripped v2 bank lines
+
+### The problem this version is about
+
+The operator's audit of the parsing/splitting agent, on a reply holding
+4 `model` definitions + 1 `vfxbank` + 1 `soundbank`:
+
+1. WRONG SPLIT & MISCLASSIFICATION. The legacy splitter returned early
+   on the fence pass (fixed for the sentinel case in 19-4), but a fence
+   holding TWO documents still filed ONE, a bare (unfenced) bank was
+   carved by a whitelist that knew no v2 word at all, and everything
+   arrived in one generic channel where a vfxbank was labelled "first
+   model" and a soundbank "SECOND MODEL".
+2. SILENT LINE STRIPPING INSIDE BLOCKS. The intake cleaner ran a line
+   whitelist over every document. Inside the recovered banks,
+   `vfxbank/showcase/#/light/key/note` and `soundbank/showcase/#/
+   layer/key/note` survived (they were already on the list) while
+   `effect/emit/spawn/age/field/render/at/track` and
+   `cue/osc/filter/env/lfo/mod/track` were silently DELETED - the bank
+   reached the compiler as a skeleton with orphaned light/layer/key
+   children and blank gaps where the v2 statements were. A v2 bank
+   round-tripped 20 lines in, 9 lines out, and PASSed anyway (rule 19:
+   silent approximation is a bug).
+
+### What changed (`studio/dsl.py`, `studio/storage/intake.py`)
+
+- `split_typed_blocks(text) -> (blocks, system_diags)` is the new core.
+  Every recovered span (fence closed or not, sentinel, marker) AND the
+  remaining bare text are cut on top-level declarations, so N documents
+  in one fence become N documents - each block carrying its own `type`
+  (model | vfxbank | soundbank | texture | structure | flora | prop |
+  sfx | vfx | slotmap), its declared `id`, its verbatim `body`, its
+  `start` line and its `how` (fence/sentinel/marker/bare), in paste
+  order. `split_documents_audited()` is a thin wrapper returning the
+  bodies exactly as before; `split_documents()` unchanged.
+- BLOCK BOUNDARIES FOLLOW THE GRAMMAR: a block continues across indented
+  children, blank lines and `#` comments, and ends at the next top-level
+  declaration or at column-0 prose (two lines of it; one rides as grace
+  so a wrapped v3 statement survives). `sfx`/`fx`/`vfx` only OPEN a bank
+  when nothing is open - inside a model they are statements, so the old
+  bare path no longer splits a model at its own `sfx` line and files the
+  fragment as a second document.
+- BANK BODIES ARE VERBATIM: `clean_dsl_text()` returns a vfx/sfx document
+  UNCHANGED - nothing is ever dropped. Boundaries come from the splitter;
+  the bank parsers (studio.vfx2) reject an unknown statement loudly with
+  its line number. No whitelist can know next year's keywords.
+- `_carve_bare_source()` (the fenceless single-document door behind
+  `strip_sentinels`) is kind-aware: once the declaration names a bank,
+  the v2 statements are statements, not prose, and an indented line is a
+  child in every STRATA grammar, so it never ends the block.
+- INTAKE RECEIPTS ARE TYPED: `intake_documents()` files from the typed
+  blocks and every receipt row now carries `blockType` - the document's
+  own declaration - so nothing downstream ever labels a bank a model.
+  `cleanedLines` is 0 for banks by construction.
+
+### Proof (checks/test_split_typed_blocks.py - new, 5 cases, all pass)
+
+1. The operator's exact failure shape (4 sentinel models + fenced
+   vfxbank + fenced soundbank, markdown headings and prose between):
+   6 typed blocks in order, zero dropped lines, banks clean at 0 dropped,
+   SPLIT-DROP names what the legacy build would have lost, all 6 compile
+   PASS, `array count=` survives into the parsed geometry (5 boxes).
+2. One fence holding model + vfxbank + soundbank: 3 typed blocks.
+3. Mixed fenced + unfenced: the bare v2 bank arrives by the bare path
+   with every v2 statement head present and compiles PASS.
+4. Full v2 round-trip: vfxbank (effect/emit/spawn/age/field/render/light/
+   at/track/key) and soundbank (cue/layer/osc/filter/env/lfo/mod/track/
+   key) 100% line preservation, no orphaned children, still PASS.
+5. A model's own top-level sfx/fx lines never split the model.
+
+End-to-end through the real intake and the live HTTP door (`/api/intake`
+on the operator's uploaded reply): 6/6 filed, banks verbatim (21/21 and
+16/16 lines), blockType vfx/sfx/model on every row, all PASS. The
+uploaded `failtocompileresutl1modelonly.txt` - the file that "fails to
+compile" - now splits 4 models + vfxbank + soundbank and every document
+compiles clean. Regression suites: verify_v38 (63/63), verify_v36 (65),
+verify_v37 (54), verify_prompt_ops, test_geometry_policy,
+verify_filing_options against a live server - all pass.
+
+### In flight (landed inert, wired next round)
+
+`studio/readops.py` (the shared read contract: view/fields/limit/offset/
+next/max_chars + the hard task_scope fence) and `studio/strict.py` (the
+strict audit: socket-space, ground y<0, track-mismatch, name-drift,
+failing-bank references, empty-body, clip vocabulary) are in the tree as
+standalone modules. Nothing imports them yet; the plan.v2 upgrade round
+wires them into the runbook, the validator and the prompt builders.
+
+
+## 2026.12.19-4 — the VFX/SFX v2 grammar, the parsing system that stops dropping documents, and the error classes split
+
+### The problem this version is about
+
+Three operator directives, all answered in code:
+
+1. "that fails to compile - there is something wrong with either the
+   prompt or the parsing system." A real six-document reply (four
+   <<<DESIGN>>>-wrapped weapons + a vfxbank fence + a soundbank fence
+   whose closer never came) filed ONE asset. The splitter returned early
+   on fenced blocks and silently dropped every sentinel-wrapped document;
+   an unclosed final fence deleted its own block. Both are structural,
+   and both are fixed by span-based recovery (fences closed or not,
+   sentinels per block, markers, slotmap JSON, bare declarations - all
+   recovered in ONE pass, merged by position).
+2. "WHY HAVE YOU NOT SPLIT THE ERRORS PROPERLY? THE ERRORS OF THE SYSTEM
+   AND THE ERRORS OF THE MODEL SYNTAX STUFF SHOULD BE SEPARATED." There
+   was one error channel, and the studio's own failures were either
+   invisible (dropped documents) or dressed as document errors. There are
+   now two channels everywhere: SYSTEM (the studio's handling - the
+   splitter's drops, unclosed fences, compiler crashes) and SYNTAX (the
+   document's grammar). `studio/errors.py` owns the contract;
+   `CompileResult` carries both lists; the reports print both sections;
+   the intake response carries `systemDiagnostics`; a compiler crash is a
+   system FAIL, never "[ERROR] input:" again. (The prop track's Diag
+   objects crashed the first split - `errors.py` now maps every diag
+   shape to channel rows.)
+3. "ALSO IMPLEMENT ALL THESE FX STUFF, plan these stuff further and like
+   what professionals do." `strata.vfx.v2` / `strata.sfx.v2` are real:
+   `studio/vfx2.py` (the grammar: effect/cue blocks, emit/spawn/age/
+   field/render/light/at/on, tracks with the full ease vocabulary incl.
+   bez(), distributions a..b everywhere, flipbook + light renderers,
+   sub-emitter causality) and `studio/fx2_eval.py` (the reference
+   evaluator: baked Track sampling, xorshift64* per effect, exactly-once
+   bursts - the clip-event rule; static prediction: predictedPeak vs
+   budget= is a compile ERROR, the kit-buffer lesson applied at the only
+   gate that can refuse; three-beat envelope with reads-light flags;
+   deterministic filmstrips verified by running the strip twice; audio:
+   voice caps, LUFS-ish loudness, spectral centroid, clipping, layer
+   offsets). The v1 statements coexist in the SAME bank and still parse
+   through the UNTOUCHED v1 parsers - v1 banks compile identically.
+   The reference manuals (designbridge.prompt_vfx/prompt_sfx) are the v2
+   manuals now: what the prompt teaches is exactly what the parser
+   accepts, which is the whole complaint.
+
+### The scope feature (the operator's directive, verbatim in intent)
+
+"A scope feature which allows us to make so that the automation system
+of an AI is limited and should be only specific to a folder that is
+selected - all the telemetry and stuff should only be from the folder
+selected and not the entire project." A plan may declare a top-level
+`scopeFolder`; reads that scan (find/query/validate/size/errors/
+snapshot) inherit the folder; writes naming anything outside it are
+REFUSED in preview AND apply, with a scope row the AI can read; the
+report carries the stamp (folder + visible/total counts); the Plan
+Studio has a folder-scope picker that OVERRIDES the plan's own
+declaration (the fence belongs to the operator), and the runner shows a
+SCOPE chip. Unscoped plans behave exactly as before.
+
+### The display modes (the window management directive)
+
+`ui/js/112-display-modes.js`: one registry, every door. Per-track modes
+(stage 3d, silhouette, skeleton, wireframe, flat/shape, sheet/blueprint,
+totem/on-host/transport/filmstrip for the banks), which is default,
+where each lives (stage/card/window), remembered per (asset, surface);
+window headers gain a MODE pill that cycles the legal modes for that
+track in a window. No door invents a private list any more.
+
+### Evidence
+
+`download/round_v2_fx/` - the repro (before), the gates (after), the
+intake run, and GATE_REPORT_V2.md. The full check suite passes:
+verify_all 42/42, v36 65/65, v38 63/63, v39 91/91, prompt_ops ALL,
+filing ALL, v31 20/20, v32 40/40, v33 55/55, v35 80/80, v37 54/54.
+
+## 2026.12.19-2 — the block-form tree correction: the four XL titans become STRUCTURES, the 18-6 closeout debts are paid, and the shared ledger exists
+
+### The problem this version is about
+
+Two things were unacceptable. First, the trees: the four XL titans had been
+authored as FLORA documents — swept-tube meshes on the wrong track for the
+landmark tier ("the quality of it with the nonsense concept doesn't work"),
+one of them colliding by name with a shipped structure landmark. Second,
+the books: the 2026.12.18-6 closeout claimed ten UI items done when four of
+them (G profiler, I palette, E bank aggregation, K shared ledger) had never
+existed in the tree, two (A error feeds, D audio state) were half done, and
+nothing since 18-2 had been committed. This round fixes the trees properly,
+pays the debts, and starts the shared ledger so a claim and a file can never
+drift apart silently again.
+
+### The block-form tree correction (the operator's directive, executed)
+
+* **TASK 0 FIRST — the collision, answered with loader citations before a
+  single cell was authored.** The engine reads NEITHER `.structure.json`
+  nor the flora export at render time: `/api/mesh` recompiles the head
+  commit's stored source (`studio/storage/exports.py:815-896`), and the
+  track comes from the source's first line (`studio/dsl.py:445-451`), never
+  from the name. The only exact both-track collision in the bundle was
+  `tree_conduit_strangler_xl` (the 18-3 structure landmark vs the 19-1
+  flora titan, same seed). Resolution, recommended and executed: the four
+  titans are re-authored as STRUCTURES under their canonical names; the
+  flora XL versions are RETIRED (`RETIREMENT_NOTICE.md` in the 19-1 folder)
+  and must not be pasted under landmark names again.
+* **THE ROUTING LAW IS PUBLISHED** (`docs/TREE_TRACK_ROUTING.md` +
+  `ledger/contracts/track-routing.md`): tree `_s` → model track (boxes,
+  6-14), tree `_m/_l/_xl` → STRUCTURE (block cells), ground `_2/_3` →
+  model, the four engine FLORA_MESH species (variants 44..47) → flora ONLY
+  under the hard 400-triangle / 15,600-float cap. Anything with a trunk
+  that is not `_s` is a STRUCTURE. No exceptions.
+* **FOUR BLOCK-FORM TITANS, ALL 0 ERRORS** (authoring:
+  `scripts/titans_blockform_2026_12_19_2.py`; artifacts:
+  `download/round_2026_12_19_2_titans_blockform/`). Every force identity
+  survived, expressed as COUNTABLE CELL OFFSETS instead of tube curvature:
+  S1 sluice cedar (24×28×24, 772 cells) — a wind-bent 2×2 cube column with
+  three countable jogs, stair/slope buttress flare, a natural_column knee
+  ring, four donut plates stepping up a central leader (17→13→11→7→3), a
+  storm-snagged mag-rail plate, and the game registry's own material
+  bindings (buttress_cedar_log / cedar_canopy_plate / bramble_vine /
+  mag_rail_plate). S2 abyssal mangrove (28×26×28, 1,074 cells) — six stilt
+  arches of cube jog runs over declared open water (`waterline=8`,
+  waterlogged rootbark that sinks honestly, `current=(1,0) strength=1.2`
+  with drag safety 95), a 20° stepped bole, a 3-layer tide dome with a
+  3-cell-deep +X chute gap, a -X hero lobe, kelp-cube veil with biolum
+  tips. S3 conduit strangler (26×30×26, 1,571 cells) — a RING of eight 1×1
+  columns plus four glowing sap conduits around THE HOLLOW COURT (a zone,
+  kind=interior — the void is a room, not a gap), the snapped deadwood
+  host with a glowing heart, five over-doming bands (17→15→9→7→5) with
+  deadwood rim ledges. S4 rift helix banyan (31×31×31, 2,179 cells) — a
+  spiral bole of rotating cell offsets (8 jogs, two turns — a helix of
+  blocks, not a helix tube), three staggered rings of descending aerial
+  roots on natural_column feet, a 19-wide ember dome, a long-arm hero lobe
+  with glowing tips. AUTHORED BUT NOT WIRED per the DEFER ruling — the rift
+  family stays Post-1.0 gated.
+* **THE BLOCK-TREE LANGUAGE, LEARNED BY PROBE.** `stairs` RUNS FLOAT (the
+  interpolator's diagonal steps never share a face — measured, not
+  guessed); `column` cells never touch sideways; quarter-plate rims don't
+  stack vertically. So: every stepped run is a CUBE JOG chain (out 1, up
+  1), crowns hang on cube leaders as donut plates or stack as touching
+  2-thick bands, and the seams that remain (plate rims, pillar profiles)
+  are deliberate, reported as-is.
+* **THE SILHOUETTE GATE WAS TAKEN SERIOUSLY.** A compiler PASS does not
+  satisfy it, so: flat orthographic cell projections (literal block grids)
+  for front/side/top, a vision-model read (all four countable; S2's jogs
+  live in the side view because its lean runs along X — stated, not
+  hidden), and objective metrics — terrace widths 17/13/11/7/3,
+  15/16/9, 17/15/9/7/5, 19/17/13/9/5; trunk jogs 3/3/8; crown mass bias
+  69.7% / 63.5% / 61.3% / 61.9% vs the trunk-base axis — all inside the
+  55-70% contract band. `silhouette_metrics.json` carries the numbers.
+* **THE DECLARED FLOATS BECAME PROPS** (`float_props/`): spore mote wisp
+  (S1), conduit shard (S3), rift lamp (S4) — model-track boxmodel props,
+  4-6 boxes each, all PASS, because the structure track cannot carry
+  drifting content.
+* **MESH FLORA BUDGET, ANSWERED HONESTLY**: variants 44..47 are
+  engine-side (no mesh data exists in this bundle — stated, not guessed);
+  the duskcap's reported 3,146 tris is 7.9× over the cap; florabridge
+  cannot emit boxes (its whole vocabulary is tube()+blob(), one canopy
+  lobe alone is 192 tris — half the cap), so every over-cap species
+  converts to a boxmodel prop (~96 tris) or a block structure. The
+  measurement harness ships with this round.
+* **BYTE-COMPAT HOLDS**: zero compiler changes this round (structurebridge,
+  designbridge, payload untouched), and all ten shipped 18-3 structure
+  exports recompile sha256-identical with today's tree. The one intended
+  head change (the S3 titan superseding the 18-3 landmark at 26×30×26) is
+  listed in the gate report per the DB-T6 rule; the shipped files are
+  untouched on disk.
+
+### The 18-6 closeout debts, paid
+
+The audit (this round, in the ledger): B/F/H/C were real; A and D were
+half-done; **G, I, E, K never existed**. All fixed now:
+
+* **G — the profiler works on Firefox/Zen**: `navigator.storage.estimate()`
+  storage card (usage/quota/fill bar), freezes derived from frame deltas
+  (over max(250ms, 3× rolling median)) when `PerformanceObserver` is
+  missing, the heap card folds away instead of painting a dead "n/a", and
+  the meters start at page load so the stutter that prompted the trip is
+  already in the log.
+* **D — honest audio state**: a real audio-state chip on the stage bar
+  (running / suspended / blocked / unavailable, live on `statechange`),
+  click-to-resume, and the three former silent catches now surface through
+  the error center (throttled) instead of swallowing failures.
+* **I — Ctrl+K gets fuzzy and gets combos**: tiered lenient matching
+  (exact > prefix > word-boundary > subsequence with a consecutive-run
+  bonus; "opn ass" now finds "Open asset"), and one palette entry per
+  saved animation combo of the open asset, played through the same code
+  path as the combo card's play button.
+* **A — the error feeds really run newest-first now** (both MODEL and
+  SYSTEM, every view, including the scoped sections and COPY ALL; the
+  store keeps arrival order for eviction, the paint sorts).
+* **E — the bank tab aggregates ALL banks of the kind**: sibling banks are
+  fetched once (cached by commit id), merged into one cue list with
+  per-cue provenance chips, the pills filter by BANK (open bank first),
+  ALL covers the whole union, and unreadable banks are named in an honest
+  notice line instead of vanishing.
+* **K — THE SHARED LEDGER EXISTS** (`ledger/`): `ledger.json` (the
+  round-by-round claim ledger, including 18-6 recorded as
+  `claimed-never-shipped`), `contracts/` (zip-always, track-routing,
+  byte-compat — the standing orders, verbatim), `messages/` (the
+  directives), `evidence/` (an index over `download/`), and
+  `checker.py`, wired into the checks suite as `verify_v43_shared_ledger`
+  (20 assertions, PASS).
+
+### Standing order, recorded
+
+**Every delivery from here on outputs THE ZIP OF THE PROJECT**
+(`strata_designbridge_<stamp>.zip` in `download/`), not an archive or any
+other format, unless explicitly asked otherwise. It is contract #1 in the
+ledger (`ledger/contracts/zip-always.md`).
+
+## 2026.12.19-1 — the nature round: flora is a first-class citizen of the batch pipeline, the compiler stops lying, and the four XL titans compile
+
+### The problem this version is about
+
+The operator ran a batch repair over four FLORA (tree) assets and every
+one of them came back corrupted: routed through the MODEL grammar, stored
+under `untitled_flora_*` names with a stray bare `flora` line, their
+CURRENT SOURCE stripped of every property line (radius, on=, at=,
+direction=, whole shelf/needles/frond blocks gone), their 40/30/28/19
+error counts carried with NO error lines, and an armour style lock
+("S1 Dam Keeper — use no colour outside this list") stamped onto nature
+assets from other folders. The round's verdict: the pipeline and the
+manual, not the author, owned most of the failure — and the flora
+feature itself needed research and development to actually work at XL
+scale.
+
+### What was built
+
+* **THE INTAKE CLEANER STOPPED EATING FLORA (bug 3, fixed first).**
+  `clean_dsl_text` was a word whitelist that kept nine flora words and
+  silently dropped every indented property line plus the whole
+  shelf/needles/frond blocks — and the stripped document was what got
+  STORED. The cleaner is now track- and indentation-aware: for a flora
+  document, every indented line under a part is params (florabridge's own
+  rule) and survives; `shelf`/`needles`/`frond` join the statement list;
+  every intake result row now carries its OWN dropped-line count (rule 19
+  loudness), not one aggregate number per paste.
+* **NAMES AND FENCES (bug 2).** A bare ```flora fence tag is no longer
+  mistaken for a document declaration (no more stray `flora` line above
+  the header), and `document_name()` skips bare track keywords instead of
+  returning empty — so pasted trees file under their declared names, not
+  `untitled_flora_<hash>`, and repair replies land as new VERSIONS of the
+  same asset instead of new assets. Mirrored in `25-intake.js`.
+* **FLORA IS A FIRST-CLASS BATCH CITIZEN (bug 1).** The batch repair
+  classified every AUTO asset as `model` and injected the box/bone MODEL
+  grammar into flora repair prompts. All four batch builders
+  (build_batch / fixbatch / editbatch / restyle) now derive the kind from
+  the document source, inject THE FLORA GRAMMAR (on the plant base the
+  single-asset door already used — the CAD prop base is explicitly
+  refused for flora), and the dispatcher text names every legal first
+  keyword: model/design/texture/structure/flora/soundbank/vfxbank.
+* **ERROR LINES THAT EXIST (bug 4).** florabridge's report now emits the
+  studio's `[ERROR] line N: …` / `FIX: …` shape for syntax errors and
+  `[ERROR] …` for geometry errors, so a FAILing flora revision carries
+  its real diagnostics into the repair prompt instead of "(the revision
+  is marked FAIL but carries no error lines)".
+* **STYLE LOCKS ARE SCOPED PER ASSET (bug 5).** The batch builders
+  resolved ONE lock chain from the first scope folder and stamped it
+  "applies to every asset in this project" — armour art direction bled
+  onto nature trees. Locks now resolve per asset against its OWN folder
+  chain, printed per run of identical assets (a one-folder round is
+  byte-identical to before).
+* **THE COMPILER STOPS LYING (florabridge hardening).** Four silent
+  approximations are gone: unquoted `color=#hex` was eaten by the `#`
+  comment stripper and every material silently fell back to default brown
+  (`=#` now opens a colour value — the fix that makes every existing
+  example correct); `at=`/`at2=` mismatches were silently ignored (canopy
+  anchors with `at2=`, everything else with `at=` — the wrong spelling
+  now warns); `float at=(x,y,z)` was silently ignored (now positions the
+  float, as the reference always claimed); a malformed `size=`/`seed=` or
+  a tuple on a float header crashed with a traceback (now loud syntax
+  errors with fixes). Plus one pre-existing crash fixed in
+  `compile_and_save`: a compiler EXCEPTION unfiled the failing revision
+  entirely (`result` was never bound) — a failed revision is information.
+* **THE MANUAL TELLS THE TRUTH.** FLORA_SYNTAX_REFERENCE.md now documents
+  the anchor spelling (`at2=` on canopy, `at=` everywhere else), the
+  quoted-hex law, the exact sub-part parameters per kind, THE GAP RULE
+  (the XL caps that actually bite: branch length <~ 20·radius·taper+13,
+  low-anchored or flare roots, vines on thin limbs only, fronds <= 12,
+  trunk steps scale with path length), and the FAT-TRUNK reality: moss
+  rings, shelves and vines stop connecting on trunks fatter than ~5 px —
+  grow bark features as a canopy whose first lobe is a toucher at
+  (0,0,0), guaranteed by a shared point. A complete WORKED EXAMPLE
+  (every part type, compiled PASS/PASS before it was pasted) rides the
+  reference; the prompt-side FLORA_GRAMMAR teaches the same truths.
+* **THE FOUR XL TITANS (the previous request, completed).** Four
+  stratum-themed titan trees, authored through the playbook, each with
+  its ten-point plan in the note lines, each verified syntax PASS +
+  geometry PASS by the real compiler with previews and exports:
+  `tree_sluice_cedar_xl` (S1, 384×448×384 px, wind-bent pyramid cedar
+  with buttress flare, pneumatophore knee ring, flat needle sprays),
+  `tree_abyssal_mangrove_xl` (S2, 448×416×448, S-curved trunk on eight
+  stilt arches over open water, biolum frond veils, declared spore
+  motes), `tree_conduit_strangler_xl` (S3, 416×480×416, a ring of fig
+  stems around a HOLLOW COURT with a snapped deadwood core, a glowing
+  sap column grown up the bark, rust brackets, a declared conduit shard),
+  and `tree_rift_helix_banyan_xl` (S4, 496×496×496, rift-torsioned
+  trunk, a spiral skirt of staggered aerial-root rings, ember-gold dome,
+  drifting aether lamps and ember motes — both declared floats).
+  Silhouettes verified in the reports' thumbnail test; the hollow court
+  and the open water under the stilts read at a glance.
+* **PROOF.** `scripts/fixbatch_flora_probe.py` — 27 assertions across
+  the five pipeline fixes (stored source retention line-by-line, real
+  names, kind=flora, FLORA grammar present / model grammar absent, real
+  [ERROR] lines, no armour-lock leak, multi-folder lock scoping,
+  editbatch/restyle inheritance) — 27 PASS / 0 FAIL, run three times
+  stable. The standing floors re-run green: test_geometry 35/35,
+  verify_prompt_ops, the serverless verify suites (v29-v33, v38, v39),
+  florabridge selftest, and the four titans' check reports. Also fenced
+  two pre-existing breaks from the uncommitted 12.18-6 error-center
+  rework that this round's gates caught: an unescaped apostrophe in
+  `99-error-center.js` (a `node --check` syntax error that killed the
+  module on every boot) and its `ec-kind-btn`/`ec-kind-chip` classes
+  that shipped unstyled — `patch_tailwind_fallback.py --check` exits 0
+  again.
+
+### Untouched
+
+The model/structure compilers, the JSON contracts, the export formats
+(one real change: flora materials now export their DECLARED colours
+instead of the silent brown default — unquoted-hex documents were
+exporting wrong values before), the plan protocol. R11-R13 hold.
 
 ## 2026.12.18-5 — animation combos: sequences as a per-asset preset, played on the stage, authored by the AI, applied in a batch
 

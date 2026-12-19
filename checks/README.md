@@ -24,6 +24,43 @@ catches runaway loops before the studio does, lists unknown assets,
 out-of-bounds cells and undeclared materials, and prints a top-down ASCII
 footprint of the build.
 
+THE FX RENDER ROUND (2026.12.19-6) - the v2 specs reach the browser, the
+sculpture is retired, the stage shows everything always:
+
+  python3 checks/verify_v44_fx_render.py   # 80 checks, no server needed
+
+The operator's audit: a pure-v2 bank compiled and measured on the server
+but arrived at the browser as an EMPTY effect list - the stage fell back
+to its decorative emitter sculpture, effects only fired on button
+clicks, and a pure-v2 soundbank read as silent. The suite pins the fix
+end to end: spec_json/cue_json serialize every statement JSON-safe
+(shapes, rate windows with baked tracks, bursts, spawn ranges + dir
+modes, age curves incl. colour ramps, all fields, render kinds, light
+with flicker, at/on fires; cue layers with osc/env/filter/lfo/pan, mods,
+at-actions, variance, bus), the /api/mesh payload lists BOTH generations
+per row (gen v2 with spec, gen v1 with the resolved def - the pre-fix
+build shipped effects:[] for a pure-v2 bank), the model payload merges
+fx2/sfx2 so event fx=/sfx= resolves to the REAL recipe at compile time,
+the v1 paths unchanged, the sculpture retired for the anchor pad, and
+the wiring of 113-fx2-engine (FX2 + FX2Cue) and 114-fx-showcase (the
+always-on stage showcase) with node --check on every touched module.
+
+THE MULTI-BLOCK SPLITTER (2026.12.19-5) - typed, verbatim, audited:
+
+  python3 checks/test_split_typed_blocks.py   # 5 cases, no server needed
+
+The operator's audit: a reply holding 4 models + 1 vfxbank + 1 soundbank
+filed only the fenced banks (the four sentinel-wrapped models evaporated,
+and what came back was labelled as models it was not), and the intake
+cleaner then stripped every v2 bank statement inside the banks it did
+recover (effect/emit/spawn/age/field/render/at/track and
+cue/osc/filter/env/lfo/mod deleted; vfxbank/showcase/note/light/layer/key
+orphaned). The suite pins the fix: 6 typed blocks with zero dropped lines,
+N documents inside one fence, mixed fenced + unfenced, 100% v2 round-trip
+with no orphaned children, and a model's own top-level sfx lines never
+splitting the model. split_typed_blocks() is the API: every block carries
+its own type, declared id, verbatim body, start line and recovery method.
+
 THE GEOMETRY POLICY (2026.12.6-4) - one rule, every door:
 
   python3 checks/test_geometry_policy.py   # 31 checks, no server needed

@@ -119,8 +119,8 @@ check("BUILD JSON is honest about ticked-but-no-change rows",
 # =====================================================================
 print("\n== 4. the ask follows the ticks ==")
 check("the prompt builder takes an explicit id set",
-      "function slotmapContext(overrideIds)" in sd
-      and "async function slotmapPromptFor(overrideIds)" in sd)
+      "function slotmapContext(overrideIds" in sd
+      and "async function slotmapPromptFor(overrideIds" in sd)
 check("COPY THE ASK passes the modal's own ids",
       "slotmapPromptFor(ids)" in bm and "bmPromptIds()" in bm)
 check("copying with nothing ticked is refused with instructions",

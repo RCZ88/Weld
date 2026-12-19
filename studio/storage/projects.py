@@ -439,13 +439,22 @@ class ProjectMixin:
                 _av = _av_counts(res)
             except Exception:
                 _av = {}
+            # (2026.12.20-7) THE STRUCTURED DIAGNOSTICS ride the FIRST commit
+            # too - an intake-created asset has its {line, code, message,
+            # fix} rows from birth, and a FAIL with an empty list while
+            # error_count>0 is impossible on any door.
+            try:
+                from studio.storage.compile import _commit_diagnostics
+                _diag = _commit_diagnostics(res, status, errors, report)
+            except Exception:
+                _diag = {"system": [], "syntax": []}
             init_commit = {
                 "id": cid, "tag": "v1", "branch": "main", "parentId": None, "mergeParentId": None,
                 "time": now_hhmm(), "status": status,
                 "note": (payload.get("note") or f"Intake - {brief[:72]}") if given
                         else f"Starter {track} - brief: {brief[:80]}",
                 "bounds": bounds, "struct": struct, "anim": anim, "errors": errors,
-                "params": _av,
+                "params": {**_av, "diagnostics": _diag},
                 "report": report,
                 "dsl": starter,
                 "thumbnail": "",

@@ -450,6 +450,17 @@
             <input id="plan-studio-tasktitle" type="text" spellcheck="false" value="${running ? escapeHtml(running.title) : ''}"
               class="w-full px-3 py-1.5 rounded-xl recessed-well font-mono text-[10px] text-white placeholder-zinc-500"
               placeholder="task title - e.g. Retexture the village (optional: the plan JSON may carry its own taskGroupId)"/>
+            <div class="flex items-center gap-1.5 flex-wrap">
+              <span class="font-mono text-[9px] text-zinc-500 uppercase tracking-wider">FOLDER SCOPE</span>
+              <span class="font-mono text-[9px] text-zinc-500">limit this session to ONE folder: reads report only it, writes outside are refused</span>
+            </div>
+            <div class="flex gap-1.5 items-center">
+              <select id="plan-studio-scope" class="flex-1 px-3 py-1.5 rounded-xl recessed-well font-mono text-[10px] text-white bg-black/40 border border-white/10">
+                <option value="">no scope — the plan sees the whole workspace</option>
+                ${(window.boot?.folders || []).map(f => `<option value="${escapeHtml(f)}">${escapeHtml(f)}/</option>`).join('')}
+              </select>
+              <span class="font-mono text-[9px] text-zinc-500" id="plan-studio-scope-note">the plan's own scopeFolder is honoured; this pick overrides it</span>
+            </div>
             <div class="rounded-2xl border border-white/[0.09] bg-black/30 p-2.5 min-h-[90px] max-h-[220px] overflow-y-auto" id="plan-studio-preview">
               <div class="font-mono text-[10px] text-zinc-500">Paste the plan. Every step is checked against the real assets, folders, colours and textures before anything runs.</div>
             </div>
@@ -636,15 +647,16 @@
       if (j && j.taskGroupId) gid = String(j.taskGroupId);
       if (j && j.taskTitle) gtitle = String(j.taskTitle);
     } catch { /* the preview already complained */ }
+    const scopeSel = (document.getElementById('plan-studio-scope') || {}).value || '';
     closePlanSteps();
     if (typeof replyIsAPlan === 'function' && replyIsAPlan(raw)) {
-      openPlanRunner(raw, { taskGroupId: gid, taskTitle: gtitle });
+      openPlanRunner(raw, { taskGroupId: gid, taskTitle: gtitle, scopeFolder: scopeSel });
       return;
     }
     try {
       const r = await withBusy('RUNNING THE PLAN…', () => apiCall('/api/runbook/apply', {
         method: 'POST', body: JSON.stringify({ text: raw,
-          taskGroupId: gid, taskTitle: gtitle }),
+          taskGroupId: gid, taskTitle: gtitle, scopeFolder: scopeSel }),
       }));
       if (!r.ok) throw new Error(r.error || 'The runbook could not be read.');
       await afterMutation(r, 'PLAN RUN',

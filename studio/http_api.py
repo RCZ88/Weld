@@ -53,7 +53,7 @@ SCRIPT_DIR = Path(__file__).resolve().parent.parent
 # shows it in the header (#build-stamp) and /api/health reports it, so
 # "which build is running?" always has a one-glance answer. Keep it in
 # sync with the stamp in ui/index.html when you bump it.
-BUILD_ID = "2026.12.18-5"
+BUILD_ID = "2026.12.19-6"
 
 
 
@@ -755,6 +755,11 @@ def make_handler(storage: StudioStorage, html_path: Path):
 
                 if path == "/api/bootstrap":
                     return self._send_json(storage.get_bootstrap_state())
+
+                # (2026.12.20-7) THE PERSISTENT UI STATE, read side: the
+                # tabs/layout database the client merges at boot.
+                if path == "/api/ui/state":
+                    return self._send_json(storage.ui_state_get())
 
                 if path == "/api/query":
                     # The read side, as a GET: assets, the folder tree, one
@@ -2511,6 +2516,17 @@ def make_handler(storage: StudioStorage, html_path: Path):
                 if path == "/api/redo":
                     return self._send_json(storage.redo())
 
+                # (2026.12.20-7) THE PERSISTENT UI STATE - the server-side
+                # store for the tab/session layout, so the tabs the operator
+                # had open SURVIVE a reload AND a version change (the old
+                # localStorage store was wiped by every build stamp). The
+                # workspace file is the database; GET returns what was PUT,
+                # merged, nothing invented.
+                if path == "/api/ui/state":
+                    return self._send_json(storage.ui_state_get())
+                if path == "/api/ui/state/save":
+                    return self._send_json(storage.ui_state_save(body))
+
                 if path == "/api/actions":
                     # (2026.12.17-2) THE ACTION LEDGER - every mutation the
                     # studio performed, documented, with its reversibility.
@@ -2547,6 +2563,42 @@ def make_handler(storage: StudioStorage, html_path: Path):
                         body.get("from") or "", body.get("to") or ""))
 
                 if path == "/api/compile":
+                    # (2026.12.20-7) THE MULTI-DOCUMENT GUARD. This is the
+                    # SINGLE-ASSET workbench door; it extracts ONE document
+                    # (strip_sentinels takes the first candidate it can
+                    # find). A reply holding several documents used to be
+                    # compiled AS ONE - the second bank's statements
+                    # became syntax errors inside the first bank's source,
+                    # and the operator saw "multiple things compiled into
+                    # one thing". The guard counts the documents the
+                    # audited splitter finds and refuses the paste with
+                    # the exact list, pointing at the INTAKE door that
+                    # files each one as its own asset.
+                    from studio.dsl import split_typed_blocks as _stb
+                    try:
+                        _blocks, _diag = _stb(str(body.get("rawAiResponse") or ""))
+                    except Exception:
+                        _blocks = []
+                    _docs = [b for b in _blocks
+                             if not b.get("reject") and b.get("type") != "slotmap"]
+                    if len(_docs) > 1:
+                        _names = ", ".join(b.get("id") or "(unnamed)"
+                                           for b in _docs[:12])
+                        _rej = [b for b in _blocks if b.get("reject")]
+                        _rej_note = (f"  Plus {len(_rej)} rejected header(s) "
+                                     f"({', '.join(b.get('id') or '?' for b in _rej[:6])}) - "
+                                     "see the intake receipt for the exact error."
+                                     if _rej else "")
+                        return self._send_json({
+                            "ok": False,
+                            "error": (f"that reply holds {len(_docs)} documents "
+                                      f"({_names}) - the workbench compiles ONE asset. "
+                                      "File the reply through INTAKE (the big PASTE "
+                                      "door) and each document becomes its own asset; "
+                                      "then re-open the one you want here."
+                                      + _rej_note),
+                            "documents": [_b.get("id") for _b in _docs],
+                        }, 400)
                     return self._send_json(storage.compile_and_save(body))
                 if path == "/api/lint":
                     # (2026.12.15-4) THE LIVE COMPILER. Runs the REAL
@@ -2554,7 +2606,14 @@ def make_handler(storage: StudioStorage, html_path: Path):
                     # diagnostics with line numbers - the only judge, so the
                     # editor's live view can never disagree with a commit.
                     # Pure: nothing is saved, no revision is created.
+                    # (2026.12.20-7) BOTH CHANNELS, BOTH SHAPES: the old
+                    # reader only knew `doc.diags` (the model/prop/texture
+                    # shape), so a BANK draft linted as clean while its
+                    # compile failed - the live view and the commit
+                    # disagreed. The bank docs carry errors/system_errors
+                    # lists, and split_doc_diags speaks every shape.
                     from studio.compile_bridge import compile_source
+                    from studio.errors import split_doc_diags as _split_diags
                     src = str(body.get("source") or "")
                     try:
                         res = compile_source(src)
@@ -2569,25 +2628,36 @@ def make_handler(storage: StudioStorage, html_path: Path):
                                                  "warnings": []})
                     errs, warns = [], []
                     doc = getattr(res, "doc", None)
-                    for d in (getattr(doc, "diags", None) or []):
-                        if isinstance(d, (tuple, list)):
-                            sev, line, msg, fix, code = (list(d) + ["", "", "", "", ""])[:5]
-                        else:
-                            sev = getattr(d, "sev", "") or ""
-                            line = getattr(d, "line", 0) or 0
-                            msg = getattr(d, "msg", "") or getattr(d, "message", "") or ""
-                            fix = getattr(d, "fix", "") or ""
-                            code = getattr(d, "code", "") or ""
-                        item = {"severity": ("error" if str(sev).lower().startswith("err")
-                                            else "warning"),
-                                "line": int(line or 0),
-                                "message": str(msg)[:400],
-                                "fix": str(fix)[:400], "code": str(code)}
-                        (errs if item["severity"] == "error" else warns).append(item)
+                    if doc is not None:
+                        try:
+                            sys_rows, syn_rows, sys_warns, aut_warns = _split_diags(doc)
+                        except Exception:
+                            sys_rows, syn_rows, sys_warns, aut_warns = [], [], [], []
+                        for d in sys_rows:
+                            errs.append({"severity": "error", "line": int(d[1] or 0),
+                                         "message": str(d[2])[:400],
+                                         "fix": str(d[3])[:400], "code": str(d[4])})
+                        for d in syn_rows:
+                            errs.append({"severity": "error", "line": int(d[1] or 0),
+                                         "message": str(d[2])[:400],
+                                         "fix": str(d[3])[:400], "code": str(d[4])})
+                        for d in sys_warns:
+                            warns.append({"severity": "warning", "line": int(d[1] or 0),
+                                          "message": str(d[2])[:400],
+                                          "fix": str(d[3])[:400], "code": str(d[4])})
+                        for d in aut_warns:
+                            warns.append({"severity": "warning", "line": int(d[1] or 0),
+                                          "message": str(d[2])[:400],
+                                          "fix": str(d[3])[:400], "code": str(d[4])})
+                    else:
+                        for d in (getattr(res, "syntax_errors", None) or []):
+                            errs.append({"severity": "error", "line": int(d[1] or 0),
+                                         "message": str(d[2])[:400],
+                                         "fix": str(d[3])[:400], "code": str(d[4])})
                     if not errs and not res.ok:
-                        # A kind whose diagnostics are not on doc.diags (a
-                        # structure, say): read them off the report text so
-                        # the lint surface still names the real problems.
+                        # A kind whose diagnostics are not on the doc at all:
+                        # read them off the report text so the lint surface
+                        # still names the real problems.
                         import re as _re
                         for m in _re.finditer(r"\[ERROR\]\s+line\s+(\d+):\s*(.+)",
                                               res.report or ""):

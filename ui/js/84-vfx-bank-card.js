@@ -244,6 +244,46 @@
   }
   document.addEventListener('visibilitychange', _vpKick);
 
+  /* ---- (2026.12.19-6) V2 SPECS IN THE MINI PREVIEW -------------------
+   * A gen:'v2' row carries a spec, not a v1 def. The mini preview
+   * mirrors the RECIPE, so the spec is translated to the same def shape
+   * the toy reads: kind from the render kind (debris-ish for mesh,
+   * ring for oriented rings, beam for beam/bolt, smoke for fog, spark
+   * for billboard cones), colour from the age ramp's first stop,
+   * speed/life/count from the first emit + spawn ranges. It stays a 2D
+   * TOY - the 3D stage renders the real thing. */
+  window._vpDefFromSpec = function _vpDefFromSpec(spec) {
+    if (!spec || !spec.emits || !spec.emits.length) return null;
+    const em = spec.emits[0];
+    const sp = spec.spawn || {};
+    const rnd = (a, b) => (a == null ? b : (Array.isArray(a) ? a[0] + Math.random() * (a[1] - a[0]) : a));
+    const render = (spec.render || {}).kind || 'billboard';
+    const ramp = (spec.age || {}).color;
+    const c1 = (ramp && ramp.length) ? ramp[0][1] : '#FFD9A0';
+    const c2 = (ramp && ramp.length > 1) ? ramp[Math.min(ramp.length - 1, 1)][1] : c1;
+    const kindMap = {
+      billboard: 'spark', oriented: 'ring', velocity: 'spark',
+      mesh: 'debris', ribbon: 'trail', beam: 'beam', bolt: 'beam',
+      flipbook: 'smoke', light: 'flash', decal: 'ring',
+      distortion: 'ring', fog: 'smoke',
+    };
+    const def = {
+      kind: kindMap[render] || 'spark',
+      color: c1, color2: c2,
+      count: Math.max(3, Math.min(24,
+        (em.bursts && em.bursts.length ? em.bursts[0][1]
+          : Math.round((em.rate || 40) * 0.25)))),
+      speed: rnd(sp.speed || em.speed, 46),
+      life: rnd(sp.life || em.life, 0.6),
+      size: Math.max(0.8, rnd(sp.size, 1.6)),
+      spread: 30, gravity: 0,
+    };
+    const fld = spec.field || {};
+    if (fld.gravity) def.gravity = Math.abs(fld.gravity[1] || 0);
+    if (fld.buoyancy) def.up = fld.buoyancy * 8;
+    return def;
+  };
+
   /* ---- the card ------------------------------------------------------ */
   /* (2026.12.16-7) THE CARD ITSELF IS RETIRED - the bank lives in its own
    * right-dock tab now (102-bank-tab.js), full-height and internally
@@ -268,10 +308,12 @@
   }
 
   /** Fire one effect on the 3D stage, at the camera's look point - the
-   * same door events fire through, so preview and gameplay match. */
+   * same door events fire through, so preview and gameplay match.
+   * (2026.12.19-6) A V2 row fires its SPEC through FX2 - the real
+   * recipe, every statement rendered - before the v1 def fallback. */
   function fireEffectOnStage(e, fromCanvas) {
-    if (!window.VFX) return;
-    if (!e || !e.def) return;
+    if (!window.VFX && !window.FX2) return;
+    if (!e || (!e.def && !e.spec)) return;
     // the camera's orbit target, when the stage is up; otherwise origin
     let x = 0, y = 8, z = 0;
     try {
@@ -279,8 +321,12 @@
         x = orb.target.x; y = orb.target.y + 4; z = orb.target.z;
       }
     } catch {}
-    VFX.spawnFx(Object.assign({}, e.def),
-      new THREE.Vector3(x, y, z));
+    const at = new THREE.Vector3(x, y, z);
+    if (e.spec && window.FX2) {
+      try { FX2.play(e.spec, at); } catch {}
+    } else if (e.def && window.VFX) {
+      VFX.spawnFx(Object.assign({}, e.def), at);
+    }
     toast(fromCanvas ? 'EFFECT FIRED' : 'EFFECT ON STAGE',
-      `${e.name} · ${e.shape} · ${(e.seconds || 0).toFixed(2)}s`, 'ok');
+      `${e.name} · ${e.spec ? 'v2 spec' : e.shape} · ${(e.seconds || 0).toFixed(2)}s`, 'ok');
   }

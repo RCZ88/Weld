@@ -222,8 +222,15 @@ def style_lock_text(lock: str, style: dict = None, kind: str = "model") -> str:
     one instruction that cannot be checked afterwards is the one that has to
     be restated every time. It also keeps each prompt self-contained, so a
     round can be pasted into a brand-new chat and still come back on-style.
+
+    (2026.12.20-7) THE LOCK IS SCOPED BY ASSET KIND. The palette sections
+    that do not bind THIS kind drop out (an armour palette is not forced on
+    an emissive VFX bank), with one line saying why they are absent - so
+    the model never mistakes a scoped-out palette for a forgotten one.
     """
-    body = (lock or "").strip()
+    from studio.palette import lock_body_for_kind
+    scoped, pal_note = lock_body_for_kind(lock or "", kind or "model")
+    body = scoped.strip()
     if not body:
         return ""
     lines = [
@@ -236,6 +243,8 @@ def style_lock_text(lock: str, style: dict = None, kind: str = "model") -> str:
         "",
     ]
     lines += ["  " + l.rstrip() for l in body.splitlines()]
+    if pal_note:
+        lines += ["", pal_note]
     # A brief that writes `oxidized_copper` (#4E7D70) is naming a palette
     # entry. The grammar only accepts hex, so without the mapping stated the
     # model carries it in prose and drifts a shade at a time.
@@ -1209,6 +1218,37 @@ def build_engineered_prompt(payload):
             "lines": text.count("\n") + 1}
 
 
+def _batch_grammar_base(kind: str, brief_line: str, runnable: bool = False) -> str:
+    """The base grammar block for one track in a batch round.
+
+    (2026.12.19) FLORA GETS ITS OWN BASE here, exactly as the single-asset
+    door ruled (2026.12.6-6): db_core.prompt_for("flora") falls through to
+    designbridge's GENERIC prompt - the CAD grammar, extrude/revolve/loft
+    in millimetres - which is the cross-track contamination the operator's
+    audit flagged once already. The FLORA_GRAMMAR block appended after the
+    base is the real teacher; this base is the role and the reasoning
+    ladder. THE BRIEF line rides at the END so every builder's own
+    "cut at THE BRIEF" keeps the ladder and drops only the brief.
+    """
+    if kind == "flora":
+        try:
+            thinking = getattr(db_core, "THINKING", "") or ""
+        except Exception:
+            thinking = ""
+        base = ("You are designing a real plant. You cannot see, and you will not\n"
+                "write mesh, vertex lists or scattered cubes. You will write a short\n"
+                "declarative flora document, and a compiler will build it, measure it\n"
+                "and describe it back to you in words so you can correct it.\n")
+        if thinking:
+            base += "\n" + thinking + "\n"
+        base += "\nTHE BRIEF\n  " + brief_line + "\n"
+        return base
+    try:
+        return db_core.prompt_for(kind, brief_line, runnable=runnable)
+    except Exception:
+        return f"[{kind} grammar unavailable]"
+
+
 def build_batch_prompt(payload):
     """ONE prompt for several assets - the grammar is taught once.
 
@@ -1249,8 +1289,8 @@ def build_batch_prompt(payload):
         so the briefs can be listed together later and the batch contract
         replaces the single-asset one."""
         try:
-            base = db_core.prompt_for(kind, "(the briefs are listed below)",
-                                      runnable=bool(payload.get("runnable", False)))
+            base = _batch_grammar_base(kind, "(the briefs are listed below)",
+                                       runnable=bool(payload.get("runnable", False)))
         except Exception:
             return f"[{kind} grammar unavailable]"
         # Cut "THE BRIEF" section (heading to the next all-caps heading).
@@ -1299,6 +1339,11 @@ def build_batch_prompt(payload):
             P.append(grammar_for(kind))
         if kind == "structure":
             P.append(STRUCTURE_GRAMMAR)
+        if kind == "flora":
+            # (2026.12.19) The flora grammar travels with every flora prompt
+            # (the single-asset door has carried it since 2026.12.6-6):
+            # without it the batch taught the CAD grammar for a tree.
+            P.append(FLORA_GRAMMAR)
         if GOTCHAS.get(kind):
             P.append(GOTCHAS[kind])
         # The craft layer rides the batch too - the same doctrine the single
@@ -1308,28 +1353,47 @@ def build_batch_prompt(payload):
             if d:
                 P.append("")
                 P.append(d)
+        # (2026.12.20-7) THE STYLE LOCK AND SHAPE BUDGET ARE PER KIND. The
+        # old batch computed one budget from kinds[0] and stamped it on
+        # every asset - a [model, vfx] batch taught the model's box budget
+        # to the bank and vice versa. The lock is kind-scoped too (an
+        # armour palette binds the models, not the emissive bank).
+        kb = style_lock_text(style_lock, style, kind)
+        if kb:
+            P.append("")
+            P.append(kb)
+        kc = style_constraints_text(kind, style, 0, f"the {kind} assets in this batch")
+        if kc:
+            P.append("")
+            P.append(kc)
+        kn = size_budget_note(kind, style, f"the {kind} assets in this batch")
+        if kn:
+            P.append(kn.rstrip())
 
-    # ---- one style lock, one shape budget -------------------------------
-    lock_block = style_lock_text(style_lock, style, kinds[0])
-    if lock_block:
-        P.append("")
-        P.append(lock_block)
     folder = str(payload.get("folder") or "").strip()
     if folder:
         P.append("")
         P.append(f"DESTINATION FOLDER: {folder}/ - new assets are filed there.")
 
-    # ---- the animation lock, once, for model items ----------------------
+    # ---- the animation lock, once, FOR THE MODEL ITEMS ------------------
+    # (2026.12.20-7) The clips block teaches `fx <name> <kind>` INSIDE a
+    # model document; it is MODEL vocabulary, so it rides under the model
+    # context only - never beside a bank grammar, where the model read
+    # two fx syntaxes in one prompt and merged them.
     anim_lock = payload.get("animLock") or {}
     lock_clips = anim_lock.get("clips") or []
     want_clips = bool(payload.get("wantClips")) or bool(lock_clips)
     if want_clips and "model" in kinds:
         lvl = int((style or {}).get("complexity") or 5)
         P.append("")
+        P.append("FOR THE MODEL ASSETS ONLY (the bank/texture/structure assets")
+        P.append("have nothing to do with this section - never use its")
+        P.append("statements in their documents):")
+        P.append("")
         P.append(clips_block([c["name"] for c in lock_clips], lvl))
         if lock_clips:
             sc = anim_lock.get("fromLabel") or "folder"
-            P.append("REQUIRED ANIMATION LOCK (" + sc + ") - every model in this")
+            P.append("REQUIRED ANIMATION LOCK (" + sc + ") - every MODEL in this")
             P.append("batch carries these clips, each doing what its line says:")
             for c in lock_clips:
                 P.append(f"  {c['name']}" + (f" - {c['desc']}" if c.get("desc") else ""))
@@ -1348,13 +1412,11 @@ def build_batch_prompt(payload):
             P.append("   " + it["instruction"].replace("\n", "\n   "))
 
     # ---- budgets and folders --------------------------------------------
-    P.append("")
-    P.append(style_constraints_text(kinds[0], style, 0, "a batch of assets"))
-    size_note = size_budget_note(kinds[0], style, "a batch of assets")
-    if size_note:
-        P.append(size_note.rstrip())
+    # (2026.12.20-7) removed the kinds[0] whole-batch budget - each kind's
+    # budget now rides under its own grammar section above.
     folders = payload.get("_folders")
     if folders is not None:
+        P.append("")
         P.append(folders_block(folders, folder))
 
     P.append("")
@@ -1362,12 +1424,22 @@ def build_batch_prompt(payload):
         "OUTPUT CONTRACT - the batch version, follow exactly\n"
         "  1. One fenced code block per asset, in the order of THE BRIEFS, each\n"
         "     starting with its first keyword line (model \"name\" / design \"name\" /\n"
-        "     texture \"name\" / structure \"name\").\n"
+        "     texture \"name\" / structure \"name\" / flora \"name\" /\n"
+        "     soundbank \"name\" / vfxbank \"name\").\n"
         "  2. Before each fence, one line:  ## <asset name>\n"
         "  3. At most one short plan line per asset, above its fence. Nothing else\n"
         "     between the fences. No patch, no fragment - complete documents only.\n"
         "  4. If an asset had to depart from its brief, one 'deviations:' line after\n"
-        "     its fence. Nothing else after the last fence."
+        "     its fence. Nothing else after the last fence.\n"
+        "\n"
+        "LANGUAGE FENCE - one grammar per fence, never two\n"
+        "  The FIRST KEYWORD of each fence decides which grammar that document\n"
+        "  speaks, and it speaks ONLY that grammar, all the way down. A model\n"
+        "  fence gets model statements; a vfxbank fence gets bank statements.\n"
+        "  Never mix, never borrow a statement from another section, never\n"
+        "  answer one asset in another asset's language - a document that\n"
+        "  mixes two grammars FAILS the compile, and the repair round will\n"
+        "  quote every wrong line back at you."
     )
     text = "\n".join(P)
     return {"ok": True, "prompt": text, "length": len(text),
@@ -1388,11 +1460,24 @@ def build_batch_prompt(payload):
 # ---------------------------------------------------------------------
 
 def _error_lines(report: str, cap: int = 10) -> list:
-    """The [ERROR] lines out of a compiler report, capped and de-noised."""
+    """The diagnostic lines out of a compiler report, capped and de-noised.
+
+    (2026.12.20-7) THE REPAIR EXPORT STOPPED DROPPING ERRORS. The old
+    filter matched only the legacy `[ERROR]`/`FIX:` shapes, so a v2 bank
+    report - whose diagnostics print as `[SYNTAX] line N: ...` with an
+    indented `fix:` - matched NOTHING and every FAIL revision exported as
+    `(the revision is marked FAIL but carries no error lines)`. Both
+    shapes are recognized now, and the cap is on LINES not errors, high
+    enough to carry a whole 98-error round (the point of a repair prompt
+    is the exact {line, code, message, fix} of every one of them).
+    """
     out = []
     for line in (report or "").splitlines():
         s = line.rstrip()
-        if "[ERROR]" in s or s.lstrip().startswith("FIX:"):
+        if ("[ERROR]" in s or "[SYNTAX]" in s or "[SYSTEM]" in s
+                or "[SYSTEM-NOTE]" in s
+                or s.lstrip().startswith("FIX:")
+                or s.lstrip().startswith("fix:")):
             out.append(s)
         if len(out) >= cap * 2:
             break
@@ -1435,6 +1520,55 @@ def _multi_folder_projects(storage, folder: str, folders: list = None) -> list:
     return rows
 
 
+def _resolve_locks_per_asset(storage, rows: list) -> list:
+    """(2026.12.19) The standing art direction resolved PER ASSET.
+
+    The batch builders used to resolve ONE lock chain for the whole round
+    (the first scope folder's, or the most common folder's) and stamp it
+    "applies to every asset in this project" - so an armour-folder lock
+    bled onto a nature flora in a multi-folder round. Each row gets its
+    own folder's lock text under `_lock`; the returned list is every
+    lockFrom label the round actually used (the old single-chain labels,
+    unioned).
+    """
+    labels = []
+    for r in rows:
+        try:
+            chain = storage.lock_chain_for_folder(r.get("folder") or "")
+            r["_lock"] = chain.get("text") or ""
+            for c in chain.get("chain", []):
+                if c.get("set") and c["label"] not in labels:
+                    labels.append(c["label"])
+        except Exception:
+            r["_lock"] = ""
+    return labels
+
+
+def _lock_runs(rows: list) -> list:
+    """(2026.12.19) Consecutive runs of identical standing art direction:
+    [(lock_text, [rows])]. Assets under the same lock share one block; a
+    change of lock starts a new one, so a lock never reaches across the
+    assets it does not cover.
+
+    (2026.12.20-7) THE RUN KEY IS (lock, KIND): the lock is scoped per
+    asset kind now, so a vfx bank and a model under the same folder lock
+    get their own rendered block - the armour palette that binds the
+    model is filtered out of the bank's block, not smeared over both.
+    """
+    runs, cur_key, cur_rows = [], None, []
+    for r in rows:
+        key = (r.get("_lock") or "", r.get("kind") or "model")
+        if cur_rows and key == cur_key:
+            cur_rows.append(r)
+        else:
+            if cur_rows:
+                runs.append((cur_key[0], cur_rows))
+            cur_key, cur_rows = key, [r]
+    if cur_rows:
+        runs.append((cur_key[0], cur_rows))
+    return runs
+
+
 def fixbatch_scan(storage, folder: str = "", project_ids: list = None,
                  folders: list = None) -> list:
     """Every asset in a folder - or in SEVERAL folders at once - whose
@@ -1443,6 +1577,11 @@ def fixbatch_scan(storage, folder: str = "", project_ids: list = None,
     Returns rows the UI shows before any prompt is built - the operator
     sees WHAT is broken and HOW MANY before committing to a round. Each
     row carries its own folder, so a multi-folder round stays legible.
+
+    (2026.12.20-7) Each row carries STRUCTURED diagnostics first - the
+    exact {line, code, message, fix} rows persisted on the commit at
+    compile time - falling back to the report text only when a commit
+    predates them. `error_count > 0` with an empty list is impossible.
     """
     rows = _multi_folder_projects(storage, folder, folders)
     if project_ids is not None:
@@ -1455,11 +1594,23 @@ def fixbatch_scan(storage, folder: str = "", project_ids: list = None,
             continue
         if (head.get("status") or "PASS") == "PASS" and not head.get("errors"):
             continue
+        params = head.get("params") or {}
+        diag = params.get("diagnostics") or {}
+        struct_lines = []
+        for chan in ("system", "syntax"):
+            for d in (diag.get(chan) or []):
+                struct_lines.append(
+                    f"line {d.get('line', 0)}: [{d.get('code', '')}] "
+                    f"{d.get('message', '')}"
+                    + (f"  |  fix: {d.get('fix', '')}" if d.get("fix") else ""))
+        error_rows = struct_lines or _error_lines(head.get("report") or "", cap=240)
         broken.append({
-            "id": r["id"], "name": r["name"], "kind": r["track"],
+            "id": r["id"], "name": r["name"],
+            "kind": detect_kind_from_source(head.get("dsl") or "")
+                    or (r["track"] if r["track"] in TRACK_KINDS else "model"),
             "folder": r.get("folder") or "",
             "tag": head.get("tag") or "", "errors": head.get("errors") or 1,
-            "lines": _error_lines(head.get("report") or ""),
+            "lines": error_rows,
             "source": head.get("dsl") or "",
         })
     return broken
@@ -1517,17 +1668,15 @@ def fixbatch_prompt(storage, folder: str = "", project_ids: list = None,
     P.append("    FIX; do exactly that, nothing more.")
     P.append("  - Repair means repair: same intent, same palette, same proportions.")
     P.append("    Do not redesign, restyle or rename anything.")
-    P.append("  - Keep the document's first keyword (model/design/texture/structure)")
-    P.append("    and its name exactly as given - the name is how the reply is filed.")
+    P.append("  - Keep the document's first keyword (model/design/texture/structure/")
+    P.append("    flora/soundbank/vfxbank) and its name exactly as given - the name is")
+    P.append("    how the reply is filed.")
     P.append("  - If an error looks like a wrong track (a model keyword on a texture),")
     P.append("    say so under 'deviations:' after that asset's fence and still send")
     P.append("    your best document for it.")
 
     for kind in kinds:
-        try:
-            base = db_core.prompt_for(kind, "(the broken assets are listed below)")
-        except Exception:
-            base = f"[{kind} grammar unavailable]"
+        base = _batch_grammar_base(kind, "(the broken assets are listed below)")
         i = base.find("THE BRIEF")
         if i >= 0:
             base = base[:i]
@@ -1542,6 +1691,11 @@ def fixbatch_prompt(storage, folder: str = "", project_ids: list = None,
         P.append(base.rstrip())
         if kind == "structure":
             P.append(STRUCTURE_GRAMMAR)
+        if kind == "flora":
+            # (2026.12.19) The flora grammar travels with every flora prompt
+            # (the single-asset door has carried it since 2026.12.6-6):
+            # without it the batch taught the CAD grammar for a tree.
+            P.append(FLORA_GRAMMAR)
         if GOTCHAS.get(kind):
             P.append(GOTCHAS[kind])
         if doctrine:
@@ -1550,36 +1704,45 @@ def fixbatch_prompt(storage, folder: str = "", project_ids: list = None,
                 P.append("")
                 P.append(d)
 
-    # The folder's own style lock, so a repair cannot silently restyle.
-    # A multi-folder round resolves the lock of the FIRST scope folder
-    # (the round keeps one contract; a stricter per-folder lock can be
-    # run as its own round).
-    lock_root = (scope_labels[0] if scope_labels else (folder or ""))
-    try:
-        chain = storage.lock_chain_for_folder(lock_root)
-        lock_text = chain.get("text") or ""
-        lock_from = [c["label"] for c in chain.get("chain", []) if c.get("set")]
-    except Exception:
-        lock_text, lock_from = "", []
-    if lock_text:
+    # (2026.12.19) THE LOCK IS RESOLVED PER ASSET, so a repair cannot
+    # silently restyle and a lock cannot leak: the old code resolved ONE
+    # chain from the FIRST scope folder and stamped it "applies to every
+    # asset in this project", which bled an armour-folder lock onto
+    # STRATA/Nature flora. Each asset carries its own folder's direction
+    # now - printed under the asset, one block per run of identical locks;
+    # a round where every asset resolves the SAME text keeps the old
+    # single round-level block (which is what a one-folder round always
+    # was).
+    lock_from = _resolve_locks_per_asset(storage, broken)
+    _round_lock = (broken[0].get("_lock") or "") if broken else ""
+    _locks_all_same = all((b.get("_lock") or "") == _round_lock for b in broken)
+    if _locks_all_same and _round_lock:
         P.append("")
-        P.append(style_lock_text(lock_text, {}, kinds[0]))
+        P.append(style_lock_text(_round_lock, {}, kinds[0]))
 
     P.append("")
     P.append("THE BROKEN ASSETS - one per number, in answer order")
-    for n, b in enumerate(broken, 1):
-        P.append(f"{n}. {b['name']}  [{b['kind']}]"
-                 + (f"  in {b.get('folder') or 'unfiled'}/" if len(scope_labels) > 1
-                    or (b.get("folder") and scope_labels != [b["folder"]]) else "")
-                 + f"  ({b['tag']}, {b['errors']} error(s))")
-        for ln in b["lines"]:
-            P.append("   " + ln.strip())
-        if include_source and b["source"]:
-            P.append("   CURRENT SOURCE (repair this document):")
-            for ln in b["source"].splitlines():
-                P.append("     " + ln)
-        elif not include_source:
-            P.append("   (the source is already in this chat - resend the whole document anyway)")
+    n = 0
+    for _lock_text, _group in _lock_runs(broken):
+        if _lock_text and not _locks_all_same:
+            P.append("")
+            P.append(style_lock_text(_lock_text, {}, _group[0]["kind"]))
+            if len(_group) > 1:
+                P.append(f"(this standing art direction applies to the next {len(_group)} assets)")
+        for b in _group:
+            n += 1
+            P.append(f"{n}. {b['name']}  [{b['kind']}]"
+                     + (f"  in {b.get('folder') or 'unfiled'}/" if len(scope_labels) > 1
+                        or (b.get("folder") and scope_labels != [b["folder"]]) else "")
+                     + f"  ({b['tag']}, {b['errors']} error(s))")
+            for ln in b["lines"]:
+                P.append("   " + ln.strip())
+            if include_source and b["source"]:
+                P.append("   CURRENT SOURCE (repair this document):")
+                for ln in b["source"].splitlines():
+                    P.append("     " + ln)
+            elif not include_source:
+                P.append("   (the source is already in this chat - resend the whole document anyway)")
     if over:
         P.append("")
         P.append(f"{len(over)} more broken asset(s) are waiting for the next round:")
@@ -1590,7 +1753,8 @@ def fixbatch_prompt(storage, folder: str = "", project_ids: list = None,
     P.append(
         "OUTPUT CONTRACT - the repair version, follow exactly\n"
         "  1. One fenced code block per asset, in the order above, each starting\n"
-        "     with its first keyword line and the SAME name.\n"
+        "     with its first keyword line (model/design/texture/structure/flora/\n"
+        "     soundbank/vfxbank) and the SAME name.\n"
         "  2. Before each fence, one line:  ## <asset name>\n"
         "  3. At most one short line per asset saying what was wrong. Nothing\n"
         "     else between fences. Complete documents only - never a patch.\n"
@@ -1655,8 +1819,13 @@ def editbatch_prompt(storage, project_ids: list = None, instruction: str = "",
     kinds = []
     for it in items:
         # _folder_projects rows speak "track"; the grammar vocabulary is
-        # the kind the fixbatch round already speaks.
-        k = it.get("track") if it.get("track") in TRACK_KINDS else "model"
+        # the kind the fixbatch round already speaks. (2026.12.19) The kind
+        # is read off the DOCUMENT first, like the repair round: an AUTO
+        # asset's track stamp is "auto" (not a kind), and the old fallback
+        # made every AUTO asset a "model" - so a flora edit prompt taught
+        # the box/bone model grammar.
+        k = detect_kind_from_source((it["head"].get("dsl") or "")) \
+            or (it.get("track") if it.get("track") in TRACK_KINDS else "model")
         it["kind"] = k
         if k not in kinds:
             kinds.append(k)
@@ -1677,17 +1846,15 @@ def editbatch_prompt(storage, project_ids: list = None, instruction: str = "",
     P.append("HOW TO EDIT")
     P.append("  - The instruction is the only change. Everything it does not name")
     P.append("    stays exactly as it is - same palette, same proportions, same names.")
-    P.append("  - Keep each document's first keyword (model/design/texture/structure)")
-    P.append("    and its name exactly as given - the name is how the reply is filed.")
+    P.append("  - Keep each document's first keyword (model/design/texture/structure/")
+    P.append("    flora/soundbank/vfxbank) and its name exactly as given - the name is how")
+    P.append("    the reply is filed.")
     P.append("  - If the instruction is impossible for one asset (a texture edit on a")
     P.append("    model, say so), still send its best document with a 'deviations:' line")
     P.append("    after its fence naming what blocked you.")
 
     for kind in kinds:
-        try:
-            base = db_core.prompt_for(kind, "(the assets to edit are listed below)")
-        except Exception:
-            base = f"[{kind} grammar unavailable]"
+        base = _batch_grammar_base(kind, "(the assets to edit are listed below)")
         i = base.find("THE BRIEF")
         if i >= 0:
             base = base[:i]
@@ -1702,6 +1869,11 @@ def editbatch_prompt(storage, project_ids: list = None, instruction: str = "",
         P.append(base.rstrip())
         if kind == "structure":
             P.append(STRUCTURE_GRAMMAR)
+        if kind == "flora":
+            # (2026.12.19) The flora grammar travels with every flora prompt
+            # (the single-asset door has carried it since 2026.12.6-6):
+            # without it the batch taught the CAD grammar for a tree.
+            P.append(FLORA_GRAMMAR)
         if GOTCHAS.get(kind):
             P.append(GOTCHAS[kind])
         if doctrine:
@@ -1710,35 +1882,39 @@ def editbatch_prompt(storage, project_ids: list = None, instruction: str = "",
                 P.append("")
                 P.append(d)
 
-    # The most common folder's lock rides the round, like the repair round,
-    # so a custom edit cannot silently restyle either.
-    folders = {}
-    for it in items:
-        f = (it.get("folder") or "").strip()
-        if f:
-            folders[f] = folders.get(f, 0) + 1
-    lock_root = sorted(folders.items(), key=lambda kv: -kv[1])[0][0] if folders else ""
-    try:
-        chain = storage.lock_chain_for_folder(lock_root)
-        lock_text = chain.get("text") or ""
-    except Exception:
-        lock_text = ""
-    if lock_text:
+    # (2026.12.19) THE LOCK IS RESOLVED PER ASSET, like the repair round:
+    # the old code took the MOST COMMON folder's lock and stamped it on
+    # every asset in the round, so a lock from one folder bled onto assets
+    # it does not cover. Each asset carries its own folder's direction,
+    # printed under the asset; a round where every asset resolves the
+    # SAME text keeps the old single round-level block.
+    _resolve_locks_per_asset(storage, items)
+    _round_lock = (items[0].get("_lock") or "") if items else ""
+    _locks_all_same = all((it.get("_lock") or "") == _round_lock for it in items)
+    if _locks_all_same and _round_lock:
         P.append("")
-        P.append(style_lock_text(lock_text, {}, kinds[0]))
+        P.append(style_lock_text(_round_lock, {}, kinds[0]))
 
     P.append("")
     P.append("THE ASSETS - one per number, in answer order")
-    for n, it in enumerate(items, 1):
-        P.append(f"{n}. {it['name']}  [{it['kind']}]"
-                 + (f"  in {it.get('folder')}/" if it.get("folder") else "")
-                 + f"  ({(it['head'].get('tag') or '')})")
-        if include_source and (it["head"].get("dsl") or "").strip():
-            P.append("   CURRENT SOURCE (apply the instruction to this document):")
-            for ln in (it["head"].get("dsl") or "").splitlines():
-                P.append("     " + ln)
-        else:
-            P.append("   (the source is already in this chat - resend the whole document anyway)")
+    n = 0
+    for _lock_text, _group in _lock_runs(items):
+        if _lock_text and not _locks_all_same:
+            P.append("")
+            P.append(style_lock_text(_lock_text, {}, _group[0]["kind"]))
+            if len(_group) > 1:
+                P.append(f"(this standing art direction applies to the next {len(_group)} assets)")
+        for it in _group:
+            n += 1
+            P.append(f"{n}. {it['name']}  [{it['kind']}]"
+                     + (f"  in {it.get('folder')}/" if it.get("folder") else "")
+                     + f"  ({(it['head'].get('tag') or '')})")
+            if include_source and (it["head"].get("dsl") or "").strip():
+                P.append("   CURRENT SOURCE (apply the instruction to this document):")
+                for ln in (it["head"].get("dsl") or "").splitlines():
+                    P.append("     " + ln)
+            else:
+                P.append("   (the source is already in this chat - resend the whole document anyway)")
     if over:
         P.append("")
         P.append(f"{len(over)} more asset(s) are waiting for the next round:")
@@ -1749,7 +1925,8 @@ def editbatch_prompt(storage, project_ids: list = None, instruction: str = "",
     P.append(
         "OUTPUT CONTRACT - the edit version, follow exactly\n"
         "  1. One fenced code block per asset, in the order above, each starting\n"
-        "     with its first keyword line and the SAME name.\n"
+        "     with its first keyword line (model/design/texture/structure/flora/\n"
+        "     soundbank/vfxbank) and the SAME name.\n"
         "  2. Before each fence, one line:  ## <asset name>\n"
         "  3. At most one short line per asset saying what you changed. Nothing\n"
         "     else between fences. Complete documents only - never a patch.\n"
@@ -1797,7 +1974,12 @@ def restyle_prompt(storage, folder: str = "", style_lock: str = "",
 
     kinds = []
     for r in chosen:
-        k = r["track"] if r["track"] in TRACK_KINDS else "model"
+        # (2026.12.19) The kind is read off the DOCUMENT, like the repair
+        # and edit rounds: an AUTO asset's track stamp is "auto" (not a
+        # kind), and the old fallback made every AUTO asset a "model" - so
+        # a flora restyle prompt taught the box/bone model grammar.
+        k = detect_kind_from_source((r["head"].get("dsl") or "")) \
+            or (r["track"] if r["track"] in TRACK_KINDS else "model")
         r["kind"] = k
         if k not in kinds:
             kinds.append(k)
@@ -1810,10 +1992,7 @@ def restyle_prompt(storage, folder: str = "", style_lock: str = "",
         "the style lock below. Answer with one fenced block per asset; the studio\n"
         "files each as the asset's next revision.")
     for kind in kinds:
-        try:
-            base = db_core.prompt_for(kind, "(the assets are listed below)")
-        except Exception:
-            base = f"[{kind} grammar unavailable]"
+        base = _batch_grammar_base(kind, "(the assets are listed below)")
         i = base.find("THE BRIEF")
         if i >= 0:
             base = base[:i]
@@ -1828,6 +2007,11 @@ def restyle_prompt(storage, folder: str = "", style_lock: str = "",
         P.append(base.rstrip())
         if kind == "structure":
             P.append(STRUCTURE_GRAMMAR)
+        if kind == "flora":
+            # (2026.12.19) The flora grammar travels with every flora prompt
+            # (the single-asset door has carried it since 2026.12.6-6):
+            # without it the batch taught the CAD grammar for a tree.
+            P.append(FLORA_GRAMMAR)
         if GOTCHAS.get(kind):
             P.append(GOTCHAS[kind])
         if doctrine:
@@ -1866,7 +2050,8 @@ def restyle_prompt(storage, folder: str = "", style_lock: str = "",
     P.append(
         "OUTPUT CONTRACT - the restyle version, follow exactly\n"
         "  1. One fenced code block per asset, in the order above, each starting\n"
-        "     with its first keyword line and the SAME name.\n"
+        "     with its first keyword line (model/design/texture/structure/flora/\n"
+        "     soundbank/vfxbank) and the SAME name.\n"
         "  2. Before each fence, one line:  ## <asset name>\n"
         "  3. At most one short line per asset on what the new style changed.\n"
         "  4. Complete documents only - never a patch, never a fragment."

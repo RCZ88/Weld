@@ -23,16 +23,78 @@
    * ===================================================================== */
   window.StudioAudio = (() => {
     let ctx = null;
+    // (2026.12.19-2) BLOCKED IS A FACT THE PLAY PATHS RAISE: a cue that
+    // threw must not look like a cue that played. The flag turns the
+    // stage-bar chip red, and clears itself the moment the context is
+    // honestly running again.
+    let blocked = false;
+    // (2026.12.20-7) THE MASTER MUTE. The operator's demand: "i want to be
+    // able to MUTE THE FUCKING AUDIO" - one switch, everything silent:
+    // the v1 synth voices, the v2 cue buses, the blips, every future
+    // engine. Every producer connects to StudioAudio.dest(), never to
+    // actx.destination, so the single master gain node is the one tap
+    // that silences the whole studio (and one place to add a volume
+    // slider later).
+    let masterGain = null;
+    let muted = false;
+    function dest() {
+      const c = ensure();
+      if (!c) return null;
+      if (!masterGain) {
+        masterGain = c.createGain();
+        masterGain.gain.value = muted ? 0 : 1;
+        masterGain.connect(c.destination);
+      }
+      return masterGain;
+    }
+    function setMuted(on) {
+      muted = !!on;
+      if (masterGain) masterGain.gain.value = muted ? 0 : 1;
+    }
     function ensure() {
       try {
         if (!ctx) {
           const AC = window.AudioContext || window.webkitAudioContext;
           if (!AC) return null;
           ctx = new AC();
+          // (2026.12.19-2) THE TRUTHFUL FEED: the chip follows the REAL
+          // context state through onstatechange - including the browser
+          // re-suspending it later (tab throttle, OS pause) - instead of
+          // guessing from studio flags. A real transition TO running is
+          // also one honest way the blocked flag clears itself.
+          try {
+            ctx.onstatechange = () => {
+              if (ctx.state === 'running') blocked = false;
+              paintAudioState();
+            };
+          } catch {}
         }
         if (ctx.state === 'suspended') ctx.resume();
       } catch { ctx = null; }
       return ctx;
+    }
+    // (2026.12.19-2) THE ONE-QUESTION API the chip reads: 'no-support'
+    // (no AudioContext constructor at all), 'idle' (support, but nothing
+    // has asked for audio yet), 'blocked' (sticky: the last play attempt
+    // threw - cleared only by a real recovery, never by a read), or the
+    // context's own state word ('running' / 'suspended' / 'closed').
+    function state() {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (blocked) return 'blocked';
+      if (!ctx) return AC ? 'idle' : 'no-support';
+      return ctx.state;
+    }
+    function markBlocked() { blocked = true; }
+    function clearBlocked() { blocked = false; }
+    // The chip's click door: attempt the resume, resolve with the state
+    // the context actually landed in - the caller reports the result.
+    function tryResume() {
+      const c = ensure();
+      if (!c) return Promise.resolve('no-support');
+      return c.resume().then(() => {
+        if (c.state === 'running') blocked = false;   // a real recovery
+        return c.state;
+      }).catch(() => c.state);
     }
     // The unlock: the first gesture anywhere in the studio warms the
     // context, so the first cue is never the sacrificed one.
@@ -41,8 +103,113 @@
       window.removeEventListener('keydown', unlock); };
     window.addEventListener('pointerdown', unlock);
     window.addEventListener('keydown', unlock);
-    return { ensure, get ctx() { return ctx; } };
+    return { ensure, state, markBlocked, clearBlocked, tryResume,
+             dest, setMuted, get muted() { return muted; },
+             get ctx() { return ctx; } };
   })();
+
+  /* =====================================================================
+   * (2026.12.19-2) THE HONEST AUDIO STATE, ON THE SURFACE.
+   *
+   * The SFX toggle (#vfx-sfx-btn) shows the studio's own flag - what the
+   * OPERATOR asked for. It says nothing about what the BROWSER allows:
+   * an AudioContext can sit suspended, a play attempt can throw, and the
+   * old catch blocks ate it all silently ("audio blocked or
+   * unavailable") - a silent studio looked exactly like a working one.
+   *
+   * The chip next to that toggle (#audio-state-chip, ui/index.html)
+   * shows the REAL state - running (green) / suspended (amber, click to
+   * unlock) / blocked (red, a play attempt failed) / unavailable (no
+   * AudioContext at all) - repainted on every onstatechange and after
+   * every play attempt. Clicking it attempts resume() and reports the
+   * result. Failures ride the studio's existing global hook
+   * (window.errorCenter.report, 99-error-center.js) instead of dying in
+   * a silent catch.
+   * ===================================================================== */
+  const AUDIO_STATES = {
+    running:      { label: 'audio: running',                    dot: '#34d399', text: '#a7f3d0',
+                    title: 'The shared AudioContext is running - cue blips will be heard.' },
+    suspended:    { label: 'audio: suspended — click to unlock', dot: '#fbbf24', text: '#fcd34d',
+                    title: 'The AudioContext is suspended - browsers only start audio on a gesture. Click the chip to attempt resume.' },
+    blocked:      { label: 'audio: blocked',                    dot: '#f87171', text: '#fca5a5',
+                    title: 'The last play attempt threw. Click the chip to attempt resume - the error center holds the report.' },
+    'no-support': { label: 'audio: unavailable',                dot: '#71717a', text: '#a1a1aa',
+                    title: 'This browser exposes no AudioContext - synthesized cue blips cannot play here.' },
+    idle:         { label: 'audio: idle',                       dot: '#52525b', text: '#a1a1aa',
+                    title: 'The shared AudioContext is created on the first gesture or play - nothing has asked for audio yet.' },
+  };
+  function paintAudioState() {
+    const chip = document.getElementById('audio-state-chip');
+    if (!chip) return;
+    const st = (window.StudioAudio && StudioAudio.state) ? StudioAudio.state() : 'no-support';
+    const v = AUDIO_STATES[st]
+      || { label: 'audio: ' + st, dot: '#71717a', text: '#a1a1aa',
+           title: 'The AudioContext reports state "' + st + '".' };
+    const dot = document.getElementById('audio-state-dot');
+    if (dot) dot.style.background = v.dot;
+    const label = document.getElementById('audio-state-label');
+    if (label) { label.textContent = v.label; label.style.color = v.text; }
+    chip.title = v.title;
+  }
+
+  /* (2026.12.19-2) A NEW PLAY ATTEMPT CLEARS THE LAST FAILURE: each play
+   * path touches this at the top of its try block. If THIS attempt
+   * throws, audioBlocked re-raises the flag below - so one failed cue
+   * reads red on the chip, and the next working one heals it. */
+  function audioPlayTouch() {
+    if (window.StudioAudio && StudioAudio.clearBlocked) StudioAudio.clearBlocked();
+    paintAudioState();
+  }
+
+  /* (2026.12.19-2) HONEST BLOCKED FEEDBACK - the play paths route their
+   * failures here instead of eating them: chip goes red, the console
+   * gets the reason, and ONE concise report rides the studio's existing
+   * global hook (window.errorCenter.report). Throttled to one report
+   * per 30s so a failing cue loop cannot flood the drawer - the center
+   * also collapses identical bursts, this keeps the door polite. */
+  let audioBlockedLastReport = 0;
+  function audioBlocked(where, err) {
+    if (window.StudioAudio && StudioAudio.markBlocked) StudioAudio.markBlocked();
+    paintAudioState();
+    console.warn('[studio audio] play attempt failed (' + where + '):',
+      (err && err.message) || err);
+    if (Date.now() - audioBlockedLastReport < 30000) return;
+    audioBlockedLastReport = Date.now();
+    if (window.errorCenter && typeof window.errorCenter.report === 'function') {
+      window.errorCenter.report({
+        title: 'AUDIO BLOCKED',
+        detail: 'A synthesized cue tried to play and the AudioContext threw ('
+          + where + '): ' + ((err && err.message) || String(err))
+          + '\nContext state at the time: '
+          + (StudioAudio.ctx ? StudioAudio.ctx.state : 'none')
+          + '. The stage-bar chip shows the live state - click it to attempt resume().',
+        source: '52-vfx.js',
+        tone: 'err',
+      });
+    }
+  }
+
+  /* (2026.12.19-2) NO AUDIOCONTEXT AT ALL: the chip says unavailable on
+   * its own; this says it ONCE per session where reports live. */
+  let audioMissingReported = false;
+  function audioMissing(where) {
+    paintAudioState();
+    if (audioMissingReported) return;
+    audioMissingReported = true;
+    console.warn('[studio audio] no AudioContext in this browser - cue ("'
+      + where + '") skipped');
+    if (window.errorCenter && typeof window.errorCenter.report === 'function') {
+      window.errorCenter.report({
+        title: 'AUDIO UNAVAILABLE',
+        detail: 'This browser exposes no AudioContext (window.AudioContext / '
+          + 'webkitAudioContext), so synthesized cue blips cannot play. Events, '
+          + 'particles and every export are unaffected - only the timing preview '
+          + 'is silent. The stage-bar chip shows "audio: unavailable".',
+        source: '52-vfx.js',
+        tone: 'warn',
+      });
+    }
+  }
 
   /* =====================================================================
    * THE FX ENGINE
@@ -479,8 +646,9 @@
       if (!sfxOn) return;
       try {
         actx = window.StudioAudio ? StudioAudio.ensure() : actx;
-        if (!actx) return;
+        if (!actx) { audioMissing('blip ' + type); return; }
         if (actx.state === 'suspended') actx.resume();
+        audioPlayTouch();   // (2026.12.19-2) fresh attempt clears the last failure; the chip reports the real state
         const cfg = BLIP[type] || [500, 'sine', 0.06, 0.045];
         const o = actx.createOscillator(), g = actx.createGain();
         const t0 = actx.currentTime;
@@ -492,9 +660,9 @@
         g.gain.setValueAtTime(0.0001, t0);
         g.gain.exponentialRampToValueAtTime(cfg[3], t0 + 0.012);
         g.gain.exponentialRampToValueAtTime(0.0001, t0 + cfg[2]);
-        o.connect(g); g.connect(actx.destination);
+        o.connect(g); g.connect(StudioAudio.dest() || actx.destination);
         o.start(t0); o.stop(t0 + cfg[2] + 0.03);
-      } catch { /* audio blocked or unavailable - timing is still visible */ }
+      } catch (err) { audioBlocked('blip ' + type, err); }   // (2026.12.19-2) honest: red chip + one report, no more silent catch
     }
 
     /* ---- named SFX synthesis --------------------------------------------
@@ -521,7 +689,7 @@
       const g = actx.createGain();
       g.gain.setValueAtTime(gain, actx.currentTime);
       g.gain.exponentialRampToValueAtTime(0.0001, actx.currentTime + dur);
-      src.connect(f); f.connect(g); g.connect(actx.destination);
+      src.connect(f); f.connect(g); g.connect(StudioAudio.dest() || actx.destination);
       src.start(); src.stop(actx.currentTime + dur + 0.05);
     }
     function playTone(type, f0, f1, dur, gain) {
@@ -533,7 +701,7 @@
       g.gain.setValueAtTime(0.0001, t0);
       g.gain.exponentialRampToValueAtTime(gain, t0 + 0.012);
       g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
-      o.connect(g); g.connect(actx.destination);
+      o.connect(g); g.connect(StudioAudio.dest() || actx.destination);
       o.start(t0); o.stop(t0 + dur + 0.03);
     }
     const SFX_VOICES = [
@@ -572,8 +740,9 @@
       if (!sfxOn) return;
       try {
         actx = window.StudioAudio ? StudioAudio.ensure() : actx;
-        if (!actx) return;
+        if (!actx) { audioMissing('cue ' + name); return; }
         if (actx.state === 'suspended') actx.resume();
+        audioPlayTouch();   // (2026.12.19-2) fresh attempt clears the last failure; the chip reports the real state
         const nm = String(name || '').toLowerCase();
         // A CUSTOM cue (authored with the sfx statement) beats the
         // pattern bank: it is the asset's own sound, with its own numbers.
@@ -586,7 +755,7 @@
         } else {
           blip(type);
         }
-      } catch { /* no audio - the log chip still shows the moment */ }
+      } catch (err) { audioBlocked('cue ' + name, err); }   // (2026.12.19-2) honest: red chip + one report, no more silent catch
     }
 
     /* ---- CUSTOM SFX: the sfx statement, synthesised ----------------------
@@ -612,7 +781,8 @@
       if (window.__bankPulse) { try { window.__bankPulse(def); } catch {} }
       try {
         actx = window.StudioAudio ? StudioAudio.ensure() : actx;
-        if (!actx) return;
+        if (!actx) { audioMissing('sfx def'); return; }
+        audioPlayTouch();   // (2026.12.19-2) fresh attempt clears the last failure; the chip reports the real state
         const sp = Math.max(0.25, Math.min(4, +speed || 1));
         const d = def || {};
         const dur = Math.max(0.01, Math.min(4, (+d.dur || 0.2) / sp));
@@ -624,7 +794,7 @@
         const dec = Math.max(0.01, Math.min(2, +d.decay || dur * 0.8));
         const t0 = actx.currentTime;
         const env = actx.createGain();
-        env.connect(actx.destination);
+        env.connect(StudioAudio.dest() || actx.destination);
         env.gain.setValueAtTime(0.0001, t0);
         env.gain.exponentialRampToValueAtTime(Math.max(0.001, gain), t0 + atk);
         env.gain.exponentialRampToValueAtTime(0.0001, t0 + Math.max(dur, dec));
@@ -670,20 +840,29 @@
           f.Q.value = 1.1;
           const ng = actx.createGain();
           ng.gain.value = noise * gain;
-          src.connect(f); f.connect(ng); ng.connect(actx.destination);
+          src.connect(f); f.connect(ng); ng.connect(StudioAudio.dest() || actx.destination);
           src.start(t0); src.stop(t0 + Math.max(dur, dec) + 0.05);
         }
-      } catch { /* no audio - the log chip still shows the moment */ }
+      } catch (err) { audioBlocked('sfx def', err); }   // (2026.12.19-2) honest: red chip + one report, no more silent catch
     }
 
     /** Play a named cue, custom first. Public: world events and any door
      *  can fire a sound without going through the clip machinery. */
     function playSfx(name, opts) {
       opts = opts || {};
+      // (2026.12.20-7) THE SFX TOGGLE GATES EVERY PATH - the v2 branch used
+      // to bypass sfxOn entirely, so a muted studio still played v2 cues.
+      if (!sfxOn) return false;
       const defs = opts.defs
         || (typeof state !== 'undefined' && state.mesh && state.mesh.sfx) || {};
       const def = defs && defs[name];
       if (def) { playSfxDef(def, opts.speed); return true; }
+      // (2026.12.19-6) A v2 soundbank cue by name - the spec rides the
+      // payload as sfx2 and FX2Cue synthesises it (osc/env/filter/lfo).
+      const s2 = (typeof state !== 'undefined' && state.mesh && state.mesh.sfx2) || null;
+      if (s2 && s2[name] && window.FX2Cue) {
+        try { FX2Cue.playCue(s2[name], { speed: opts.speed }); return true; } catch {}
+      }
       playCue('sfx', name, opts.speed);
       return false;
     }
@@ -736,6 +915,21 @@
       logEvent(ev);
       const params = ev.params || {};
       const fxDefs = (typeof state !== 'undefined' && state.mesh && state.mesh.fx) || {};
+      // (2026.12.19-6) THE V2 DOOR. A model's events may fire an effect
+      // that lives in a v2 bank (fx=maul_ground_impact): the spec rides
+      // the mesh payload as fx2 and renders through FX2 - the REAL
+      // recipe, not a v1 fallback. v2 wins first, v1 defs after.
+      const fx2Defs = (typeof state !== 'undefined' && state.mesh && state.mesh.fx2) || null;
+      const fx2Name = params.fx || (ev.type === 'fx' ? ev.name : '');
+      const fx2Spec = (fx2Defs && fx2Name && fx2Defs[fx2Name]) || null;
+      if (fx2Spec && window.FX2) {
+        try {
+          FX2.play(fx2Spec, (ctx.bonePos && ctx.bonePos.clone)
+            ? ctx.bonePos.clone()
+            : new THREE.Vector3(0, (ctx.radius || 20) * 0.35, 0),
+            { dir: params.dir });
+        } catch {}
+      }
       // (2026.12.18-2) `event fx "pop"` (no params.fx) resolves by its own
       // name too - the manifest's rule; the old lookup only ever read
       // params.fx, so a bare fx event spawned nothing.
@@ -872,15 +1066,27 @@
       if (logHost) logHost.innerHTML = '';
     }
 
-    function setFx(on) { fxOn = !!on; if (!on) clear(); if (points) points.visible = false; }
+    function setFx(on) {
+      fxOn = !!on; if (!on) clear(); if (points) points.visible = false;
+      // (2026.12.19-6) ONE TOGGLE, BOTH ENGINES: the stage FX button gates
+      // the v1 recipes AND the v2 spec renderer behind the same click.
+      if (window.FX2) { try { FX2.setFx(!!on); } catch {} }
+    }
     function setSfx(on) { sfxOn = !!on; }
+    // (2026.12.20-7) THE GLOBAL MUTE - one switch for every producer:
+    // v1 synth voices, v2 cue buses, blips. Volume 0 at the single
+    // master gain node; the per-engine toggles keep their own meaning.
+    function setMuted(on) {
+      if (window.StudioAudio) StudioAudio.setMuted(!!on);
+    }
 
     return {
       tick, endFrame, clear, fireEvent, spawnFx, shake, blip,
       playSfx, playSfxDef,
-      setFx, setSfx,
+      setFx, setSfx, setMuted,
       get fxOn() { return fxOn; },
       get sfxOn() { return sfxOn; },
+      get muted() { return !!(window.StudioAudio && StudioAudio.muted); },
       get liveParticles() { return parts.length; },
       /* (2026.12.6-1) For the render loop's idle throttle: TRUE when this
        * engine still has anything moving - particles, emitters, projectiles
@@ -897,6 +1103,7 @@
   (function wireVfxToggles() {
     const fxBtn = document.getElementById('vfx-fx-btn');
     const sfxBtn = document.getElementById('vfx-sfx-btn');
+    const muteBtn = document.getElementById('vfx-mute-btn');
     if (fxBtn) fxBtn.addEventListener('click', () => {
       VFX.setFx(!VFX.fxOn);
       markToggle('vfx-fx-btn', VFX.fxOn);
@@ -911,5 +1118,49 @@
       toast(VFX.sfxOn ? 'CUE BLIPS ON' : 'CUE BLIPS OFF',
             VFX.sfxOn ? 'Synthesized timing cues for every event' : 'Silent - events stay visible', 'ok');
     });
+    // (2026.12.20-7) THE MUTE BUTTON: the one switch the operator asked
+    // for. Mute beats the other two: master gain 0 silences v1 voices,
+    // v2 cue buses and blips at once, and it SURVIVES reloads through the
+    // settings channel like every other toggle.
+    if (muteBtn) muteBtn.addEventListener('click', () => {
+      const on = !VFX.muted;
+      VFX.setMuted(on);
+      markToggle('vfx-mute-btn', !on);          // lit when sound is ON
+      syncSettings({ audioMuted: on });
+      const icon = muteBtn.querySelector('.material-symbols-outlined');
+      if (icon) icon.textContent = on ? 'volume_off' : 'volume_up';
+      toast(on ? 'AUDIO MUTED' : 'AUDIO ON',
+            on ? 'Master volume zero - every synthesized sound in the studio is silent'
+               : 'Master volume restored', 'ok');
+    });
+  })();
+
+  /* (2026.12.19-2) THE AUDIO CHIP'S OWN DOOR: clicking it attempts the
+   * resume and reports the result - an honest chip must also be an
+   * actionable one. The first paint runs right here, so the chip never
+   * sits on its static placeholder. */
+  (function wireAudioChip() {
+    const chip = document.getElementById('audio-state-chip');
+    if (!chip) return;
+    chip.addEventListener('click', () => {
+      if (!window.StudioAudio) return;
+      if (StudioAudio.state() === 'no-support') {
+        toast('AUDIO UNAVAILABLE',
+          'This browser exposes no AudioContext - synthesized cue blips cannot play here.', 'warn');
+        paintAudioState();
+        return;
+      }
+      StudioAudio.tryResume().then(after => {
+        paintAudioState();
+        if (after === 'running') {
+          toast('AUDIO RUNNING',
+            'The shared AudioContext resumed - cue blips will be heard from the next event.', 'ok');
+        } else {
+          toast('AUDIO STILL ' + String(after).toUpperCase(),
+            'The AudioContext refused the resume. Browsers unlock audio on a gesture inside the page - click the stage once, then try again.', 'warn');
+        }
+      });
+    });
+    paintAudioState();
   })();
 

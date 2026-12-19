@@ -8,6 +8,111 @@ trackable at a glance. Format: `type(scope): subject` plus the body a
 
 ---
 
+## 2026-12-19 — the nature round
+
+**2026.12.19-2 — feat(structure): the block-form tree correction — four XL titans as STRUCTURES, the 18-6 debts paid, the shared ledger exists**
+
+```
+feat(structure): the block-form tree correction — the four XL titans
+become block-cell structures, the flora XL versions retire, the routing
+law is published, and the 18-6 closeout debts (G I A D E K) are paid
+
+TASK 0 (answered first, with loader citations): /api/mesh recompiles the
+head commit's source — .structure.json and flora exports are deliverables,
+not load paths; the track comes from the source's first line, never the
+name. The only exact both-track collision was tree_conduit_strangler_xl
+(18-3 landmark vs 19-1 flora titan). Resolution: structures own the four
+canonical names; the flora titans are RETIRED with a notice.
+
+THE TITANS (scripts/titans_blockform_2026_12_19_2.py, artifacts in
+download/round_2026_12_19_2_titans_blockform/): S1 cedar 24x28x24/772
+cells, S2 mangrove 28x26x28/1074 (waterline 8, current 1.2, drag safety
+95), S3 strangler 26x30x26/1571 (the hollow court is a zone), S4 banyan
+31x31x31/2179 (spiral of 8 rotating cell offsets) — all 0 errors, all
+force identities kept as countable cell offsets, all inside the 55-70%
+crown bias band, terraces 17/13/11/7/3 - 15/16/9 - 17/15/9/7/5 -
+19/17/13/9/5. Silhouette gate: flat block-grid projections + metrics +
+a vision-model read (all four countable). Declared floats became three
+model-track props (mote wisp, conduit shard, rift lamp).
+
+THE DEBTS: profiler works on Firefox/Zen (storage estimate, lag-derived
+freezes, no dead n/a); Ctrl+K is fuzzy with combo entries; error feeds
+run newest-first for real; the audio state is visible and failures are
+reported, not swallowed; the bank tab aggregates every bank of the kind;
+the SHARED LEDGER exists (ledger/ with ledger.json, contracts, messages,
+evidence index, checker; verify_v43 in the checks suite).
+
+BYTE-COMPAT: zero compiler changes; all ten shipped 18-3 structure
+exports recompile sha256-identical. The S3 titan supersedes the 18-3
+landmark as the head version of the same name (the intended correction,
+listed per DB-T6; shipped files untouched).
+
+NOTE: this commit also lands the uncommitted 18-3/18-4/18-5/18-6 work
+(the 18-3 asset backlog, the 18-4 description system, the 18-5 animation
+combos, the 18-6 rail/error-center/paste-well work) that predates the
+last commit.
+```
+
+**2026.12.19-1 — fix(flora): the nature round — flora first-class in the batch pipeline, the compiler stops lying, the four XL titans compile**
+
+```
+fix(flora): the nature round — batch repair handles flora, four silent
+compiler approximations become loud, the manual tells the truth, four XL
+titans ship PASS/PASS
+
+THE PIPELINE (all five batch-repair bugs, root-caused and fixed)
+- intake cleaner: track- and indentation-aware for flora — indented
+  property lines and shelf/needles/frond blocks survive the paste;
+  per-document dropped-line counts on every receipt row
+- fence splitter + document_name: a bare ```flora tag stays a language
+  tag; names resolve from the real header (no untitled_flora_*, repair
+  replies file as versions); mirrored in 25-intake.js
+- all four batch builders derive kind from the document source, inject
+  THE FLORA GRAMMAR on the plant base (CAD prop base refused), dispatcher
+  names every legal first keyword incl. flora + the banks
+- florabridge report speaks the studio error-line contract: [ERROR] line
+  N / FIX:, so FAIL revisions carry real diagnostics into repairs
+- standing art direction resolves PER ASSET against its own folder chain
+  (armour locks stop bleeding onto nature trees); one-folder rounds are
+  byte-identical
+- compile_and_save: a compiler exception no longer unfiles the revision
+
+THE COMPILER (silent approximation is a bug — rule 19)
+- =#hex opens a colour value: unquoted color=#RRGGBB stops silently
+  rendering default brown (every existing example was exporting wrong
+  colours)
+- at=/at2= mismatch warns (canopy anchors at2=, everything else at=)
+- float at=(x,y,z) positions the float (was silently ignored; header
+  tuples crashed — now a loud error with the fix)
+- malformed size=/seed= are loud syntax errors, not tracebacks
+
+THE DOCS
+- FLORA_SYNTAX_REFERENCE: anchor spelling, quoted-hex law, exact
+  sub-part keys per kind, THE GAP RULE (XL caps), the fat-trunk
+  growth-canopy pattern, exit codes, and a complete WORKED EXAMPLE
+  compiled PASS/PASS before it was pasted; FLORA_GRAMMAR (prompt side)
+  teaches the same; PLAYBOOK references the titans
+
+THE TITANS (the operator's previous request, completed)
+- tree_sluice_cedar_xl (S1) 384x448x384 — wind-bent pyramid cedar,
+  buttress flare + pneumatophore knee ring + flat sprays
+- tree_abyssal_mangrove_xl (S2) 448x416x448 — S-trunk on stilt arches
+  over open water, biolum veils, declared spore motes
+- tree_conduit_strangler_xl (S3) 416x480x416 — fig ring around a HOLLOW
+  COURT, deadwood core, glowing sap column + drips, rust brackets,
+  declared conduit shard
+- tree_rift_helix_banyan_xl (S4) 496x496x496 — rift-torsioned trunk,
+  spiral aerial-root skirt, ember-gold dome, drifting lamps + motes
+- all four: ten-point plans in note lines, syntax PASS + geometry PASS,
+  six preview views + STL/OBJ/JSON exports, silhouettes verified
+
+PROOF
+- scripts/fixbatch_flora_probe.py: 27/27 assertions, 3 stable runs
+- floors: test_geometry 35/35, verify_prompt_ops, serverless suites
+  v29-v33 + v38 + v39, florabridge selftest, four titans' check reports
+- build stamp 2026.12.19-1 everywhere (historical comments preserved)
+```
+
 ## 2026-12-17 — the action ledger round + the polish round + the texture-trust round + the console round
 
 **2026.12.17-4 — refactor(ui): the console round — one bar, one error pill with three scoped homes, the shape budget at the create doors, a dock that folds, a findable timeline, and a build stamp that cannot lie**

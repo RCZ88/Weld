@@ -104,6 +104,12 @@ MARKERS = {
     # inline by 71-errors-badge.js), bottom-right is a drawer-home
     # LABEL word in 108-panel-mgr.js, not a class.
     "top-project-dot", "bottom-right",
+    # (2026.12.19-6) two more stragglers the 19-6 gate surfaced, both
+    # older than this round: db-mode-pill is 48-plan-runner.js's
+    # querySelector hook (self-styled inline); border-sky-900 is a real
+    # utility and gets a generated rule (see the colour table), so it is
+    # NOT a marker - listed here only if the generator refuses it.
+    "db-mode-pill",
 }
 
 
@@ -247,6 +253,8 @@ COLORS = {
     "fuchsia-200": _c("#f5d0fe", 245, 208, 254),
     "fuchsia-300": _c("#f0abfc", 240, 171, 252),
     "fuchsia-400": _c("#e879f9", 232, 121, 249),
+    # (2026.12.19-6) the plan runner's scope chip speaks sky-900
+    "sky-900": _c("#0c4a6e", 12, 74, 110),
     # (2026.12.17-2) the history log's COPY kind speaks teal
     "teal-300": _c("#5eead4", 94, 234, 212),
     "teal-400": _c("#2dd4bf", 45, 212, 191),
@@ -587,6 +595,19 @@ def css_of(token):
                 return (f"--tw-gradient-to:{hexstop} var(--tw-gradient-to-position)")
 
     # --- arbitrary hex / gradient / shadow / image -----------------------
+    # (2026.12.19-1) arbitrary hex WITH a tailwind opacity modifier
+    # (bg-[#0d0f14]/95, from the 12.18-5 anim-combos menu) - the plain
+    # branch below only matched the bare bg-[#hex] shape.
+    m = re.fullmatch(r"(bg|text|border|ring)-\[(#[0-9a-fA-F]{3,8})\]/(\d{1,3})", t)
+    if m:
+        prop = {"bg": "background-color", "text": "color",
+                "border": "border-color", "ring": "--tw-ring-color"}[m.group(1)]
+        hexv = m.group(2)
+        if len(hexv) == 4:
+            hexv = "#" + "".join(c * 2 for c in hexv[1:])
+        r, g, b = int(hexv[1:3], 16), int(hexv[3:5], 16), int(hexv[5:7], 16)
+        a = int(m.group(3)) / 100
+        return f"{prop}:rgba({r},{g},{b},{a:g})"
     m = re.fullmatch(r"(bg|text|border|ring)-\[(#[0-9a-fA-F]{3,8})\]", t)
     if m:
         prop = {"bg": "background-color", "text": "color",

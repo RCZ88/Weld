@@ -95,6 +95,28 @@ FORM_ID = {f[0]: i for i, f in enumerate(FORMS)}
 CORE_FORM_COUNT = 12          # IDs 0-11: the locked Core 12
 ENGINE_NATURAL_COLUMN_ID = 12 # ID 12: STRATA v8.0's NATURAL_COLUMN
 
+# (2026.12.19-3) THE FRACTIONAL TOP. natural_column (Form 12) carries a
+# fractional TOP SURFACE: bits 6..9 of the ori VALUE hold H in 1..15, and
+# the column's piece stack is scaled so its top surface lands at H/16 of
+# the cell (H absent/0 = the ordinary full-height column). This is the
+# second of the two fractional systems - Block Shape Mode authors whole
+# non-cube BLOCKS inside a one-block envelope on the 1/8 m grid; this one
+# fractions the TOP of a placed natural_column cell in 1/16 steps, which
+# is how a crown surface stops being one flat plane and a snapped trunk
+# top stops being a flat cut. The 64-bit packed record keeps its frozen
+# layout: the ori field stays 5 bits (the low bits of the value), and H
+# is packed into the free nibble at bits 55..58 (above light, 51..54),
+# so every cell of every existing document packs byte-identically.
+NATURAL_COLUMN_ID = ENGINE_NATURAL_COLUMN_ID
+
+
+def nc_top_frac(form_id, ori):
+    """H (1..15) if this cell is a natural_column with a fractional top
+    (bits 6..9 of the ori value), else 0. Top surface lands at H/16."""
+    if form_id == NATURAL_COLUMN_ID and ori >= 64:
+        return (ori >> 6) & 0xF
+    return 0
+
 
 # ---------------------------------------------------------------- rotations
 def _rotations():
@@ -343,7 +365,12 @@ def face_grids(form_id, ori):
     if hit is not None:
         return hit
     pieces = FORMS[form_id][2]
-    m = ROT[ori % len(ROT)] if ori else None
+    # bits 6..9 of a natural_column ori are the fractional top, never a
+    # rotation; only the low bits index ROT (unchanged for every legacy
+    # value, which is all ori < 24).
+    rot_idx = (ori & 0x3F) if ori else 0
+    frac = nc_top_frac(form_id, ori)
+    m = ROT[rot_idx % len(ROT)] if rot_idx else None
     grids = {}
     # +X: face square y-z at local x=1 ; -X: at x=0 ; same pattern per axis.
     face_planes = {
@@ -361,7 +388,12 @@ def face_grids(form_id, ori):
                 # the two tangent axes fill in order (y,z) / (x,z) / (x,y)
                 others = [a for a in (0, 1, 2) if a != axis]
                 p[others[0]], p[others[1]] = f1, f2
-                row.append(_point_in_pieces(pieces, tuple(p), m))
+                inside = _point_in_pieces(pieces, tuple(p), m)
+                if inside and frac:
+                    # the fractional top caps the column at H/16 of the
+                    # cell - a sample above that is air, honestly so
+                    inside = p[1] <= frac / 16.0
+                row.append(inside)
             grid.append(row)
         grids[bit] = grid
     _face_grid_cache[key] = grids
@@ -652,12 +684,28 @@ _ORI_LOOKUP = {form: {name: min(o for o, n2 in table.items() if n2 == name)
 
 def ori_index(form_name, value, doc=None, line=0):
     """Accept a semantic name ('top', 'along_x', 'solid-low:north', ...) or
-    an integer; return the verified integer index the engine expects."""
+    an integer; return the verified integer index the engine expects.
+
+    natural_column's fractional TOP is part of the value: bits 6..9 hold
+    H in 1..15 (top surface at H/16 of the cell), low bits stay a valid
+    orientation index (natural_column has exactly one: 0)."""
     nori = FORMS[FORM_ID[form_name]][1]
     table = _ORI_LOOKUP.get(form_name, {})
+
+    def _nc_frac_value(v):
+        """v as a natural_column ori with fractional top, else None."""
+        if form_name == "natural_column" and v >= 64:
+            h, low = (v >> 6) & 0xF, v & 0x3F
+            if 1 <= h <= 15 and low < nori:
+                return v
+        return None
+
     if isinstance(value, int):
         # integers are range-checked too: a silent clamp hid the bug where
         # a slab was given ori=9 (out of 6) and simply rendered wrong.
+        hit = _nc_frac_value(value)
+        if hit is not None:
+            return hit
         if 0 <= value < nori:
             return value
         if doc is not None:
@@ -673,6 +721,9 @@ def ori_index(form_name, value, doc=None, line=0):
         return table[s]
     if s.isdigit():
         v = int(s)
+        hit = _nc_frac_value(v)
+        if hit is not None:
+            return hit
         if v < nori:
             return v
         if doc is not None:
@@ -769,11 +820,18 @@ def form_tris(form_id, ori):
     key = (form_id, ori)
     if key in _TRI_CACHE:
         return _TRI_CACHE[key]
-    m = ROT[ori % len(ROT)]
+    rot_idx = (ori & 0x3F) if ori else 0
+    frac = nc_top_frac(form_id, ori)
+    m = ROT[rot_idx % len(ROT)]
     out = []
     for piece in FORMS[form_id][2]:
         for t in piece_tris(piece):
-            out.append(tuple(rot_point(m, p) for p in t))
+            pts = [rot_point(m, p) for p in t]
+            if frac:
+                # the fractional top: the planted stack is scaled so its
+                # top surface sits at H/16 of the cell (base stays at 0)
+                pts = [(p[0], p[1] * frac / 16.0, p[2]) for p in pts]
+            out.append(tuple(pts))
     _TRI_CACHE[key] = out
     return out
 
@@ -801,7 +859,13 @@ class Cell:
                 | ((self.clad & 0xFFFF) << 27)
                 | ((self.cladmask & 0x3F) << 43)
                 | ((self.crack & 0x3) << 49)
-                | ((self.light & 0xF) << 51))
+                | ((self.light & 0xF) << 51)
+                # (2026.12.19-3) natural_column's fractional top: bits 6..9
+                # of the ori value, packed into the free nibble at 55..58.
+                # Zero for every cell of every legacy document, so the
+                # record of anything authored before this round is
+                # byte-identical.
+                | (((self.ori >> 6) & 0xF) << 55))
 
 
 class Doc:
@@ -1747,10 +1811,14 @@ def _mat_props(doc):
 
 
 def _cell_mass(doc, props):
-    """(x,y,z) -> mass. The FORMS mass column is the volume fraction."""
+    """(x,y,z) -> mass. The FORMS mass column is the volume fraction;
+    a natural_column's fractional top scales it by H/16."""
     out = {}
     for (x, y, z), c in doc.cells.items():
         vol = FORMS[c.form][-1] if 0 <= c.form < len(FORMS) else 1.0
+        frac = nc_top_frac(c.form, c.ori)
+        if frac:
+            vol *= frac / 16.0
         out[(x, y, z)] = vol * props.get(c.mat, DEFAULT_MAT_PHYSICS)[0]
     return out
 
@@ -2155,9 +2223,14 @@ def validate(doc, allowed_forms=None):
             FORMS[c.form][0], FORMS[c.form][1], FORMS[c.form][2], FORMS[c.form][3],
             FORMS[c.form][4], FORMS[c.form][5], FORMS[c.form][6], FORMS[c.form][7])
         if c.ori >= nori:
-            bad_ori.append((x, y, z, name, c.ori, nori))
+            # natural_column's fractional top lives in bits 6..9 of the
+            # same value - legal only when the low bits are a real
+            # orientation (parse-time ori_index already enforced it)
+            if not (c.form == NATURAL_COLUMN_ID and (c.ori & 0x3F) < nori
+                    and 1 <= ((c.ori >> 6) & 0xF) <= 15):
+                bad_ori.append((x, y, z, name, c.ori, nori))
         if c.cladmask:
-            allowed = rot_faces(ROT[c.ori % len(ROT)], claddable)
+            allowed = rot_faces(ROT[(c.ori & 0x3F) % len(ROT)], claddable)
             if c.cladmask & ~allowed:
                 bad_clad.append((x, y, z, name))
     if bad_ori:
@@ -2288,7 +2361,11 @@ def colored_tris(doc):
 
 
 FORM_GLYPH = {0: "#", 1: "_", 2: ".", 3: "S", 4: "/", 5: "v", 6: "c",
-              7: "I", 8: "H", 9: "A", 10: "U", 11: "-"}
+              7: "I", 8: "H", 9: "A", 10: "U", 11: "-",
+              # (2026.12.19-3) forms 12..14 had NO glyph, so report() and
+              # ascii_plan() KeyError'd on any document using them - a
+              # latent crash since natural_column shipped (2026.12.4-8).
+              12: "N", 13: "G", 14: "X"}
 
 
 def ascii_plan(doc, y):
@@ -2469,7 +2546,25 @@ def report(doc, allowed_forms=None):
     L.append("FORMS USED")
     for nm, n in sorted(counts.items(), key=lambda kv: -kv[1]):
         L.append(f"  {FORM_GLYPH[FORM_ID[nm]]}  {nm:16s} {n}")
-    mass = sum(FORMS[c.form][-1] for c in doc.cells.values())
+    # (2026.12.19-3) the fractional-top census: every natural_column cell
+    # whose bits 6..9 carry H, with the H values used - so a crown surface
+    # at 2-3 heights and a snapped top are countable in the report itself.
+    tops = {}
+    for c in doc.cells.values():
+        h = nc_top_frac(c.form, c.ori)
+        if h:
+            tops[h] = tops.get(h, 0) + 1
+    if tops:
+        L.append("NATURAL TOPS (natural_column bits 6..9, top at H/16)")
+        L.append("  " + "  ".join(f"H={h}:{n} cells" for h, n in sorted(tops.items()))
+                 + f"  (total {sum(tops.values())} cells)")
+    mass = 0.0
+    for c in doc.cells.values():
+        vol = FORMS[c.form][-1] if 0 <= c.form < len(FORMS) else 1.0
+        frac = nc_top_frac(c.form, c.ori)
+        if frac:
+            vol *= frac / 16.0
+        mass += vol
     L.append("")
     L.append(f"MASS  {mass:.1f} cell-equivalents "
              f"({mass / max(1, len(doc.cells)):.2f} average per cell)")

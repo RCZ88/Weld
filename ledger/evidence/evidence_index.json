@@ -1,0 +1,99 @@
+{
+ "index_version": 1,
+ "updated": "2026.12.20-7",
+ "root": "/home/z/my-project",
+ "note": "INDEX ONLY - the evidence files stay under download/ and are never copied into the ledger. round stamp -> { dir, exists, files }.",
+ "evidence": {
+  "2026.12.15-1": {
+   "dir": "download/evidence_2026.12.15-1",
+   "exists": true,
+   "files": 4
+  },
+  "2026.12.16-2": {
+   "dir": "download/round_2026_12_16_2_evidence",
+   "exists": true,
+   "files": 2
+  },
+  "2026.12.16-3": {
+   "dir": "download/round_2026_12_16_3_evidence",
+   "exists": true,
+   "files": 3
+  },
+  "2026.12.16-4": {
+   "dir": "download/round_2026_12_16_4_evidence",
+   "exists": true,
+   "files": 7
+  },
+  "2026.12.16-7": {
+   "dir": "download/round_2026_12_16_7_evidence",
+   "exists": true,
+   "files": 7
+  },
+  "2026.12.17-1": {
+   "dir": "download/round_2026_12_17_1_evidence",
+   "exists": true,
+   "files": 2
+  },
+  "2026.12.18-2": {
+   "dir": "download/round_2026_12_18_2_evidence",
+   "exists": true,
+   "files": 9
+  },
+  "2026.12.18-3": {
+   "dir": "download/round_2026_12_18_3_evidence",
+   "exists": true,
+   "files": 6
+  },
+  "2026.12.18-4": {
+   "dir": "download/round_2026_12_18_4_evidence",
+   "exists": true,
+   "files": 21
+  },
+  "2026.12.18-5": {
+   "dir": "download/round_2026_12_18_5_evidence",
+   "exists": true,
+   "files": 12
+  },
+  "2026.12.18-6": {
+   "dir": "download/round_2026_12_18_5_evidence",
+   "exists": true,
+   "files": 12,
+   "note": "the 18-6 closeout never shipped; the ledger points at the 18-5 round's evidence"
+  },
+  "2026.12.19-1": {
+   "dir": "download/round_2026_12_19_nature_rd/evidence",
+   "exists": true,
+   "files": 3
+  },
+  "2026.12.19-2": {
+   "dir": "download/round_2026_12_19_2_titans_blockform",
+   "exists": true,
+   "files": 41
+  },
+  "export-contract-round1": {
+   "dir": "download/designbridge_export_evidence",
+   "exists": true,
+   "files": 8
+  },
+  "v34": {
+   "dir": "download/round_v34_evidence",
+   "exists": true,
+   "files": 4
+  },
+  "v41": {
+   "dir": "download/round_v41_evidence",
+   "exists": true,
+   "files": 3
+  },
+  "2026.12.19-6": {
+   "dir": "download/round_2026_12_19_6_fx_render",
+   "exists": true,
+   "files": 7
+  },
+  "2026.12.20-7": {
+   "dir": "download/round_2026_12_20_7_pipeline",
+   "exists": true,
+   "files": 9
+  }
+ }
+}

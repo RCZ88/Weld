@@ -38,11 +38,22 @@
     return docs.filter(looks).map(d => d.replace(/\n+$/, ''));
   }
   function intakeDocName(doc) {
+    // (2026.12.19) Same rule as the server's document_name(): a BARE track
+    // keyword line ("flora" alone - a fence tag that rode along) names
+    // nothing; the real declaration follows it. Skip those, and read the
+    // first real match in the first few non-comment lines, so a fenced
+    // ```flora document is named by its `flora <name>` header, not
+    // untitled_flora_*.
+    const BARE = /^(model|texture|design|structure|flora|soundbank|sfx|vfxbank|vfx|fx)$/;
+    let seen = 0;
     for (const raw of doc.split('\n')) {
       const line = raw.trim();
       if (!line || line.startsWith('#') || line.startsWith('//')) continue;
+      if (++seen > 6) break;
+      const words = line.split(/\s+/);
+      if (words.length === 1 && BARE.test(words[0].toLowerCase())) continue;
       const m = /^(?:model|texture|design|structure|flora|soundbank|sfx|vfxbank|vfx)\s+"?([A-Za-z0-9_-]+)"?/.exec(line);
-      return m ? m[1] : '';
+      if (m) return m[1];
     }
     return '';
   }
@@ -510,7 +521,7 @@
           <span class="material-symbols-outlined text-[12px] ${ok ? 'text-zinc-300' : 'text-red-300'} shrink-0">${escapeHtml(TRACK_ICONS[r.kind] || 'data_object')}</span>
           <div class="flex flex-col min-w-0 flex-1">
             <span class="font-mono text-[10.5px] font-semibold text-zinc-100 truncate">${escapeHtml(r.name)}</span>
-            <span class="font-mono text-[9px] text-zinc-500 truncate">${escapeHtml(r.kind)} · ${escapeHtml(routeLabel)}${r.error ? ` · ${escapeHtml(r.error)}` : ''}</span>
+            <span class="font-mono text-[9px] text-zinc-500 truncate">${escapeHtml(r.kind)} · ${escapeHtml(routeLabel)}${r.error ? ` · ${escapeHtml(r.error)}` : ''}${r.cleanedLines ? ` · ${r.cleanedLines} chatter line${r.cleanedLines === 1 ? '' : 's'} dropped` : ''}</span>
           </div>
           <span class="font-mono text-[9.5px] font-semibold shrink-0 ${ok ? 'text-emerald-300' : 'text-red-300'}">${ok ? 'PASS' : `${r.errors} ERR`}</span>
         </div>`;

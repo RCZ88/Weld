@@ -97,8 +97,9 @@
            data-desc="Copies the prompt for ${escapeHtml(secLabel.toLowerCase())} at this scope; the pasted reply is previewed against the real card and only lands on APPLY - nothing else on the page is touched."
            data-desc-key="aiw-${wid}">
         <div class="flex items-center gap-1.5 flex-wrap">
-          <span class="material-symbols-outlined text-[13px] text-amber-300">auto_awesome</span>
-          <span class="font-mono text-[9px] font-bold text-amber-200 uppercase tracking-wide shrink-0">prompt &amp; paste · ${escapeHtml(secLabel)}</span>
+          <span class="material-symbols-outlined text-[13px] text-amber-300/80 shrink-0" title="this card round-trips through your AI">auto_awesome</span>
+          <span class="font-mono text-[10.5px] font-bold text-white uppercase tracking-wide truncate">${escapeHtml(secLabel)}</span>
+          <span class="px-1 py-px rounded bg-amber-400/10 border border-amber-400/20 font-mono text-[7.5px] font-bold text-amber-200/70 uppercase tracking-wider shrink-0" title="a prompt &amp; paste card: copy the ask, paste the reply - only this section is touched">P&amp;P</span>
           <div class="flex-1"></div>
           <button type="button" class="px-2.5 py-1 rounded-full bg-amber-400/[0.15] hover:bg-amber-400/[0.28] border border-amber-400/35 font-mono text-[9px] font-bold text-amber-100 tactile-btn" data-aiw="copy">COPY PROMPT</button>
           <button type="button" class="px-2.5 py-1 rounded-full bg-white/[0.07] hover:bg-white/[0.15] border border-white/[0.12] font-mono text-[9px] font-semibold text-zinc-200 tactile-btn" data-aiw="toggle">PASTE THE REPLY</button>

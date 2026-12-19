@@ -350,6 +350,12 @@ def _strip_comment(line):
             out.append(ch)
             continue
         if ch == "#":
+            # `=#` opens a colour value (color=#FF00AA), never a comment -
+            # eating it silently turned every unquoted hex into the default
+            # brown (rule 19: silent approximation is a bug).
+            if out and out[-1] == "=":
+                out.append(ch)
+                continue
             break
         if ch == "/" and "".join(out).rstrip().endswith("/"):
             out.pop()
@@ -458,9 +464,21 @@ def parse(text):
             kw = _kv(line)
             doc.name = words[1].strip('"') if len(words) > 1 else "flora"
             sz = kw.get("size")
-            if sz and len(sz) == 3:
-                doc.size = tuple(int(v) for v in sz)
-            doc.seed = int(kw.get("seed", 1))
+            if sz is not None:
+                if not isinstance(sz, tuple) or len(sz) != 3:
+                    doc.err(ln, "size= needs a (W,H,D) tuple of three numbers",
+                            "size=(24,32,24)")
+                else:
+                    try:
+                        doc.size = tuple(int(v) for v in sz)
+                    except (TypeError, ValueError):
+                        doc.err(ln, "size= needs three whole numbers",
+                                "size=(24,32,24)")
+            try:
+                doc.seed = int(kw.get("seed", 1))
+            except (TypeError, ValueError):
+                doc.err(ln, "seed= needs a whole number", "seed=7")
+                doc.seed = 1
             cur = None
             continue
 
@@ -590,6 +608,17 @@ def build(doc):
     tri_start = 0
     for p in doc.parts:
         kw = p.params
+        # The at=/at2= trap, made loud instead of silent (rule 19): a canopy
+        # anchors with at2=, every other part with at=. The wrong spelling is
+        # silently ignored by the parser - say so instead.
+        if p.kind == "canopy" and "at" in kw and "at2" not in kw and "frac" not in kw:
+            doc.warn(p.line, f"canopy '{p.pid}' carries at={kw['at']}, but a "
+                     "canopy anchors with at2= - the at= is ignored here",
+                     "canopy is the only part that uses at2=F")
+        if p.kind != "canopy" and "at2" in kw:
+            doc.warn(p.line, f"{p.kind} '{p.pid}' carries at2=, but only a "
+                     "canopy uses at2= - it is ignored here",
+                     f"write at=F on {p.kind} parts")
         try:
             if p.kind == "trunk":
                 path = kw.get("path") or kw.get("_free_tups") or []
@@ -844,8 +873,17 @@ def build(doc):
             elif p.kind == "float":
                 # floating groups: declared blobs with a REASON
                 lobes_def = kw.get("lobe") or []
-                anchor = (kw.get("at_tup") or kw.get("_free_tups")
-                          or [(sx / 2, sy * 0.6, sz / 2)])[0]
+                anchor = kw.get("at") or kw.get("at_tup") or kw.get("_free_tups")
+                if isinstance(anchor, (list, tuple)) and anchor \
+                        and not isinstance(anchor[0], (int, float)):
+                    anchor = anchor[0]        # a list of tuples -> first tuple
+                if isinstance(anchor, (int, float)):
+                    raise ValueError("at= on a float is a position (x,y,z), "
+                                     "not a fraction - write at=(x,y,z) or "
+                                     "offset=(dx,dy,dz)")
+                if not isinstance(anchor, (list, tuple)) or len(anchor) != 3:
+                    anchor = (sx / 2, sy * 0.6, sz / 2)
+                anchor = tuple(float(v) for v in anchor)
                 off = kw.get("offset") or (0, 0, 0)
                 anchor = (anchor[0] + off[0], anchor[1] + off[1], anchor[2] + off[2])
                 if not lobes_def:
@@ -1201,20 +1239,26 @@ def report(doc, width=46):
     L.append(f"  geometry {'FAIL' if geo_fail else ('WARN' if geo_warn else 'PASS')}"
              + (f"  ({len(geo_fail)} blocking, {len(geo_warn)} warning(s))" if (geo_fail or geo_warn) else ""))
     L.append(f"  visual   review the previews - compiles never prove looks")
-    if syntax or geo_fail or geo_warn:
+    if syntax or doc.warnings or geo_fail or geo_warn:
         L.append("")
         if syntax:
             L.append("SYNTAX ERRORS (with fixes):")
             for _sev, ln, msg, fix in syntax:
+                L.append(f"  [ERROR] line {ln}: {msg}")
+                if fix:
+                    L.append(f"          FIX: {fix}")
+        if doc.warnings:
+            L.append("SYNTAX WARNINGS (review, do not block):")
+            for _sev, ln, msg, fix in doc.warnings:
                 L.append(f"  line {ln}: {msg}")
                 if fix:
                     L.append(f"    fix: {fix}")
         if geo_fail:
             L.append("GEOMETRY ERRORS (block READY):")
             for sev, msg, fix in geo_fail:
-                L.append(f"  {msg}")
+                L.append(f"  [ERROR] {msg}")
                 if fix:
-                    L.append(f"    fix: {fix}")
+                    L.append(f"          FIX: {fix}")
         if geo_warn:
             L.append("GEOMETRY WARNINGS (review, do not block):")
             for sev, msg, fix in geo_warn:

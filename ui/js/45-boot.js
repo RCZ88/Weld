@@ -58,8 +58,28 @@
           const fxOn = state.settings.vfxOn !== false;
           const sfxOn = state.settings.vfxSfxOn !== false;
           VFX.setFx(fxOn); VFX.setSfx(sfxOn);
+          // (2026.12.20-7) THE MUTE, restored with every other toggle: the
+          // master gain node is rebuilt lazily, so the flag is applied to
+          // StudioAudio directly and the button paints from it.
+          const muted = state.settings.audioMuted === true;
+          VFX.setMuted(muted);
+          try {
+            const mb = document.getElementById('vfx-mute-btn');
+            if (mb) {
+              markToggle('vfx-mute-btn', !muted);
+              const ic = mb.querySelector('.material-symbols-outlined');
+              if (ic) ic.textContent = muted ? 'volume_off' : 'volume_up';
+            }
+          } catch {}
           markToggle('vfx-fx-btn', fxOn);
           markToggle('vfx-sfx-btn', sfxOn);
+        }
+        // (2026.12.19-6) THE STAGE SHOWCASE follows its own saved setting
+        // (default ON - the operator's directive: every vfx and every sfx
+        // shows on the stage, on every asset type). 114-fx-showcase.js
+        // reads the same key when its own boot wire runs.
+        if (window.__fxShowcase) {
+          try { window.__fxShowcase[state.settings.fxShowcaseOn === false ? 'pause' : 'resume'](); } catch {}
         }
         bootVeilHide();
         return true;

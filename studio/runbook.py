@@ -343,6 +343,118 @@ def _mkrow(op, title, ok, detail="", **extra):
     return r
 
 
+# ----------------------------------------------------------------------
+# (2026.12.19-4) THE FOLDER SCOPE - the automation session's fence.
+#
+# "a scope feature which allows us to make so that the automation system
+#  of an AI is limited and should be only specific to a folder that is
+#  selected. so like all the telemetry and stuff should only be from the
+#  folder selected and not the entire project."
+#
+# A plan may now declare, at the TOP level (never per step):
+#   {"format": "strata.plan.v2",
+#    "scopeFolder": "STRATA/weapons",
+#    "taskGroupId": ..., "taskTitle": ...,
+#    "steps": [...]}
+# The scope is enforced in BOTH directions and reported honestly:
+#   WRITES   - a step that names an asset living outside the folder, or
+#              that would create/move something outside it, is REFUSED
+#              with a scope row. Refused in preview AND in apply, so the
+#              AI's next round reads the refusal instead of a done row.
+#   READS    - telemetry (find/query/size/validate/errors/snapshot) is
+#              scoped to the folder: steps with no folder of their own
+#              inherit the session's folder, so the report carries only
+#              what the session is allowed to see. The whole-library
+#              counts still ride the report header - one line saying
+#              what was held back, never a silent shrink.
+# ----------------------------------------------------------------------
+
+_SCOPE_READ_OPS = ("find", "query", "validate", "errors", "snapshot", "size",
+                   "context", "world.validate", "lint")
+_SCOPE_WRITE_REF_KEYS = ("assets", "asset", "from", "to", "folder", "target",
+                         "projectId", "into", "destination")
+
+
+def _under_scope(folder: str, scope: str) -> bool:
+    """Is this folder path inside the scope (or the scope itself)?"""
+    f = str(folder or "").strip().strip("/").lower()
+    s = str(scope or "").strip().strip("/").lower()
+    if not s:
+        return True
+    if not f:
+        return False
+    return f == s or f.startswith(s + "/")
+
+
+def _plan_scope(plan: dict, storage) -> str:
+    """The session's folder, normalized; '' when the plan declares none."""
+    raw = ""
+    for key in ("scopeFolder", "scopePath", "folderScope"):
+        if str(plan.get(key) or "").strip():
+            raw = str(plan.get(key)).strip()
+            break
+    if not raw and isinstance(plan.get("scope"), dict):
+        raw = str(plan["scope"].get("folder") or "").strip()
+    if not raw:
+        return ""
+    try:
+        from studio.dsl import normalize_folder
+        return normalize_folder(raw)
+    except Exception:
+        return raw.strip("/")
+
+
+def _scope_check_name(sim, name, op, scope, hits):
+    """One reference against the fence; a hit appends a refusal row."""
+    name = str(name or "").strip()
+    if not name:
+        return
+    e = sim.resolve(name)
+    if e is not None:
+        if not _under_scope(e.get("folder") or "", scope):
+            where = e.get("folder") or "(root)"
+            hits.append("REFUSED (scope): " + str(op) + " names '"
+                        + str(e.get("name")) + "' in '" + str(where)
+                        + "', outside the session's folder scope '" + str(scope)
+                        + "' - the automation session is limited to that folder")
+    elif ("/" in name or name == scope):
+        # a folder path, not an asset name
+        if not _under_scope(name, scope):
+            hits.append("REFUSED (scope): " + str(op) + " touches folder '"
+                        + str(name) + "', outside the session's folder scope '"
+                        + str(scope) + "'")
+
+
+def _step_scope_refusal(step: dict, op: str, sim: "_Sim", scope: str) -> str:
+    """Why this step may not run under the scope, or '' when it may.
+
+    Asset references are resolved against the simulation (so a create
+    earlier in the same plan is visible); folder references are checked
+    as paths. Unknown names are NOT refusals - the op's own handler
+    reports them honestly as unknown, which is a different failure.
+    rename carries its names inside a map's KEYS, so the map is scanned
+    with the same rule.
+    """
+    if not scope:
+        return ""
+    if op in ("stage", "note", "ask_human", "relay", "open", "prompt", "role"):
+        return ""          # flow ops name nothing in the library
+    if op in _SCOPE_READ_OPS:
+        return ""          # reads inherit the scope, they are never refused
+    hits = []
+    if isinstance(step.get("map"), dict):
+        for k in step["map"]:
+            _scope_check_name(sim, str(k), op, scope, hits)
+    for key in _SCOPE_WRITE_REF_KEYS:
+        val = step.get(key)
+        if val is None or val == "":
+            continue
+        vals = val if isinstance(val, list) else [val]
+        for v in vals:
+            _scope_check_name(sim, str(v), op, scope, hits)
+    return hits[0] if hits else ""
+
+
 def plan_runbook(storage, payload: dict, text: str, apply: bool = False,
                  from_step: int = None, to_step: int = None) -> dict:
     """Validate (and optionally execute) a plan or runbook, step by step.
@@ -384,6 +496,33 @@ def plan_runbook(storage, payload: dict, text: str, apply: bool = False,
     rows, notes = [], []
     done = failed = 0
     touched = set()          # asset ids this run wrote to (for the boot)
+    # (2026.12.19-4) the session's folder fence. Enforced on every step
+    # that names library things, inherited by every read that scans, and
+    # stamped on the report so the telemetry's domain is never a guess.
+    scope = _plan_scope(got, storage)
+    # The operator's pick beats the plan's own declaration when they
+    # differ: the fence belongs to the OPERATOR's session, not the AI's
+    # plan - and the difference is SAID, never silently resolved.
+    op_scope = ""
+    try:
+        op_scope = normalize_folder(payload.get("scopeFolder") or "")
+    except Exception:
+        op_scope = str(payload.get("scopeFolder") or "").strip("/")
+    if op_scope and op_scope != scope:
+        if scope:
+            notes.append(f"SCOPE OVERRIDE: the plan declared '{scope}' but the "
+                         f"operator's session is limited to '{op_scope}' - the "
+                         f"operator's fence wins")
+        scope = op_scope
+        got["scopeFolder"] = scope
+    if scope:
+        visible = sum(1 for e in sim.projects.values()
+                      if _under_scope(e.get("folder") or "", scope))
+        total = len(sim.projects)
+        notes.append(f"SCOPE: this session is limited to the folder '{scope}' "
+                     f"- {visible} of {total} asset(s) are in scope; every "
+                     f"read below reports only those, and every write outside "
+                     f"the folder is REFUSED")
 
     def row(op, title, ok, detail="", **extra):
         nonlocal done, failed
@@ -411,6 +550,18 @@ def plan_runbook(storage, payload: dict, text: str, apply: bool = False,
             known = ", ".join(sorted(RUNBOOK_OPS))
             row(op, title, False, f"unknown op - the valid ones are: {known}")
             continue
+
+        # (2026.12.19-4) THE SCOPE FENCE, before any handler runs.
+        if scope:
+            refusal = _step_scope_refusal(step, op, sim, scope)
+            if refusal:
+                row(op, title, False, refusal)
+                continue
+            if op in _SCOPE_READ_OPS and not str(step.get("folder") or "").strip():
+                # telemetry inheritance: a read with no folder of its own
+                # sees the session's folder, not the whole workspace
+                step = dict(step)
+                step["folder"] = scope
 
         # The flow ops carry what the runner page needs and execute nothing.
         if op == "ask_human":
@@ -508,6 +659,16 @@ def plan_runbook(storage, payload: dict, text: str, apply: bool = False,
         "ok": True, "dryRun": not apply, "steps": rows, "notes": notes,
         "range": {"from": lo, "to": hi, "total": len(steps)},
         "counts": {"steps": hi - lo, "willDo": done, "problems": failed},
+        # (2026.12.19-4) the scope stamp: every consumer of this report -
+        # the runner UI, the copy-for-AI package, the history entry - can
+        # see WHICH folder the telemetry came from and which fence the
+        # writes were held to. Empty when the plan declared no scope.
+        "scopeFolder": scope or "",
+        "scope": {"folder": scope or "",
+                  "visibleAssets": sum(1 for e in sim.projects.values()
+                                       if _under_scope(e.get("folder") or "", scope))
+                                       if scope else len(sim.projects),
+                  "totalAssets": len(sim.projects)},
     }
     if apply:
         out["counts"]["done"] = done
@@ -3065,6 +3226,18 @@ def _plan_sections(storage, payload: dict):
             "  - End with an ask_human (expect:text) only when the next move",
             "    depends on what the OPERATOR thinks; their answer comes back",
             "    to you with the status of every step.",
+            "",
+            "SCOPING A SESSION TO ONE FOLDER (2026.12.19-4)",
+            "  A plan may declare a top-level \"scopeFolder\": the automation",
+            "  session is then LIMITED to that folder. Every read below it",
+            "  (find/query/validate/size/errors/snapshot) reports only assets",
+            "  inside the folder, and every write outside it is REFUSED with a",
+            "  scope row you can read in the report. Use it when the task is",
+            "  about one corner of the studio, not the whole library:",
+            '  {"format": "strata.plan.v2", "scopeFolder": "STRATA/weapons",',
+            '   "taskGroupId": ..., "taskTitle": ..., "steps": [...]}',
+            "  Without scopeFolder the plan sees the whole workspace, exactly",
+            "  as before - existing plans never change meaning.",
             "",
             "A MINIMAL BUT COMPLETE EXAMPLE",
             '  {"format": "strata.plan.v2", "steps": [',

@@ -496,22 +496,25 @@ FLORA_GRAMMAR = """THE FLORA GRAMMAR - organic vegetation, not grid cells
       One per document, first line. Units are PIXELS: 16 px = 1 m.
       +Y is up, ground is y=0, origin at the base centre.
 
-  material <alias> <texture_name> color=#RRGGBB
+  material <alias> <texture_name> color="#RRGGBB"
       Declare every material before use; parts reference them by alias.
+      QUOTE the hex - color="#3E7C4F", never color=#3E7C4F.
 
   trunk <id>
     path (x,y,z) (x,y,z) ...     2+ control points, in order
     radius R taper F             end radius = R * F
     lobes N                      cross-section lobes (organic silhouette)
     wobble F                     centre drift, bark-like
-    bend smooth|straight         catmull-rom vs polyline
+    bend smooth|straight         catmull vs first-to-last line (middle points
+                                 are DISCARDED by straight)
+    steps N segments N           station density (the gap-check lever), ring count
     material=<alias>
 
   root <id> count=N
     on=<part id> at=F            fraction up the host's axis
-    reach R drop D embed E       spread, downward reach, terrain sink
-    style buttress|stilt|flare
-    radius R thickening F        F>0 widens toward the ground
+    reach R drop D embed E       spread, stilt dip, terrain sink
+    style buttress|stilt|flare   flare paths are shorter than stilt paths
+    radius R thickening F        F>0 widens along the path
 
   branch <id>
     on=<part id> at=F direction=(dx,dy,dz) length L
@@ -520,18 +523,34 @@ FLORA_GRAMMAR = """THE FLORA GRAMMAR - organic vegetation, not grid cells
 
   canopy <id>
     on=<part id> at2=F offset=(dx,dy,dz)
-    lobe r=(rx,ry,rz) at=(dx,dy,dz) density=F noise=F material=<alias>
+    lobe r=(rx,ry,rz) at=(dx,dy,dz) density=F noise=F
     ...                          one lobe line each; 3+ for an asymmetric crown
 
-  moss <id> / vine <id> / shelf <id> / needles <id> / frond <id>
-    on=<part id> at=F            coverage/r, length/sway, r/stack, every/r
-    material=<alias>
+  THE ANCHOR SPELLING: canopy uses at2=, EVERY other part uses at=.
+  The wrong spelling is ignored (and warns). A canopy's FIRST lobe should
+  sit at=(0,0,0) so its centre is exactly on the host anchor - that is the
+  guaranteed connection.
+
+  moss <id>    on=<part> at=F coverage=0..1 r=<host bark radius there>
+  vine <id>    on=<part> at=F length<=20 sway=<host surface radius> r=0.35
+  shelf <id>   on=<part> at=F r=<host radius / 0.8> stack=N
+  needles <id> on=<part> at=F every=N r=R
+  frond <id>   on=<part> at=F count=N length<=12
+      All five also take material=<alias> on their HEADER line only.
 
   float <id> reason="why this separation is intentional"
-    at=(x,y,z)
+    at=(x,y,z)                   absolute position (or offset= from centre)
     lobe r=(...) at=(0,0,0) density=F
 
   note "author intent - printed in the report"
+
+XL SCALE (the caps that actually bite): branch length <~ 20*radius*taper+13;
+root reach shrinks with anchor height (anchor stilts low, or use flare);
+vines only work on thin limbs (sway <= ~4); fronds <= 12; raise trunk steps
+with path length. On a fat trunk (radius > ~5) moss/shelf/vine rings stop
+connecting - grow bark features as a canopy whose first lobe is a small
+toucher at=(0,0,0) followed by the feature lobes (the growth-canopy
+pattern, guaranteed by a shared point).
 
 CONNECTIVITY IS SAMPLED GEOMETRY: two parts connect when their surfaces
 come within 1.4 px. A branch tip buried in foliage is a real overlap; a

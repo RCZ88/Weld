@@ -94,6 +94,12 @@ class VfxDoc:
         self.example = ""      # (2026.12.16-5) example=<model> off the declaration
         self.showcase = {}     # (2026.12.16-7) {model, bone, socket, anim, loop}
         self.groups = {}       # (2026.12.16-7) name -> [FXDef layers] (compound cues)
+        # (2026.12.19-4) THE ERROR-CLASS SPLIT: the studio's own handling
+        # failures ride here, separately from the document's grammar
+        # errors (self.errors). Empty means the studio handled this bank
+        # cleanly - it says nothing about the grammar.
+        self.system_errors = []
+        self.system_warnings = []
 
 
 def _err(doc, ln, msg, fix, code):
@@ -477,13 +483,23 @@ def vfxbank_report(doc: VfxDoc) -> str:
     for n in doc.notes:
         L.append(f'note: "{n}"')
     if doc.errors:
-        L.append(f"ERRORS: {len(doc.errors)}")
+        L.append(f"SYNTAX ERRORS - the document's grammar: {len(doc.errors)}")
         for e in doc.errors:
-            L.append(f"  [ERROR] line {e[1]}: {e[2]}")
+            L.append(f"  [SYNTAX] line {e[1]}: {e[2]}")
     if doc.warnings:
-        L.append(f"WARNINGS: {len(doc.warnings)}")
+        L.append(f"AUTHOR NOTES: {len(doc.warnings)}")
         for w in doc.warnings:
-            L.append(f"  [WARN] line {w[1]}: {w[2]}")
+            L.append(f"  [NOTE] line {w[1]}: {w[2]}")
+    # (2026.12.19-4) the studio's own channel, printed separately and
+    # labelled as such - never mixed into the grammar rows above.
+    if getattr(doc, "system_errors", None):
+        L.append(f"SYSTEM ERRORS - the studio's handling: {len(doc.system_errors)}")
+        for e in doc.system_errors:
+            L.append(f"  [SYSTEM] line {e[1]}: {e[2]}")
+    if getattr(doc, "system_warnings", None):
+        L.append("SYSTEM NOTES:")
+        for w in doc.system_warnings:
+            L.append(f"  [SYSTEM-NOTE] line {w[1]}: {w[2]}")
     return "\n".join(L)
 
 

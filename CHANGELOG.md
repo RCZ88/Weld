@@ -4,6 +4,61 @@ Versions are `YYYY.MM.DD-N` (N = subversion within the day). The same
 stamp shows in the UI header, `/api/health`, and `/api/changelog`, so
 "which build is running?" always has one answer.
 
+## 2026.12.20-8 — CONSENT ON THE STAGE + AN HONEST BATCH INPUT
+
+### The problem this version is about
+
+The operator's report, verbatim: "the visual effects would just CONSTANTLY
+be on, switching through all of the vfx without my consent on all the
+different models. It just doesn't stop." And the second: "the compiler
+still doesn't detect that there are multiple assets where it only detects
+one." And the third: an error center that drinks extension noise
+("chrome is not defined") and turns a momentary NetworkError into
+CHECKOUT FAILED.
+
+### What was broken, with the receipts (reproduced before it was fixed)
+
+1. **THE AUTOPLAY EPIDEMIC** — the (2026.12.19-6) showcase fired EVERY
+   bank's every effect on EVERY asset type on a 1.5-5s timer, default ON
+   (ui/js/114-fx-showcase.js). Consent did not exist: nothing was ever
+   appointed, and nothing ever stopped.
+2. **THE CLIENT SPLITTER** — ui/js/29-split.js still carried the old
+   fence-only regex: one fence holding SIX documents counted as ONE, bare
+   documents died the moment any fence matched, and the detect line
+   printed one bare number.
+3. **THE SYSTEM-FAULT NOISE** — every window.onerror reached the error
+   center, browser extensions included; a momentary NetworkError became
+   CHECKOUT FAILED / COMPILE ERROR with no retry; the PLAN IN PROGRESS
+   toast fired on every page; NOTHING TO PLAY was a toast after the
+   click instead of a disabled button before it; a refused mapping said
+   "invalid" without naming what the JSON carried.
+
+### What this version does about it
+
+- Nothing fires by itself. Opening a bank previews ITS OWN first effect
+  once; NEXT is one click one effect; the rotation is explicit,
+  banks-only, and stops itself on any other asset; SFX NEVER plays by
+  itself anywhere. An effect fires on the showcase of the model it was
+  appointed to (showcase <model> socket=<socket> anim=<anim>), nowhere
+  else.
+- The client ports the server's typed split VERBATIM (parity proven in
+  checks/verify_v46_consent_and_detect.py), and the detect line says the
+  amount of each type plus a per-document plan: name, type, where it
+  lands, and for banks the appointed showcase model/socket/anim.
+- Extension faults from anonymous scripts never reach the error center;
+  a momentary NetworkError retries quietly and lands; a 400 the server
+  actually answered never retries; a dead server says so honestly after
+  three tries; the boot toast is once per plan+cursor; the transport
+  disables itself on an empty or filtered bank and the disabled button
+  names why; a refused mapping names the keys and types it carried.
+- The ledger stops pretending: pruned zip history is recorded
+  (zip_pruned), the checker honors the ledger's declared root, BUILD_ID
+  is rebuilt to 2026.12.20-8 (head == BUILD_ID == DB_BUILD again), and
+  the commit log gains its missing 2026.12.20 entries.
+
+Verified: checks/verify_v46_consent_and_detect.py (30 checks), the full
+verify_all board, and the shared ledger checker, all green.
+
 ## 2026.12.20-7 — THE ASSET PIPELINE, WHOLE: the six failure areas of the strata_signature round, fixed and verified
 
 ### The problem this version is about

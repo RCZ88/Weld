@@ -644,8 +644,37 @@
     return _ecToast(title, detail, tone);
   };
 
+  /* (2026.12.20-8) THIRD-PARTY SCRIPT ERRORS NEVER REACH THE CENTER.
+   * The operator's log carried "SCRIPT ERROR - ReferenceError: chrome is
+   * not defined (<anonymous code>:4)" on every session: that is a
+   * BROWSER EXTENSION's injected script (no filename, an anonymous
+   * context, extension-only globals), not the studio's - yet it was
+   * captured as a studio error and read as a system fault. The studio's
+   * own code always carries a filename (ui/js/*.js, index.html), so:
+   *   - an error from an extension URL (chrome-extension:// etc) is
+   *     ignored outright;
+   *   - an error with NO filename that references an extension-only
+   *     global (chrome / browser.runtime / GM_* ...) is ignored;
+   *   - everything else still reports exactly as before. */
+  const _ecExtUrlRE = /^(chrome-extension|moz-extension|safari-web-extension|edge-extension):/i;
+  const _ecExtGlobalRE = /\bchrome\s+is\s+not\s+defined\b|\bbrowser\s+is\s+not\s+defined\b|\bGM_(?:get|set|add|register|xmlhttpRequest)\b|\bchrome\.runtime\b|\bbrowser\.runtime\b/i;
+  function _ecIsThirdPartyScript(ev) {
+    const src = String((ev && ev.filename) || '');
+    if (src && _ecExtUrlRE.test(src)) return true;
+    if (!src) {
+      const msg = String((ev && ev.message) || '');
+      if (_ecExtGlobalRE.test(msg)) return true;
+    }
+    return false;
+  }
   window.addEventListener('error', ev => {
     if (!ev || !ev.message) return;
+    if (_ecIsThirdPartyScript(ev)) {
+      // never a studio fault, never the operator's problem - the console
+      // still has it for anyone who wants the trail.
+      try { console.info('third-party script error ignored:', ev.message); } catch {}
+      return;
+    }
     const where = ev.filename ? `${String(ev.filename).split('/').pop()}:${ev.lineno || '?'}` : '';
     errorCenter.report({
       title: 'SCRIPT ERROR',

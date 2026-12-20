@@ -838,9 +838,17 @@ class TextureMixin:
         by_id = {t["id"]: t for t in targets}
         rows = self._slotmap_rows(got, targets)
         if not rows:
+            # (2026.12.20-8) NAME WHAT WAS FOUND. "neither bind nor
+            # assets" was true but useless - the operator could not tell
+            # a wrong paste from a studio fault. The error now lists the
+            # top-level keys and their value types so the fix is obvious.
+            found = ", ".join(f'"{k}": {type(v).__name__}'
+                              for k, v in list(got.items())[:8]) or "(empty object)"
             return {"ok": False, "error":
-                    'That JSON has neither "bind" nor "assets". Expected '
-                    '{"assets": [{"asset": "name", "bind": {"#RRGGBB": "texture"}}]}.'}
+                    'That JSON has neither "bind" nor "assets" rows. It carries '
+                    f'{found}. Expected {{"assets": [{{"asset": "name", '
+                    '"bind": {"#RRGGBB": "texture"}}]}} - or a bare '
+                    '{"asset_name": {"#RRGGBB": "texture"}} map.'}
         # Scope mode: instead of writing bindings on each asset, set them as
         # the default for a folder (dir:<path>), a project (prj:<id>) or the
         # whole studio (""), and every model and prop under it inherits them.

@@ -74,12 +74,13 @@
           markToggle('vfx-fx-btn', fxOn);
           markToggle('vfx-sfx-btn', sfxOn);
         }
-        // (2026.12.19-6) THE STAGE SHOWCASE follows its own saved setting
-        // (default ON - the operator's directive: every vfx and every sfx
-        // shows on the stage, on every asset type). 114-fx-showcase.js
-        // reads the same key when its own boot wire runs.
+        // (2026.12.20-8) THE STAGE SHOWCASE IS CONSENT-ONLY now: nothing
+        // fires by itself. The ambient rotation runs at boot ONLY when
+        // the operator explicitly started it before (fxShowcaseOn ===
+        // true) AND a bank is open - a fresh boot, a model, a texture:
+        // silent. 114-fx-showcase.js owns the law itself.
         if (window.__fxShowcase) {
-          try { window.__fxShowcase[state.settings.fxShowcaseOn === false ? 'pause' : 'resume'](); } catch {}
+          try { window.__fxShowcase[state.settings.fxShowcaseOn === true ? 'resume' : 'pause'](); } catch {}
         }
         bootVeilHide();
         return true;

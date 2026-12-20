@@ -53,7 +53,7 @@ SCRIPT_DIR = Path(__file__).resolve().parent.parent
 # shows it in the header (#build-stamp) and /api/health reports it, so
 # "which build is running?" always has a one-glance answer. Keep it in
 # sync with the stamp in ui/index.html when you bump it.
-BUILD_ID = "2026.12.19-6"
+BUILD_ID = "2026.12.20-8"
 
 
 

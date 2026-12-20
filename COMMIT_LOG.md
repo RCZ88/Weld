@@ -8,6 +8,83 @@ trackable at a glance. Format: `type(scope): subject` plus the body a
 
 ---
 
+## 2026-12-20 — the pipeline round, then the consent round
+
+**2026.12.20-8 — fix(consent): nothing fires without an appointment — the autoplay epidemic ends, the client splitter tells the truth, the error center stops drinking extension noise**
+
+```
+fix(consent): the stage never plays a vfx or sfx the operator did not
+ask for; the batch detect line counts every document by type and says
+where each lands; the error center ignores extension faults and
+retries the momentary ones.
+
+THE AUTOPLAY EPIDEMIC (the operator's report: "the visual effects
+would just CONSTANTLY be on, switching through all of the vfx without
+my consent on all the different models. It just doesn't stop."): the
+2026.12.19-6 showcase fired every bank's every effect on every asset
+type on a 1.5-5s timer, default ON. Now nothing fires by itself —
+opening a bank previews its OWN first effect once, NEXT is one click
+one effect, the rotation is explicit, banks-only, and stops itself on
+any other asset; SFX never plays by itself anywhere. An effect fires
+on the showcase of the model it was appointed to.
+
+THE BATCH INPUT LIE ("the compiler still doesn't detect that there are
+multiple assets where it only detects one"): ui/js/29-split.js still
+carried the old fence-only regex — one fence holding six documents
+counted as one, bare documents died when any fence matched, the detect
+line printed one bare number. The client now ports the server's typed
+split VERBATIM (parity suite), and the detect line prints the type
+amounts plus a per-document plan: name, type, where it lands, and for
+banks the appointed showcase model/socket/anim. The operator's bare
+two-bank paste files BOTH documents, as their real types.
+
+THE SYSTEM-FAULT NOISE: "chrome is not defined" from an anonymous
+extension script never reaches the error center; a momentary
+NetworkError retries quietly and lands; an answered 400 never retries;
+a dead server says so honestly after three tries; the PLAN IN PROGRESS
+toast is once per plan+cursor; NOTHING TO PLAY is a disabled button
+that names why, not a toast after the click; a refused mapping names
+the keys and types the JSON carried.
+
+THE BOOKKEEPING THIS ROUND OWED: BUILD_ID rebuilt to 2026.12.20-8 (the
+triple was 2026.12.19-6 / 2026.12.20-7 / 2026.12.20-8); the commit log
+repaid its missing 2026.12.20-7 entry; the shared ledger records the
+zip history the sandbox recycled (zip_pruned) instead of failing on
+it, the checker honors the ledger's declared root, and round 8 ships
+its zip.
+
+verify_v46 (30) + verify_all + the shared ledger checker, all green.
+```
+
+**2026.12.20-7 — fix(pipeline): the asset pipeline, whole — the extractor, the tokenizer, the fire linker, the diagnostics, the report, the palettes, the payloads, FX2, the audio mute, the tabs**
+
+```
+fix(pipeline): the six failure areas of the strata_signature round,
+fixed and verified on the REAL reply — an LLM answer that defined 4
+weapons + 2 banks now files all of them, as themselves, with an honest
+verdict, an honest repair prompt, a complete report, scoped palettes
+and a live viewport.
+
+strict 7 document keywords (prop/props + <<<DESIGN>>> rejected loudly,
+never silently dropped); parenthesis-aware lexer (chained dir=cone=N,
+curves with internal spaces, multi-clause fields — 98 errors became
+one on the real bank); two-pass fire linker (both declaration orders)
++ named FIRE-TARGET warnings; structured diagnostics on every commit
+with the repair prompt carrying every {line, code, message, fix}; the
+report states its verdict, carries the error sections, prints example=
+and one-line filmstrip frames for all 34 effects; kind- and
+folder-scoped palettes (innermost wins; armor never rides weapon
+VFX); partial bank payloads on FAIL + schema markers + runtime schema
+check; named missing-dep warnings with safe fallbacks; FX2 procedural
+sprite atlas + real 16-frame flipbooks + instanced 3D debris + the 16
+units/metre law; global audio mute; persistent tabs/window layout;
+multi-document compile guard + per-kind batch prompt budgets with a
+language fence.
+
+verify_v45 (82) + v44 (80) + the v38/v36/v37 regressions + split
+blocks + prompt ops + the tailwind gate.
+```
+
 ## 2026-12-19 — the nature round
 
 **2026.12.19-2 — feat(structure): the block-form tree correction — four XL titans as STRUCTURES, the 18-6 debts paid, the shared ledger exists**

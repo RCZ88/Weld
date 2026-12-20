@@ -324,15 +324,24 @@ for token, why in [
     ("window.__fxShowcaseTick", "the animate-loop door"),
     ("window.__fxShowcase", "the registry (rowOf/specOf/fireRow)"),
     ("api/mesh/", "sibling payloads through the mesh door"),
-    ("orbitPos", "effects orbit the on-stage asset"),
+    ("orbitPos", "effects orbit the on-stage bank"),
     ("fxShowcaseOn", "the operator's persisted toggle"),
     ("VFX.spawnFx", "v1 rows still fire through the proven engine"),
-    ("FX2Cue", "v2 cues play in the rotation"),
+    ("FX2Cue", "v2 cues remain reachable through the registry"),
 ]:
     check(f"showcase: {why}", token in sc, token)
-check("showcase: fires on EVERY asset kind (no kind gate on the tick)",
-      "function (dt)" in sc and "!FXSC.rows.length" in sc
-      and "state.activeProjectId" in sc, "")
+# (2026.12.20-8) THE CONSENT LAW replaces the always-on rotisserie: the
+# operator revoked "it fires on every asset kind" in so many words. The
+# tick now runs ONLY on an explicitly-started rotation of the OPEN
+# BANK (openBank() gate), SFX never plays by itself anywhere, and the
+# one-shot preview is the bank-open click's own feedback.
+check("showcase: CONSENT - the tick is gated on the OPEN BANK + explicit rotation",
+      "function (dt)" in sc and "openBank()" in sc
+      and "if (!FXSC.on) return 0;" in sc, "")
+check("showcase: CONSENT - opening a bank previews ONE fire of its own first effect",
+      "window.__fxShowcase.preview()" in sc and "fireOwn(0)" in sc, "")
+check("showcase: CONSENT - SFX never plays by itself (no ambient cue block)",
+      "FXSC.cueIdx" not in sc, "")
 
 bar = (UI / "09-stage-bar.js").read_text()
 check("wiring: the animate loop ticks FX2 + the showcase",
@@ -360,9 +369,9 @@ check("wiring: index.html loads 113 + 114 before boot",
       idx.index('src="ui/js/113-fx2-engine.js') < idx.index('src="ui/js/45-boot.js')
       and idx.index('src="ui/js/114-fx-showcase.js') < idx.index('src="ui/js/45-boot.js'), "")
 check("wiring: version stamp bumped",
-      # (2026.12.20-7) the stamp check pins the RUNNING build; the
-      # 2026.12.20-7 round bumped every ?v= tag + DB_BUILD.
-      "2026.12.20-7" in idx and "2026.12.19-6" not in idx, "stale stamp")
+      # (2026.12.20-8) the stamp check pins the RUNNING build; the
+      # 2026.12.20-8 round bumped every ?v= tag + DB_BUILD.
+      "2026.12.20-8" in idx and "2026.12.20-7" not in idx, "stale stamp")
 
 for f in ("113-fx2-engine.js", "114-fx-showcase.js", "05-stage-core.js",
           "09-stage-bar.js", "52-vfx.js", "84-vfx-bank-card.js",

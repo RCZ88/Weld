@@ -777,6 +777,21 @@
     populateHostPicker();
     renderStageStack();
     applyBankStageLook(true);
+    // (2026.12.20-8) THE PLAY BUTTON TELLS THE TRUTH BEFORE the click:
+    // NOTHING TO PLAY used to be a toast AFTER a dead click on an empty
+    // or filtered-out bank. An empty bank now DISABLES the button and
+    // says so on it - the same honesty the card list always had.
+    const playBtn = document.getElementById('bank-tp-play');
+    if (playBtn) {
+      const cues = transportCues();
+      const emptyReason = !bankCues().length
+        ? 'this bank has no cues/effects yet - compile one first'
+        : !cues.length ? 'no cues match the filter pill - pick ALL or this bank' : '';
+      playBtn.disabled = !!emptyReason;
+      playBtn.title = emptyReason || 'Play the open bank (its own cues, on its host when one is loaded)';
+      playBtn.classList.toggle('opacity-40', !!emptyReason);
+      playBtn.classList.toggle('pointer-events-none', !!emptyReason);
+    }
   }
 
   function populateHostPicker() {

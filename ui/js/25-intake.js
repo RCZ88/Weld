@@ -18,35 +18,248 @@
    * the asset whose name it carries.
    * ===================================================================== */
   const intakeModal = document.getElementById('intake-modal');
-  const INTAKE_DECL = /^(model|texture|design|structure|flora|soundbank|sfx|vfxbank|vfx)\s+["\w]/;
 
-  /** The same split the server performs, run locally so the count is live. */
-  function intakeSplit(text) {
-    text = String(text || '').replace(/\r\n/g, '\n');
-    if (!text.trim()) return [];
-    const fenced = [...text.matchAll(/```[a-zA-Z0-9_-]*\n([\s\S]*?)```/g)].map(m => m[1]);
-    const looks = d => d.split('\n').some(l => INTAKE_DECL.test(l.trim()));
-    let docs = fenced.filter(looks).map(d => d.replace(/\n+$/, ''));
-    if (docs.length) return docs;
-    docs = [];
-    let cur = [];
-    for (const raw of text.split('\n')) {
-      if (INTAKE_DECL.test(raw.trim()) && cur.some(l => l.trim())) { docs.push(cur.join('\n')); cur = [raw]; }
-      else cur.push(raw);
+  /* =====================================================================
+   * (2026.12.20-8) THE TYPED SPLIT, CLIENT SIDE - a faithful port of the
+   * server's split_typed_blocks (studio/dsl.py), so the DETECT line counts
+   * EXACTLY what the server will file. The old client splitter was the
+   * fence-only regex from before the 2026.12.19-5 rework: one fence
+   * holding SIX documents counted as ONE ("the compiler only detects one
+   * asset"), and bare documents outside any fence were dropped the
+   * moment a single fence matched. Same law as the server, same order:
+   * fences / sentinels / markers are recovered by span, every span is cut
+   * on top-level declarations (N documents in one fence = N), the bare
+   * remainder is cut the same way, `prop`/`props` blocks come back marked
+   * REJECTED so the detect can refuse them by name before anything is
+   * written.
+   * ===================================================================== */
+  const INTAKE_REJECTED_FIX = {
+    prop: 'weapons and models open with `model`; the props track opens with `design`',
+    props: 'weapons and models open with `model`; the props track opens with `design`',
+  };
+  const INTAKE_DECL_TO_KIND = {
+    model: 'model', prop: 'prop', texture: 'texture', design: 'prop',
+    structure: 'structure', flora: 'flora', soundbank: 'sfx', sfx: 'sfx',
+    vfxbank: 'vfx', vfx: 'vfx', fx: 'vfx',
+  };
+  // every statement head the five grammars allow (studio/dsl.py
+  // BODY_KEYWORDS) - decides where a document stops and prose resumes
+  const INTAKE_BODY_KEYWORDS = new Set(('model texture design bone box animation key event fx sfx note soundbank vfxbank vfx ' +
+    'showcase group layer example ' +
+    'cyl tube sphere cone pyramid wedge hexagon ngon prism dome socket spin shake ' +
+    'profile solid assembly part fill noise gradient brick planks checker stripes scatter veins dither ' +
+    'bevel outline path slot hole circle ellipse rect poly ' +
+    'structure zone material place room door window colonnade stairs collapse rubble damage clear ' +
+    'flora trunk root branch canopy moss vine float lobe shelf needles frond').split(' '));
+  // the v2 bank vocabulary - only ever consulted INSIDE a bank block
+  const INTAKE_BANK_BODY_KEYWORDS = new Set(('effect cue track key emit spawn age field render light at on burst hitstop ' +
+    'size alpha color spin drag gravityscale emissive width gravity wind turbulence vortex attract ' +
+    'collide buoyancy speed dir life mass rot0 alpha0 seedjitter intensity radius flicker shadows ' +
+    'blend soft fresnel hdr uvscroll flipbook tess widthoverlength orient sheet mesh kind ' +
+    'layer osc filter env lfo mod sample bus duck duckother reverb distance occlude doppler ' +
+    'priority maxvoices variance gain pitch seed loop dur').split(' '));
+  const INTAKE_CUT_ANY_DECL = /^(model|prop|props|texture|design|structure|flora|soundbank|vfxbank)\s+["\w]/i;
+  const INTAKE_DOC_START_RE = /^(model|texture|design|structure|flora|soundbank|sfx|vfxbank|vfx|fx)\s+["\w]/;
+  const INTAKE_DOC_NAME_RE = /^(?:model|texture|design|structure|flora|soundbank|sfx|vfxbank|vfx|fx)\s+"?([A-Za-z0-9_\-]+)"?/;
+  const INTAKE_SENTINEL_RE = /<<<\s*DESIGN\b([\s\S]*?)(?:>>>|$)/gi;
+  const INTAKE_MARKER_RE = /(?:^|\n)[ \t]*(?:BEGIN[_ ]DESIGN|DESIGN[_ ]START)[ \t]*\r?\n([\s\S]*?)(?:\n[ \t]*(?:END[_ ]DESIGN|DESIGN[_ ]END)|$)/gi;
+
+  function intakeVocabOf(kind) {
+    // the server's _cut_vocab: banks continue on BODY_KEYWORDS UNION the
+    // bank vocabulary (note/showcase/group/layer/example live in the base
+    // list - a bank's own trailer lines are statements, not prose)
+    if (kind === 'vfx' || kind === 'sfx') {
+      if (!INTAKE_BANK_UNION) {
+        INTAKE_BANK_UNION = new Set([...INTAKE_BODY_KEYWORDS, ...INTAKE_BANK_BODY_KEYWORDS]);
+      }
+      return INTAKE_BANK_UNION;
     }
-    if (cur.some(l => l.trim())) docs.push(cur.join('\n'));
-    return docs.filter(looks).map(d => d.replace(/\n+$/, ''));
+    return INTAKE_BODY_KEYWORDS;
   }
+  let INTAKE_BANK_UNION = null;
+  function intakeStmtHead(raw) {
+    const s = String(raw || '').trim();
+    if (!s) return '';
+    return s.split(' ')[0].toLowerCase().replace(/"/g, '').replace(/:$/, '').split('=')[0];
+  }
+  function intakeLooksSource(block) {
+    const TOP = ['model', 'design', 'texture', 'structure', 'flora',
+                 'soundbank', 'vfxbank', 'fx', 'sfx', 'vfx'];
+    for (const raw of String(block || '').split('\n')) {
+      const line = raw.trim();
+      if (!line || line.startsWith('#') || line.startsWith('//')) continue;
+      return TOP.includes(line.split(' ')[0].toLowerCase().replace(/"/g, ''));
+    }
+    return false;
+  }
+  function intakeIsJsonBlock(block) {
+    const t = String(block || '').trim();
+    if (!t.startsWith('{') || !t.endsWith('}')) return false;
+    try { return typeof JSON.parse(t) === 'object' && JSON.parse(t) !== null; }
+    catch { return false; }
+  }
+
+  /** Every fence as {start, end, first, body, closed} - sequential ```
+   *  pairing over ALL marker lines, the server's _fence_spans. */
+  function intakeFenceSpans(raw) {
+    const marks = [];
+    const re = /```[ \t]*([^\n]*)\r?(?:\n|$)/g;
+    let m;
+    while ((m = re.exec(raw)) !== null) marks.push({ at: m.index, end0: m.index + m[0].length, first: (m[1] || '').trim() });
+    const out = [];
+    for (let i = 0; i < marks.length; i += 2) {
+      const mk = marks[i];
+      let end, closed;
+      if (i + 1 < marks.length) { end = marks[i + 1].at; closed = true; }
+      else { end = raw.length; closed = false; }
+      let body = raw.slice(mk.end0, end);
+      if (closed) body = body.replace(/\r?\n?[ \t]*$/, '');
+      out.push({ start: mk.at, end, first: mk.first, body, closed });
+    }
+    return out;
+  }
+
+  /** One line stream -> typed blocks - the server's _cut_typed. A block
+   *  opens on a top-level declaration (or a bare bank head when nothing
+   *  is open), continues across indented children, blank lines and
+   *  comments, and closes at the NEXT declaration or after two column-0
+   *  prose lines. */
+  function intakeCutTyped(lines, base, how) {
+    const blocks = [];
+    let cur = null;
+    const close = () => {
+      if (!cur) return;
+      const buf = cur.lines;
+      const vocab = intakeVocabOf(cur.kind);
+      while (buf.length && buf[buf.length - 1].trim()
+             && !vocab.has(intakeStmtHead(buf[buf.length - 1]))
+             && !buf[buf.length - 1].trim().startsWith('#')
+             && !buf[buf.length - 1].trim().startsWith('//')) buf.pop();
+      while (buf.length && !buf[buf.length - 1].trim()) buf.pop();
+      const body = buf.join('\n').replace(/^\n+/, '').replace(/\s+$/, '');
+      if (body) {
+        const head = body.split('\n')[0].split(' ')[0] || '';
+        blocks.push({ type: cur.kind, id: cur.id, body, start: cur.start,
+                     how, reject: cur.reject || '', head });
+      }
+      cur = null;
+    };
+    lines.forEach((raw, i) => {
+      const line = raw.trim();
+      if (!line) { if (cur) cur.lines.push(raw); return; }
+      if (line.startsWith('```') || line.startsWith('#') || line.startsWith('//')) {
+        if (cur) cur.lines.push(raw);
+        return;
+      }
+      const first = (line.split(' ')[0] || '').toLowerCase().replace(/"/g, '').replace(/:$/, '');
+      if (INTAKE_CUT_ANY_DECL.test(line)
+          || (cur === null && INTAKE_DOC_START_RE.test(line))) {
+        close();
+        const kind = INTAKE_DECL_TO_KIND[first] || first;
+        if (INTAKE_REJECTED_FIX[first]) {
+          const mid = /^\w+\s+"?([A-Za-z0-9_\-]+)"?/.exec(line);
+          cur = { kind, id: mid ? mid[1] : first, lines: [raw],
+                  start: base + i, misses: 0, reject: INTAKE_REJECTED_FIX[first] };
+        } else {
+          const mid = INTAKE_DOC_NAME_RE.exec(line);
+          cur = { kind, id: mid ? mid[1] : first, lines: [raw], start: base + i, misses: 0 };
+        }
+        return;
+      }
+      if (cur === null) return;                    // prose between blocks
+      if (raw[0] === ' ' || raw[0] === '\t') { cur.lines.push(raw); cur.misses = 0; return; }   // a child
+      if (intakeVocabOf(cur.kind).has(intakeStmtHead(raw))) { cur.lines.push(raw); cur.misses = 0; return; }
+      // column-0 prose: one line of grace, two ends the block (the
+      // server's misses counter, exactly)
+      cur.lines.push(raw);
+      cur.misses = (cur.misses || 0) + 1;
+      if (cur.misses >= 2) close();
+    });
+    close();
+    return blocks;
+  }
+
+  /** The typed split itself - (blocks, diags), the server's contract. */
+  function intakeBlocksOf(text) {
+    const raw = String(text || '').replace(/\r\n/g, '\n');
+    if (!raw.trim()) return { blocks: [], diags: [] };
+    const diags = [];
+    INTAKE_SENTINEL_RE.lastIndex = 0;
+    for (const m of raw.matchAll(INTAKE_SENTINEL_RE)) {
+      diags.push({ line: raw.slice(0, m.index).split('\n').length,
+                   message: '<<<DESIGN ... >>> delimiters are malformed - the document inside was recovered, but send each document in one fenced block instead',
+                   code: 'SENTINEL-DEPRECATED' });
+    }
+    const cands = [];               // {start, end, body, how}
+    for (const s of intakeFenceSpans(raw)) {
+      const fw = s.first ? s.first.split(' ')[0].toLowerCase().replace(/"/g, '') : '';
+      let block = /^\w+\s+\S/.test(s.first) && INTAKE_DECL_TO_KIND[fw]
+        ? (s.first + '\n' + s.body) : s.body;
+      INTAKE_SENTINEL_RE.lastIndex = 0;
+      const inner = INTAKE_SENTINEL_RE.exec(block);
+      if (inner) block = inner[1].replace(/^\n+/, '').replace(/\s+$/, '');
+      if (!s.closed && block.trim()) {
+        diags.push({ line: raw.slice(0, s.start).split('\n').length,
+                     message: 'fence opened here was never closed - recovered to the end of the reply',
+                     code: 'FENCE-OPEN' });
+      }
+      cands.push({ start: s.start, end: s.end, body: block.trim(), how: 'fence' });
+    }
+    INTAKE_SENTINEL_RE.lastIndex = 0;
+    for (const m of raw.matchAll(INTAKE_SENTINEL_RE))
+      cands.push({ start: m.index, end: m.index + m[0].length, body: m[1].trim(), how: 'sentinel' });
+    INTAKE_MARKER_RE.lastIndex = 0;
+    for (const m of raw.matchAll(INTAKE_MARKER_RE))
+      cands.push({ start: m.index, end: m.index + m[0].length, body: m[1].trim(), how: 'marker' });
+    cands.sort((a, b) => a.start - b.start || (b.end - a.start) - (a.end - b.start));
+    const accepted = [];
+    for (const c of cands) {
+      if (!c.body) continue;
+      if (accepted.some(a => c.start >= a.start && c.end <= a.end)) continue;   // dedupe
+      if (intakeLooksSource(c.body) || intakeIsJsonBlock(c.body)) accepted.push(c);
+    }
+    const typed = [];
+    for (const a of accepted) {
+      if (intakeIsJsonBlock(a.body)) {
+        typed.push({ type: 'slotmap', id: '', body: a.body,
+                     start: raw.slice(0, a.start).split('\n').length, how: a.how, reject: '' });
+        continue;
+      }
+      for (const b of intakeCutTyped(a.body.split('\n'), raw.slice(0, a.start).split('\n').length, a.how))
+        typed.push(b);
+    }
+    // bare declarations in whatever the spans did not cover
+    const masked = raw.split('');
+    for (const a of accepted) for (let i = a.start; i < Math.min(a.end, masked.length); i++)
+      if (masked[i] !== '\n') masked[i] = ' ';
+    for (const b of intakeCutTyped(masked.join('').split('\n'), 1, 'bare'))
+      if (b.body && !typed.some(t => t.body === b.body)) typed.push(b);
+    // exact start lines, paste order, identical bodies deduped
+    for (const b of typed) {
+      if (b.type === 'slotmap') continue;
+      const head = b.body.split('\n')[0].slice(0, 80);
+      const p = raw.indexOf(head);
+      if (p >= 0) b.start = raw.slice(0, p).split('\n').length;
+    }
+    typed.sort((a, b) => a.start - b.start);
+    const seen = new Set();
+    const uniq = [];
+    for (const b of typed) { if (seen.has(b.body)) continue; seen.add(b.body); uniq.push(b); }
+    return { blocks: uniq, diags };
+  }
+
+  /** The bodies the server will file - the intake's own count and gate. */
+  function intakeSplit(text) {
+    return intakeBlocksOf(text).blocks.map(b => b.body);
+  }
+  window.__intakeSplitTyped = intakeBlocksOf;
+
   function intakeDocName(doc) {
-    // (2026.12.19) Same rule as the server's document_name(): a BARE track
-    // keyword line ("flora" alone - a fence tag that rode along) names
-    // nothing; the real declaration follows it. Skip those, and read the
-    // first real match in the first few non-comment lines, so a fenced
-    // ```flora document is named by its `flora <name>` header, not
-    // untitled_flora_*.
+    // Same rule as the server's document_name(): a BARE track keyword
+    // line ("flora" alone - a fence tag that rode along) names nothing.
     const BARE = /^(model|texture|design|structure|flora|soundbank|sfx|vfxbank|vfx|fx)$/;
     let seen = 0;
-    for (const raw of doc.split('\n')) {
+    for (const raw of String(doc).split('\n')) {
       const line = raw.trim();
       if (!line || line.startsWith('#') || line.startsWith('//')) continue;
       if (++seen > 6) break;
@@ -58,12 +271,27 @@
     return '';
   }
 
+  /** A bank's appointed showcase target, read straight off its own
+   *  `showcase <model> [socket=] [anim=]` line - what the operator asked
+   *  to SEE in the batch input: what the effects are going to map to. */
+  function intakeShowcaseOf(body) {
+    for (const raw of String(body || '').split('\n')) {
+      const m = /^\s*showcase\s+([\w-]+)(.*)$/.exec(raw.trim());
+      if (!m) continue;
+      const socket = /socket=([\w-]+)/.exec(m[2]);
+      const anim = /anim=([\w-]+)/.exec(m[2]);
+      return { model: m[1], socket: socket ? socket[1] : '', anim: anim ? anim[1] : '' };
+    }
+    return null;
+  }
+
   /** Say what will happen before it happens — the whole point of a batch
    *  operation is seeing the plan while it is still editable. Every line
    *  names the PATH it will land on, and the replace count is said out
    *  loud, because 'known asset' hides what actually happens to it. */
   function renderIntakeDetect() {
-    const docs = intakeSplit(document.getElementById('intake-input').value);
+    const { blocks, diags } = intakeBlocksOf(document.getElementById('intake-input').value);
+    const docs = blocks.map(b => b.body);
     const mode = document.getElementById('intake-mode').value;
     const fhost = document.getElementById('intake-filing');
     const fo = readFilingOptions(fhost);
@@ -71,19 +299,105 @@
     const el = document.getElementById('intake-detect');
     const explain = document.getElementById('intake-explain');
     const p = getActiveProject();
+    // (2026.12.20-8) THE TYPE BREAKDOWN, said out loud BEFORE anything is
+    // filed: "4 MODELS · 1 VFX BANK · 1 SFX BANK" - the amount of each
+    // different type the paste carries, plus the refused prop headers
+    // counted as what they are.
+    const byKind = {};
+    for (const b of blocks) {
+      const k = b.reject ? 'rejected' : (b.type || 'model');
+      byKind[k] = (byKind[k] || 0) + 1;
+    }
+    const KIND_LABEL = { model: 'MODEL', prop: 'PROP', texture: 'TEXTURE',
+                         structure: 'STRUCTURE', flora: 'FLORA',
+                         sfx: 'SFX BANK', vfx: 'VFX BANK', slotmap: 'SLOTMAP',
+                         rejected: 'REFUSED (prop)' };
+    const KIND_ORDER = ['model', 'prop', 'texture', 'structure', 'flora',
+                        'sfx', 'vfx', 'slotmap', 'rejected'];
+    const breakdown = KIND_ORDER.filter(k => byKind[k])
+      .map(k => `${byKind[k]} ${KIND_LABEL[k] || k.toUpperCase()}`).join(' · ');
     if (!docs.length) {
       el.textContent = 'nothing detected yet';
       el.className = 'font-mono text-[10.5px] text-zinc-500';
     } else {
-      const names = docs.map(intakeDocName);
-      const known = names.filter(n => n && Object.values(state.projects).some(x => x.name === n || x.id === n));
+      const known = blocks.filter(b => !b.reject && Object.values(state.projects)
+        .some(x => x.name === b.id || x.id === b.id)).length;
       const at = folder ? ` into ${folder}/` : '';
-      let line = `${docs.length} document${docs.length === 1 ? '' : 's'}${at}`;
-      if (mode === 'auto') line += ` · ${known.length} match an existing asset · landing: ${(FO_PLACEMENTS[fo.placement] || {}).label || '—'}`;
+      let line = `${docs.length} document${docs.length === 1 ? '' : 's'}${at}`
+        + (breakdown ? ` · ${breakdown}` : '');
+      if (mode === 'auto') line += ` · ${known} match an existing asset · landing: ${(FO_PLACEMENTS[fo.placement] || {}).label || '—'}`;
       else if (mode === 'versions') line += ` · ${docs.length} new version${docs.length === 1 ? '' : 's'} of ${p ? p.name : '—'}`;
       else line += ` · all new assets${at}`;
       el.textContent = line + (docs.length > 24 ? ' — over the 24 limit' : '');
       el.className = `font-mono text-[10.5px] ${docs.length > 24 ? 'text-amber-300' : 'text-zinc-300'}`;
+    }
+    // (2026.12.20-8) THE PER-DOCUMENT PLAN: one row per document - what
+    // it is, its type, and WHAT IT MAPS TO (the destination the filing
+    // will actually use), banks included: their appointed showcase model,
+    // socket and animation, read off their own showcase= line. A
+    // REJECTED prop row says why, in red, before anything is written.
+    let plan = document.getElementById('intake-plan');
+    if (!plan) {
+      plan = document.createElement('div');
+      plan.id = 'intake-plan';
+      plan.className = 'flex flex-col gap-1 max-h-44 overflow-y-auto db-scroll hidden';
+      const ta = document.getElementById('intake-input');
+      if (ta && ta.parentElement) ta.parentElement.insertBefore(plan, ta.nextSibling);
+    }
+    if (!blocks.length) {
+      plan.innerHTML = '';
+      plan.classList.add('hidden');
+    } else {
+      plan.classList.remove('hidden');
+      plan.innerHTML = blocks.map((b, i) => {
+        const nm = b.id || intakeDocName(b.body) || `document ${i + 1}`;
+        const kind = b.reject ? 'rejected' : (b.type || 'model');
+        const icon = TRACK_ICONS[b.type] || 'data_object';
+        const knownP = (b.reject || kind === 'slotmap') ? null
+          : Object.values(state.projects).find(x => x.name === nm || x.name === b.id);
+        let dest, tone, dot;
+        if (b.reject) {
+          dest = `REFUSED — opens with '${b.head || '?'}'; fix: ${b.reject}`;
+          tone = 'text-red-300/90 border-red-400/25 bg-red-400/[0.06]';
+          dot = '✕';
+        } else if (kind === 'slotmap') {
+          dest = 'the batch-mapping door binds it after the models land';
+          tone = 'border-white/[0.07] bg-white/[0.03]';
+          dot = '●';
+        } else if (mode === 'assets') {
+          dest = `→ new asset${folder ? ` in ${folder}/` : ''}`;
+          tone = 'border-white/[0.07] bg-white/[0.03]';
+          dot = '●';
+        } else if (mode === 'versions') {
+          dest = `→ next version of ${p ? p.name : 'the open asset'}`;
+          tone = 'border-emerald-400/20 bg-emerald-400/[0.04]';
+          dot = '●';
+        } else if (knownP) {
+          const pol = (FO_PLACEMENTS[fo.placement] || {}).label || 'ASK';
+          dest = `→ matches ${knownP.name}${knownP.folder ? ` (${knownP.folder}/)` : ''} — landing: ${pol}`;
+          tone = 'border-amber-400/20 bg-amber-400/[0.04]';
+          dot = '●';
+        } else {
+          dest = `→ new asset${folder ? ` in ${folder}/` : ''}`;
+          tone = 'border-white/[0.07] bg-white/[0.03]';
+          dot = '●';
+        }
+        // a bank's own showcase line: what its effects map ONTO
+        let sc = '';
+        if (kind === 'sfx' || kind === 'vfx') {
+          const s = intakeShowcaseOf(b.body);
+          if (s) sc = `<span class="text-zinc-500"> · showcases on <span class="text-zinc-300">${escapeHtml(s.model)}</span>${s.socket ? ` @ ${escapeHtml(s.socket)}` : ''}${s.anim ? ` · anim <span class="text-zinc-300">${escapeHtml(s.anim)}</span>` : ''}</span>`;
+        }
+        return `
+        <div class="px-2 py-1 rounded-lg border ${tone} flex items-center gap-1.5">
+          <span class="material-symbols-outlined text-[11px] text-zinc-400 shrink-0">${escapeHtml(icon)}</span>
+          <span class="font-mono text-[10px] font-semibold ${b.reject ? 'text-red-300' : 'text-zinc-100'} shrink-0">${escapeHtml(nm)}</span>
+          <span class="font-mono text-[8.5px] text-zinc-500 shrink-0">${escapeHtml(KIND_LABEL[kind] || String(kind).toUpperCase())}</span>
+          <span class="font-mono text-[8.5px] ${b.reject ? 'text-red-300/80' : 'text-zinc-500'} truncate">${dot} ${escapeHtml(dest)}${sc}</span>
+        </div>`;
+      }).join('') + (diags.length ? `
+        <div class="px-2 py-1 rounded-lg border border-amber-400/20 bg-amber-400/[0.05] font-mono text-[8.5px] text-amber-200/80">
+          ${diags.length} handling note(s): ${escapeHtml(diags.map(d => d.code).join(', '))} — the documents inside were recovered</div>` : '');
     }
     // The explain line IS the landing contract, in the module's own words
     // - the same words every other door uses, so filing never surprises.

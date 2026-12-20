@@ -174,7 +174,11 @@ def run_static_suite():
     check("BUILD_ID is a real round",
           # (2026.12.18-1) Relaxed to a prefix family: a regression floor
           # must survive later builds.
-          'BUILD_ID = "2026.12.1' in api, "")
+          # (2026.12.20-8) And the prefix family aged out of 2026.12.1x
+          # once real builds crossed into 2026.12.20-x: the floor is now
+          # the STAMP SHAPE (any real round passes). The CHANGELOG-head
+          # equality is verify_v35's build-triple check, not this one.
+          re.search(r'BUILD_ID = "20\d\d\.\d\d\.\d+-\d+"', api) is not None, "")
     check("prompt route injects bank vocab", "_bankFx" in api, "")
 
     exports = open(os.path.join(ROOT, "studio", "storage", "exports.py")).read()

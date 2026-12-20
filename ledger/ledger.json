@@ -1,6 +1,6 @@
 {
  "ledger_version": 1,
- "updated": "2026.12.20-7",
+ "updated": "2026.12.20-8",
  "root": "/home/z/my-project",
  "note": "The round-by-round claim ledger. Sources of truth: strata/CHANGELOG.md sections (what each round claimed), download/ (which zips and evidence dirs exist), and the repo tree itself (what actually shipped). Evidence is indexed, never copied: ledger/evidence/evidence_index.json. Validated by ledger/checker.py.",
  "rounds": [
@@ -22,7 +22,8 @@
     "asset-backlog-10-structures": "implemented"
    },
    "note": "The H9 ruling executed. Option D verified NO (17 assertions, /home/z/my-project/scripts/a2_h9_ruling.py); option A shipped as strata/ORIENTATION_AND_STAMP_ROTATION.md; option B filed for 1.1 with its re-export list; strata/tools/byte_compat_probe/ shipped (MATCH x10, exit 0); 10 structures authored with exports to download/round_2026_12_18_3_assets/. Zip: strata_designbridge_2026.12.18-3.zip.",
-   "evidence": "download/round_2026_12_18_3_evidence"
+   "evidence": "download/round_2026_12_18_3_evidence",
+   "zip_pruned": "shipped in its round's session; the zip was recycled out of the working download/ by the sandbox since"
   },
   {
    "stamp": "2026.12.18-4",
@@ -38,7 +39,8 @@
     "descriptions-hover-lock": "implemented"
    },
    "note": "The ask covers what is selected: /api/slotmap/prompt scope rule end to end, every mapping surface named for what it does (strata/ui/js/110-descriptions.js + the .db-desc contract), descriptions hide by default / hover to show / right-click to lock. Proof: /home/z/my-project/scripts/a2_scope_proof_184.py (27), a2_desc_proof_184.py (22), a2_dom_audit_184.py, a2_uiqa_184.py. Zip: strata_designbridge_2026.12.18-4.zip.",
-   "evidence": "download/round_2026_12_18_4_evidence"
+   "evidence": "download/round_2026_12_18_4_evidence",
+   "zip_pruned": "shipped in its round's session; the zip was recycled out of the working download/ by the sandbox since"
   },
   {
    "stamp": "2026.12.18-5",
@@ -58,7 +60,8 @@
     "combo-batch-door": "implemented"
    },
    "note": "Animation combos as a per-asset preset: strata.animcombo.v1 over asset_meta, the stage player, the SETUP card + editor modal + stage-bar chip, the AI round trip, the batch door. Proof: /home/z/my-project/scripts/a2_combo_proof_185.py (27 assertions, run twice). Zero exported bytes change. Zip: strata_designbridge_2026.12.18-5.zip.",
-   "evidence": "download/round_2026_12_18_5_evidence"
+   "evidence": "download/round_2026_12_18_5_evidence",
+   "zip_pruned": "shipped in its round's session; the zip was recycled out of the working download/ by the sandbox since"
   },
   {
    "stamp": "2026.12.18-6",
@@ -116,7 +119,8 @@
     "flora-proof": "implemented"
    },
    "note": "The nature round: the five flora pipeline fixes (intake cleaner, names + fences, first-class batch citizen, real error lines, per-asset style locks), the florabridge hardening (four silent approximations gone), strata/FLORA_SYNTAX_REFERENCE.md rewritten, and the four XL titans (tree_sluice_cedar_xl, tree_abyssal_mangrove_xl, tree_conduit_strangler_xl, tree_rift_helix_banyan_xl) with check reports. Proof: /home/z/my-project/scripts/fixbatch_flora_probe.py 27/27. Zip: strata_designbridge_2026.12.19-1.zip - shipped and zipped, but never committed to git.",
-   "evidence": "download/round_2026_12_19_nature_rd/evidence"
+   "evidence": "download/round_2026_12_19_nature_rd/evidence",
+   "zip_pruned": "shipped in its round's session; the zip was recycled out of the working download/ by the sandbox since"
   },
   {
    "stamp": "2026.12.19-2",
@@ -144,7 +148,8 @@
     "titans": "four structure docs, 0 errors, silhouette gate passed"
    },
    "note": "The 18-6 debts paid, the four titans re-authored as block-form STRUCTURES, flora XL retired, routing law published, byte-compat 10/10, committed and zipped.",
-   "evidence": "download/round_2026_12_19_2_titans_blockform"
+   "evidence": "download/round_2026_12_19_2_titans_blockform",
+   "zip_pruned": "shipped in its round's session; the zip was recycled out of the working download/ by the sandbox since"
   },
   {
    "stamp": "2026.12.19-6",
@@ -169,7 +174,8 @@
     "regressions": "v38 63, v36 65, v37 54, prompt ops, geometry policy, split blocks - all pass; v1 banks byte-identical"
    },
    "note": "The FX are the display: the v2 grammar finally renders in the browser, the sculpture is retired, and the stage shows every vfx + every sfx on every asset type.",
-   "evidence": "download/round_2026_12_19_6_fx_render"
+   "evidence": "download/round_2026_12_19_6_fx_render",
+   "zip_pruned": "shipped in its round's session; the zip was recycled out of the working download/ by the sandbox since"
   },
   {
    "stamp": "2026.12.20-7",
@@ -198,6 +204,30 @@
    },
    "note": "The pipeline audit: extractor, parser, diagnostics, palette scope, report transport and the viewport contract - fixed against the operator's real batch, verified with a regression suite built on that same reply.",
    "evidence": "download/round_2026_12_20_7_pipeline"
+  },
+  {
+   "stamp": "2026.12.20-8",
+   "claimed": [
+    "VFX/SFX consent law: nothing fires by itself; opening a bank previews its OWN first effect once; NEXT is one click one effect; the rotation is explicit, banks-only, stops itself on any other asset; SFX never plays by itself anywhere",
+    "client splitter ports the server's typed split VERBATIM (parity suite: one fence holding six documents counts six; bare banks beside fenced models survive; prop headers rejected loudly)",
+    "detect line prints the type amounts (models/vfx/sfx/...) + a per-document plan: name, type, where it lands, and for banks the appointed showcase model/socket/anim",
+    "the operator's bare two-bank paste files BOTH documents (vfx bank as a vfx bank, sound bank as an sfx bank, both with a real asset behind them)",
+    "error center ignores extension faults (anonymous 'chrome is not defined'); momentary NetworkErrors retry quietly and land; an answered 400 never retries; a dead server says so honestly after 3 tries",
+    "PLAN IN PROGRESS boot toast fires once per plan+cursor, not per page",
+    "the transport PLAY disables itself on an empty/filtered bank and the disabled button names why (no cues yet / filter pill)",
+    "a refused mapping names what the JSON carried (keys + types), never just 'invalid'",
+    "BUILD_ID rebuilt to 2026.12.20-8 (head == BUILD_ID == DB_BUILD again); COMMIT_LOG gained its missing 2026.12.20-7 and 2026.12.20-8 entries",
+    "the shared ledger reconciled: checker honors the declared root; pruned zip history is recorded (zip_pruned), never pretended; verify_v46 (30) + verify_all + checker all green"
+   ],
+   "status": "shipped-zipped",
+   "audit": {
+    "autoplay": "fixed this round (114-fx-showcase consent law, 52-vfx transport disable, 113-fx2-engine gate)",
+    "splitter": "client ports the server typed split verbatim; split parity suite green",
+    "noise": "extension faults ignored, bounded retries, once-per-plan toast, honest disabled buttons, named mapping refusals",
+    "bookkeeping": "the build triple restored, the commit log repaid, the pruned history recorded instead of failing on it"
+   },
+   "note": "The autoplay epidemic ends: an effect fires only on the showcase of the model it was appointed to, the detect line tells the truth about how many documents came in, the error center stops drinking extension noise - and the ledger says which old zips the sandbox recycled instead of pretending they are in hand.",
+   "evidence": "download/round_2026_12_20_8_consent/evidence"
   }
  ]
 }

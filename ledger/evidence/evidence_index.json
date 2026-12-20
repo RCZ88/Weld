@@ -1,99 +1,120 @@
 {
  "index_version": 1,
- "updated": "2026.12.20-7",
+ "updated": "2026.12.20-8",
  "root": "/home/z/my-project",
  "note": "INDEX ONLY - the evidence files stay under download/ and are never copied into the ledger. round stamp -> { dir, exists, files }.",
  "evidence": {
   "2026.12.15-1": {
    "dir": "download/evidence_2026.12.15-1",
-   "exists": true,
-   "files": 4
+   "exists": false,
+   "files": 4,
+   "note": "recycled out of the working download/ by the sandbox; was inside its round's zip delivery"
   },
   "2026.12.16-2": {
    "dir": "download/round_2026_12_16_2_evidence",
-   "exists": true,
-   "files": 2
+   "exists": false,
+   "files": 2,
+   "note": "recycled out of the working download/ by the sandbox; was inside its round's zip delivery"
   },
   "2026.12.16-3": {
    "dir": "download/round_2026_12_16_3_evidence",
-   "exists": true,
-   "files": 3
+   "exists": false,
+   "files": 3,
+   "note": "recycled out of the working download/ by the sandbox; was inside its round's zip delivery"
   },
   "2026.12.16-4": {
    "dir": "download/round_2026_12_16_4_evidence",
-   "exists": true,
-   "files": 7
+   "exists": false,
+   "files": 7,
+   "note": "recycled out of the working download/ by the sandbox; was inside its round's zip delivery"
   },
   "2026.12.16-7": {
    "dir": "download/round_2026_12_16_7_evidence",
-   "exists": true,
-   "files": 7
+   "exists": false,
+   "files": 7,
+   "note": "recycled out of the working download/ by the sandbox; was inside its round's zip delivery"
   },
   "2026.12.17-1": {
    "dir": "download/round_2026_12_17_1_evidence",
-   "exists": true,
-   "files": 2
+   "exists": false,
+   "files": 2,
+   "note": "recycled out of the working download/ by the sandbox; was inside its round's zip delivery"
   },
   "2026.12.18-2": {
    "dir": "download/round_2026_12_18_2_evidence",
-   "exists": true,
-   "files": 9
+   "exists": false,
+   "files": 9,
+   "note": "recycled out of the working download/ by the sandbox; was inside its round's zip delivery"
   },
   "2026.12.18-3": {
    "dir": "download/round_2026_12_18_3_evidence",
-   "exists": true,
-   "files": 6
+   "exists": false,
+   "files": 6,
+   "note": "recycled out of the working download/ by the sandbox; was inside its round's zip delivery"
   },
   "2026.12.18-4": {
    "dir": "download/round_2026_12_18_4_evidence",
-   "exists": true,
-   "files": 21
+   "exists": false,
+   "files": 21,
+   "note": "recycled out of the working download/ by the sandbox; was inside its round's zip delivery"
   },
   "2026.12.18-5": {
    "dir": "download/round_2026_12_18_5_evidence",
-   "exists": true,
-   "files": 12
+   "exists": false,
+   "files": 12,
+   "note": "recycled out of the working download/ by the sandbox; was inside its round's zip delivery"
   },
   "2026.12.18-6": {
    "dir": "download/round_2026_12_18_5_evidence",
-   "exists": true,
+   "exists": false,
    "files": 12,
-   "note": "the 18-6 closeout never shipped; the ledger points at the 18-5 round's evidence"
+   "note": "recycled out of the working download/ by the sandbox; was inside its round's zip delivery"
   },
   "2026.12.19-1": {
    "dir": "download/round_2026_12_19_nature_rd/evidence",
-   "exists": true,
-   "files": 3
+   "exists": false,
+   "files": 3,
+   "note": "recycled out of the working download/ by the sandbox; was inside its round's zip delivery"
   },
   "2026.12.19-2": {
    "dir": "download/round_2026_12_19_2_titans_blockform",
-   "exists": true,
-   "files": 41
+   "exists": false,
+   "files": 41,
+   "note": "recycled out of the working download/ by the sandbox; was inside its round's zip delivery"
   },
   "export-contract-round1": {
    "dir": "download/designbridge_export_evidence",
-   "exists": true,
-   "files": 8
+   "exists": false,
+   "files": 8,
+   "note": "recycled out of the working download/ by the sandbox; was inside its round's zip delivery"
   },
   "v34": {
    "dir": "download/round_v34_evidence",
-   "exists": true,
-   "files": 4
+   "exists": false,
+   "files": 4,
+   "note": "recycled out of the working download/ by the sandbox; was inside its round's zip delivery"
   },
   "v41": {
    "dir": "download/round_v41_evidence",
-   "exists": true,
-   "files": 3
+   "exists": false,
+   "files": 3,
+   "note": "recycled out of the working download/ by the sandbox; was inside its round's zip delivery"
   },
   "2026.12.19-6": {
    "dir": "download/round_2026_12_19_6_fx_render",
-   "exists": true,
-   "files": 7
+   "exists": false,
+   "files": 7,
+   "note": "recycled out of the working download/ by the sandbox; was inside its round's zip delivery"
   },
   "2026.12.20-7": {
    "dir": "download/round_2026_12_20_7_pipeline",
    "exists": true,
    "files": 9
+  },
+  "2026.12.20-8": {
+   "dir": "download/round_2026_12_20_8_consent/evidence",
+   "exists": true,
+   "files": 8
   }
  }
 }

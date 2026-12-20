@@ -1003,6 +1003,20 @@
   function offerSavedPlan() {
     const saved = planLoadSaved();
     if (!saved) return;
+    // (2026.12.20-8) THE NUDGE IS ONCE PER PLAN+PAGE. The toast used to
+    // fire on EVERY boot while a plan sat unfinished, which read as a
+    // recurring system error ("PLAN IN PROGRESS - BOOT-VEIL", again and
+    // again). The AUTOMATE panel's PLAN IN PROGRESS card remains the
+    // standing surface and RESUME THE PLAN is always in the palette -
+    // the boot toast is a one-time nudge per plan+cursor, not an alarm.
+    try {
+      const nudgeKey = 'planResumeNudge:'
+        + (saved.taskGroupId || saved.sessionId
+           || String(saved.text || '').slice(0, 96))
+        + ':' + (saved.cursor || 0);
+      if (localStorage.getItem(nudgeKey)) return;
+      localStorage.setItem(nudgeKey, '1');
+    } catch {}
     toast('PLAN IN PROGRESS', `A plan stopped at page ${(saved.cursor || 0) + 1} — ⌘K → RESUME THE PLAN`, 'warn');
   }
 

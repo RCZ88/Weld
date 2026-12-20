@@ -21,9 +21,19 @@ import subprocess
 import sys
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent.parent          # strata/
-HOME = ROOT.parent                                      # /home/z/my-project
+ROOT = Path(__file__).resolve().parent.parent          # the bundle root
 LEDGER = ROOT / "ledger"
+
+# (2026.12.20-8) HOME is the ledger's DECLARED root when it carries a
+# download/ (the sandbox path); else the tree's parent, so the suite also
+# runs wherever the bundle is unzipped.
+HOME = ROOT.parent
+try:
+    _declared = json.loads((LEDGER / "ledger.json").read_text(encoding="utf-8")).get("root")
+    if _declared and (Path(_declared) / "download").is_dir():
+        HOME = Path(_declared)
+except Exception:
+    pass
 
 fails = []
 

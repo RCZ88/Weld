@@ -24,12 +24,35 @@
     workspaceDir: '',
   };
 
+  /* (2026.12.20-8) NETWORK-LEVEL RETRY, BOUNDED. The operator's log
+   * carried "COMPILE ERROR / CHECKOUT FAILED - NetworkError when
+   * attempting to fetch resource" on an ordinary round: the studio
+   * server was busy compiling a large batch for a moment and ONE failed
+   * fetch surfaced as a scary error, when a single quiet retry would
+   * have landed. A fetch that THREW never reached the handler (the
+   * connection was refused, reset, or dropped before the answer), so a
+   * bounded retry is safe; a request the server ANSWERED (a 400, a 500)
+   * is a real answer and never retries. */
+  const API_RETRY_DELAYS_MS = [220, 650];
+
   async function apiCall(path, options = {}, force = false) {
     if (!API.LIVE && !force) return null;
-    const res = await fetch(API.BASE + path, {
-      headers: { 'Content-Type': 'application/json' },
-      ...options,
-    });
+    const init = { headers: { 'Content-Type': 'application/json' }, ...options };
+    let res = null;
+    for (let attempt = 0; ; attempt++) {
+      try {
+        res = await fetch(API.BASE + path, init);
+        break;                       // the server answered
+      } catch (err) {
+        if (attempt >= API_RETRY_DELAYS_MS.length) {
+          throw new Error(
+            'the studio did not answer after ' + (API_RETRY_DELAYS_MS.length + 1)
+            + ' tries (' + ((err && err.message) || 'network')
+            + ') - it may be busy compiling a large batch; give it a moment and try again');
+        }
+        await new Promise(r => setTimeout(r, API_RETRY_DELAYS_MS[attempt]));
+      }
+    }
     const text = await res.text();
     let data = {};
     try { data = text ? JSON.parse(text) : {}; } catch { data = { error: text }; }

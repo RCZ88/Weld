@@ -153,6 +153,15 @@ class ActionLedgerMixin:
         # A replay: the action already has its row.
         if getattr(self, "_journal_suppress", False):
             return ""
+        # (2026.12.21-1) THE LIBRARY GENERATION. Every mutation doors
+        # through here (the ONE-door contract) or through journal(); this
+        # bump empties the mesh/bank caches exactly when the library
+        # changed. The undo path below bumps again inside journal() -
+        # a double bump is harmless, a missed one would serve stale.
+        try:
+            self.bump_library_generation()
+        except Exception:
+            pass
         if undo:
             # journal() writes BOTH the entry and the rich ledger row
             # (it reads _record_meta), so one call = one entry = one row.

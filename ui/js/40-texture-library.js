@@ -61,6 +61,7 @@
             body: JSON.stringify({ name, png: b64, target }),
           });
           if (!r.ok) notes.push(`${file.name}: ${r.error}`);
+          else if (window.__meshCacheInvalidate) window.__meshCacheInvalidate(); // (2026.12.21-1) a new texture can ride the bindings
           else {
             if (r.warning) notes.push(`${r.name}: ${r.warning}`);
             if (r.replaced) notes.push(`${r.name}: replaced the bytes everywhere it is already bound.`);
@@ -398,6 +399,7 @@
         method: 'POST', body: JSON.stringify({ projectId: pid, hex, texture }),
       });
       if (p && pid === p.id) {
+        if (window.__meshCacheInvalidate) window.__meshCacheInvalidate(); // (2026.12.21-1) the bind rewrote this commit's payload
         state.slotInfo = r;
         renderSlots();
         await refreshPromptPreview();

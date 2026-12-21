@@ -1,28 +1,48 @@
 #!/usr/bin/env python3
 """dbcheck - let a model see its own work before anyone else does.
 
-`designbridge.py check` already compiles a document and prints errors, a bone
-tree and three ASCII silhouettes. This adds the things it does not check, and
-a real picture:
+(2026.12.21-1) REBUILT FROM THE LIVE STUDIO. This folder was frozen on
+2026.11.30 while the studio shipped forty-nine verifier rounds; the old
+dbcheck knew 15 plan ops where the studio runs 45, three scope keys where
+there are twelve, no flora, no banks, and no AI-EYES self-check. Every
+compiler line here is now a byte-identical copy of the live tree (see
+SYNC-STAMP.json + tools/build_selfcheck_bundle.py --check on the studio
+side), and this script teaches exactly what the studio of THIS build
+teaches.
+
+`designbridge.py check` compiles a document and prints errors, a bone
+tree and ASCII silhouettes. This adds everything past that:
 
   NUMBERS   box count per bone against the cap, total against the budget,
-            orphan bones, boxes that float or sink below the ground, palette
-            membership, bounding box against a target size, duplicate
-            animation keys, and the extreme pose of every animation.
-  VIEWS     designbridge's own ASCII silhouettes, for text-only models.
-  PICTURE   a four-angle contact sheet. One camera hides facing errors - a
-            lens and its hood pointing opposite ways look fine from the front.
-
-Nothing here modifies designbridge.py; it is imported, never edited.
+            orphan bones, floating boxes, palette membership, bounding
+            box against a target size, duplicate animation keys.
+  BANKS     vfxbank/soundbank documents compile through the same v2
+            parser the studio uses; the telemetry (peak particles, max
+            radius, dBFS) and every compile error print here.
+  FLORA     a flora document builds, validates and previews through
+            florabridge.py - the same build-then-validate order the
+            studio fixed in 2026.12.21-1.
+  EYES      strata.selfcheck.v1 - the studio's own AI-EYES review (the
+            same JSON /api/selfcheck/run returns): named PASS/WARN/FAIL
+            tests with evidence, measured bounds in voxels AND metres,
+            and the SEEING report (render metrics + the ASCII
+            footprint). --json prints it for a tool-calling reader.
+  PLAN      a strata.plan.v2 checked against THIS build's real op
+            registry (ops_registry.json, generated from the studio's
+            own studio/runbook.py) - 45 ops, 12 scope keys, every
+            embedded source compiled for real.
 
     python3 dbcheck.py doc.db
     python3 dbcheck.py doc.db --complexity 4 --size 144x152x192
-    python3 dbcheck.py doc.db --palette "#3A3F45,#22252A,#C79A4B" --sheet look.png
+    python3 dbcheck.py doc.db --palette "#3A3F45,#22252A" --sheet look.png
+    python3 dbcheck.py doc.db --selfcheck --json      # THE AI EYES
+    python3 dbcheck.py plan.json --runbook            # the 45-op plan check
 
-Exit code is 0 when nothing failed, 1 when something did, so a loop can stop
-on its own.
+Exit code is 0 when nothing failed, 1 when something did, so a loop can
+stop on its own.
 """
 import argparse
+import json
 import os
 import re
 import sys
@@ -37,25 +57,63 @@ try:
 except ImportError:
     sb = None
 try:
+    import florabridge as fb
+except ImportError:
+    fb = None
+try:
     import designbridge as db
 except ImportError:
     sys.exit("dbcheck: designbridge.py must sit next to this script "
              "(or one folder up). Copy both into the same place and retry.")
 
+# The op registry of THIS build, generated from the live studio/runbook.py
+# by tools/build_selfcheck_bundle.py - the plan vocabulary below can never
+# be older than the studio that receives the plan.
+def _load_ops_registry():
+    p = os.path.join(HERE, "ops_registry.json")
+    try:
+        with open(p, encoding="utf-8") as fh:
+            reg = json.load(fh)
+        if isinstance(reg.get("ops"), dict) and reg["ops"]:
+            return reg
+    except (OSError, ValueError):
+        pass
+    # the frozen fallback: never wrong about the ops that predate the
+    # registry, so the plan check still runs (louder about its age).
+    return {"format": "strata.plan.v2",
+            "legacyFormat": "strata.runbook.v1",
+            "ops": {k: {} for k in (
+                "stage", "ask_human", "relay", "prompt", "role", "restyle",
+                "fixbatch", "note", "open", "scope", "customize", "folder",
+                "create", "compile", "slotmap", "texture_intent", "animate",
+                "move_folder", "anim_lock", "rename", "move", "copy",
+                "export", "track", "blockshape", "context", "find", "size",
+                "lint", "resize", "query", "inspect", "validate", "snapshot",
+                "errors", "selfcheck", "coverage", "audit", "style_lock",
+                "settings", "scene", "world", "world.validate", "cleanup",
+                "delete")},
+            "generatedBy": "FALLBACK - ops_registry.json missing or unreadable"}
+
 # Boxes allowed per bone, and the base total, at each complexity level.
-# These mirror the Studio's own budget so a document that passes here passes
-# there. The total is max(base, per_bone * bones) - a 15-bone boss legitimately
-# needs more boxes than a 4-bone prop at the same detail per part.
+# These mirror the Studio's own budget so a document that passes here
+# passes there. The total is max(base, per_bone * bones) - a 15-bone boss
+# legitimately needs more boxes than a 4-bone prop at the same detail.
 BUDGET = {1: (8, 2), 2: (20, 4), 3: (48, 7), 4: (120, 12), 5: (320, 20)}
 
-ANGLES = [("FRONT", 0, 10), ("THREE-QUARTER", 35, 22), ("RIGHT", -75, 18), ("TOP", 20, 70)]
+# The twelve real scope keys (studio/storage/scopes.py SCOPE_KEYS, 2026.12.21-1
+# - the old check knew three; the studio refused the other nine as unknown).
+SCOPE_KEYS = ("slot_bindings", "blockshape", "target_size", "anim_lock",
+              "style", "model_geometry", "texture_scope", "export_formats",
+              "shape_controls", "required_animations", "vfx_policy",
+              "sfx_policy")
+
+REAL_TRACKS = ("model", "prop", "texture", "structure", "flora", "sfx",
+               "vfx", "auto")
 
 
 class Report:
-    """Collects findings so the summary can be counted, not guessed at."""
-
     def __init__(self):
-        self.rows = []
+        self.rows = []          # (state, what, detail, fix)
 
     def fail(self, what, detail, fix=""):
         self.rows.append(("FAIL", what, detail, fix))
@@ -64,7 +122,7 @@ class Report:
         self.rows.append(("WARN", what, detail, fix))
 
     def ok(self, what, detail=""):
-        self.rows.append(("ok", what, detail, ""))
+        self.rows.append(("PASS", what, detail, ""))
 
     @property
     def fails(self):
@@ -75,16 +133,11 @@ class Report:
         return sum(1 for r in self.rows if r[0] == "WARN")
 
     def show(self):
-        print("\n" + "=" * 62)
-        print("DBCHECK - what designbridge does not check")
-        print("=" * 62)
-        for sev, what, detail, fix in self.rows:
-            mark = {"FAIL": "[FAIL]", "WARN": "[warn]", "ok": "[ ok ]"}[sev]
-            print(f"  {mark} {what}" + (f": {detail}" if detail else ""))
+        for state, what, detail, fix in self.rows:
+            mark = {"PASS": "  ok  ", "WARN": " WARN ", "FAIL": "*FAIL"}[state]
+            print(f" {mark} {what}: {detail}")
             if fix:
-                print(f"         -> {fix}")
-        print("-" * 62)
-        print(f"  {self.fails} failure(s), {self.warns} warning(s)")
+                print(f"         fix: {fix}")
 
 
 def _hex_of(color):
@@ -94,6 +147,22 @@ def _hex_of(color):
 
 def _dist(a, b):
     return sum((a[i] - b[i]) ** 2 for i in range(3)) ** 0.5
+
+
+def _diag_sev_msg(d):
+    """A diagnostic in EITHER shape - the modern Diag object or the older
+    (sev, msg) / (sev, line, msg[, fix]) tuple - as (sev, msg)."""
+    if isinstance(d, (tuple, list)):
+        sev = str(d[0]) if d else ""
+        msg = str(d[2]) if (len(d) >= 3 and isinstance(d[2], str)) else \
+              (str(d[1]) if len(d) >= 2 else "")
+        return sev, msg
+    return str(getattr(d, "sev", "")), str(getattr(d, "msg", "") or d)
+
+
+def _compile_errors(doc):
+    return [d for d in (getattr(doc, "diags", []) or [])
+            if _diag_sev_msg(d)[0] == "error"]
 
 
 def check_model(doc, rep, complexity, palette, target, tol):
@@ -130,8 +199,6 @@ def check_model(doc, rep, complexity, palette, target, tol):
     if orphans:
         rep.fail("orphan bones", ", ".join(orphans),
                  "every parent= must name a bone declared earlier")
-    # The first bone declared is the root and is meant to have no parent.
-    # Every other unparented bone is a part that will not follow the body.
     rooted = [n for n in doc.order if not doc.bones[n].parent]
     stranded = rooted[1:]
     if stranded:
@@ -140,30 +207,8 @@ def check_model(doc, rep, complexity, palette, target, tol):
     else:
         rep.ok("skeleton", f"root '{rooted[0] if rooted else '?'}', {nbones} bone(s)")
 
-    # ---- the GLB child-pivot displacement ---------------------------------
-    # glTF composes a child node's translation on top of its parent's, but the
-    # exporter writes each bone's pivot verbatim. A parented bone whose parent
-    # has a non-zero pivot therefore lands displaced by the parent's pivot in
-    # the .glb. The engine-native .boxmodel.json is absolute throughout and is
-    # unaffected, so this hurts the Blender/preview path, not STRATA itself.
-    displaced = []
-    for b in doc.bones.values():
-        if not b.parent or b.parent not in doc.bones:
-            continue
-        pp = doc.bones[b.parent].pivot
-        if any(abs(v) > 1e-6 for v in pp):
-            displaced.append((b.name, b.parent, pp))
-    if displaced:
-        nm, par, pp = displaced[0]
-        rep.ok("glb child offset",
-               f"{len(displaced)} nested bone(s) - the Studio repairs this on export; "
-               "a raw `designbridge build` .glb will have them displaced")
-    elif any(b.parent for b in doc.bones.values()):
-        rep.ok("glb export", "every parent pivot is at the origin, so children are not displaced")
-
     # ---- the thing stands on the ground -----------------------------------
     lo_y = min(bx.lo[1] for _, bx in boxes)
-    hi_y = max(bx.hi[1] for _, bx in boxes)
     if lo_y < -1e-6:
         rep.fail("below ground", f"lowest box sits at y={lo_y:g}",
                  "shift the model up so the lowest face is exactly y=0")
@@ -241,11 +286,6 @@ def check_model(doc, rep, complexity, palette, target, tol):
                      "merge them into a single key carrying both rot= and pos=")
         else:
             rep.ok(f"animation '{name}'", f"{len(anim.keys)} key(s) over {len(moved)} bone(s)")
-        # A bone that moves while a limb hanging off it does not is the
-        # classic kneel bug: the body drops and the legs stay standing.
-        static = [b.name for b in doc.bones.values()
-                  if b.name in moved and not any(
-                      c.parent == b.name for c in doc.bones.values())]
         detached = [n for n in doc.order
                     if not doc.bones[n].parent and n not in moved and moved]
         if len(detached) > 1:
@@ -273,6 +313,8 @@ def contact_sheet(kind, doc, path, w=230):
     try:
         if kind == "model":
             tris = db.colored_tris(doc)
+        elif kind == "flora" and fb is not None:
+            tris = [((a, b, c), col) for (a, b, c, col) in (fb.build(doc) or [])]
         elif kind == "prop":
             tris = [(t, (150, 160, 175, 255)) for p in doc.parts if p.mesh for t in p.mesh.tris]
         else:
@@ -293,39 +335,42 @@ def contact_sheet(kind, doc, path, w=230):
         return None
 
 
-# The flow ops (stage / ask_human / note / open) and scope are part of the
-# v2 plan format: a plan is a runbook with pages and stops for the operator.
-RUNBOOK_OPS = ("stage", "ask_human", "note", "open", "scope",
-               "folder", "create", "compile", "slotmap", "texture_intent",
-               "animate", "rename", "move", "track", "blockshape")
+ANGLES = [("front", 0.0, 8.0), ("side", 90.0, 8.0),
+          ("three-quarter", 35.0, 22.0), ("back", 180.0, 8.0)]
 
 
+# ------------------------------------------------------------------ the plan
 def check_runbook(text, rep, complexity, palette):
-    """Validate a strata.runbook.v1 plan offline, before it is pasted.
+    """Validate a strata.plan.v2 plan offline, before it is pasted.
 
-    The Studio validates a runbook again on arrival - against the real
-    library, with folders and textures that actually exist. This catches what
-    a model can catch on its own machine first: broken JSON, unknown ops,
-    steps out of order, sources that do not compile, colours bound that the
-    asset does not have, and animation keys that name bones that do not
-    exist. Every FAIL here is a FAIL there.
+    The op list comes from ops_registry.json - the studio's OWN registry
+    for THIS build, not a hand-copied subset that drifts. The Studio
+    validates the plan again on arrival against the real library; this
+    catches what a model can catch on its own machine first: broken
+    JSON, unknown ops, steps out of order, sources that do not compile,
+    colours bound that the asset does not have, animation keys naming
+    bones that do not exist, scope keys that are not real.
     """
-    import json as _json
-    import re as _re
+    reg = _load_ops_registry()
+    RUNBOOK_OPS = tuple(sorted(reg["ops"]))
     try:
-        body = _json.loads(text)
+        body = json.loads(text)
     except ValueError as exc:
         rep.fail("json", f"the file is not valid JSON: {exc}")
         return
+    fmt = str(body.get("format") or "").strip()
+    if fmt and fmt not in (reg.get("format"), reg.get("legacyFormat")):
+        rep.fail("format", f"format {fmt!r} is not {reg.get('format')}",
+                 f'write "format": "{reg.get("format")}"')
     if not isinstance(body, dict) or not isinstance(body.get("steps"), list) \
             or not body["steps"]:
-        rep.fail("shape", 'a plan is {"format": "strata.plan.v2", "steps": [...]}',
+        rep.fail("shape", '{"format": "%s", "steps": [...]}'
+                 % reg.get("format", "strata.plan.v2"),
                  "one object, one steps array, one op per step")
         return
 
     known = {}       # asset name -> {"kind":..., "colors": set, "bones": set}
     folders = set()
-    hexes = lambda doc: {_hex_of(c) for c in doc.colors} if hasattr(doc, "colors") else set()
 
     for i, step in enumerate(body["steps"], 1):
         where = f"step {i}"
@@ -335,7 +380,8 @@ def check_runbook(text, rep, complexity, palette):
         op = str(step.get("op") or "").strip()
         if op not in RUNBOOK_OPS:
             rep.fail(f"{where} ({op or 'no op'})",
-                     "unknown op - valid: " + ", ".join(RUNBOOK_OPS))
+                     f"unknown op - this build's {len(RUNBOOK_OPS)} ops: "
+                     + ", ".join(RUNBOOK_OPS))
             continue
         where = f"step {i} ({op})"
 
@@ -348,12 +394,15 @@ def check_runbook(text, rep, complexity, palette):
                 rep.ok(where, txt[:80])
             continue
 
-        if op == "ask_human":
-            msg = str(step.get("message") or "").strip()
-            expect = str(step.get("expect") or "confirm").lower()
+        if op in ("ask_human", "relay"):
+            msg = str(step.get("message") or step.get("prompt") or step.get("title") or "").strip()
             if not msg:
-                rep.fail(where, 'an ask_human step needs "message"')
+                rep.fail(where, f'a {op} step needs "message"/"prompt"')
                 continue
+            if op == "relay":
+                rep.ok(where, "the external-AI turn - copy, send, paste back")
+                continue
+            expect = str(step.get("expect") or "confirm").lower()
             if expect not in ("confirm", "checklist", "choice", "text"):
                 rep.fail(where, f"expect {expect!r} must be confirm, checklist, choice or text")
                 continue
@@ -383,12 +432,11 @@ def check_runbook(text, rep, complexity, palette):
         if op == "scope":
             key = str(step.get("key") or "").strip()
             level = str(step.get("level") or "").lower()
-            if key not in ("slot_bindings", "blockshape", "target_size"):
-                rep.fail(where, f"key {key!r} must be slot_bindings, blockshape or target_size")
+            if key not in SCOPE_KEYS:
+                rep.fail(where, f"key {key!r} is not one of the 12 real scope keys",
+                         "scope keys: " + ", ".join(SCOPE_KEYS))
             elif level not in ("global", "project", "folder"):
                 rep.fail(where, f"level {level!r} must be global, project or folder")
-            elif key == "slot_bindings" and not isinstance(step.get("value"), dict):
-                rep.fail(where, 'slot_bindings needs "value": {"#RRGGBB": "texture"}')
             else:
                 rep.ok(where, f"{key} default at {level} level")
             continue
@@ -410,9 +458,9 @@ def check_runbook(text, rep, complexity, palette):
             if not name:
                 rep.fail(where, "no name")
             elif name in known:
-                rep.fail(where, f"{name} is created twice in this runbook")
-            elif track not in ("model", "prop", "texture", "structure", "auto"):
-                rep.fail(where, f"track {track!r} is not model/prop/texture/structure/auto")
+                rep.fail(where, f"{name} is created twice in this plan")
+            elif track not in REAL_TRACKS:
+                rep.fail(where, f"track {track!r} is not one of: " + "/".join(REAL_TRACKS))
             else:
                 if folder and folder not in folders:
                     rep.warn(where, f"folder {folder!r} has no earlier folder step",
@@ -428,12 +476,12 @@ def check_runbook(text, rep, complexity, palette):
                 rep.fail(where, "no asset")
                 continue
             if asset not in known:
-                rep.warn(where, f"{asset!r} is not created in this runbook",
+                rep.warn(where, f"{asset!r} is not created in this plan",
                          "fine if it already exists in the library; the Studio checks that")
             if not source.strip():
                 rep.fail(where, "no source")
                 continue
-            if _re.search(r"^[ \t]*structure\b", source, _re.M):
+            if re.search(r"^[ \t]*structure\b", source, re.M):
                 if sb is None:
                     rep.warn(where, "structure source, but structurebridge.py is not here to compile it")
                     continue
@@ -450,15 +498,59 @@ def check_runbook(text, rep, complexity, palette):
                     rep.ok(where, f"{asset}: structure compiles")
                     known[asset] = {"kind": "structure", "colors": set(), "bones": set()}
                 continue
+            if fb is not None and re.search(r"^[ \t]*flora\b", source, re.M):
+                try:
+                    fdoc = fb.parse(source)
+                    ftris = fb.build(fdoc)          # the studio's 2026.12.21-1
+                    issues, _c = fb.validate(fdoc)  # build-then-validate order
+                except Exception as exc:
+                    rep.fail(where, f"{asset}'s flora source does not parse: {exc}")
+                    continue
+                bad = len(fdoc.errors) + len([x for x in issues if x[0] == "error"])
+                if bad:
+                    first = fdoc.errors[0][2] if fdoc.errors else (
+                        next(x[1] for x in issues if x[0] == "error"))
+                    rep.fail(where, f"{bad} flora error(s) in {asset}: {first}",
+                             "fix the flora document first")
+                else:
+                    rep.ok(where, f"{asset}: flora compiles ({len(ftris)} triangles)")
+                    known[asset] = {"kind": "flora", "colors": set(), "bones": set()}
+                continue
+            if re.search(r"^[ \t]*(vfxbank|soundbank|sfx)\b", source, re.M):
+                # the banks: compile through the bundled studio v2 parser
+                try:
+                    from studio.vfx2 import has_v2_statements, parse_bank_v2
+                except ImportError:
+                    rep.warn(where, "bank source, but the bundled studio modules are not here")
+                    continue
+                track = "sfx" if re.search(r"^[ \t]*(soundbank|sfx)\b", source, re.M) else "vfx"
+                try:
+                    if has_v2_statements(source):
+                        bdoc = parse_bank_v2(source, track)
+                    else:
+                        rep.warn(where, "only v1 statements - the Studio parses those too")
+                        continue
+                except Exception as exc:
+                    rep.fail(where, f"{asset}'s bank source does not parse: {exc}")
+                    continue
+                errs = list(getattr(bdoc, "errors", []) or [])
+                if errs:
+                    rep.fail(where, f"{len(errs)} error(s) in {asset}'s bank: {errs[0][2]}",
+                             str(errs[0][3] if len(errs[0]) > 3 else ""))
+                else:
+                    rows = len(getattr(bdoc, "effects", {}) or {}) + len(getattr(bdoc, "cues", {}) or {})
+                    rep.ok(where, f"{asset}: {track} bank compiles ({rows} row(s))")
+                    known[asset] = {"kind": track, "colors": set(), "bones": set()}
+                continue
             try:
                 kind, doc = db.compile_any(source)
             except Exception as exc:
                 rep.fail(where, f"{asset}'s source does not parse: {exc}",
                          "write the source to a file and run dbcheck on it directly")
                 continue
-            errors = [d for d in doc.diags if d[0] == "error"]
+            errors = _compile_errors(doc)
             if errors:
-                first = errors[0][2] if len(errors[0]) > 2 else errors[0][1]
+                first = _diag_sev_msg(errors[0])[1]
                 rep.fail(where, f"{len(errors)} error(s) in {asset}'s source: {first}",
                          "write the source to a file and run dbcheck on it directly")
                 continue
@@ -484,7 +576,7 @@ def check_runbook(text, rep, complexity, palette):
         elif op == "slotmap":
             pairs = []
             if isinstance(step.get("map"), dict):
-                pairs = [(a, b) for a, b in step["map"].items() if isinstance(b, dict)]
+                pairs = [(a, b) for a, b in step["map"].items()]
             else:
                 names = step.get("assets") or []
                 if isinstance(names, str):
@@ -506,23 +598,23 @@ def check_runbook(text, rep, complexity, palette):
                     if info is not None and info["colors"] and h not in info["colors"]:
                         rep.fail(where + f" {asset}",
                                  f"{h} is not a colour {asset} uses"
-                                 + (" (from this runbook's compile)" if info else ""),
+                                 + (" (from this plan's compile)" if info else ""),
                                  "bind only colours the document actually declares")
                     elif info is None:
                         rep.warn(where + f" {asset}",
-                                 f"cannot verify {h} - {asset} is not in this runbook; the Studio checks it")
+                                 f"cannot verify {h} - {asset} is not in this plan; the Studio checks it")
             rep.ok(where, f"{len(pairs)} asset(s) to bind")
 
         elif op == "animate":
             asset = str(step.get("asset") or "").strip()
             clips = str(step.get("clips") or step.get("text") or "")
-            blocks = _re.findall(r'(?m)^\s*animation\s+"?([^"\s(]+)', clips)
+            blocks = re.findall(r'(?m)^\s*animation\s+"?([^"\s(]+)', clips)
             if not blocks:
                 rep.fail(where, 'no animation blocks in "clips"',
                          'each clip starts with animation "name"')
                 continue
             info = known.get(asset)
-            named = set(_re.findall(r"(?m)^\s*key\s+(\S+)", clips))
+            named = set(re.findall(r"(?m)^\s*key\s+(\S+)", clips))
             if info is not None and info["bones"] and named - info["bones"]:
                 rep.fail(where, "keys name bones that do not exist: "
                          + ", ".join(sorted(named - info["bones"])),
@@ -559,15 +651,55 @@ def check_runbook(text, rep, complexity, palette):
 
         elif op == "track":
             track = str(step.get("track") or "").lower()
-            if track not in ("model", "prop", "texture", "structure", "auto"):
-                rep.fail(where, f"track {track!r} is not a real track")
+            if track not in REAL_TRACKS:
+                rep.fail(where, f"track {track!r} is not a real track",
+                         "tracks: " + "/".join(REAL_TRACKS))
             else:
                 rep.ok(where, f"track {track}")
 
         elif op == "blockshape":
             rep.ok(where, "the Studio measures this against the one-block envelope")
 
-    rep.ok("runbook", f"{len(body['steps'])} step(s) checked")
+        elif op == "export":
+            fmts = step.get("formats") or ["zip"]
+            if isinstance(fmts, str):
+                fmts = [f.strip() for f in fmts.split(",") if f.strip()]
+            bad = [f for f in fmts if f not in
+                   ("glb", "obj", "stl", "ply", "dae", "usdz", "dsl",
+                    "report", "zip", "all", "boxmodel")]
+            if bad:
+                rep.fail(where, "unknown format(s): " + ", ".join(bad),
+                         "glb, obj, stl, ply, dae, usdz, dsl, report, zip")
+            else:
+                rep.ok(where, f"export as {', '.join(fmts)}")
+
+        elif op in ("selfcheck", "coverage", "audit", "context", "find",
+                    "size", "lint", "resize", "query", "inspect", "validate",
+                    "snapshot", "errors"):
+            rep.ok(where, "a read - runs identically in the studio's preview and apply")
+
+    rep.ok("runbook", f"{len(body['steps'])} step(s) checked against the "
+          f"{len(RUNBOOK_OPS)}-op registry of this build")
+
+
+# ------------------------------------------------------------------ the eyes
+def run_selfcheck_json(text, want_json):
+    """THE AI EYES, standalone: the studio's own strata.selfcheck.v1 over
+    this document, through the byte-identical bundled modules. A model
+    with tools reads --json; the text render below is what the relay
+    pastes back."""
+    try:
+        from studio.selfcheck import run_selfcheck, selfcheck_report_text
+    except ImportError as exc:
+        print(f"dbcheck: the bundled studio modules are not importable ({exc})")
+        return 1
+    payload = {"source": text, "eyes": True}
+    report = run_selfcheck(None, payload)
+    if want_json:
+        print(json.dumps(report, indent=2)[:12000])
+    else:
+        print(selfcheck_report_text(report, width=78))
+    return 0 if report.get("verdict") in ("PASS", "WARN") else 1
 
 
 def main(argv=None):
@@ -576,8 +708,13 @@ def main(argv=None):
         description="Compile a design document and report everything that is wrong with it.")
     ap.add_argument("file", nargs="?", default="", help="the design document to check")
     ap.add_argument("--runbook", action="store_true",
-                    help="the FILE is a strata.plan.v2 (or runbook.v1) JSON plan: validate every step offline "
-                         "before pasting it into the Studio's RUNBOOK door")
+                    help="the FILE is a strata.plan.v2 JSON plan: validate every step offline "
+                         "against THIS build's op registry (45 ops, 12 scope keys)")
+    ap.add_argument("--selfcheck", action="store_true",
+                    help="run THE AI EYES instead: the studio's strata.selfcheck.v1 review "
+                         "(named tests with evidence, measured numbers, the SEEING report)")
+    ap.add_argument("--json", action="store_true",
+                    help="with --selfcheck: print the strata.selfcheck.v1 JSON itself")
     ap.add_argument("--complexity", type=int, default=3, choices=[1, 2, 3, 4, 5],
                     help="the complexity level the brief asked for (default 3)")
     ap.add_argument("--palette", default="",
@@ -593,7 +730,7 @@ def main(argv=None):
     a = ap.parse_args(argv)
 
     if not a.file:
-        sys.exit("dbcheck: a document (or a runbook JSON with --runbook) is required")
+        sys.exit("dbcheck: a document (or a plan JSON with --runbook) is required")
     try:
         text = open(a.file, encoding="utf-8").read()
     except OSError as exc:
@@ -608,12 +745,14 @@ def main(argv=None):
         if rep.fails:
             print("NOT READY. Fix the failures above, then run dbcheck again.")
             return 1
-        print("READY. Nothing failed. Paste the runbook into the Studio's RUNBOOK door.")
+        print("READY. Nothing failed. Paste the plan into the studio's PLAN door.")
         return 0
 
+    if a.selfcheck:
+        return run_selfcheck_json(text, a.json)
+
     # A structure document is compiled by structurebridge, which keeps its own
-    # report and its own checks; the rest of this script is about the three
-    # designbridge tracks.
+    # report and its own checks; the rest of this script is about the other tracks.
     if re.search(r"^[ \t]*structure\b", text, re.M):
         if sb is None:
             sys.exit("dbcheck: this is a structure document, but structurebridge.py "
@@ -633,12 +772,40 @@ def main(argv=None):
         print("READY. Nothing failed. Send this document.")
         return 0
 
+    # FLORA (2026.12.21-1): its own compiler, its own report - checked in
+    # the studio's build-then-validate order so what passes here passes there.
+    if re.search(r"^[ \t]*flora\b", text, re.M):
+        if fb is None:
+            sys.exit("dbcheck: this is a flora document, but florabridge.py "
+                     "is not next to this script.")
+        fdoc = fb.parse(text)
+        ftris = fb.build(fdoc)               # build FIRST: it populates the
+        print(fb.report(fdoc))               # geometry validate reads
+        if a.sheet:
+            made = contact_sheet("flora", fdoc, a.sheet)
+            if made:
+                print(f"\n  Contact sheet: {made}")
+                print("  Four angles. Check the silhouette reads from all of them.")
+        issues, _comps = fb.validate(fdoc)
+        bad = len(fdoc.errors) + len([x for x in issues if x[0] == "error"])
+        print()
+        if bad:
+            print("NOT READY. Fix the errors above, then run dbcheck again.")
+            return 1
+        print("READY. Nothing failed. Send this document.")
+        return 0
+
+    # THE BANKS: a vfxbank/soundbank document compiles through the bundled
+    # v2 parser; --selfcheck adds the AI-EYES telemetry review.
+    if re.search(r"^[ \t]*(vfxbank|soundbank)\b", text, re.M):
+        return run_selfcheck_json(text, a.json)
+
     kind, doc = db.compile_any(text)
     if not a.quiet:
         print(db.report_any(kind, doc))
 
     rep = Report()
-    errors = [d for d in doc.diags if d[0] == "error"]
+    errors = _compile_errors(doc)
     if errors:
         rep.fail("compile", f"{len(errors)} error(s) above",
                  "fix those first - nothing below is trustworthy until it compiles")

@@ -253,6 +253,7 @@
         const out = await withBusy('APPLYING…', () =>
           apiCall('/api/customize/apply', { method: 'POST', body: JSON.stringify(obj) }));
         closeBatchCustomize();
+        if (window.__meshCacheInvalidate) window.__meshCacheInvalidate(); // (2026.12.21-1) bindings/scopes may have moved
         // the apply returns its own summary, not a boot payload - fetch
         // the world and route it through the same door every mutation
         // uses, so the whole UI re-reads the new settings

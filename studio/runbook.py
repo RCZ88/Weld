@@ -28,10 +28,12 @@ import re as _re      # (2026.12.18-1) module-level: _check_size's struct
                        # _parse_bounds_metres - a NameError killed the
                        # whole size op (v28 caught it).
 
+from pathlib import Path
+
 from studio.compile_bridge import compile_source
 from studio.dsl import TRACK_KINDS, normalize_folder, detect_kind_from_source
 from studio.extract import extract_json_block
-from studio.prompts import build_engineered_prompt, restyle_prompt
+from studio.prompts import build_engineered_prompt, restyle_prompt, fixbatch_prompt
 from studio.prompts_batch import apply_slotmap, _norm_hex
 from studio.util import safe_slug
 from studio.boxmodel_lint import lint_boxmodel, VOX_PER_METRE
@@ -76,6 +78,11 @@ RUNBOOK_OPS = {
     "restyle": {
         "fields": "folder? or assets, styleLock?, direction?",
         "does": "the studio builds ONE batch-restyle prompt for a folder or a selection under its style lock, and stops so the operator copies it",
+        "flow": True,
+    },
+    "fixbatch": {
+        "fields": "folder? or assets, includeSource?",
+        "does": "the studio builds the consolidated BATCH REPAIR prompt for the broken assets (per-kind grammar, every error line with its fix hint, sources when includeSource) and stops so the operator copies it to their AI - the same round the BATCH FIX workshop builds, as a plan step",
         "flow": True,
     },
     "note": {
@@ -144,6 +151,10 @@ RUNBOOK_OPS = {
         "fields": "assets, folder?, suffix?",
         "does": "duplicate assets: every copy is a new asset with its own history, named <name>_2, <name>_3... unless 'suffix' is given",
     },
+    "export": {
+        "fields": "assets (or folder), formats? (one or more of glb/obj/stl/ply/dae/usdz/dsl/report/zip - default zip), scope? (head|all)",
+        "does": "export the named assets as a set to the export mirror (workspace exports/ when no mirror is set) - the same bytes the export menu writes, as a plan step. The report names the file and every skipped revision. PLY/DAE/USDZ are real since 2026.12.21-1: every geometry track (model/prop/structure/flora) exports them from the same triangle list the viewport renders; the texture track also takes tga/bmp",
+    },
     "track": {
         "fields": "asset, track",
         "does": "change an asset's track, AUTO included",
@@ -199,6 +210,21 @@ RUNBOOK_OPS = {
     "errors": {
         "fields": "limit? (default 60)",
         "does": "every failing head revision, counted per folder and per asset - what the red header badge counts. Write the repair plan straight from issues-free data: each row names the asset, its folder, its track and its error count. Read-only",
+        "read": True,
+    },
+    "selfcheck": {
+        "fields": "asset (or assets, or folder, or source), eyes? (default true for a named asset), limit? (folder sweeps, default 24)",
+        "does": "THE AI EYES: the studio reviews what was built - compile verdict, the named tests with evidence (geometry policy, boxmodel lint R1-R10, size-vs-scope, colour slots bound, required clips, fx/sfx wiring, bank policy), the measured numbers (bounds in voxels AND metres, parts, slots, clips), and the SEEING report: a rendered 4-angle turnaround (pngUrl an AI with vision opens; render coverage, palette histogram and mirror symmetry as numbers for one without), the top-down ASCII footprint, bank telemetry. Runs identically in preview and apply; nothing changes. The repair round starts from its rows",
+        "read": True,
+    },
+    "coverage": {
+        "fields": "assets?, or folder? (blank = the session's scope)",
+        "does": "the required-animation checklist: which rigs have every clip their lock demands and which are missing what - the matrix a fill-up-the-animations round is written from. Read-only",
+        "read": True,
+    },
+    "audit": {
+        "fields": "folder, depth? (default 0 = the folder and its direct children)",
+        "does": "the scope audit's four fulfillment categories for one folder - slot bindings, required animations, vfx+sfx policy, style budget - exactly what the audit page shows, as data. Read-only",
         "read": True,
     },
     "style_lock": {
@@ -370,7 +396,8 @@ def _mkrow(op, title, ok, detail="", **extra):
 # ----------------------------------------------------------------------
 
 _SCOPE_READ_OPS = ("find", "query", "validate", "errors", "snapshot", "size",
-                   "context", "world.validate", "lint")
+                   "context", "world.validate", "lint", "selfcheck", "coverage",
+                   "audit")
 _SCOPE_WRITE_REF_KEYS = ("assets", "asset", "from", "to", "folder", "target",
                          "projectId", "into", "destination")
 
@@ -575,7 +602,7 @@ def plan_runbook(storage, payload: dict, text: str, apply: bool = False,
             r = _check_relay(step, title)
             rows.append(r)
             continue
-        if op in ("prompt", "role", "restyle"):
+        if op in ("prompt", "role", "restyle", "fixbatch"):
             # The studio's OWN prompt features as plan stops: the plan names
             # the feature, the studio builds the real prompt (locks, folders,
             # textures and all) and the runner shows it with a COPY button -
@@ -593,7 +620,8 @@ def plan_runbook(storage, payload: dict, text: str, apply: bool = False,
         # Their FULL data rides the report rows - a count with the names
         # dropped is the bug this whole round exists to kill.
         if op in ("find", "query", "inspect", "validate", "snapshot", "errors",
-                  "size", "lint", "world.validate", "context"):
+                  "size", "lint", "world.validate", "context",
+                  "selfcheck", "coverage", "audit"):
             try:
                 if op == "find":
                     chk = _check_find(storage, sim, step, title)
@@ -613,6 +641,12 @@ def plan_runbook(storage, payload: dict, text: str, apply: bool = False,
                     chk = _check_world_validate(storage, step, title)
                 elif op == "context":
                     chk = _check_context(storage, sim, step, title)
+                elif op == "selfcheck":
+                    chk = _check_selfcheck(storage, sim, step, title)
+                elif op == "coverage":
+                    chk = _check_coverage(storage, sim, step, title)
+                elif op == "audit":
+                    chk = _check_audit(storage, sim, step, title)
                 else:
                     chk = _check_snapshot(storage, sim, step, title)
                 rows.append(chk)
@@ -913,6 +947,47 @@ def _check_prompt_round(storage, sim, step, op, title):
                       message=txt, needsHuman=True, relay=True,
                       placeholder="paste your AI's redesigned documents here - each fenced block becomes the asset's next revision")
 
+    if op == "fixbatch":
+        # THE BATCH REPAIR ROUND as a plan stop: the same consolidated
+        # prompt the BATCH FIX workshop builds - per-kind grammar, every
+        # error line with its fix hint - so a plan can hand the operator
+        # one repair round instead of the AI guessing grammar per asset.
+        folder = normalize_folder(str(step.get("folder") or ""))
+        names = step.get("assets")
+        if isinstance(names, str):
+            names = [x for x in (n.strip() for n in names.split(",")) if x]
+        ids, missing = [], []
+        for nm in (names or [])[:60]:
+            e = sim.resolve(nm)
+            (ids.append(e["id"]) if e else missing.append(str(nm)))
+        if missing:
+            return _mkrow("fixbatch", title, False,
+                          f"these assets do not exist: {', '.join(missing[:8])}")
+        if not ids and not folder:
+            # blank = every failing asset the studio knows
+            ov = storage.error_overview()
+            ids = [a.get("projectId") or a.get("id")
+                   for a in (ov.get("assets") or [])][:60]
+            if not ids:
+                return _mkrow("fixbatch", title, True,
+                              "0 failing assets - nothing to repair",
+                              message="The library compiles clean; no repair round needed.")
+        try:
+            r = fixbatch_prompt(storage, folder=folder, project_ids=ids or None,
+                                include_source=bool(step.get("includeSource", True)))
+        except Exception as exc:
+            return _mkrow("fixbatch", title, False,
+                          f"the repair prompt could not be built: {exc}")
+        if not r.get("ok"):
+            return _mkrow("fixbatch", title, False,
+                          r.get("error") or "the repair prompt came back empty")
+        txt = r.get("prompt") or ""
+        return _mkrow("fixbatch", title, True,
+                      f"batch repair prompt for {r.get('count', '?')} asset(s)"
+                      f"{f' in {folder}' if folder else ''} - {len(txt)} chars, copy it to your AI",
+                      message=txt, needsHuman=True, relay=True,
+                      placeholder="paste your AI's fixed documents here - each fenced block becomes the asset's next revision")
+
     # op == "prompt" - the engineered single-asset prompt(s)
     names = step.get("assets")
     if not names:
@@ -954,6 +1029,113 @@ def _check_prompt_round(storage, sim, step, op, title):
                   message=txt, needsHuman=True, relay=True,
                   placeholder="paste your AI's document(s) here - each fenced block files as that asset's next revision",
                   data=meta)
+
+
+def _check_selfcheck(storage, sim, step, title):
+    """THE AI EYES as a plan read: the studio runs its own review over
+    what was built (or what a draft source WOULD build) and the whole
+    strata.selfcheck.v1 answer rides the report - verdicts, named tests
+    with evidence, measures, and the SEEING data. Identical in preview
+    and apply; nothing is written."""
+    from studio.selfcheck import run_selfcheck, selfcheck_report_text
+    payload = {}
+    names = step.get("assets")
+    if isinstance(names, str):
+        names = [names]
+    if isinstance(names, list) and names:
+        payload["assets"] = [str(n) for n in names]
+    elif str(step.get("asset") or "").strip():
+        payload["asset"] = str(step.get("asset")).strip()
+    elif str(step.get("source") or "").strip():
+        payload["source"] = str(step.get("source"))
+        if str(step.get("asset") or "").strip():
+            payload["name"] = str(step.get("asset"))
+    else:
+        payload["folder"] = str(step.get("folder") or "")
+    if step.get("limit") is not None:
+        payload["limit"] = step.get("limit")
+    if step.get("eyes") is not None:
+        payload["eyes"] = step.get("eyes")
+    try:
+        report = run_selfcheck(storage, payload)
+    except Exception as exc:
+        return _mkrow("selfcheck", title, False,
+                      f"the self-check could not run: {type(exc).__name__}: {exc}")
+    txt = selfcheck_report_text(report)
+    det = (f"{report['checked']} target(s): {report['passed']} pass, "
+           f"{report['warned']} warn, {report['failed']} fail - the full "
+           "strata.selfcheck.v1 report rides the data")
+    row = _mkrow("selfcheck", title, report.get("ok", False), det,
+                 data=report)
+    row["message"] = txt[:20000]
+    return row
+
+
+def _check_coverage(storage, sim, step, title):
+    """The required-animation checklist: which rigs are missing which
+    locked clips - the matrix the animate catch-up round is written from."""
+    ids = []
+    names = step.get("assets")
+    if isinstance(names, str):
+        names = [names]
+    for nm in (names or [])[:80]:
+        e = sim.resolve(str(nm))
+        if e and not str(e["id"]).startswith("(new)"):
+            ids.append(e["id"])
+        else:
+            return _mkrow("coverage", title, False,
+                          f"no asset called {nm!r}")
+    payload = {"assets": ids} if ids else {"folder": str(step.get("folder") or "")}
+    if not ids and not payload["folder"]:
+        # no scope at all: the whole library's rigs, bounded to the read
+        payload["assets"] = [k for k, p in (storage.get_bootstrap_state()
+                                            .get("projects") or {}).items()
+                             if (p.get("track") or "") in ("model", "prop")][:200]
+    if not ids and not payload.get("assets") and not payload["folder"]:
+        return _mkrow("coverage", title, True,
+                     "no rigs in the library - nothing to cover",
+                     data={"ok": True, "assets": []})
+    try:
+        cov = storage.anim_coverage(payload)
+    except Exception as exc:
+        return _mkrow("coverage", title, False,
+                      f"the coverage read failed: {exc}")
+    rows = cov.get("assets") or []
+    incomplete = [r for r in rows if r.get("missing")]
+    det = (f"{len(rows)} rig(s) checked, {len(incomplete)} missing clip(s) sets"
+           if rows else "no rigs matched")
+    return _mkrow("coverage", title, True, det, data=cov)
+
+
+def _check_audit(storage, sim, step, title):
+    """The scope audit's four fulfillment categories, as plan data."""
+    folder = normalize_folder(step.get("folder"))
+    if not folder and step.get("assets"):
+        names = step.get("assets")
+        if isinstance(names, str):
+            names = [names]
+        e = sim.resolve(str(names[0])) if names else None
+        if e:
+            folder = e.get("folder") or ""
+    try:
+        depth = int(step.get("depth") or 0)
+    except (TypeError, ValueError):
+        depth = 0
+    if not folder:
+        # no scope at all: the studio-wide audit (every asset, depth 0)
+        pass
+    try:
+        audit = storage.scope_batch_audit({"folder": folder, "depth": depth})
+    except Exception as exc:
+        return _mkrow("audit", title, False, f"the audit failed: {exc}")
+    anim = (audit.get("animations") or {})
+    banks = (audit.get("vfxSfx") or {})
+    style = (audit.get("style") or {})
+    det = (f"folder {folder!r}: {audit.get('matchedAssets', 0)} asset(s), "
+           f"{anim.get('incomplete', 0)} rig(s) missing clips, "
+           f"{banks.get('issues', 0)} bank policy issue(s), "
+           f"{len(style.get('rows') or style.get('issues') or [])} style row(s)")
+    return _mkrow("audit", title, True, det, data=audit)
 
 
 def _check_errors(storage, sim, step, title):
@@ -1815,6 +1997,42 @@ def _check_step(storage, sim, step, op, title, notes):
         return _mkrow(op, title, True,
                       "set " + ", ".join(sorted(patch.keys())))
 
+    if op == "export":
+        names = step.get("assets")
+        if isinstance(names, str):
+            names = [n.strip() for n in names.split(",") if n.strip()]
+        ids = []
+        for nm in (names or [])[:200]:
+            e = sim.resolve(str(nm))
+            if e and not str(e["id"]).startswith("(new)"):
+                ids.append(e["id"])
+            else:
+                return _mkrow(op, title, False, f"no asset called {nm!r}")
+        folder = normalize_folder(step.get("folder"))
+        if not ids and folder:
+            for nm, e in list(sim.projects.items())[:500]:
+                if _under_scope(e.get("folder") or "", folder):
+                    ids.append(e["id"])
+        if not ids:
+            return _mkrow(op, title, False,
+                          'export needs "assets" or "folder"')
+        fmts = step.get("formats") or ["zip"]
+        if isinstance(fmts, str):
+            fmts = [f.strip() for f in fmts.split(",") if f.strip()]
+        # (2026.12.21-1) the new common formats ride the same door: the
+        # generic writers make them real for every geometry track.
+        bad = [f for f in fmts if f not in
+               ("glb", "obj", "stl", "ply", "dae", "usdz",
+                "dsl", "report", "zip", "all", "boxmodel")]
+        if bad:
+            return _mkrow(op, title, False,
+                          "unknown format(s): " + ", ".join(bad)
+                          + " - glb, obj, stl, ply, dae, usdz, dsl, report, zip")
+        scope = str(step.get("scope") or "head")
+        return _mkrow(op, title, True,
+                      f"export {len(ids)} asset(s) as {', '.join(fmts)} ({scope}) "
+                      "to the export mirror")
+
     if op == "world":
         name = str(step.get("world") or step.get("name") or "").strip()
         if not name:
@@ -2339,6 +2557,89 @@ def _exec_step(storage, sim, step, op, row, title, notes):
         row(op, title, head.get("status") == "PASS",
             f"filed {head.get('tag', '?')} as {head.get('status', '?')}"
             + (f" - {head.get('errors')} error(s), see its REPORT tab" if head.get("status") != "PASS" else ""))
+
+    elif op == "export":
+        # THE EXPORT STEP: the same bytes the export menu writes, into the
+        # export mirror the operator configured (workspace/exports/ when no
+        # mirror is set). Preview validated the names already; the write
+        # names the file and every skipped revision in the row.
+        import io as _io
+        import datetime as _dt
+        names = step.get("assets")
+        if isinstance(names, str):
+            names = [n.strip() for n in names.split(",") if n.strip()]
+        ids = [e["id"] for nm in (names or [])
+               if (e := sim.resolve(str(nm))) and not str(e["id"]).startswith("(new)")]
+        folder = normalize_folder(step.get("folder"))
+        if not ids and folder:
+            for nm, e in list(sim.projects.items())[:500]:
+                if _under_scope(e.get("folder") or "", folder):
+                    ids.append(e["id"])
+        fmts = step.get("formats") or ["zip"]
+        if isinstance(fmts, str):
+            fmts = [f.strip() for f in fmts.split(",") if f.strip()]
+        scope = str(step.get("scope") or "head")
+        st = storage.get_settings()
+        out_dir = Path(str(st.get("exportMirrorDir") or "")).expanduser() \
+            if st.get("exportMirrorDir") else (storage.root / "exports")
+        out_dir = Path(out_dir)
+        if not out_dir.is_absolute():
+            out_dir = (storage.root / out_dir).resolve()
+        out_dir.mkdir(parents=True, exist_ok=True)
+        wrote = []
+        for fmt in fmts:
+            if fmt == "zip":
+                data, _ct, nm = storage.build_bulk_zip(ids, "zip", scope)
+                stamp = _dt.datetime.now().strftime("%Y%m%d-%H%M%S")
+                fn = f"plan_export_{len(ids)}assets_{stamp}.zip"
+                (out_dir / fn).write_bytes(data)
+                wrote.append(str(out_dir / fn))
+            elif fmt == "report":
+                # the STORED report rides the commit itself
+                for pid in ids:
+                    proj = (storage.get_bootstrap_state(full_ids=[pid])
+                            .get("projects") or {}).get(pid) or {}
+                    head = (proj.get("commits") or [{}])[0]
+                    try:
+                        rep = (storage._commit_row(pid, head.get("id") or "")
+                               .get("report") or "")
+                        if not rep.strip():
+                            raise ValueError("this revision has no report")
+                        base = f"{proj.get('name') or pid}_{head.get('tag') or 'head'}"
+                        fn = out_dir / (base + "_report.txt")
+                        fn.write_text(rep, encoding="utf-8")
+                        wrote.append(str(fn))
+                    except Exception as exc:
+                        wrote.append(f"(skip {proj.get('name') or pid}: {exc})")
+            else:
+                # real_exports builds {filename: bytes} fresh from the stored
+                # source and needs the FULL commit row (the slim bootstrap
+                # commit has no dsl).
+                boot = storage.get_bootstrap_state(full_ids=ids)
+                for pid in ids:
+                    proj = (boot.get("projects") or {}).get(pid) or {}
+                    head = (proj.get("commits") or [{}])[0]
+                    try:
+                        row_c = storage._commit_row(pid, head.get("id") or "")
+                        got = storage.real_exports(pid, row_c)
+                    except Exception as exc:
+                        wrote.append(f"(skip {proj.get('name') or pid}: {exc})")
+                        continue
+                    want = {"glb": ".glb", "obj": ".obj", "stl": ".stl",
+                            "ply": ".ply", "dae": ".dae", "usdz": ".usdz",
+                            "dsl": ".dsl", "report": "_report.txt",
+                            "all": None, "boxmodel": ".boxmodel.json"}.get(fmt)
+                    for fname, data in (got or {}).items():
+                        if want and not fname.endswith(want):
+                            continue
+                        base = f"{proj.get('name') or pid}_{head.get('tag') or 'head'}"
+                        fn = f"{base}_{fname}"
+                        (out_dir / fn).write_bytes(data)
+                        wrote.append(str(out_dir / fn))
+        row(op, title, True,
+            "exported to " + "; ".join(wrote[:6])
+            + (f" (+{len(wrote) - 6} more)" if len(wrote) > 6 else ""))
+        sim.touched.update(ids)
 
     elif op == "slotmap":
         # Reuse the batch planner: it resolves, validates and writes the same
@@ -2943,6 +3244,15 @@ def _plan_sections(storage, payload: dict):
             "               'assets':[...]) under its resolved style lock; the reply",
             "               is one redesigned document per asset, each filed as the",
             "               asset's next revision when pasted.",
+            "  fixbatch    {'op':'fixbatch','folder':'mobs'} (or 'assets':[...], or",
+            "               nothing = every failing asset) - the studio builds the",
+            "               consolidated BATCH REPAIR prompt: the per-kind grammar,",
+            "               every error line with its fix hint, the sources. The",
+            "               same round the BATCH FIX workshop builds, as one plan",
+            "               stop - the reply is one fixed document per broken asset,",
+            "               each filed as the asset's next revision when pasted.",
+            "               This is THE repair stop: read 'errors' first, then",
+            "               fixbatch.",
             "  note        {'op':'note','text':'round 2 widens the arms'} - context",
             "              shown on the page. No action.",
             "  open        {'op':'open','assets':['watchtower']} - puts assets on",
@@ -2988,6 +3298,15 @@ def _plan_sections(storage, payload: dict):
             "            pages through with offset until next is null. what is",
             "            assets / tree (folder arrangement with assets inside) /",
             "            catalog (counts by track and folder) / unfiled / textures.",
+            "            TIME AWARE: order is newest|oldest on creation, but",
+            "            'sort_by':'updated_at_desc' orders by the FRESH touch",
+            "            (the mtime the cards show), and the temporal filters",
+            "            'modified_within_days':3, 'created_within_days':7,",
+            "            'date_from'/'date_to' (YYYY-MM-DD), 'day':'YYYY-MM-DD'",
+            "            and 'kind':'model' narrow it. 'Select and export",
+            "            everything I built in the past 3 days' is one query:",
+            "            {'op':'query','what':'assets','sort_by':'updated_at_desc',",
+            "            'modified_within_days':3} - pair it with the export op.",
             "  inspect   {'op':'inspect','assets':['guard_drone'],'source':true} -",
             "            reads asset DEFINITIONS: the head revision's full source",
             "            code, track, folder, colour slots, animation clips, bounds,",
@@ -3005,6 +3324,32 @@ def _plan_sections(storage, payload: dict):
             "  errors    {'op':'errors'} (or 'limit':100) - every failing head revision,",
             "            per folder and per asset, exactly what the red badge counts.",
             "            Write the repair plan from its rows - never a QA ask_human.",
+            "  selfcheck {'op':'selfcheck','asset':'guard_drone'} (or 'assets':[...],",
+            "            'folder':'mobs', or 'source':'<a document not saved yet>')",
+            "            - THE AI EYES: the studio reviews what was built, with",
+            "            tests and measurements instead of a feeling. Each target",
+            "            answers with a verdict, named tests with evidence",
+            "            (compiles, the geometry policy, boxmodel lint R1-R10,",
+            "            size-vs-scope, colour slots bound, required clips, fx/sfx",
+            "            wiring, bank policy), the measures (bounds in voxels AND",
+            "            metres, parts, slots, clips), and the SEEING report:",
+            "            render coverage, palette histogram, mirror symmetry, a",
+            "            top-down ASCII footprint, a pngUrl a vision-capable reader",
+            "            opens for the 4-angle turnaround, and bank telemetry (peak",
+            "            particles, max radius, dBFS) for fx/sfx assets. Nothing",
+            "            changes; it runs in previews too. Run it after every",
+            "            authoring phase and read what failed - or run it on",
+            "            'source' BEFORE compiling a draft.",
+            "  coverage  {'op':'coverage'} (or 'assets':[...], 'folder':'mobs') - the",
+            "            required-animation checklist: which rigs have every clip",
+            "            their lock demands and which are missing what. The matrix",
+            "            a fill-up-the-animations round is written from: read it,",
+            "            then {'op':'animate'} for each missing set.",
+            "  audit     {'op':'audit','folder':'village'} - the scope audit's four",
+            "            fulfillment categories as data: slot bindings, required",
+            "            animations, vfx+sfx policy (required triggers, particle",
+            "            caps, gain ranges, showcase expectations), style budget.",
+            "            What the audit page shows, in the report.",
             "  size      {'op':'size','assets':['watchtower','guard_drone']} - the SIZES",
             "            read: each asset's width x height x depth in VOXELS and in",
             "            METRES (16 vox = 1 m), its part counts, the shapes its",
@@ -3123,17 +3468,35 @@ def _plan_sections(storage, payload: dict):
             "             compiler (PASS/FAIL, diagnostics, colour slots, an ASCII",
             "             footprint) without saving anything, so a broken document",
             "             never costs a round. (World ops have their own:",
-            "             checks/self_check_world.py.)",
+            "             checks/self_check_world.py.) IN-PLAN: the selfcheck op",
+            "             runs the same review from inside a plan -",
+            "             {'op':'selfcheck','source':'<this step's document>'} on a",
+            "             draft, or on assets by name, with the tests + SEEING",
+            "             report in the row. Prefer it; keep the CLI for sandboxes",
+            "             with no server.",
             '  slotmap  {"op":"slotmap","assets":["a","b"],"bind":{"#3A3F45":"rusted_iron"}}',
             '            or {"op":"slotmap","map":{"a":{"#3A3F45":"rusted_iron"}}}',
-            "             - bind colour slots to texture names, per asset. A colour",
-            '             mapped to null goes back to flat colour. Only name colours',
-            "             the asset actually has and textures that exist below.",
+            "             - bind colour slots to textures, per asset. A value is a",
+            '             texture NAME or the rich strata.slotmap.v2 object',
+            '             {"tex":"rusted_iron","projection":"uv","scale":0.5,',
+            '             "metallic":0.2,"roughness":0.8,"emissive":"#FFAA00"} -',
+            "             both write through the same door. A colour mapped to",
+            '             null goes back to flat colour. Only name colours the',
+            "             asset actually has and textures that exist below.",
             '  scope    {"op":"scope","level":"folder","path":"village",',
             '            "key":"slot_bindings","value":{"#8A7A5A":"planks_worn"}} -',
             "             set a DEFAULT for a whole folder or project instead of",
-            "             per asset. key is slot_bindings, blockshape or",
-            "             target_size; level is global, project or folder. Use it",
+            "             per asset. level is global, project or folder; key is",
+            "             one of the REAL scoped settings: slot_bindings (colour",
+            "             -> texture defaults), blockshape, target_size, style,",
+            "             shape_controls (the complexity/detail/symmetry/",
+            "             proportions budget), model_geometry (boxes = the STRATA",
+            "             rule, any = an explicitly non-STRATA scope),",
+            "             required_animations (the anim lock), vfx_policy",
+            "             (required_triggers, max_particles_per_fx, palette_allow,",
+            "             default_showcase_model), sfx_policy (required_cues,",
+            "             regular_gain_range, boom_max_gain, impact_max_dur) and",
+            "             export_formats (the per-track export mapping). Use it",
             "             when one rule should cover everything that lives there.",
             '  texture_intent  {"op":"texture_intent","asset":"rusted_iron","target":"model"}',
             "             - what a TEXTURE asset is for: block, model, prop or any.",
@@ -3161,6 +3524,16 @@ def _plan_sections(storage, payload: dict):
             '  track    {"op":"track","asset":"a","track":"prop"}',
             '  blockshape {"op":"blockshape","assets":["a"],"on":true} - only for',
             "             models/props that fit one block.",
+            '  export   {"op":"export","assets":["watchtower","wall_lamp"],',
+            '            "formats":["glb","report"]} or {"op":"export","folder":"village"}',
+            "             - write the real files (glb/obj/stl/ply/dae/usdz/",
+            "             dsl/report, or one zip; head or all revisions) into",
+            "             the operator's export mirror, the same bytes the",
+            "             export menu produces. The",
+            "             row reports the path and every skipped revision.",
+            '  fixbatch {"op":"fixbatch","folder":"mobs"} - the consolidated repair',
+            "             prompt as a FLOW STOP (see THE FLOW OPS). Read 'errors',",
+            "             then fixbatch, then paste the reply the runner shows.",
         ]
 
     def rules():

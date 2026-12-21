@@ -137,11 +137,16 @@ EXPORT_TRACK_DEFAULTS = {
     "structure": "json", "flora": "json", "sfx": "wav", "vfx": "json",
 }
 EXPORT_TRACK_FORMATS = {
-    "model": ("json", "glb", "obj", "stl", "dsl", "zip", "png", "jpg", "report"),
-    "prop": ("json", "glb", "obj", "stl", "dsl", "zip", "png", "jpg", "report"),
-    "structure": ("json", "glb", "obj", "stl", "dsl", "zip", "png", "report"),
-    "flora": ("json", "glb", "obj", "stl", "dsl", "zip", "png", "report"),
-    "texture": ("png", "jpg", "dsl", "zip", "report"),
+    # (2026.12.21-1) THE NEW COMMON FORMATS: ply/dae/usdz on every
+    # geometry track (real files, generic writers on the same triangle
+    # list the viewport renders), tga/bmp on the texture track. One list
+    # here is the truth the settings page, the export menu and the plan
+    # export op all speak.
+    "model": ("json", "glb", "obj", "stl", "ply", "dae", "usdz", "dsl", "zip", "png", "jpg", "report"),
+    "prop": ("json", "glb", "obj", "stl", "ply", "dae", "usdz", "dsl", "zip", "png", "jpg", "report"),
+    "structure": ("json", "glb", "obj", "stl", "ply", "dae", "usdz", "dsl", "zip", "png", "report"),
+    "flora": ("json", "glb", "obj", "stl", "ply", "dae", "usdz", "dsl", "zip", "png", "report"),
+    "texture": ("png", "jpg", "tga", "bmp", "dsl", "zip", "report"),
     "sfx": ("wav", "zip", "dsl", "report"),
     "vfx": ("json", "zip", "dsl", "report"),
 }

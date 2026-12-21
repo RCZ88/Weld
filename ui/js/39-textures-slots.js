@@ -29,15 +29,25 @@
 
   /** Both of these follow the open asset, so they load together. */
   async function loadAssetMeta() {
-    await loadLocks();
-    await loadBlockShape();
-    await checkBlockShape();
-    await loadTextureIntent();
-    await loadSlots();
-    await loadBlockPlan();
-    // (2026.12.18-5) the open asset's animation combos ride the same
-    // load: the SETUP card and the stage-bar chip repaint from them.
-    if (typeof loadCombos === 'function') { try { await loadCombos(); } catch {} }
+    // (2026.12.21-1) SEVEN CHAINED ROUNDS BECAME ONE WAVE. These reads
+    // are independent - locks, blockshape + its check, texture intent,
+    // slots, blockplan, combos - and the server is threaded, so paying
+    // seven serial round trips on every asset open was pure latency.
+    // Each keeps its own error containment; renderTexIntent/renderSlots
+    // run once, after the wave.
+    await Promise.allSettled([
+      loadLocks(),
+      loadBlockShape(),
+      checkBlockShape(),
+      loadTextureIntent(),
+      loadSlots(),
+      loadBlockPlan(),
+      (async () => {
+        // (2026.12.18-5) the open asset's animation combos ride the same
+        // load: the SETUP card and the stage-bar chip repaint from them.
+        if (typeof loadCombos === 'function') { try { await loadCombos(); } catch {} }
+      })(),
+    ]);
     renderTexIntent();
     renderSlots();
   }

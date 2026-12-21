@@ -480,14 +480,30 @@ def reads_light_flags(effect):
       - a tail < 300 ms reads light (the linger is missing - the #1 tell).
     A stream with no bursts (smoke columns, embers, auras) has no flash
     beat to mistime, so the attack flag does not apply to it - its tail
-    still does."""
+    still does.
+
+    (2026.12.20-10) DECALS AND GROUND-MARKS ARE EXEMPT FROM THE ATTACK
+    FLAG. A decal's whole job is to APPEAR where the impact landed -
+    `slag_scorch_decal` was flagged "attack 0 ms ... flash and core land
+    on the same frame" on a 2.4 s scorch, but appearing instantly is what
+    a burn mark does; there is no flash/core beat to mistime. A decal is
+    render kind=decal or an id saying decal/scorch/ground_mark. The tail
+    flag still applies - a decal that vanishes in under 300 ms is still
+    a cheap tell."""
     attack_ms, sustain_ms, decay_ms = temporal_envelope(effect)
     dur = effect.get("dur") or 0.0
     rows = []
     heavy = (dur or 0) >= 0.6
+    name = str(effect.get("name") or "").lower()
+    render_kind = ""
+    if isinstance(effect.get("render"), dict):
+        render_kind = str(effect.get("render").get("kind") or "").lower()
+    is_decal = (render_kind == "decal" or "decal" in name or "scorch" in name
+                or "ground_mark" in name or "groundmark" in name
+                or "ground-mark" in name)
     n_bursts = sum(len(em.get("bursts", []) or []) for em in effect.get("emits", []))
     burst_led = n_bursts > 0
-    if heavy and burst_led and attack_ms < 40:
+    if heavy and burst_led and attack_ms < 40 and not is_decal:
         rows.append(("reads light", f"attack {attack_ms} ms on a {dur:g}s effect - "
                      "the flash and the core land on the same frame"))
     if heavy and decay_ms < 300:

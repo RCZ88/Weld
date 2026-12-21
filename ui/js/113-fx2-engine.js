@@ -58,6 +58,25 @@
     };
   }
 
+  // (2026.12.20-10) THE CANONICAL EASE SET, CLIENT SIDE - the same one
+  // string every server error prints (studio/vfx2._EASE_HELP): the long
+  // names, the short aliases, step and bounce included. The old table
+  // was missing step/bounce/elastic/ease_* spellings and silently fell
+  // back to linear for them; bez(...) is now SOLVED with the same 24-step
+  // bisection as studio/fx2_eval.bez instead of approximating to linear.
+  function _bezSolve(x1, y1, x2, y2) {
+    return function (t) {
+      let lo = 0, hi = 1, m = 0;
+      for (let i = 0; i < 24; i++) {
+        m = (lo + hi) / 2;
+        const x = 3 * m * (1 - m) * (1 - m) * x1 + 3 * m * m * (1 - m) * x2 + m * m * m;
+        if (x < t) lo = m; else hi = m;
+      }
+      m = (lo + hi) / 2;
+      return 3 * m * (1 - m) * (1 - m) * y1 + 3 * m * m * (1 - m) * y2 + m * m * m;
+    };
+  }
+
   const FX2_EASE = {
     '': (t) => t, linear: (t) => t,
     smooth: (t) => t * t * (3 - 2 * t),
@@ -65,11 +84,35 @@
     in_out: (t) => (t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2),
     out_back: (t) => 1 + 2.2 * Math.pow(t - 1, 3) + 1.2 * Math.pow(t - 1, 2),
     in_back: (t) => 2.2 * t * t * t - 1.2 * t * t,
+    in_out_back: (t) => (t < 0.5
+      ? (2 * t * t * ((1.70158 * 1.525 + 1) * 2 * t - 1.70158 * 1.525)) / 2
+      : (Math.pow(2 * t - 2, 2) * ((1.70158 * 1.525 + 1) * (2 * t - 2) + 1.70158 * 1.525)) / 2 + 1),
+    step: (t) => (t < 0.5 ? 0 : 1),
     snap: (t) => (t >= 1 ? 1 : 0),
-    bez: (t) => t,     // bez(x1,y1,x2,y2) approximates to smooth here
+    bounce: (t) => {
+      const n1 = 7.5625, d1 = 2.75;
+      if (t < 1 / d1) return n1 * t * t;
+      if (t < 2 / d1) { const u = t - 1.5 / d1; return n1 * u * u + 0.75; }
+      if (t < 2.5 / d1) { const u = t - 2.25 / d1; return n1 * u * u + 0.9375; }
+      const u = t - 2.625 / d1; return n1 * u * u + 0.984375;
+    },
+    ease_in: (t) => t * t, ease_out: (t) => 1 - (1 - t) * (1 - t),
+    ease_in_out: (t) => t * t * (3 - 2 * t),
+    back_in: (t) => t * t * (2.7 * t - 1.7),
+    back_out: (t) => 1 + (t - 1) * (t - 1) * (2.7 * (t - 1) + 1.7),
+    in_elastic: (t) => (t <= 0 ? 0 : (t >= 1 ? 1 : -Math.pow(2, 10 * t - 10) * Math.sin((t * 10 - 0.75) * (2 * Math.PI / 3)))),
+    out_elastic: (t) => (t <= 0 ? 0 : (t >= 1 ? 1 : Math.pow(2, -10 * t) * Math.sin((t * 10 - 0.75) * (2 * Math.PI / 3)) + 1)),
+    elastic_in: (t) => (t <= 0 ? 0 : (t >= 1 ? 1 : -Math.pow(2, 10 * t - 10) * Math.sin((t * 10 - 0.75) * (2 * Math.PI / 3)))),
+    elastic_out: (t) => (t <= 0 ? 0 : (t >= 1 ? 1 : Math.pow(2, -10 * t) * Math.sin((t * 10 - 0.75) * (2 * Math.PI / 3)) + 1)),
+    bez: (t) => t * t * (3 - 2 * t),   // bare 'bez' without args: smooth, as before
   };
   function _easeFn(n) {
-    const k = String(n || '').split('(')[0].trim().toLowerCase();
+    const s = String(n || '').trim().toLowerCase();
+    if (s.startsWith('bez(') && s.endsWith(')')) {
+      const a = s.slice(4, -1).split(',').map((x) => parseFloat(x));
+      if (a.length === 4 && a.every((x) => isFinite(x))) return _bezSolve(a[0], a[1], a[2], a[3]);
+    }
+    const k = s.split('(')[0].trim();
     return FX2_EASE[k] || FX2_EASE.linear;
   }
 
@@ -145,6 +188,12 @@
     const instances = [];           // live effect instances
     let _scratch = [0, 0, 0];
     let _idSeq = 1;
+    // (2026.12.21-1) THE TUNE PANEL'S LIVE SCALES - the showcase's
+    // OPACITY/THICKNESS sliders write here, every spawn reads them, and
+    // the panel copies the exact grammar lines so the AI can bake the
+    // chosen values into the bank. Defaults are neutral (1.0 = the
+    // authored look, untouched).
+    const PREVIEW = { alpha: 1, size: 1 };
 
     /* (2026.12.20-7) THE UNIT LAW: 16 STAGE UNITS = 1 METRE, FOREVER.
      * The v2 grammar is authored in SI (gravity=(0,-9.8,0) is m/s^2,
@@ -256,9 +305,16 @@
         const bx = cx + Math.cos(a) * rr, by = cy + Math.sin(a) * rr * 0.82;
         const br = (0.28 + rng() * 0.55) * rad;
         const grad = g.createRadialGradient(bx, by, 1, bx, by, br);
-        const alpha = (opts.alpha || 0.16) * (0.5 + rng() * 0.5);
+        // (2026.12.21-1) NO GHOST SPRITES. The old default drew every
+        // puff blob at 0.16 peak alpha - multiplied by the kind factor
+        // below, dust came out at 0.011 and even smoke at 0.037: the
+        // "all transparent and shit" report, exactly. Sprites are
+        // masks: a0 (the authored opacity) does the fading; the mask
+        // itself now carries real substance, and the authored
+        // opacity/thickness curve on top of it reads as intended.
+        const alpha = (opts.alpha || 0.34) * (0.5 + rng() * 0.5);
         grad.addColorStop(0, `rgba(255,255,255,${alpha.toFixed(3)})`);
-        grad.addColorStop(0.55, `rgba(255,255,255,${(alpha * 0.45).toFixed(3)})`);
+        grad.addColorStop(0.55, `rgba(255,255,255,${(alpha * 0.5).toFixed(3)})`);
         grad.addColorStop(1, 'rgba(255,255,255,0)');
         g.fillStyle = grad;
         g.beginPath(); g.arc(bx, by, br, 0, Math.PI * 2); g.fill();
@@ -302,9 +358,9 @@
         }
       }
       // 2 SMOKE - a hard-edged turbulent puff (alpha-blended soot)
-      _puffInto(g, _cell(g, 2, 0), _seededRand(777), { blobs: 16, radius: 24, alpha: 0.22 });
+      _puffInto(g, _cell(g, 2, 0), _seededRand(777), { blobs: 16, radius: 24, alpha: 0.5 });
       // 3 STEAM - the same puff, lighter and wider
-      _puffInto(g, _cell(g, 3, 0), _seededRand(991), { blobs: 12, radius: 27, alpha: 0.13, grow: 1.15 });
+      _puffInto(g, _cell(g, 3, 0), _seededRand(991), { blobs: 12, radius: 27, alpha: 0.3, grow: 1.15 });
       // 4 EMBER - hot core + dim ragged rim
       {
         const u = _cell(g, 4, 0), m = S / 2;
@@ -314,7 +370,7 @@
         grad.addColorStop(0.3, 'rgba(255,255,255,0.35)');
         grad.addColorStop(1, 'rgba(255,255,255,0)');
         g.fillStyle = grad; g.fillRect(u.x, u.y, S, S);
-        _puffInto(g, u, _seededRand(55), { blobs: 6, radius: 22, alpha: 0.1 });
+        _puffInto(g, u, _seededRand(55), { blobs: 6, radius: 22, alpha: 0.24 });
       }
       // 5 SPARK - an elongated streak (velocity-aligned)
       {
@@ -330,8 +386,9 @@
         core.addColorStop(1, 'rgba(255,255,255,0)');
         g.fillStyle = core; g.fillRect(u.x, u.y, S, S);
       }
-      // 6 DUST - faint, wide, flat
-      _puffInto(g, _cell(g, 6, 0), _seededRand(1234), { blobs: 20, radius: 28, alpha: 0.07 });
+      // 6 DUST - faint, wide, flat (still a DUST sprite: the faintest of
+      // the family, but no longer invisible - 0.07 peak was a ghost)
+      _puffInto(g, _cell(g, 6, 0), _seededRand(1234), { blobs: 20, radius: 28, alpha: 0.18 });
       // 7 RING - an annulus (shockwaves)
       {
         const u = _cell(g, 7, 0), m = S / 2;
@@ -387,7 +444,7 @@
         const fade = Math.sin(Math.min(1, life * 1.15) * Math.PI);
         _puffInto(g, cell, _seededRand(4000 + f * 131), {
           blobs: Math.round(6 + fade * 12), radius: 20 + grow * 8,
-          alpha: 0.10 + fade * 0.2, grow,
+          alpha: 0.22 + fade * 0.4, grow,
         });
       }
       // 32..47 smoke_column_4x4 - a rising, cooling column flipbook
@@ -400,7 +457,7 @@
         g.translate(0, -rise);
         _puffInto(g, cell, _seededRand(9000 + f * 97), {
           blobs: Math.round(7 + fade * 13), radius: 17 + life * 12,
-          alpha: 0.13 + fade * 0.2, grow: 0.8 + life * 0.7,
+          alpha: 0.28 + fade * 0.4, grow: 0.8 + life * 0.7,
         });
         g.restore();
       }
@@ -725,12 +782,23 @@
       if (inst.lightSpec) {
         inst.lightEntry = _acquireLight();
         if (inst.lightEntry) {
-          const c = _fx2HexRgb(inst.lightSpec.color || '#ffffff');
+          // (2026.12.20-10) light color=track: rides like intensity=track: -
+          // the grammar summary always said "color=#hex|track:<id>" and
+          // the parser now honors it. f=0 samples the ramp here; the ramp
+          // re-samples every frame below, like the intensity track.
+          const lsc = inst.lightSpec;
+          let c;
+          if (lsc.color_track && Array.isArray(lsc.color_track.keys) && lsc.color_track.keys.length) {
+            c = _sampleRamp(lsc.color_track.keys, 0, _scratch) || [1, 1, 1];
+          } else {
+            c = _fx2HexRgb(lsc.color || '#ffffff');
+          }
           inst.lightEntry.light.color.setRGB(c[0], c[1], c[2]);
           // radius is METRES in the grammar: x16 into stage units, capped
           // so a 12.5 m explosion glow cannot wash the whole scene out.
+          // (a radius=track: re-samples every frame in the update loop)
           inst.lightEntry.light.distance =
-            Math.min(120, Math.max(4, (+inst.lightSpec.radius || 12) * inst.u));
+            Math.min(120, Math.max(4, (+lsc.radius || 12) * inst.u));
         }
       }
       instances.push(inst);
@@ -814,9 +882,17 @@
         x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0,
         age: 0,
         life: Math.max(0.05, _rngRange(rng, spawn.life || em.life, 0.5)),
-        size0: Math.max(0.15, _rngRange(rng, spawn.size, 1.6) * u),
+        // (2026.12.21-1) THICKNESS + THE PREVIEW SCALES. spawn.thickness is
+        // the grammar's plain-words meatiness knob (a multiplier on the
+        // birth size, ribbons/beams/bolts read it as their width);
+        // PREVIEW.alpha/size are the showcase TUNE panel's live sliders -
+        // the operator drags, sees, and copies the exact line for the AI
+        // to bake into the bank. Applied once, here, so every particle of
+        // every render kind carries them.
+        size0: Math.max(0.15, _rngRange(rng, spawn.size, 1.6) * u
+          * _rngRange(rng, spawn.thickness, 1) * PREVIEW.size),
         sizeMul: 1, alphaMul: 1,
-        a0: Math.max(0.05, Math.min(1, _rngRange(rng, spawn.alpha0, 1))),
+        a0: Math.max(0.02, Math.min(1, _rngRange(rng, spawn.alpha0, 1) * PREVIEW.alpha)),
         r: 1, g: 1, b: 1,
         emissive: 1,
         gravityScale: 1, dragExtra: 0,
@@ -984,6 +1060,18 @@
             const v = _sampleCurve(ls.intensity_track.keys, Math.min(1, inst.t / inst.dur));
             if (typeof v === 'number') inten *= Math.max(0, v);
           }
+          // (2026.12.20-10) radius=track: and color=track: ride the same
+          // normalized instance-time rail as intensity=track:
+          if (ls.radius_track && Array.isArray(ls.radius_track.keys)) {
+            const v = _sampleCurve(ls.radius_track.keys, Math.min(1, inst.t / inst.dur));
+            if (typeof v === 'number') {
+              li.light.distance = Math.min(120, Math.max(4, v * inst.u));
+            }
+          }
+          if (ls.color_track && Array.isArray(ls.color_track.keys)) {
+            const cc = _sampleRamp(ls.color_track.keys, Math.min(1, inst.t / inst.dur), _scratch);
+            if (cc) li.light.color.setRGB(cc[0], cc[1], cc[2]);
+          }
           if (ls.flicker) {
             const hz = ls.flicker[0] || 24, amp = ls.flicker[1] || 0.3;
             inten *= 1 + Math.sin(inst.t * hz * Math.PI * 2) * amp * 0.5;
@@ -1123,9 +1211,15 @@
             break;
           }
           case 'mesh': size *= 1.25; alpha *= 0.95; break;
-          case 'fog': size *= 2.4; alpha *= 0.28; break;
-          case 'decal': alpha *= 0.7; break;
-          case 'distortion': alpha *= 0.22; break;
+          // (2026.12.21-1) THE KIND MULTIPLIERS UN-GHOSTED. fog at 0.28
+          // and distortion at 0.22 multiplied INTO sprite masks that
+          // themselves peaked at 0.07-0.16: a fog particle drew at
+          // 0.02 alpha - invisible. The sprites now carry real
+          // substance (see _puffInto), so these factors shape the KIND
+          // instead of deleting the particle.
+          case 'fog': size *= 2.4; alpha *= 0.55; break;
+          case 'decal': alpha *= 0.85; break;
+          case 'distortion': alpha *= 0.4; break;
           case 'light': size *= 1.8; alpha = Math.min(1, alpha * 1.4); break;
           default: break;   // billboard / oriented / ribbon-head / flipbook
         }
@@ -1190,6 +1284,12 @@
       get active() { return parts.length > 0 || instances.length > 0; },
       get on() { return fxOn; },
       get count() { return parts.length; },
+      // (2026.12.21-1) the TUNE panel's handles: preview scales + reset
+      setPreview(alpha, size) {
+        PREVIEW.alpha = Math.max(0.1, Math.min(2, +alpha || 1));
+        PREVIEW.size = Math.max(0.2, Math.min(3, +size || 1));
+      },
+      get preview() { return { alpha: PREVIEW.alpha, size: PREVIEW.size }; },
     };
   })();
 

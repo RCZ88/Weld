@@ -1154,6 +1154,12 @@
       { label: 'RESTYLE FOLDER — one style lock, every asset in a folder', kbd: '', icon: 'palette', run: () => bwOpen('restyle') },
       { label: 'Map textures across many assets', kbd: '', icon: 'texture', run: openBatchMapping },
       { label: 'The errors panel — per folder, per asset, fixable from here', kbd: '', icon: 'error', run: openErrorsPanel },
+      { label: 'CHECK MY WORK — tests, measures and the SEEING report on the open asset', kbd: '', icon: 'fact_check',
+        run: () => { if (window.__runSelfCheckCard) window.__runSelfCheckCard(); } },
+      { label: 'THE PERFORMANCE RECORDER — record the speed of every op, compare machines', kbd: '', icon: 'speed',
+        run: () => { if (window.PERFREC) window.PERFREC.open(); } },
+      { label: 'Controls — every keyboard shortcut, searchable and remappable', kbd: '?', icon: 'keyboard',
+        run: () => { if (typeof openControls === 'function') openControls(); } },
       { label: 'What each build type can do — the feature matrix', kbd: '', icon: 'fact_check', run: () => openFeatureMatrix('') },
       { label: 'THE ACTION MATRIX — every action, scope & door: which prompt to copy for what', kbd: '', icon: 'grid_on', run: () => openActionMatrix('doors') },
       { label: 'THE ACTION MATRIX — which setting changes at which scope', kbd: '', icon: 'tune', run: () => openActionMatrix('config') },
@@ -1271,26 +1277,113 @@
     }
     return 100 + Math.min(streaks * 8, 190);
   }
+  /* (2026.12.21-1) THE RECENTS TIER: the last commands this browser
+   * ran, above the full list when the query is empty. Keyboard fluency
+   * needs muscle memory more than it needs matching - the 2-3 things you
+   * always do are now always at the top. */
+  const CMD_RECENTS_KEY = 'db.cmd.recents.v1';
+  function cmdRecents() {
+    try { return JSON.parse(localStorage.getItem(CMD_RECENTS_KEY) || '[]'); } catch { return []; }
+  }
+  function cmdRemember(label) {
+    try {
+      const rows = [label, ...cmdRecents().filter(x => x !== label)].slice(0, 6);
+      localStorage.setItem(CMD_RECENTS_KEY, JSON.stringify(rows));
+    } catch {}
+  }
+
+  /* (2026.12.21-1) KEYBOARD NAVIGATION. The palette was mouse-only: type
+   * to filter, then a pointer grab to run. Arrows move, Enter runs, Home
+   * and End jump, and the selection follows the filter - a command
+   * palette you never leave the keyboard to use. */
+  let cmdSel = -1;
+
+  function runCmdItem(item, label) {
+    cmdRemember(label);
+    closeCmd();
+    item.run();
+  }
+
   function renderCmd() {
     const q = cmdNorm(cmdInput.value);
-    const items = commands()
+    const all = commands()
       .map((c, i) => ({ c, i, score: q ? cmdScore(cmdNorm(c.label), q) : 1 }))
       .filter(x => x.score > 0)
       .sort((a, b) => b.score - a.score || a.i - b.i)
       .map(x => x.c);
-    cmdList.innerHTML = items.map((c, i) => `
-      <button class="cmd-item w-full flex items-center justify-between px-3 py-2 rounded-xl hover:bg-white/[0.08] font-mono text-[11px] text-zinc-200 hover:text-white text-left transition-colors" data-idx="${i}">
+    let items = all;
+    let recentsTier = [];
+    if (!q) {
+      const recents = cmdRecents()
+        .map(lb => all.find(c => c.label === lb))
+        .filter(Boolean);
+      if (recents.length) {
+        recentsTier = recents;
+        items = all.filter(c => !recents.includes(c));
+      }
+    }
+    const rowHtml = (c, i, tier) => `
+      <button class="cmd-item w-full flex items-center justify-between px-3 py-2 rounded-xl ${cmdSel === i ? 'bg-white/[0.12] text-white' : 'hover:bg-white/[0.08]'} font-mono text-[11px] text-zinc-200 hover:text-white text-left transition-colors" data-idx="${i}" data-tier="${tier}">
         <span class="flex items-center gap-2.5"><span class="material-symbols-outlined text-[15px] text-zinc-400">${escapeHtml(c.icon)}</span>${escapeHtml(c.label)}</span>
         ${c.kbd ? `<kbd class="px-1.5 py-0.5 rounded bg-white/10 text-[10.5px] text-zinc-400">${escapeHtml(c.kbd)}</kbd>` : ''}
-      </button>`).join('') || `<div class="px-3 py-4 font-mono text-[11px] text-zinc-500 text-center">No matching command</div>`;
-    cmdList.querySelectorAll('.cmd-item').forEach((el, i) =>
-      el.addEventListener('click', () => { closeCmd(); items[i].run(); }));
+      </button>`;
+    const total = recentsTier.length + items.length;
+    if (cmdSel < -1) cmdSel = -1;
+    if (cmdSel >= total) cmdSel = total - 1;
+    cmdList.innerHTML =
+      (recentsTier.length ? `<div class="px-3 pt-2 pb-1 font-mono text-[9px] text-zinc-500 uppercase tracking-wider">recent</div>` + recentsTier.map((c, i) => rowHtml(c, i, 'r')).join('') : '')
+      + (items.length ? (recentsTier.length ? `<div class="px-3 pt-2 pb-1 font-mono text-[9px] text-zinc-500 uppercase tracking-wider">all</div>` : '')
+          + items.map((c, i) => rowHtml(c, recentsTier.length + i, 'a')).join('')
+          : (recentsTier.length ? '' : `<div class="px-3 py-4 font-mono text-[11px] text-zinc-500 text-center">No matching command</div>`));
+    cmdList.querySelectorAll('.cmd-item').forEach((el) => {
+      const idx = parseInt(el.dataset.idx, 10);
+      const tier = el.dataset.tier;
+      const item = tier === 'r' ? recentsTier[idx] : items[idx - recentsTier.length];
+      el.addEventListener('click', () => { runCmdItem(item, item.label); });
+      el.addEventListener('mousemove', () => { if (cmdSel !== idx) { cmdSel = idx; paintCmdSel(); } });
+    });
+    paintCmdSel(true);
   }
-  function openCmd() { cmdModal.classList.remove('hidden'); cmdModal.classList.add('flex'); cmdInput.value = ''; renderCmd(); cmdInput.focus(); }
+  function paintCmdSel(scroll) {
+    const el = cmdList.querySelector(`.cmd-item[data-idx="${cmdSel}"]`);
+    cmdList.querySelectorAll('.cmd-item').forEach(x => {
+      x.classList.toggle('bg-white/[0.12]', parseInt(x.dataset.idx, 10) === cmdSel);
+      x.classList.toggle('text-white', parseInt(x.dataset.idx, 10) === cmdSel);
+    });
+    if (el && scroll) el.scrollIntoView({ block: 'nearest' });
+  }
+  function openCmd() { cmdModal.classList.remove('hidden'); cmdModal.classList.add('flex'); cmdInput.value = ''; cmdSel = -1; renderCmd(); cmdInput.focus(); }
   function closeCmd() { cmdModal.classList.add('hidden'); cmdModal.classList.remove('flex'); }
   document.getElementById('cmd-k-btn').addEventListener('click', openCmd);
-  cmdInput.addEventListener('input', renderCmd);
+  cmdInput.addEventListener('input', () => { cmdSel = -1; renderCmd(); });
   cmdModal.addEventListener('click', e => { if (e.target === cmdModal) closeCmd(); });
+  /* (2026.12.21-1) THE PALETTE SPEAKS KEYBOARD: up/down move, Enter runs,
+   * Shift+Enter keeps the palette open, Home/End jump the ends. */
+  cmdInput.addEventListener('keydown', e => {
+    const rows = [...cmdList.querySelectorAll('.cmd-item')];
+    if (!rows.length) return;
+    const max = rows.length - 1;
+    if (e.key === 'ArrowDown' || (e.key === 'n' && e.ctrlKey)) {
+      e.preventDefault();
+      cmdSel = Math.min(max, (cmdSel < 0 ? -1 : cmdSel) + 1);
+      if (cmdSel < 0) cmdSel = 0;
+      paintCmdSel(true);
+    } else if (e.key === 'ArrowUp' || (e.key === 'p' && e.ctrlKey)) {
+      e.preventDefault();
+      cmdSel = cmdSel < 0 ? max : Math.max(0, cmdSel - 1);
+      paintCmdSel(true);
+    } else if (e.key === 'Home') {
+      e.preventDefault(); cmdSel = 0; paintCmdSel(true);
+    } else if (e.key === 'End') {
+      e.preventDefault(); cmdSel = max; paintCmdSel(true);
+    } else if (e.key === 'Enter') {
+      e.preventDefault();
+      const el = cmdList.querySelector(`.cmd-item[data-idx="${cmdSel}"]`);
+      if (!el) { rows[0].click(); return; }
+      el.click();
+      if (!e.shiftKey) closeCmd();
+    }
+  });
 
   document.getElementById('brand-home-btn').addEventListener('click', () => {
     toast('DESIGNBRIDGE STUDIO', API.LIVE
@@ -1311,11 +1404,35 @@
       return;
     }
     if (e.key === 'Escape') { closeFind(); closeCmd(); closeBranchMap(); closeNewDesign(); closeSettings(); return; }
+    // (2026.12.21-1) THE HONEST SHORTCUTS. The CONTROLS page promises
+    // "if it is written here, it is true" - and listed CTRL+S and P
+    // while index.html advertised H, none of which were wired. They are
+    // now, and ? opens the page that says so.
+    if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 's') {
+      // save the working draft: the SOURCE editor when it holds a draft,
+      // otherwise the workbench cassette - exactly what COMMIT EDIT /
+      // COMPILE press, from the keyboard.
+      e.preventDefault();
+      const ed = document.getElementById('direct-dsl-editor');
+      if (ed && String(ed.value || '').trim()) {
+        document.getElementById('recompile-direct-dsl-btn').click();
+      } else {
+        document.getElementById('compile-btn').click();
+      }
+      return;
+    }
     if (typing) return;
     const k = e.key.toLowerCase();
     if (k === 'b') openBranchMap();
     else if (k === 'n') openNewDesign();
     else if (k === ',') openSettings();
+    else if (k === '?') { if (typeof openControls === 'function') openControls(); }
+    else if (k === 'h') {
+      // fold the hardware buffer - the title the card always claimed
+      const hwBody = document.getElementById('hw-body');
+      if (hwBody) document.getElementById('hw-toggle').click();
+    }
+    else if (k === 'p') { openPromptPalette(); e.preventDefault(); }
     else if (k === '[') pods.toggle('left');
     else if (k === ']') pods.toggle('right');
     else if (k === 'w') document.getElementById('cam-wireframe').click();

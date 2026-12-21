@@ -328,6 +328,7 @@
           method: 'POST', body: JSON.stringify(body),
         }));
       if (r.slots) state.slotInfo = r;
+      if (window.__meshCacheInvalidate) window.__meshCacheInvalidate(); // (2026.12.21-1) same-commit payloads just changed
       await loadTextureList();
       renderSlots(); renderTexLib();
       await rebuildStage();

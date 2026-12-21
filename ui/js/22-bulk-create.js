@@ -130,6 +130,13 @@
     [/\bbuilding\b|\bhall\b|\btower\b|\broom\b|\bfloors?\b|\bstorey|\bstructure\b|\bhouse\b|\bbunker\b|\bshrine\b/i, 'structure'],
     [/\bpipe\b|\bvalve\b|\bbarrel\b|\bflange\b|\bbolt\b|\brevolved\b|\blathe\b|\bcylind/i, 'prop'],
     [/\btree\b|\bmangrove\b|\bcanopy\b|\btrunk\b|\bfoliage\b|\bkelp\b|\bcoral\b|\bvine\b|\bflora\b|\bbush\b|\bshrub\b/i, 'flora'],
+    /* (2026.12.20-9) THE BANKS ARE GUESSABLE TOO. "im doing the visual
+     * effect" used to fall through to the model grammar because the
+     * guesser had no bank words at all - and with the per-item dropdown
+     * also bank-less, the batch taught the wrong language every time.
+     * Specific words only; the operator's hand-pick always wins. */
+    [/\bvfx\b|\bvfxbank\b|visual effects?|particle (effects?|systems?)|effect bank|muzzle flash|\bsmoke plume\b|\bfx bank\b/i, 'vfx'],
+    [/\bsfx\b|\bsound ?bank\b|sound effects?|audio cues?|\bwhoosh(es)?\b|\bchime(s)?\b|sound design/i, 'sfx'],
   ];
   function guessTrack(text) {
     for (const [re, k] of TRACK_GUESS) if (re.test(text)) return k;
@@ -170,8 +177,8 @@
         <input class="w-28 shrink-0 bg-black/40 border border-white/[0.1] rounded-lg px-1.5 py-1 font-mono text-[10.5px] text-zinc-100"
                value="${escapeHtml(it.name)}" placeholder="auto-named" data-bulk-name="${i}"/>
         <span class="font-mono text-[10px] text-zinc-400 truncate flex-1 min-w-0" title="${escapeHtml(it.brief)}">${escapeHtml(it.brief)}</span>
-        <select class="shrink-0 bg-black/50 border border-white/[0.1] rounded-lg px-1.5 py-1 font-mono text-[10px] text-zinc-200" data-bulk-track="${i}">
-          ${['model', 'prop', 'texture', 'structure'].map(k => opt(k, it.track)).join('')}
+        <select class="shrink-0 bg-black/50 border border-white/[0.1] rounded-lg px-1.5 py-1 font-mono text-[10px] text-zinc-200" data-bulk-track="${i}" title="The language this brief is asked in - pick it and the prompt carries THAT type's vocabulary">
+          ${['model', 'prop', 'texture', 'structure', 'flora', 'vfx', 'sfx'].map(k => opt(k, it.track)).join('')}
         </select>
       </div>`).join('')
       || '<div class="font-mono text-[10px] text-zinc-600 px-1">Nothing described yet.</div>';

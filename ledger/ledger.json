@@ -1,6 +1,6 @@
 {
  "ledger_version": 1,
- "updated": "2026.12.20-8",
+ "updated": "2026.12.21-1",
  "root": "/home/z/my-project",
  "note": "The round-by-round claim ledger. Sources of truth: strata/CHANGELOG.md sections (what each round claimed), download/ (which zips and evidence dirs exist), and the repo tree itself (what actually shipped). Evidence is indexed, never copied: ledger/evidence/evidence_index.json. Validated by ledger/checker.py.",
  "rounds": [
@@ -228,6 +228,85 @@
    },
    "note": "The autoplay epidemic ends: an effect fires only on the showcase of the model it was appointed to, the detect line tells the truth about how many documents came in, the error center stops drinking extension noise - and the ledger says which old zips the sandbox recycled instead of pretending they are in hand.",
    "evidence": "download/round_2026_12_20_8_consent/evidence"
+  },
+  {
+   "stamp": "2026.12.20-9",
+   "claimed": [
+    "the FX SHOWCASE HUD chip exists only while an open bank has its own rows (no banks / no bank open = no chip at all); the consent law untouched",
+    "_cut_brief(): the batch grammar cut removes only THE BRIEF block - the vfx vocabulary (6,525 chars) and the sfx one (2,927) ride every batch prompt again, in all four builders (create, repair, edit, restyle)",
+    "the batch speaks the bank types: #bulk-track + the per-item dropdown offer all seven kinds; the AUTO guesser recognises bank words; a hand-picked track still wins",
+    "the settings page texture mapping card: the EFFECTIVE map with per-key source tags (set here / inherited - still applies, not overridden), painted with colour swatches + texture preview thumbnails",
+    "the mapping edits INLINE on the settings page (colour picker + hex + texture rows); the old modal stays for the sourcing-folder picker only",
+    "the standing UPDATE CHILD ASSETS & FOLDERS NOW button: folder-scoped /api/slotmap/automap (preview, confirm, write), narrowed to the scope's folder and everything under it",
+    "verify_v47 (53) wired into verify_all; build triple rebuilt to 2026.12.20-9"
+   ],
+   "status": "shipped-zipped",
+   "audit": {
+    "chip": "fixed this round (usable-gate in paintChip; dead labels retired)",
+    "vocab": "fixed this round (measured: 21-char cut per kind, emit/spawn/render + cue/osc/layer probes pass in the built prompts)",
+    "pickers": "fixed this round (all seven kinds in both selectors; guesser probes pass, explosion-proof robot still a model)",
+    "mapping": "fixed this round (ladder mirrors the server merge; previews ride t.url; inline editor; folder-scoped automap live-tested)"
+   },
+   "note": "The dead chip is gone unless it can act, a selected type now teaches its own language, and the texture mapping sees its ladder, paints it, edits inline, and carries the standing button that applies it to the children.",
+   "evidence": "download/round_2026_12_20_9_chip_vocab_texbind/evidence"
+  },
+  {
+   "stamp": "2026.12.20-10",
+   "claimed": [
+    "parse_curve is bracket-aware: bez(x1,y1,x2,y2) is ONE intact ease token (the audited age size=curve=(0:1.2@bez(0.16,1.0,0.3,1.0),0.45:...) compiles; ease tails may carry brackets and spaces)",
+    "ONE canonical ease set everywhere: _EASE_HELP rides all four error sites (step/smooth no longer truncated away), the vfx manual's fictional back_in_out is corrected to in_out_back, the sfx env curves teach the same set, the client engine gains the missing spellings + a real bez solve (client/server parity probe to 1e-3)",
+    "light color=track:<id> finally honors the grammar summary's promise: colour tracks resolve (scalar-on-colour is a loud warning), spec_json carries color_track, the engine samples color_track and radius_track per frame like intensity_track, wrapped light lines merge instead of wiping",
+    "emit curve=(...) is refused AT PARSE TIME on its REAL line saying emit takes a NAMED track; deferred track references carry their source line; the v1/v2 halves keep the ORIGINAL document's line count (blank padding) so every reported line - both halves - is the author's line; line 0 is dead",
+    "kind=mesh=<id> is rejected as chained '=' by name with the real syntax (render kind=mesh mesh=<id>) in the error, the manual (which taught the chained form) and the spec; kind=mesh with no mesh= warns",
+    "decals and ground-marks are exempt from the attack<40ms reads-light flag (the 2.4s slag_scorch_decal no longer flagged); the tail flag still applies; the early-frame filmstrip sampling (t=0.03/0.08) is pinned by regression",
+    "the four rules STATED for AI authors in prompt_vfx, prompt_sfx, the model manual and docs/VFX_SFX_v2_SPEC.md: canonical eases + kind=mesh mesh=<id>; the inline-curve vs named-track matrix; the units (s, m, m/s, m/s^2, 16 voxels per metre); the canonical weapon bindings muzzle_tip / hl_fire across BOTH prompts",
+    "verify_v48 (86 checks, offline) wired into verify_all; build triple rebuilt to 2026.12.20-10"
+   ],
+   "status": "shipped-zipped",
+   "audit": {
+    "curve": "fixed this round (the audit's exact curve parses; spaced bez args too)",
+    "eases": "fixed this round (one _EASE_HELP string in all four error sites + both manuals + spec + client; node parity probe agrees with the server solve)",
+    "light": "fixed this round (color=track: compiles, serializes, previews; scalar-on-colour warns by name)",
+    "lines": "fixed this round (inline-on-emit refused on its real line; deferred refs carry ln; blank-padded halves keep absolute line numbers)",
+    "mesh": "fixed this round (chained '=' named and refused; bare kind=mesh warns)",
+    "decal": "fixed this round (kind=decal + decal/scorch/ground_mark ids exempt from the attack flag)",
+    "rules": "stated this round (13 greps of the built vfx prompt pass; sfx + model + spec carry the same rules)"
+   },
+   "note": "The bank audit's six compiler bugs are fixed at the exact lines the operator quoted, the four grammar rules are stated where the authoring AIs actually read them, and every error now names the author's own line - one ease set, one mesh syntax, one colour rail, one line scheme, everywhere.",
+   "evidence": "download/round_2026_12_20_10_grammar_rules/evidence"
+  },
+  {
+   "stamp": "2026.12.20-11",
+   "claimed": [
+    "THE AI EYES: strata.selfcheck.v1 answers asset/assets/folder/draft-source/plan targets with verdicts, named tests with evidence (compiles, geometry policy, boxmodel lint R1-R10, size-vs-scope, slots bound, required clips, fx/sfx wiring, bank policy), measures in voxels AND metres, and the SEEING report - render coverage, palette histogram, mirror symmetry, the ASCII footprint, bank telemetry, and a pngUrl for the turnaround",
+    "Three doors, one JSON: the CHECK MY WORK card beside EXPORT (with COPY REPORT FOR THE AI), the plan op selfcheck (a read, identical in preview and apply), and the MCP tools selfcheck/eyes/coverage (eyes returns the PNG as an image content block)",
+    "AUTOMATION PARITY: coverage + audit reads, the fixbatch repair stop (the workshop's consolidated prompt, 0-failing honest when clean), the export write (real files to the mirror, session-fenced), and the teaching fixed - the real scope keys (vfx_policy, sfx_policy, required_animations, shape_controls, model_geometry, export_formats...), the temporal query operators, the slotmap v2 rich values",
+    "SPEED: the report builder off every viewport path (half the mesh bill), mesh_json cached on (revision, library generation) with record_action/journal/undo/redo all bumping the generation and mid-write intake batches never trusted from cache (the v44 regression it caused was caught and fixed same round), library_bank_defs memoized, the client cache ETag-revalidated, boot one parallel wave",
+    "THE PERFORMANCE RECORDER: every /api/ response timed, 30s/60s/5min or UNLIMITED background, the browser half (api calls, stage rebuilds, fps) joined with its machine fingerprint, sessions persisted under workspace/perf/ with per-op mean/p50/p95 - so two machines compare number for number",
+    "QOL: the command palette navigates by keyboard (arrows/Enter/Home/End) with a recents tier; the changed-since-you-left shelf above the tree; the honest shortcuts (CTRL+S saves the working draft, H folds the hardware card, P the prompt palette, ? the CONTROLS page); docs/UX_QOL_REVIEW.md - the whole-project review, shipped in the bundle"
+   ],
+   "status": "shipped-zipped",
+   "audit": {
+    "eyes": "run_selfcheck answers the operator's exact asks - SEEING (the turnaround + metrics + footprint), UNDERSTANDING (tests + measures + wiring), 'measure the success' (named tests with evidence) - over HTTP, the plan and MCP, verified offline (v49) and in a real browser (the card, the PNG, the report text)",
+    "automation": "everything the UI could do that the plan could not has an op now: the repair round (fixbatch), the clip fill-up matrix (coverage), the audit (audit), the exports (export); the banks, the mapping, the policies, the reads were reachable - now they are TAUGHT, with the temporal operators the query op has shipped since 2026.12.19-5",
+    "speed": "measured on this machine: the mid-prop mesh_json 118 ms -> 52 ms cold (report skipped), ~0 ms warm (cache); the client second-open is an ETag round trip with no re-parse; boot's seven serial meta reads became one wave",
+    "perf": "the recorder round-trips: windowed start, per-op samples, the client half joins, stop persists with mean/p50/p95, the expired window still answers; the panel lists and opens sessions",
+    "qol": "the palette runs a command start-to-finish on the keyboard (verified in-browser), the shelf lists what changed since the last visit with one-click opens, and every shortcut the CONTROLS page promises is wired"
+   },
+   "note": "The four asks shipped as one round because they are one architecture: the AI eyes are a READ op (so the plan, the API and MCP get them free), the speed work is the same cache the eyes ride, and the QOL is the UI half of doors the server already owned. The backlog the review found - per-card health pips, the per-stop automation Enter key, the design-token pass, the world-mode key isolation, the frozen-tailwind gate - is ranked in docs/UX_QOL_REVIEW.md, named and not started.",
+   "evidence": "download/round_2026_12_20_11_ai_eyes/evidence"
+  },
+  {
+   "stamp": "2026.12.21-1",
+   "claimed": [
+    "FLORA LOADS: the studio's flora route built AFTER it validated - every clean tree was refused as 'no geometry was built' with zero syntax errors, stored FAIL, a blank stage. Build-then-validate on both report paths; OOB samples and 1.5-2.9px section gaps demoted to warnings with fixes; the contact pass walked the smaller list at //30 (fixed: full walk + spatial buckets) and build now records _host on every attached part so validate unions the DECLARED attachment before sampling. The operator's three trees: PASS with 1836/1516/2936 triangles through the real compile door, each painting 30-33% of the measured stage area; a no-parts flora doc still FAILs. preview_any gained the flora thumbnail branch; export_any gained the flora branch the track never had",
+    "FX SUBSTANCE: opacity= and thickness= in the v2 grammar (spawn, effect-header defaults every emit inherits, render width alias; a..b ranges; alpha0/size still win) - taught in the prompt + spec; the sprite atlas' ghost alphas raised (smoke 0.5, dust 0.18, flipbooks doubled) and the fog/distortion/decal kind multipliers un-ghosted; the showcase TUNE panel: two live sliders scaling every fired particle, COPY THE LINES FOR YOUR AI, resets when a bank stops being open. Measured: 59,270 px painted at defaults, 76,686 at tune 2.0/3.0",
+    "MORE COMMON FORMATS: one generic writer set over the flat triangle list - PLY/DAE/USDZ new on model+prop+structure+flora, generic tris STL/OBJ/GLB twins (flora exported nothing before; structure's promised glb/obj/stl never existed), TGA/BMP for textures - wired through EXPORT_TRACK_FORMATS, the export menu's six new cards, the settings allowlist, the plan export op and the MIME table. The mangrove's live door files: PLY 60KB, DAE 80KB, USDZ 135KB, GLB 59KB",
+    "THE SELF-CHECK FOLDER: generated by tools/build_selfcheck_bundle.py - the compilers + the stdlib closure of studio.selfcheck and the bank parsers byte-copied (SYNC-STAMP.json, sha256 each), ops_registry.json generated from the live runbook (45 ops, 12 scope keys), and --check wired into the battery so a stale bundle FAILS the round (it caught this round's own stamp sweep). dbcheck: the 45-op plan check, flora in the studio's build-then-validate order, banks through the bundled v2 parser, --selfcheck running the AI EYES standalone with --json; README-FOR-THE-AI rewritten for the current truth",
+    "THE PARSE-PAGE RESTYLE: the runner's step rows and rail in the version-control log's design language - state-toned row edges, the op pill on its own column, roomier rows, a per-page state accent bar; the offline stylesheet regenerated for every new utility and the patcher taught self-stretch/backdrop-blur/arbitrary spacing (the sheet gate is green again)",
+    "verify_v50_flora_fx_formats_selfcheck.py: 93 checks, all green; verify_all 47/47 top-level with v35-v50 green; v47's chip gate updated for the block early-return; v49's elapsed-window probe pinned by label (flapped under battery load)"
+   ],
+   "evidence": "download/round_2026_12_21_1_flora_fx_formats/evidence/"
   }
  ]
 }

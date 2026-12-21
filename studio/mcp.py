@@ -22,6 +22,7 @@ import argparse
 import json
 import sys
 import urllib.error
+import urllib.parse
 import urllib.request
 
 PROTOCOL_VERSION = "2024-11-05"
@@ -258,6 +259,49 @@ TOOLS = [
             "projectId": {"type": "string"},
             "scope": {"type": "string", "description": "dir:<folder> for a scoped default"},
         }, "required": ["hex"]},
+    },
+    {
+        "name": "selfcheck",
+        "description": "THE AI EYES: the studio reviews what was built, with tests and "
+                       "measurements instead of a feeling. One asset (or a folder, a list of "
+                       "assets, or a raw source document not saved anywhere yet) answers with "
+                       "a verdict per target, named tests with evidence (compiles, geometry "
+                       "policy, boxmodel lint, size-vs-scope, colour slots bound, required "
+                       "clips, fx/sfx wiring, bank policy), the measures (bounds in voxels "
+                       "AND metres, parts, slots, clips), and the SEEING report - render "
+                       "coverage, palette histogram, mirror symmetry, a top-down ASCII "
+                       "footprint, and bank telemetry (peak particles, dBFS) for fx/sfx. "
+                       "Nothing changes; read-only. Run it after every authoring phase.",
+        "inputSchema": {"type": "object", "properties": {
+            "asset": {"type": "string", "description": "one asset name or id"},
+            "assets": {"type": "array", "items": {"type": "string"}},
+            "folder": {"type": "string", "description": "every asset under this folder (limit applies)"},
+            "source": {"type": "string", "description": "a raw design document to dry-run - nothing is saved"},
+            "eyes": {"type": "boolean", "description": "include the SEEING report (default true)"},
+            "limit": {"type": "number", "description": "folder sweep cap, default 24"},
+        }},
+    },
+    {
+        "name": "eyes",
+        "description": "The rendered 4-angle turnaround PNG of one asset's head revision - the "
+                       "actual pixels, so a vision-capable agent can LOOK at what it built. "
+                       "Comes back as an image content block plus a text summary of the render "
+                       "metrics (coverage, palette, mirror symmetry). Models, props, flora and "
+                       "structures get the multi-angle sheet; textures get their own PNG; banks "
+                       "answer with a note (their eyes are the selfcheck's telemetry).",
+        "inputSchema": {"type": "object", "properties": {
+            "asset": {"type": "string"},
+        }, "required": ["asset"]},
+    },
+    {
+        "name": "coverage",
+        "description": "The required-animation checklist: which rigs have every clip their lock "
+                       "demands and which are missing what - the matrix a fill-up-the-animations "
+                       "round is written from.",
+        "inputSchema": {"type": "object", "properties": {
+            "assets": {"type": "array", "items": {"type": "string"}},
+            "folder": {"type": "string", "description": "every rig under this folder; blank = the whole library"},
+        }},
     },
     {
         "name": "studio_do",
@@ -588,6 +632,60 @@ def _tool_animate_apply(args):
     }, indent=2)
 
 
+def _tool_selfcheck(args):
+    body = {}
+    for k in ("asset", "assets", "folder", "source", "eyes", "limit"):
+        if args.get(k) is not None:
+            body[k] = args[k]
+    r = _call("POST", "/api/selfcheck/run", body)
+    import json as _j
+    return _j.dumps(r, indent=2)[:20000]
+
+
+def _tool_eyes(args):
+    pid = _pid_of(args["asset"])
+    r = _call("GET", f"/api/asset/{urllib.parse.quote(pid)}")
+    p = r.get("project") or {}
+    head = (p.get("commits") or [{}])[0]
+    cid = head.get("id") or ""
+    if not cid:
+        return f"{args['asset']} has no revision to render yet."
+    png = _call("GET", f"/api/eyes/{urllib.parse.quote(pid)}/{urllib.parse.quote(cid)}",
+                raw=True)
+    data, ctype = png
+    if not data:
+        return (f"{args['asset']} ({head.get('track') or 'model'}) has no renderable "
+                "geometry in its head revision - its eyes are the selfcheck tool's "
+                "telemetry and footprint.")
+    import base64
+    return {"__content": [
+        {"type": "text",
+         "text": f"{args['asset']} @ {head.get('tag') or cid} - the 4-angle turnaround "
+                 f"({len(data)} bytes PNG). The same revision's measured metrics are in "
+                 "the selfcheck tool."},
+        {"type": "image", "data": base64.b64encode(data).decode("ascii"),
+         "mimeType": "image/png"},
+    ]}
+
+
+def _tool_coverage(args):
+    body = {}
+    if args.get("assets"):
+        boot = _call("GET", "/api/bootstrap")
+        ids = []
+        for nm in args["assets"][:200]:
+            for k, pr in (boot.get("projects") or {}).items():
+                if k == nm or (pr.get("name") or "") == nm:
+                    ids.append(k)
+                    break
+        body["assets"] = ids
+    if args.get("folder"):
+        body["folder"] = args["folder"]
+    r = _call("POST", "/api/animate/coverage", body)
+    import json as _j
+    return _j.dumps(r, indent=2)[:12000]
+
+
 HANDLERS = {
     "health": _tool_health,
     "list_assets": _tool_list_assets,
@@ -612,6 +710,9 @@ HANDLERS = {
     "export_asset": _tool_export,
     "animate_prompt": _tool_animate_prompt,
     "animate_apply": _tool_animate_apply,
+    "selfcheck": _tool_selfcheck,
+    "eyes": _tool_eyes,
+    "coverage": _tool_coverage,
 }
 
 
@@ -657,6 +758,8 @@ def handle(message) -> str:
                                    "isError": True})
         try:
             text = fn(args)
+            if isinstance(text, dict) and "__content" in text:
+                return _result(req_id, {"content": text["__content"]})
             return _result(req_id, {"content": [{"type": "text", "text": str(text)}]})
         except Exception as exc:
             return _result(req_id, {"content": [{"type": "text",

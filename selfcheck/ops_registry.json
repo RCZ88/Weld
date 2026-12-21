@@ -1,0 +1,277 @@
+{
+  "format": "strata.plan.v2",
+  "generatedBy": "tools/build_selfcheck_bundle.py - studio/runbook.py is the truth",
+  "legacyFormat": "strata.runbook.v1",
+  "ops": {
+    "anim_lock": {
+      "does": "set the required-animation lock for a scope: every clip name + its description, so models in that folder arrive with the whole set",
+      "fields": "level (global/project/folder), path?, clips",
+      "flow": false,
+      "read": false
+    },
+    "animate": {
+      "does": "merge animation clips (with events and fx) into the asset's current revision - geometry untouched. Several assets in one step: put @asset <name> lines between the clip groups",
+      "fields": "asset (or assets), clips",
+      "flow": false,
+      "read": false
+    },
+    "ask_human": {
+      "does": "STOP for the operator - RESERVED for destructive approvals and creative forks (delete, overwrite, a judgement call). Never a checklist the studio can answer itself",
+      "fields": "title, message, expect, checklist?, choices?, placeholder?",
+      "flow": true,
+      "read": false
+    },
+    "audit": {
+      "does": "the scope audit's four fulfillment categories for one folder - slot bindings, required animations, vfx+sfx policy, style budget - exactly what the audit page shows, as data. Read-only",
+      "fields": "folder, depth? (default 0 = the folder and its direct children)",
+      "flow": false,
+      "read": true
+    },
+    "blockshape": {
+      "does": "turn one-block-shape mode on or off per asset",
+      "fields": "assets, on",
+      "flow": false,
+      "read": false
+    },
+    "cleanup": {
+      "does": "tidy the library: remove assets that never compiled a mesh, failed-only assets, and folders that hold nothing. Everything is listed in the report before it goes.",
+      "fields": "what (blank, emptyFolders, failed)",
+      "flow": false,
+      "read": false
+    },
+    "compile": {
+      "does": "compile a full design document as the next revision of that asset",
+      "fields": "asset, source, note?",
+      "flow": false,
+      "read": false
+    },
+    "context": {
+      "does": "the studio builds its strata.context.v1 package from the LIVE library - build/protocol, the geometry policy, the classification table, the scope's matching assets/folders/textures, every resolved lock and setting with its provenance (stage 'asset' adds the exact sources, bounds, clips and slots). The whole package rides the report. Read-only",
+      "fields": "goal, stage? (entry|task|asset), folder? or project?, assets?, track?",
+      "flow": false,
+      "read": true
+    },
+    "copy": {
+      "does": "duplicate assets: every copy is a new asset with its own history, named <name>_2, <name>_3... unless 'suffix' is given",
+      "fields": "assets, folder?, suffix?",
+      "flow": false,
+      "read": false
+    },
+    "coverage": {
+      "does": "the required-animation checklist: which rigs have every clip their lock demands and which are missing what - the matrix a fill-up-the-animations round is written from. Read-only",
+      "fields": "assets?, or folder? (blank = the session's scope)",
+      "flow": false,
+      "read": true
+    },
+    "create": {
+      "does": "make a new, empty asset of that track (model / prop / texture / structure / flora / sfx - a sound bank - vfx - a visual effects bank - or auto)",
+      "fields": "name, track, folder?, brief?",
+      "flow": false,
+      "read": false
+    },
+    "customize": {
+      "does": "full customization batch in one step: the strata.customize.v1 JSON - animation requirements, art style + palette, texture bindings, blockshape, target size, export formats on a folder scope; the per-model animation requirement, track, folder, rename on the assets you name. Previewed section by section, refused parts named",
+      "fields": "target (folder or assets), customize (the sections), why?",
+      "flow": false,
+      "read": false
+    },
+    "delete": {
+      "does": "delete assets by name - the nuclear op. Reversible only from a backup; say exactly what went in the note.",
+      "fields": "assets, (or folders with what=folders)",
+      "flow": false,
+      "read": false
+    },
+    "errors": {
+      "does": "every failing head revision, counted per folder and per asset - what the red header badge counts. Write the repair plan straight from issues-free data: each row names the asset, its folder, its track and its error count. Read-only",
+      "fields": "limit? (default 60)",
+      "flow": false,
+      "read": true
+    },
+    "export": {
+      "does": "export the named assets as a set to the export mirror (workspace exports/ when no mirror is set) - the same bytes the export menu writes, as a plan step. The report names the file and every skipped revision. PLY/DAE/USDZ are real since 2026.12.21-1: every geometry track (model/prop/structure/flora) exports them from the same triangle list the viewport renders; the texture track also takes tga/bmp",
+      "fields": "assets (or folder), formats? (one or more of glb/obj/stl/ply/dae/usdz/dsl/report/zip - default zip), scope? (head|all)",
+      "flow": false,
+      "read": false
+    },
+    "find": {
+      "does": "look assets up without changing anything: is each named asset there, where does it live, what track is it. The FULL findings list rides the report.",
+      "fields": "assets (or name/folder filter), detail?",
+      "flow": false,
+      "read": true
+    },
+    "fixbatch": {
+      "does": "the studio builds the consolidated BATCH REPAIR prompt for the broken assets (per-kind grammar, every error line with its fix hint, sources when includeSource) and stops so the operator copies it to their AI - the same round the BATCH FIX workshop builds, as a plan step",
+      "fields": "folder? or assets, includeSource?",
+      "flow": true,
+      "read": false
+    },
+    "folder": {
+      "does": "make a folder (parents included) so later steps can file into it",
+      "fields": "path",
+      "flow": false,
+      "read": false
+    },
+    "inspect": {
+      "does": "read asset definitions: track, folder, colour slots, animation clips, bounds, compile status, and the ACTUAL error messages (never just a count - a FAIL says why). Source is opt-in so a wide inspect no longer dumps 7k characters of DSL per asset into the context. Read-only",
+      "fields": "assets (names or ids), source? (default false since 2026.12.15-4 - pass true to include the full DSL)",
+      "flow": false,
+      "read": true
+    },
+    "lint": {
+      "does": "lint a boxmodel JSON (the game's bones/sockets/cuboids/animations shape): unknown bone/clip references, parent cycles, out-of-order key times, missing units declaration, overlapping scale sources - the silent-failure killers, each with a did-you-mean. Read-only",
+      "fields": "json (a boxmodel JSON document)",
+      "flow": false,
+      "read": true
+    },
+    "move": {
+      "does": "file assets into a folder (make it first with a folder step)",
+      "fields": "assets, folder",
+      "flow": false,
+      "read": false
+    },
+    "move_folder": {
+      "does": "rename or move a folder - every asset under it moves with it, keeping its sub-path",
+      "fields": "from, to",
+      "flow": false,
+      "read": false
+    },
+    "note": {
+      "does": "show a line of context on the page - no action",
+      "fields": "text",
+      "flow": true,
+      "read": false
+    },
+    "open": {
+      "does": "put asset(s) on the studio stage for the operator to look at",
+      "fields": "assets",
+      "flow": true,
+      "read": false
+    },
+    "prompt": {
+      "does": "the studio builds its own engineered prompt for the named asset(s) - real folders, textures, style lock and all - and stops so the operator copies it to their AI. The single-asset round as a plan step",
+      "fields": "asset (or assets, 1-6), instruction?, mode? (edit|new_take|fix)",
+      "flow": true,
+      "read": false
+    },
+    "query": {
+      "does": "the paged library read behind /api/query: full rows in the report, with total/offset/next so nothing is ever 'and N more'. Read-only, runs identically in preview and apply",
+      "fields": "what (assets|tree|catalog|unfiled|textures), folder?, track?, search?, limit?, offset?, order?",
+      "flow": false,
+      "read": true
+    },
+    "relay": {
+      "does": "the EXTERNAL AI turn: the runner shows the prompt to copy, the operator sends it to their AI and pastes the reply back; the reply rides the report to you",
+      "fields": "title, prompt, placeholder?",
+      "flow": true,
+      "read": false
+    },
+    "rename": {
+      "does": "rename assets: {\"old name\": \"new name\"}",
+      "fields": "map",
+      "flow": false,
+      "read": false
+    },
+    "resize": {
+      "does": "scale every named asset's GEOMETRY by one factor (or fit each to a target height), filed as each asset's next revision - the batch resize. Colours, clips, timings and angles are untouched; the compiler judges the result",
+      "fields": "assets, factor (e.g. 1.25) or targetHeight (voxels), note?",
+      "flow": false,
+      "read": false
+    },
+    "restyle": {
+      "does": "the studio builds ONE batch-restyle prompt for a folder or a selection under its style lock, and stops so the operator copies it",
+      "fields": "folder? or assets, styleLock?, direction?",
+      "flow": true,
+      "read": false
+    },
+    "role": {
+      "does": "the studio builds a role BRIEFING (the first message of a fresh chat for that reader) and stops so the operator copies it",
+      "fields": "role (artist|coder|texture|worldbuilder|automation), brief?",
+      "flow": true,
+      "read": false
+    },
+    "scene": {
+      "does": "save or delete a scene - a list of placements on the stage, with optional rotation, scale and a role name the timeline addresses. Saved through the same door as the UI, so the action ledger records it and Ctrl+Z brings it back.",
+      "fields": "name, items:[{asset,pos,rotY,scale,role}] (delete with delete=true or action=delete + id/name)",
+      "flow": false,
+      "read": false
+    },
+    "scope": {
+      "does": "set a scoped default: slot_bindings, blockshape, target_size, style, anim_lock, export_formats (the per-track export mapping), model_geometry (boxes = the STRATA box-only rule, any = a non-STRATA scope where shaped primitives compile)",
+      "fields": "level (global/project/folder), path?, key, value",
+      "flow": false,
+      "read": false
+    },
+    "selfcheck": {
+      "does": "THE AI EYES: the studio reviews what was built - compile verdict, the named tests with evidence (geometry policy, boxmodel lint R1-R10, size-vs-scope, colour slots bound, required clips, fx/sfx wiring, bank policy), the measured numbers (bounds in voxels AND metres, parts, slots, clips), and the SEEING report: a rendered 4-angle turnaround (pngUrl an AI with vision opens; render coverage, palette histogram and mirror symmetry as numbers for one without), the top-down ASCII footprint, bank telemetry. Runs identically in preview and apply; nothing changes. The repair round starts from its rows",
+      "fields": "asset (or assets, or folder, or source), eyes? (default true for a named asset), limit? (folder sweeps, default 24)",
+      "flow": false,
+      "read": true
+    },
+    "settings": {
+      "does": "change studio settings: styleLock, targetSize, palette, lightCfg (sunPower, exposure, floor, gamma), and the UI defaults. Everything a human sets by hand.",
+      "fields": "set (an object of studio settings)",
+      "flow": false,
+      "read": false
+    },
+    "size": {
+      "does": "the SIZES read: what each named asset measures - width x height x depth in voxels AND in metres (16 vox = 1 m), its part counts, the shapes it is built from, its clips. This is step one of a two-phase plan: measure first, then compute the factor and resize/fit",
+      "fields": "assets (names or ids), metres? (default true)",
+      "flow": false,
+      "read": true
+    },
+    "slotmap": {
+      "does": "bind colour slots to textures on one asset or many",
+      "fields": "assets + bind, or map",
+      "flow": false,
+      "read": false
+    },
+    "snapshot": {
+      "does": "ask the operator's viewport for a turnaround: the runner renders the 4-angle contact sheet as one image the operator pastes back with the JSON, plus geometry metrics in the report. Read-only",
+      "fields": "assets (1-4 names), angles? (default front/side/back/iso)",
+      "flow": false,
+      "read": true
+    },
+    "stage": {
+      "does": "open a named page in the plan runner - a chapter break, not an action",
+      "fields": "name, note?",
+      "flow": true,
+      "read": false
+    },
+    "style_lock": {
+      "does": "set or clear the style lock for a scope: the locked colours and rules that ride every prompt under it. A folder lock beats the studio lock.",
+      "fields": "level (global/project/folder), path?, text (or clear=true)",
+      "flow": false,
+      "read": false
+    },
+    "texture_intent": {
+      "does": "say what a texture is FOR (block / model / prop / any) - it changes how it must tile",
+      "fields": "asset, target",
+      "flow": false,
+      "read": false
+    },
+    "track": {
+      "does": "change an asset's track, AUTO included",
+      "fields": "asset, track",
+      "flow": false,
+      "read": false
+    },
+    "validate": {
+      "does": "automated diagnostics, no eyes needed: compile status, error counts, failing assets per folder, unbound colour slots, track mismatches. Returns issues[] in the report. Read-only",
+      "fields": "assets? or folder? (blank = the whole studio), limit?",
+      "flow": false,
+      "read": true
+    },
+    "world": {
+      "does": "build or edit a block world - the Minecraft-style scene canvas. The ops are place, fill, erase, paint, clear, asset, unasset (the world prompt teaches them). MEASURE FIRST: a world step that places library assets should ride a size step before it - size reads what each named asset measures, so the placements are flush and scaled right instead of guessed.",
+      "fields": "world, ops (world ops), size?, sun?, materials?",
+      "flow": false,
+      "read": false
+    },
+    "world.validate": {
+      "does": "READ-ONLY: audit a world's layout - world-space AABBs for every placed asset and block group, with overlaps, floating assets and out-of-bounds boxes listed. The AI self-verifies its World Mode layouts with it; nothing changes.",
+      "fields": "world",
+      "flow": false,
+      "read": true
+    }
+  }
+}

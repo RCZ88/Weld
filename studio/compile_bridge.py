@@ -166,7 +166,8 @@ except Exception:  # the Studio still runs without the structure track
 
 
 
-def compile_source(dsl: str, style: dict = None, library: dict = None) -> CompileResult:
+def compile_source(dsl: str, style: dict = None, library: dict = None,
+                   report: bool = True) -> CompileResult:
     """Compile a revision with designbridge and read the real facts back out.
 
     (2026.12.16-5) `library` is the workspace's bank vocabulary
@@ -181,10 +182,17 @@ def compile_source(dsl: str, style: dict = None, library: dict = None) -> Compil
          which is precisely the class-mixing the operator rejected.
       2. every successful result passes through _attach_error_split, so
          the system/syntax channels exist on every track or none.
+
+    (2026.12.21-1) `report=False` skips the human-readable report. The
+    viewport doors (mesh_json, previews, slots) compile the SAME document
+    over and over and never read result.report - the report builder is
+    half the mesh-path bill (ascii views, stats x12, manifold x12 on a
+    100ms prop). Every COMMIT door keeps report=True: the report is
+    stored per revision there.
     """
     from studio import errors as errmod
     try:
-        result = _compile_source_routed(dsl, style, library)
+        result = _compile_source_routed(dsl, style, library, want_report=report)
     except Exception as exc:                    # noqa: BLE001 - the honest
         # boundary: the studio broke, not the document.             # channel
         crash = errmod.crash_row(f"compile_source({detect_kind_from_source(strip_sentinels(dsl)) or '?'})",
@@ -216,10 +224,15 @@ class _CrashDoc:
         self.system_warnings = []
 
 
-def _compile_source_routed(dsl: str, style: dict = None, library: dict = None) -> CompileResult:
+def _compile_source_routed(dsl: str, style: dict = None, library: dict = None,
+                           want_report: bool = True) -> CompileResult:
     """The pre-2026.12.19-4 compile_source body, unchanged in behaviour.
 
-    Routing only - the wrapper above owns the error-class contract."""
+    Routing only - the wrapper above owns the error-class contract.
+    want_report=False short-circuits every track's report builder (the
+    2026.12.21-1 mesh-path speedup); the compile facts - kind, doc,
+    status, errors, warnings, bounds, struct, anim, verdicts - are
+    identical either way."""
     if db_core is None:
         raise RuntimeError(
             "designbridge.py was not importable, so nothing can be compiled. "
@@ -239,12 +252,25 @@ def _compile_source_routed(dsl: str, style: dict = None, library: dict = None) -
                 "This is a flora document, but florabridge.py was not "
                 "importable. Put it next to designbridge.py and restart.")
         doc = fb_core.parse(body)
-        report = fb_core.report(doc)
+        # (2026.12.21-1) BUILD BEFORE VALIDATE. florabridge's build() is
+        # what populates each part's sampled points, and validate() reads
+        # THOSE points - the old order validated a parsed-but-unbuilt doc,
+        # so EVERY flora document - a hundred-part tree included - was
+        # refused as "no geometry was built - nothing to validate" with
+        # zero syntax errors: the revision stored FAIL, and the mesh door
+        # (which honestly refuses geometry tracks that did not compile)
+        # showed nothing on the stage. The CLI never had this bug because
+        # report() builds internally first; compile_source hit it on both
+        # report paths - report=False had never built at all, and
+        # report=True validated the built geometry but ran validate
+        # BEFORE its own build call anyway, relying on report()'s side
+        # effect. Build once, here, in order.
+        tris = fb_core.build(doc)
+        report = fb_core.report(doc) if want_report else ""
         errors = len(doc.errors)
         issues, _comps = fb_core.validate(doc)
         geo_fail = [i for i in issues if i[0] == "error"]
         geo_warn = [i for i in issues if i[0] == "warn"]
-        tris = fb_core.build(doc)
         verdicts = {
             "syntax": "PASS" if errors == 0 else "FAIL",
             "geometry": "FAIL" if geo_fail else ("WARN" if geo_warn else "PASS"),
@@ -277,7 +303,7 @@ def _compile_source_routed(dsl: str, style: dict = None, library: dict = None) -
             from studio.vfx2 import parse_bank_v2, analyze_bank, v2_report, bank_seconds_v2
             doc = parse_bank_v2(body, "sfx")
             analyze_bank(doc)
-            report = v2_report(doc)
+            report = v2_report(doc) if want_report else ""
             errors = len(doc.errors)
             warnings = len(doc.warnings)
             verdicts = {
@@ -293,7 +319,7 @@ def _compile_source_routed(dsl: str, style: dict = None, library: dict = None) -
                 f"{len(doc.cues) + len(doc.sfx)} cue(s)", verdicts)
         from studio.soundbank import parse_soundbank, soundbank_report, bank_seconds
         doc = parse_soundbank(body)
-        report = soundbank_report(doc)
+        report = soundbank_report(doc) if want_report else ""
         errors = len(doc.errors)
         warnings = len(doc.warnings)
         verdicts = {
@@ -325,7 +351,7 @@ def _compile_source_routed(dsl: str, style: dict = None, library: dict = None) -
             from studio.vfx2 import parse_bank_v2, analyze_bank, v2_report, bank_seconds_v2
             doc = parse_bank_v2(body, "vfx")
             analyze_bank(doc)
-            report = v2_report(doc)
+            report = v2_report(doc) if want_report else ""
             errors = len(doc.errors)
             warnings = len(doc.warnings)
             verdicts = {
@@ -341,7 +367,7 @@ def _compile_source_routed(dsl: str, style: dict = None, library: dict = None) -
                 f"{len(doc.effects) + len(doc.fx)} fx", verdicts)
         from studio.vfxbank import parse_vfxbank, vfxbank_report, bank_seconds
         doc = parse_vfxbank(body)
-        report = vfxbank_report(doc)
+        report = vfxbank_report(doc) if want_report else ""
         errors = len(doc.errors)
         warnings = len(doc.warnings)
         verdicts = {
@@ -362,7 +388,7 @@ def _compile_source_routed(dsl: str, style: dict = None, library: dict = None) -
                 "importable. Put it next to studio_server.py and restart.")
         doc = sb_core.parse(body)
         allowed = (style or {}).get("forms") if isinstance(style, dict) else None
-        report = sb_core.report(doc, allowed)
+        report = sb_core.report(doc, allowed) if want_report else ""
         checks = sb_core.validate(doc, allowed)
         # Syntax and geometry are counted SEPARATELY now: parse diagnostics
         # are syntax; the validate() checks are geometry. A document that
@@ -391,7 +417,7 @@ def _compile_source_routed(dsl: str, style: dict = None, library: dict = None) -
             f"{len(doc.materials)} materials", verdicts)
 
     kind, doc = db_core.compile_any(body, library=library)
-    report = db_core.report_any(kind, doc)
+    report = db_core.report_any(kind, doc) if want_report else ""
     errors, warnings = _diag_counts(doc)
     status = "PASS" if errors == 0 else "FAIL"
 
@@ -450,6 +476,25 @@ def export_artifacts(result: CompileResult, outdir: Path, slug: str) -> list:
             sb_core.export_json(result.doc, str(outdir / f"{slug}.structure.json"))
             sb_core.preview_png(result.doc, str(outdir / f"{slug}_preview.png"))
             sb_core.contact_sheet(result.doc, str(outdir / f"{slug}_sheet.png"))
+            # (2026.12.21-1) THE STRUCTURE MESH EXPORTS, AT LAST. The scope
+            # format list has promised glb/obj/stl for the structure track
+            # since the settings round - but this branch only ever wrote
+            # the JSON and the PNGs, so every one of those exports was a
+            # promise with no file behind it. structurebridge.colored_tris
+            # is the same triangle list its own preview renders; the
+            # generic writers take it as-is, and the new common formats
+            # (PLY/DAE/USDZ) ride along for every geometry track.
+            try:
+                stris = [t + (rgba,) for t, rgba in sb_core.colored_tris(result.doc)]
+            except Exception:
+                stris = []
+            if stris:
+                db_core.write_tris_glb(stris, str(outdir / f"{slug}.glb"), slug)
+                db_core.write_tris_stl(stris, str(outdir / f"{slug}.stl"), slug)
+                db_core.write_tris_obj(stris, str(outdir / f"{slug}.obj"), slug)
+                db_core.write_tris_ply(stris, str(outdir / f"{slug}.ply"), slug)
+                db_core.write_tris_dae(stris, str(outdir / f"{slug}.dae"), slug)
+                db_core.write_tris_usdz(stris, str(outdir / f"{slug}.usdz"), slug)
     else:
         db_core.export_any(result.kind, result.doc, str(outdir), slug)
     return sorted(

@@ -422,7 +422,8 @@ class ExportMixin:
                     _libs = {"fx": {}, "sfx": {}, "models": []}
                 _flat = {"fx": {n: v["def"] for n, v in (_libs.get("fx") or {}).items()},
                          "sfx": {n: v["def"] for n, v in (_libs.get("sfx") or {}).items()}}
-                result = compile_source(commit["dsl"] or "", library=_flat)
+                result = compile_source(commit["dsl"] or "", library=_flat,
+                                         report=False)
                 if not result.ok:
                     return None
                 cdir = self.projects_dir / project_id / "commits" / commit_id
@@ -445,6 +446,12 @@ class ExportMixin:
         "glb": "model/gltf-binary",
         "obj": "text/plain; charset=utf-8",
         "stl": "model/stl",
+        # (2026.12.21-1) the new common formats' real media types
+        "ply": "application/octet-stream",
+        "dae": "model/vnd.collada+xml",
+        "usdz": "model/vnd.usdz+zip",
+        "tga": "image/x-tga",
+        "bmp": "image/bmp",
         "png": "image/png",
         "jpg": "image/jpeg",
         "jpeg": "image/jpeg",
@@ -474,7 +481,7 @@ class ExportMixin:
         never drift from what the report says. Which formats exist depends on
         the kind: a texture has no .glb, a prop has no .boxmodel.json.
         """
-        result = compile_source(commit["dsl"])
+        result = compile_source(commit["dsl"], report=False)
         if not result.ok:
             raise ValueError(
                 "This revision does not compile, so there is no asset to export. "
@@ -518,7 +525,7 @@ class ExportMixin:
         from studio.soundbank import group_payload as sfx_group_payload
 
         commit = self._commit_row(project_id, commit_id)
-        result = compile_source(commit["dsl"])
+        result = compile_source(commit["dsl"], report=False)
         if getattr(result, "errors", None):
             raise ValueError("This revision does not compile, so it has no bank.")
         if result.kind != "sfx":
@@ -588,7 +595,7 @@ class ExportMixin:
         from studio.vfxbank import safe_fx_name, group_payload as vfx_group_payload
 
         commit = self._commit_row(project_id, commit_id)
-        result = compile_source(commit["dsl"])
+        result = compile_source(commit["dsl"], report=False)
         if getattr(result, "errors", None):
             raise ValueError("This revision does not compile, so it has no bank.")
         if result.kind != "vfx":
@@ -813,7 +820,38 @@ class ExportMixin:
         return out
 
     def mesh_json(self, project_id: str, commit_id: str) -> dict:
-        """Real triangles for the viewport, or an honest reason there are none."""
+        """Real triangles for the viewport, or an honest reason there are none.
+
+        (2026.12.21-1) THE MESH CACHE. A revision is immutable, but the
+        payload is not: it merges the library's bank defs, the resolved
+        slot bindings and the showcase's example model - so it is cached
+        keyed on (project, commit, library generation). Every mutation
+        bumps the generation (record_action/journal/undo/redo), so a hit
+        is always the same answer a fresh compile would give, and the
+        recompile happens exactly once per revision per library state.
+        The measured win on a mid-size prop: the first open pays ~120 ms
+        (report build was half of it, now skipped on this path); every
+        open after that, and every hover, is a dict lookup.
+        """
+        # (2026.12.21-1) same mid-composite-write honesty as the bank
+        # memo: a mesh built while an intake/batch writer is mid-flight
+        # could merge banks that do not exist yet - fresh compute then.
+        mid_write = bool(getattr(self, "_journal_suppress", False))
+        gen = self.library_generation()
+        key = (project_id, commit_id, gen)
+        with self._cache_lock:
+            hit = None if mid_write else self._mesh_json_cache.get(key)
+        if hit is not None:
+            return hit
+        out = self._mesh_json_compute(project_id, commit_id)
+        if not mid_write:
+            with self._cache_lock:
+                if len(self._mesh_json_cache) > 64:    # bounded: a workspace
+                    self._mesh_json_cache.clear()      # visits a few heads often
+                self._mesh_json_cache[key] = out
+        return out
+
+    def _mesh_json_compute(self, project_id: str, commit_id: str) -> dict:
         commit = self._commit_row(project_id, commit_id)
         if not (commit["dsl"] or "").strip():
             return {"ok": False, "error": "This revision has no source yet.", "kind": "none"}
@@ -827,7 +865,10 @@ class ExportMixin:
                 _libs = {"fx": {}, "sfx": {}, "models": []}
             _flat = {"fx": {n: v["def"] for n, v in (_libs.get("fx") or {}).items()},
                      "sfx": {n: v["def"] for n, v in (_libs.get("sfx") or {}).items()}}
-            result = compile_source(commit["dsl"], library=_flat)
+            # (2026.12.21-1) report=False: this path never reads the
+            # human-readable report (it is already STORED on the commit),
+            # and building it was half the open-a-model bill.
+            result = compile_source(commit["dsl"], library=_flat, report=False)
         except Exception as exc:
             return {"ok": False, "error": str(exc), "kind": "none"}
         if not result.ok:
@@ -1204,7 +1245,7 @@ class ExportMixin:
             f = cdir / fname
             if f.exists():
                 return f.read_bytes()
-            result = compile_source(commit["dsl"])
+            result = compile_source(commit["dsl"], report=False)
             if not result.ok:
                 return None
             if face:

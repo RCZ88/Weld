@@ -545,7 +545,7 @@ class TextureMixin:
 
 
     def slotmap_targets(self, project_ids=None, workspace_id: str = "",
-                        limit: int = 0) -> list:
+                        limit: int = 0, folder: str = "") -> list:
         """The assets a colour mapping can be written to, with their slots.
 
         Models and props only: a structure binds its textures in its own
@@ -558,6 +558,10 @@ class TextureMixin:
         The apply path passes no limit - it needs to find the named rows.
         With the persistent slot cache the first pass is the only expensive
         one, ever.
+
+        (2026.12.20-9) `folder` narrows the walk to the folder AND
+        EVERYTHING UNDER IT - the scope the settings page's UPDATE CHILDREN
+        button asks for. Empty = the whole workspace, unchanged.
         """
         projects = self._project_index()
         root = ""
@@ -566,6 +570,7 @@ class TextureMixin:
                 if w["id"] == workspace_id:
                     root = w.get("root") or ""
                     break
+        want_folder = str(folder or "").strip().strip("/")
         wanted = [str(x) for x in (project_ids or []) if str(x).strip()]
         # Sorted by NAME before the walk, not after: with a limit the page
         # has to be the first N alphabetically or it is a random sample.
@@ -576,8 +581,13 @@ class TextureMixin:
             if wanted and pid not in wanted:
                 continue
             if not wanted:
-                folder = p.get("folder") or ""
-                if root and not (folder == root or folder.startswith(root.rstrip("/") + "/")):
+                pfolder = p.get("folder") or ""
+                if root and not (pfolder == root or pfolder.startswith(root.rstrip("/") + "/")):
+                    continue
+                # (2026.12.20-9) the folder-scoped walk: the folder and
+                # everything under it, nothing else.
+                if want_folder and not (pfolder == want_folder
+                                        or pfolder.startswith(want_folder + "/")):
                     continue
             try:
                 info = self.asset_slots(pid, p.get("headCommitId") or "")
@@ -597,7 +607,8 @@ class TextureMixin:
 
 
 
-    def slotmap_unmapped(self, workspace_id: str = "", limit: int = 400) -> dict:
+    def slotmap_unmapped(self, workspace_id: str = "", limit: int = 400,
+                          folder: str = "") -> dict:
         """Which assets still have colours no texture is bound to.
 
         (2026.12.16-1) THE UPDATE-THE-UNMAPPED ROUND. A model copied into a
@@ -614,7 +625,8 @@ class TextureMixin:
         and nothing wears it yet" list), because a new texture and an
         unmapped colour are the same round seen from both ends.
         """
-        targets = self.slotmap_targets(None, workspace_id, limit=limit)
+        targets = self.slotmap_targets(None, workspace_id, limit=limit,
+                                      folder=folder)
         # The vote table: every binding the studio carries, per colour.
         # Scope defaults vote once per scope; an asset's own bindings vote
         # once per asset. A colour most of the library agrees on is the
@@ -685,7 +697,7 @@ class TextureMixin:
                 "unusedTextures": unused[:60]}
 
     def slotmap_automap(self, workspace_id: str = "", apply: bool = False,
-                        limit: int = 400) -> dict:
+                        limit: int = 400, folder: str = "") -> dict:
         """Bind the unmapped colours the library already has an answer for.
 
         Builds the same strata.slotmap.v2 document the AI round would
@@ -694,8 +706,13 @@ class TextureMixin:
         paste door uses, so validation, preview and the write cannot drift
         apart. A colour with no suggestion stays flat and is reported, not
         guessed at.
+
+        (2026.12.20-9) `folder` scopes the update to the folder and every
+        child folder under it - the settings page's UPDATE CHILDREN button
+        is this door, scoped. Empty = the whole workspace, unchanged.
         """
-        report = self.slotmap_unmapped(workspace_id, limit=limit)
+        report = self.slotmap_unmapped(workspace_id, limit=limit,
+                                       folder=folder)
         if not report.get("ok"):
             return report
         rows = []
@@ -1270,7 +1287,7 @@ class TextureMixin:
             _libs = self._library_compile_map()
         except Exception:
             _libs = None
-        result = compile_source(dsl, library=_libs)
+        result = compile_source(dsl, library=_libs, report=False)
         if not result.ok:
             return {"kind": result.kind or "", "slots": [],
                     "error": "This revision does not compile, so it has no slots yet."}

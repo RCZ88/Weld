@@ -34,7 +34,7 @@
     // relay-like ops: ask_human, relay, and the three prompt-round ops the
     // studio builds itself (prompt / role / restyle). Each is its own page -
     // a stop where the operator copies a prompt and pastes a reply.
-    const stopOps = new Set(['ask_human', 'relay', 'prompt', 'role', 'restyle']);
+    const stopOps = new Set(['ask_human', 'relay', 'prompt', 'role', 'restyle', 'fixbatch']);
     rows.forEach((r, idx) => {
       const n = idx + 1;                      // 1-based step number
       if (stopOps.has(r.op)) {
@@ -44,6 +44,7 @@
             : r.op === 'prompt' ? 'COPY THE ENGINEERED PROMPT'
             : r.op === 'role' ? 'COPY THE ROLE BRIEFING'
             : r.op === 'restyle' ? 'COPY THE RESTYLE ROUND'
+            : r.op === 'fixbatch' ? 'COPY THE BATCH REPAIR ROUND'
             : 'YOUR MOVE'), row: r });
         cur = null;
         return;
@@ -61,7 +62,7 @@
     return pages;
   }
 
-  const PLAN_READ_OPS = new Set(['find', 'query', 'inspect', 'validate', 'snapshot', 'context', 'errors', 'size', 'lint', 'world.validate']);
+  const PLAN_READ_OPS = new Set(['find', 'query', 'inspect', 'validate', 'snapshot', 'context', 'errors', 'size', 'lint', 'world.validate', 'selfcheck', 'coverage', 'audit']);
 
   function planHasFlowOps(rows) {
     return rows.some(r => ['ask_human', 'relay', 'prompt', 'role', 'restyle', 'stage', 'note', 'open'].includes(r.op));
@@ -359,12 +360,14 @@
       // the runner is a walker, not a prison. A page that has not run yet
       // just says so - being unable to look ahead kept operators stuck on
       // a failed page with no way to see what was coming.
-      return `<button class="w-full text-left px-2.5 py-2 rounded-xl flex items-center gap-2 tactile-btn ${
+      return `<button class="w-full text-left px-3 py-2.5 rounded-xl flex items-center gap-2.5 tactile-btn ${
         active ? 'bg-white/[0.12] ring-1 ring-white/25' : 'hover:bg-white/[0.06]'}" data-plan-page="${i}">
-        <span class="material-symbols-outlined text-[14px] ${tone}">${ran || done ? 'check_circle' : icon}</span>
-        <span class="flex flex-col min-w-0 flex-1">
-          <span class="font-mono text-[10px] font-semibold ${active ? 'text-white' : 'text-zinc-300'} truncate">${escapeHtml(p.title || 'Run')}</span>
-          <span class="font-mono text-[8.5px] text-zinc-600 uppercase">${isRelay ? 'ask your AI' : p.kind === 'ask' ? 'you do' : ran ? 'ran' : i < cursor ? 'done' : 'not run yet'}</span>
+        <span class="w-[3px] self-stretch rounded-full ${
+          active ? 'bg-amber-300/90' : ran ? 'bg-emerald-400/50' : done ? 'bg-emerald-400/25' : 'bg-white/[0.08]'}"></span>
+        <span class="material-symbols-outlined text-[15px] ${tone} shrink-0">${ran || done ? 'check_circle' : icon}</span>
+        <span class="flex flex-col min-w-0 flex-1 gap-0.5">
+          <span class="font-mono text-[10.5px] font-semibold ${active ? 'text-white' : 'text-zinc-200'} truncate">${escapeHtml(p.title || 'Run')}</span>
+          <span class="font-mono text-[9px] text-zinc-500 uppercase tracking-wide">${isRelay ? 'ask your AI' : p.kind === 'ask' ? 'you do' : ran ? 'ran' : i < cursor ? 'done' : 'not run yet'}</span>
         </span>
       </button>`;
     }).join('');
@@ -412,12 +415,27 @@
     else renderAutoPage(p, body, footer);
   }
 
+  /* (2026.12.21-1) THE PARSE-PAGE RESTYLE - "the fonts and the
+   * proportions and the styling of those parsings is kind of off". The
+   * plan's step rows were the densest thing on screen while the
+   * version-control log beside them breathed: tiny 9px chips jammed
+   * inline with 10.5px text, no state edge, a rail that squeezed its
+   * titles to 10px with 8.5px subs. One design language with the VCS
+   * log now: a fixed-width state pill on a column of its own, the
+   * sentence on flex-1 with room, roomier rows, a state TINT on the
+   * row edge (emerald for ran, red for failed) like the log's HEAD
+   * ring, and the rail at the log's own sizes. */
   function stepChip(r) {
     const tone = r.ok === null ? 'bg-white/[0.06] text-zinc-300 border-white/[0.1]'
       : r.ok ? 'bg-emerald-400/10 text-emerald-300 border-emerald-400/25'
              : 'bg-red-400/10 text-red-300 border-red-400/25';
     const mark = r.ok === null ? '·' : r.ok ? '✓' : '✗';
-    return `<span class="font-mono text-[9px] px-1.5 py-0.5 rounded-full border shrink-0 ${tone}">${mark} ${escapeHtml(r.op)}</span>`;
+    return `<span class="font-mono text-[9.5px] leading-none px-2 py-[3px] rounded-full border shrink-0 ${tone}">${mark} ${escapeHtml(r.op)}</span>`;
+  }
+  function stepRowTone(r) {
+    if (r.ok === false) return 'border-red-400/30 bg-red-400/[0.05]';
+    if (r.ok === true) return 'border-emerald-400/20 bg-emerald-400/[0.035]';
+    return 'border-white/[0.06] bg-black/25';
   }
 
   /* One page's outcome as text, for the clipboard and for the AI that has
@@ -612,19 +630,20 @@
     const one = p.to - p.from === 1;
     body.innerHTML =
       (p.stageNote ? `<div class="font-mono text-[10.5px] text-zinc-400 mb-3 leading-relaxed">${escapeHtml(p.stageNote)}</div>` : '')
+      + `<div class="flex flex-col gap-1.5">`
       + rows.map((r, i) => {
         if (r.op === 'note') {
-          return `<div class="mb-2 px-3 py-2 rounded-xl bg-white/[0.04] border border-white/[0.07] font-mono text-[10.5px] text-zinc-300 leading-relaxed">${escapeHtml(r.detail)}</div>`;
+          return `<div class="px-3.5 py-2.5 rounded-xl bg-white/[0.04] border border-white/[0.07] font-mono text-[10.5px] text-zinc-300 leading-relaxed">${escapeHtml(r.detail)}</div>`;
         }
         const dataRows = (r.ok !== null && r.ok && PLAN_READ_OPS.has(r.op)) ? planDataRow(i, r) : '';
-        return `<div class="px-3 py-2 mb-1.5 rounded-xl bg-black/25 border border-white/[0.06] flex flex-col">
-          <div class="flex items-start gap-2">
+        return `<div class="px-3.5 py-2.5 rounded-xl border flex flex-col gap-1.5 ${stepRowTone(r)}">
+          <div class="flex items-center gap-2.5 min-w-0">
             ${stepChip(r)}
-            <span class="font-mono text-[10.5px] ${r.ok === false ? 'text-red-300' : 'text-zinc-300'} min-w-0 break-words leading-snug">${escapeHtml(r.detail || r.title)}</span>
+            <span class="font-mono text-[10.5px] ${r.ok === false ? 'text-red-300' : r.ok === true ? 'text-zinc-100' : 'text-zinc-300'} min-w-0 flex-1 leading-relaxed break-words">${escapeHtml(r.detail || r.title)}</span>
           </div>
           <div id="plan-data-${i}">${dataRows}</div>
         </div>`;
-      }).join('');
+      }).join('') + `</div>`;
     // snapshot steps paint their sheet after the html lands
     const snapRow = rows.findIndex(r => r.op === 'snapshot' && r.ok);
     if (snapRow >= 0) {

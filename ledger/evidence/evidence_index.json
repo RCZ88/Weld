@@ -1,6 +1,6 @@
 {
  "index_version": 1,
- "updated": "2026.12.20-8",
+ "updated": "2026.12.20-11",
  "root": "/home/z/my-project",
  "note": "INDEX ONLY - the evidence files stay under download/ and are never copied into the ledger. round stamp -> { dir, exists, files }.",
  "evidence": {
@@ -113,6 +113,21 @@
   },
   "2026.12.20-8": {
    "dir": "download/round_2026_12_20_8_consent/evidence",
+   "exists": true,
+   "files": 8
+  },
+  "2026.12.20-9": {
+   "dir": "download/round_2026_12_20_9_chip_vocab_texbind/evidence",
+   "exists": true,
+   "files": 4
+  },
+  "2026.12.20-10": {
+   "dir": "download/round_2026_12_20_10_grammar_rules/evidence",
+   "exists": true,
+   "files": 5
+  },
+  "2026.12.20-11": {
+   "dir": "download/round_2026_12_20_11_ai_eyes/evidence",
    "exists": true,
    "files": 8
   }

@@ -60,6 +60,35 @@ class StorageBase:
         # Keyed on the head revision so a new commit invalidates it by itself.
         self._asset_slots_cache = {}
 
+        # (2026.12.21-1) THE LIBRARY GENERATION - the one counter the
+        # 2026.12.21-1 caches key on. A revision is immutable, so a cached
+        # mesh payload for (project, commit) is right until the LIBRARY
+        # around it changes: a new bank the model references, a binding, a
+        # scope default, a texture import. Every mutation journals through
+        # record_action() - the ONE door, by the action-ledger contract -
+        # and record_action bumps this counter, so every cache keyed on it
+        # empties exactly when something real changed and never before.
+        # Reads never bump it; a stale-bump would only cost a recompile.
+        import threading as _threading
+        self._library_gen = 0
+        self._cache_lock = _threading.Lock()
+        self._mesh_json_cache = {}      # (project_id, commit_id, gen) -> payload dict
+
+    def bump_library_generation(self):
+        """Declare 'the library changed' - invalidates the mesh/bank caches.
+
+        record_action() calls this on every mutation. Call it from any
+        future mutation door that deliberately does not journal (there
+        are none today; the purge-backups door does not touch geometry).
+        """
+        with self._cache_lock:
+            self._library_gen += 1
+            self._mesh_json_cache.clear()
+
+    def library_generation(self) -> int:
+        with self._cache_lock:
+            return self._library_gen
+
 
 
     def _connect(self) -> sqlite3.Connection:

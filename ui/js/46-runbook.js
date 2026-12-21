@@ -132,7 +132,7 @@
    * stops for the operator - rather than the one-lump apply. Plain runbooks
    * keep the classic door. */
   function replyIsAPlan(txt) {
-    return /"op"\s*:\s*"(stage|ask_human|note|open|relay|prompt|role|restyle)"/.test(String(txt || ''));
+    return /"op"\s*:\s*"(stage|ask_human|note|open|relay|prompt|role|restyle|fixbatch)"/.test(String(txt || ''));
   }
 
   /* THE OPS CHEAT SHEET: what the AI can put in a plan, as one dialog.
@@ -141,11 +141,13 @@
    * emit it. */
   const RUNBOOK_OPS_CHEATSHEET = [
     ['flow', 'STAGE / ASK_HUMAN / RELAY / NOTE / OPEN', 'pages, stops for you, external-AI turns, context lines, put assets on the stage'],
-    ['built prompts', 'PROMPT / ROLE / RESTYLE', 'the studio builds its own copy-ready prompt: the engineered single-asset round, a role briefing, or one batch-restyle round - each a stop with a COPY button'],
+    ['built prompts', 'PROMPT / ROLE / RESTYLE / FIXBATCH', 'the studio builds its own copy-ready prompt: the engineered single-asset round, a role briefing, one batch-restyle round, or the consolidated batch-repair round - each a stop with a COPY button'],
     ['assets', 'folder / create / compile', 'make folders, make assets, compile source into a new version'],
     ['surfaces', 'slotmap / texture_intent / animate / blockshape', 'bind textures to colour slots, say what a texture is for, merge animation clips, one-block-shape mode'],
     ['organize', 'rename / move / copy / track / move_folder', 'rename, file, duplicate, re-track assets; rename a whole folder'],
     ['read', 'find / query / inspect / validate / errors / snapshot', 'look up assets, page the library, read source + clips + bounds, run diagnostics, count every failing asset, ask for a 4-angle turnaround image'],
+    ['self-review', 'selfcheck / coverage / audit', 'THE AI EYES: tests + measures + the SEEING report (render metrics, footprint, turnaround pngUrl) on what was built; the required-clips checklist; the folder audit'],
+    ['files', 'export', 'write the real files (glb/obj/stl/dsl/report or one zip) to the export mirror as a plan step'],
     ['scope', 'scope / style_lock / anim_lock / settings', 'scoped defaults, locked colours and rules, required clips, studio settings'],
     ['world', 'world', 'build a block world (place, fill, erase, paint, asset, group, anim, loops - the world prompt teaches it)'],
     ['danger', 'cleanup / delete', 'tidy the library; delete assets (needs your approval at a stop)'],

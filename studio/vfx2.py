@@ -15,10 +15,15 @@ rewrite, so a shipped v1 bank compiles byte-identically):
   vfxbank / soundbank documents may now carry:
     track <id> [scalar|color|vec] [defaultEase=<ease>]   + key t= v= [ease=]
     effect <id> [loop] [dur=s] [seed=n] [budget=n] [lod0/1/2=m] [cull=m]
+              [opacity=0..1] [thickness=n]     (header defaults for every emit)
       emit <shape> rate=<n/s> over=<t0>..<t1> [curve=<track>]
       emit <shape> count=<n> at=<t>          burst=<n>@<t> [n@t ...]
       spawn speed=.. dir=cone=<deg>|sphere|+Z|-Z|(x,y,z) size=.. life=..
             spin=.. mass=.. alpha0=.. seedJitter=..     (a..b ranges everywhere)
+            opacity=0.85  thickness=2.5                 (2026.12.21-1: the
+                  plain-words controls - opacity = how solid every particle
+                  draws (alpha0's alias, 1 = solid), thickness = how meaty
+                  (a size multiplier; ribbons/beams/bolts read it as width))
       age size=<curve> alpha=<curve> color=<ramp> spin=<curve> drag=<curve>
            gravityScale=<curve> emissive=<curve> width=<curve>
       field gravity=(x,y,z) drag=.. wind=(x,y,z)
@@ -252,21 +257,59 @@ def _truthy(v):
     return _tok(v).lower() in ("true", "yes", "1", "on")
 
 
+def _split_top_commas(s):
+    """Split on ',' ONLY at bracket depth 0 - (2026.12.20-10) THE
+    COMMA-AWARE CURVE SPLIT. `@bez(0.16,1.0,0.3,1.0)` is ONE ease token
+    whose own commas live inside its brackets; the old bare split(",")
+    tore it into `bez(0.16` and reported "unknown ease 'bez(0.16'" - the
+    evaluator has solved bez(x1,y1,x2,y2) since the start, and the parser
+    was the only thing refusing it. Vec-valued stops `(x,y,z)` ride the
+    same rail."""
+    out, depth, cur = [], 0, []
+    for ch in s:
+        if ch in _BRACKET_OPEN:
+            depth += 1
+        elif ch in _BRACKET_CLOSE and depth:
+            depth -= 1
+        if ch == "," and depth == 0:
+            out.append("".join(cur))
+            cur = []
+        else:
+            cur.append(ch)
+    if cur or out:
+        out.append("".join(cur))
+    return out
+
+
+# (2026.12.20-10) THE CANONICAL EASE SET - ONE STRING, EVERY ERROR, every
+# manual. The old errors printed EASE_NAMES[:8] + "...", which truncated
+# away `smooth`/`step` and made the list and the fix-hint below it look
+# like two different grammars (the operator's audit: known: shows
+# back_in... while fix: says @out_back). Both spellings ARE canonical -
+# the long and short aliases below - and every error now says so.
+_EASE_HELP = ("linear smooth step bounce ease_in ease_out ease_in_out "
+              "back_in back_out elastic_in elastic_out in_out_back "
+              "(short aliases in out in_out in_back out_back in_elastic "
+              "out_elastic) and bez(x1,y1,x2,y2)")
+
+
 def parse_curve(text, color=False):
     """curve=(0:1.0@out_back, 0.35:1.4@smooth, 1:0.0@in)  /  ramps of hexes.
     Returns (keys, error). Keys are [(t, value, ease)] - baked into a
     Track by the caller. Unknown eases are ERRORS here, naming the line:
-    no silent linear fallback in v2."""
+    no silent linear fallback in v2. Eases may carry brackets and spaces -
+    bez(x1,y1,x2,y2) is supported (fx2_eval.bez) and stays ONE token."""
     t = _tok(text)
     t = re.sub(r"^curve=|^ramp=", "", t)
     if t.startswith("(") and t.endswith(")"):
         t = t[1:-1]
     stops, bad_ease, bad_val = [], None, None
-    for part in t.split(","):
+    for part in _split_top_commas(t):
         part = part.strip()
         if not part:
             continue
-        m = re.match(r"^([0-9.]+)\s*:\s*([^@]+?)\s*(?:@\s*(\S+))?$", part)
+        # the ease tail may itself hold brackets and spaces: @bez(0.16, 1.0, 0.3, 1.0)
+        m = re.match(r"^([0-9.]+)\s*:\s*([^@]+?)\s*(?:@\s*(.+?))?\s*$", part)
         if not m:
             bad_val = bad_val or part
             continue
@@ -293,7 +336,7 @@ def parse_curve(text, color=False):
             continue
         stops.append((pos, val, ease or ""))
     if bad_ease:
-        return None, f"unknown ease '{bad_ease}' - known: " + ", ".join(EV.EASE_NAMES[:8]) + "..."
+        return None, f"unknown ease '{bad_ease}' - known: {_EASE_HELP}"
     if bad_val or not stops:
         return None, (f"bad stop '{bad_val}'" if bad_val else "no stops")
     if len(stops) < 2:
@@ -447,11 +490,35 @@ def _parse_effect_block(doc, lines, start_idx):
                     _num(kw.get("lod2"), 0.3) or 0.3],
             "emits": [], "age": {}, "field": {}, "render": {},
             "light": None, "at_fires": [], "on_fires": []}
+    # (2026.12.21-1) OPACITY + THICKNESS, THE PLAIN-WORDS CONTROLS. The
+    # operator's ask, verbatim: "the ai can play with the opacity and
+    # shit and like the thickness and other aspects of a visual
+    # effect". opacity= (0..1, a..b ranges allowed) is how SOLID every
+    # particle draws - the plain-words name of alpha0; thickness= (>0)
+    # is how MEATY they are - a size multiplier on billboards and the
+    # line width knob on ribbons/beams/bolts. Set on the effect header
+    # they are the default for every emit whose spawn does not name its
+    # own, so ONE number de-ghosts a whole bank.
+    eff_defaults = {}
+    _pair = lambda v: (v, v) if not isinstance(v, (list, tuple)) else (v[0], v[1])
+    for k, lo, hi in (("opacity", 0.0, 1.0), ("thickness", 0.05, 8.0)):
+        if k in kw:
+            v = _num_pair(kw[k])
+            if v is None:
+                _err(doc, ln, f"effect {k}={kw[k]} is not a number or a..b range",
+                     f"effect {eid} {k}=0.85", "NUM")
+            else:
+                v = _pair(v)
+                v = (max(lo, min(hi, v[0])), max(lo, min(hi, v[1])))
+                eff_defaults[k] = v
+    if eff_defaults:
+        spec["defaults"] = eff_defaults
     for k in kw:
-        if k in ("dur", "seed", "budget", "cull", "loop", "lod0", "lod1", "lod2"):
+        if k in ("dur", "seed", "budget", "cull", "loop", "lod0", "lod1", "lod2",
+                 "opacity", "thickness"):
             continue
         _warn(doc, ln, f"effect '{eid}' ignores unknown flag '{k}'",
-              "known: loop dur seed budget cull lod0 lod1 lod2", "PARAM")
+              "known: loop dur seed budget cull lod0 lod1 lod2 opacity thickness", "PARAM")
     i = start_idx + 1
     n = len(lines)
     cur_track = None
@@ -513,6 +580,18 @@ def _parse_effect_block(doc, lines, start_idx):
             _err(doc, ln, f"'{head}' is not an effect statement",
                   "emit spawn age field render light at on", "GRAMMAR")
         i += 1
+    # (2026.12.21-1) THE HEADER DEFAULTS LAND LAST: an explicit spawn
+    # opacity=/thickness= (or alpha0=/size=) wins, the effect header
+    # fills the rest - the same precedence every other default in this
+    # grammar uses. The spawn block is spec-level (every emit of the
+    # effect reads the same one), so that is where the default lands.
+    _d = spec.get("defaults") or {}
+    if _d:
+        sp = spec.setdefault("spawn", {})
+        if "opacity" in _d and "alpha0" not in sp and "opacity" not in sp:
+            sp["alpha0"] = _d["opacity"]
+        if "thickness" in _d and "thickness" not in sp:
+            sp["thickness"] = _d["thickness"]
     doc.effects[eid] = spec
     return spec, i
 
@@ -557,7 +636,32 @@ def _parse_emit(doc, spec, rest, ln):
             em["over"] = (float(nums[0]), float(nums[1]))
     if "curve" in kw:
         tname = _tok(kw["curve"])
-        em["rate_track_name"] = tname      # deferred to end-of-parse
+        # (2026.12.20-10) `curve=track:<id>` and `curve=<id>` name the SAME
+        # declared track - the light fields speak track:, and emit's
+        # curve= now strips the prefix instead of looking up a track
+        # literally named "track:<id>".
+        if tname.startswith("track:"):
+            tname = tname.split(":", 1)[1].strip()
+        if tname.startswith("(") or re.match(r"^[0-9.]+\s*:", tname):
+            # (2026.12.20-10) AN INLINE CURVE ON EMIT IS REFUSED, WITH ITS
+            # REAL LINE. The old path treated the whole literal as a track
+            # NAME, deferred it to end-of-parse and reported line 0 with
+            # the nonsense fix "declare it: track (0:1.0@smooth,...)".
+            # emit's curve= modulates the rate over the emission window -
+            # a REAL-SECONDS envelope, which is exactly what a declared
+            # track (key t=<seconds>) is; the inline curve=(...) literal
+            # is the normalized 0..1 PARTICLE-AGE domain of age=. Named
+            # track only, and the error says so on the source line.
+            _err(doc, ln, f"emit curve={str(kw['curve'])[:44]}: inline "
+                 "curve=(...) is not valid on emit - emit curve= takes a "
+                 "NAMED track",
+                 "declare the envelope and reference it: track <id> scalar, "
+                 "key t=<s> v=<n> lines, then emit <shape> rate=<n/s> "
+                 "over=<t0>..<t1> curve=<id> (inline curve=(...) literals "
+                 "are for age= size=/alpha=/...)", "TRACK")
+        elif tname:
+            em["rate_track_name"] = tname      # deferred to end-of-parse
+            em["rate_track_ln"] = ln           # the real line, for the report
     if "count" in kw:
         cnt = int(_num(kw["count"], 0) or 0)
         at = _num(kw.get("at", 0), 0) or 0
@@ -586,6 +690,32 @@ def _parse_spawn(doc, spec, rest, ln):
                      f"{k}=18..64", "NUM")
                 continue
             sp[k] = v
+    # (2026.12.21-1) THE PLAIN-WORDS CONTROLS. opacity= is the
+    # plain-words name of how SOLID a particle draws (alpha0's alias:
+    # 1 = solid, 0.2 = a ghost); thickness= is how MEATY it is - a
+    # multiplier on spawn size (and the ribbon/beam/bolt width the
+    # render kind can also take). Ranges a..b work like every spawn
+    # number. An explicit alpha0=/size= beside them still wins.
+    if "opacity" in kw:
+        v = _num_pair(kw["opacity"])
+        if v is None:
+            _err(doc, ln, f"spawn opacity={kw['opacity']} is not a number or a..b range",
+                 "opacity=0.85 or opacity=0.6..1", "NUM")
+        else:
+            v = (v, v) if not isinstance(v, (list, tuple)) else (v[0], v[1])
+            v = (max(0.0, min(1.0, v[0])), max(0.0, min(1.0, v[1])))
+            sp["opacity"] = v
+            if "alpha0" not in sp:
+                sp["alpha0"] = v
+    if "thickness" in kw:
+        v = _num_pair(kw["thickness"])
+        if v is None:
+            _err(doc, ln, f"spawn thickness={kw['thickness']} is not a number or a..b range",
+                 "thickness=2.5 or thickness=1.5..3", "NUM")
+        else:
+            v = (v, v) if not isinstance(v, (list, tuple)) else (v[0], v[1])
+            v = (max(0.05, min(8.0, v[0])), max(0.05, min(8.0, v[1])))
+            sp["thickness"] = v
     if "dir" in kw:
         d = _tok(kw["dir"])
         # (2026.12.20-7) `dir=cone=N` stays VALID - the chained-equals value
@@ -713,13 +843,36 @@ def _parse_render(doc, spec, rest, ln):
     if "kind" in kw:
         k = _tok(kw["kind"]).lower()
         if k not in RENDER_KINDS:
-            _err(doc, ln, f"unknown render kind '{k}'",
-                 "kinds: " + ", ".join(RENDER_KINDS), "KIND")
+            # (2026.12.20-10) THE CHAINED-EQUALS DIAGNOSIS. `kind=mesh=slag_chunk`
+            # rides whole through the lexer (the value IS `mesh=slag_chunk`),
+            # and the old error printed only the kinds list - which the author
+            # HAD matched; what they missed is that the mesh id is a SEPARATE
+            # key. The error now says the chaining is refused AND the real
+            # syntax, so `kind=mesh mesh=<id>` is the only way it reads.
+            base = k.split("=", 1)[0]
+            if "=" in k and base in RENDER_KINDS:
+                _err(doc, ln, f"unknown render kind '{k}' - kind= does not "
+                     f"chain '='; the mesh id is its own key",
+                     f"write `render kind={base} mesh=<id>` (e.g. render "
+                     "kind=mesh mesh=slag_chunk) - never kind=mesh=<id>", "KIND")
+            else:
+                _err(doc, ln, f"unknown render kind '{k}'",
+                     "kinds: " + ", ".join(RENDER_KINDS)
+                     + " - a mesh render names its id in a separate key: "
+                       "render kind=mesh mesh=<id>", "KIND")
         else:
             r["kind"] = k
     for k in ("soft", "fresnel", "hdr", "tess"):
         if k in kw:
             r[k] = _num(kw[k], 0) or 0
+    # (2026.12.21-1) thickness= on the render line is the ribbon/beam/
+    # bolt WIDTH in metres (the grammar's plain-words knob); on sprite
+    # kinds the spawn-line thickness (a size multiplier) is the one that
+    # matters. widthOverLength still shapes it over the trail's length.
+    if "thickness" in kw:
+        v = _num(kw["thickness"], 0) or 0
+        if v > 0:
+            r["thickness"] = v
     if "blend" in kw:
         b = _tok(kw["blend"]).lower()
         if b not in ("add", "alpha", "premul"):
@@ -759,16 +912,36 @@ def _parse_render(doc, spec, rest, ln):
             r["widthOverLength"] = stops
     if "mesh" in kw:
         r["mesh"] = _tok(kw["mesh"])
+    # (2026.12.20-10) A MESH RENDER WITH NO MESH ID has nothing to draw;
+    # the parser said nothing. Named now - the same warning the missing
+    # mesh= key produced silently before.
+    if r.get("kind") == "mesh" and not r.get("mesh"):
+        _warn(doc, ln, "render kind=mesh but no mesh=<id> - a mesh render "
+              "has nothing to draw without one",
+              "render kind=mesh mesh=<id> (the id of the mesh the effect "
+              "renders), on this line or a wrapped render line", "KIND")
 
 
 def _parse_light(doc, spec, rest, ln):
     kw = _kwargs(rest)
-    li = {}
+    # (2026.12.20-10) MERGE, NOT REPLACE: a wrapped `light ...` line once
+    # wiped every key the line above it had set. The light dict accumulates.
+    li = dict(spec.get("light") or {})
+    spec["_light_ln"] = ln        # the real line, for deferred resolution
     if "color" in kw:
         c = _tok(kw["color"])
-        if not re.match(r"^#?[0-9a-fA-F]{6}$", c):
+        if c.startswith("track:"):
+            # (2026.12.20-10) light color= JOINS intensity/radius ON THE
+            # TRACK RAIL. The grammar summary has promised
+            # "color=#hex|track:<id>" since the first v2 manual, and the
+            # authoring AIs write it; the deferred resolution (end of
+            # parse) checks the track exists and that it is a COLOUR
+            # track, naming this line.
+            li["color_track_name"] = c.split(":", 1)[1].strip()
+        elif not re.match(r"^#?[0-9a-fA-F]{6}$", c):
             _err(doc, ln, f"light color={kw['color']} is not a colour",
-                 "color=#FF9A4D", "COLOR")
+                 "light color=#FF9A4D  or  light color=track:<id> (a declared "
+                 "colour track: track <id> color, key t=<s> v=#hex)", "COLOR")
         else:
             li["color"] = "#" + c.lstrip("#").lower()
     for k in ("intensity", "radius"):
@@ -1023,7 +1196,7 @@ def _fill_layer(doc, layer, head, rest, ln):
                 e = _tok(kw[k])
                 if EV.ease_fn(e) is None:
                     _err(doc, ln, f"env {k}={e}: unknown ease",
-                         "known: " + ", ".join(EV.EASE_NAMES[:8]) + "...", "EASE")
+                         f"known: {_EASE_HELP}", "EASE")
                 else:
                     env[key] = e
         # the worked example writes the layer's gain on the env line
@@ -1165,49 +1338,70 @@ def _split_v1_v2(body):
     wrap onto continuation lines (bus=... duck=...) that own no head of
     their own. The splitter tracks the open block, the parsers do the
     real grammar work.
+
+    (2026.12.20-10) LINES STAY ABSOLUTE. Both halves now carry the
+    ORIGINAL document's line count: the other generation's statements
+    ride as BLANK lines, so a half's index i IS the author's line i+1 -
+    every compile error names the line the author actually wrote, not
+    the re-indexed position inside its half (an emit on line 12 of the
+    bank was reported as "line 8" whenever a v1 header sat above the
+    effect block; the deferred track errors said "line 0" on top of
+    that). Blanks and comments are nothing to either half's parser, so
+    no legal line moves and no report changes shape - only the numbers
+    become true. The v1 half's own errors inherit the same honesty.
     """
     v1, v2 = [], []
     lines = (body or "").splitlines()
     mode = None          # None | "cue" | "effect" | "group"
+
+    def _to_v1(raw):
+        v1.append(raw)
+        v2.append("")
+
+    def _to_v2(raw):
+        v2.append(raw)
+        v1.append("")
+
     for raw in lines:
         s = raw.strip()
         if not s or s.startswith(("#", "//")):
-            (v2 if mode in ("cue", "effect") else v1).append(raw)
+            (_to_v2 if mode in ("cue", "effect") else _to_v1)(raw)
             continue
         head = _head_of(s)
         # an effect/cue statement ALWAYS opens a v2 block: it also closes
         # an open v1 group, exactly like fx/sfx/note do in the v1 parser
         if head in ("effect", "cue"):
             mode = head
-            v2.append(raw)
+            _to_v2(raw)
             continue
         if head == "track":
             # top-level or inline: both v2; a track block owns its keys
-            v2.append(raw)
+            _to_v2(raw)
             mode = "track"
             continue
         if mode == "track" and head == "key":
-            v2.append(raw)
+            _to_v2(raw)
             continue
         if mode == "cue" and (head in _CUE_SUB or head == ""):
-            v2.append(raw)
+            _to_v2(raw)
             continue
         if mode == "effect" and (head in _EFFECT_ALL or head == ""):
-            v2.append(raw)
+            _to_v2(raw)
             continue
         if mode == "group" and (head == "layer" or head == ""):
-            v1.append(raw)
+            _to_v1(raw)
             continue
         # a bank-level statement closes any open v2 block
         mode = None
         if head in _V1_HEADS:
-            v1.append(raw)
+            _to_v1(raw)
             if head == "group":
                 mode = "group"
         elif head in ("key",) and _track_pending(lines, raw):
-            v2.append(raw)
+            _to_v2(raw)
         else:
             v1.append("# [v2 round] unrecognized: " + s)
+            v2.append("")
     return v1, v2
 
 
@@ -1343,26 +1537,49 @@ def parse_bank_v2(body: str, track: str) -> BankDocV2:
     if doc.effects or doc.cues:
         doc.warnings = [w for w in doc.warnings
                         if not any(d in str(w[2]) for d in ("no effects", "no cues"))]
-    # resolve deferred track references now that every track exists
+    # resolve deferred track references now that every track exists.
+    # (2026.12.20-10) TWO FIXES RIDE THIS BLOCK: the parsers now STASH THE
+    # SOURCE LINE beside each pending reference, so a missing track
+    # reports its real line instead of "line 0"; and light color= joins
+    # intensity/radius on the track rail, with a colour-track check - a
+    # scalar track on a colour field is a loud warning, not mud.
     for spec in doc.effects.values():
         li = spec.get("light") or {}
-        for key in ("intensity", "radius"):
+        lln = spec.pop("_light_ln", 0) or 0
+        for key in ("intensity", "radius", "color"):
             nm = li.pop(key + "_track_name", None) if isinstance(li, dict) else None
-            if nm:
-                trk = _baked_track(doc, nm)
-                if trk is None:
-                    _err(doc, 0, f"light {key}=track:{nm}: no such track",
-                         "declare it: track " + str(nm) + " scalar", "TRACK")
-                else:
-                    li[key + "_track"] = trk
+            if not nm:
+                continue
+            trk = _baked_track(doc, nm)
+            trec = doc.tracks.get(nm)
+            tkind = trec.get("kind") if isinstance(trec, dict) else None
+            if trk is None:
+                _err(doc, lln, f"light {key}=track:{nm}: no such track",
+                     "declare it above the effect: track " + str(nm)
+                     + (" color" if key == "color" else " scalar")
+                     + ", then key t=<s> v=" + ("#hex" if key == "color"
+                                                else "<value>") + " lines", "TRACK")
+            elif key == "color" and tkind not in ("color", None):
+                _warn(doc, lln, f"light color=track:{nm}: '{nm}' is a {tkind} "
+                      "track - a colour ramp wants kind=color",
+                      "re-declare it: track " + str(nm) + " color, key t=<s> "
+                      "v=#hex - or pass the literal: light color=#FF9A4D", "TRACK")
+                li[key + "_track"] = trk
+            else:
+                li[key + "_track"] = trk
         for em in spec.get("emits", []):
             nm = em.pop("rate_track_name", None)
             if nm:
                 trk = _baked_track(doc, nm)
                 if trk is None:
-                    _err(doc, 0, f"emit curve={nm}: no such track",
-                         "declare it: track " + str(nm) + " scalar", "TRACK")
+                    _err(doc, em.pop("rate_track_ln", 0) or 0,
+                         f"emit curve={nm}: no such track",
+                         "declare it above the effect: track " + str(nm)
+                         + " scalar, then key t=<s> v=<rate> lines (emit "
+                         "curve= takes a NAMED track only - never an "
+                         "inline curve=(...))", "TRACK")
                 else:
+                    em.pop("rate_track_ln", None)
                     em["rate_track"] = trk
     # THE SECOND PASS: every scheduled/reaction fire resolves against the
     # COMPLETE name set, regardless of declaration order.
@@ -1409,7 +1626,7 @@ def _open_track(doc, rest, ln):
     de = _tok(kw.get("defaultEase", "")) or "smooth"
     if EV.ease_fn(de) is None:
         _err(doc, ln, f"track defaultEase={de}: unknown ease",
-             "known: " + ", ".join(EV.EASE_NAMES[:8]) + "...", "EASE")
+             f"known: {_EASE_HELP}", "EASE")
     t = {"id": tid, "kind": kind, "defaultEase": de, "keys": []}
     doc.tracks[tid] = t
     return t
@@ -1441,7 +1658,7 @@ def _add_track_key(doc, track, rest, ln):
     ease = _tok(kw.get("ease", "")) or (per_key_ease or "") or track["defaultEase"]
     if EV.ease_fn(ease) is None:
         _err(doc, ln, f"key ease={ease}: unknown ease",
-             "known: " + ", ".join(EV.EASE_NAMES[:8]) + "...", "EASE")
+             f"known: {_EASE_HELP}", "EASE")
         return
     track["keys"].append((t, val, ease))
     # bake eagerly per key: an emit/light below the track can reference it

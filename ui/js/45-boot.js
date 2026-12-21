@@ -39,15 +39,34 @@
       const b = await apiCall('/api/bootstrap', { method: 'GET' }, true);
       if (b && b.ok && b.projects) {
         applyBootstrapState(b, true);
+        // (2026.12.21-1) THE REOPEN RITUAL: stamp this visit BEFORE the
+        // shelf reads it, so 'changed since you left' means 'since the last
+        // time this browser saw the studio', not 'since 3 seconds ago'.
+        try { window.__stampLastVisit && window.__stampLastVisit(); } catch {}
+        // (2026.12.21-1) THE PARALLEL BOOT. The boot used to run seven
+        // serial awaits before the stage: the active asset's history, the
+        // palettes, then SEVEN chained meta reads (locks, blockshape, its
+        // check, texture intent, slots, blockplan, combos), then the mesh,
+        // then the prompt preview. Every one of those is an independent
+        // fetch - the server is threaded - so they ride together now:
+        // the asset, the palettes and the meta pack in ONE wave, the
+        // prompt preview in the next (it needs the same library state the
+        // mesh compile reads, and it is not on the critical path to a
+        // painted stage).
         const ap = getActiveProject();
-        if (ap) await ensureProjectLoaded(ap.id);
+        const wave1 = Promise.allSettled([
+          ap ? ensureProjectLoaded(ap.id) : Promise.resolve(),
+          loadPalettes(),
+          loadAssetMeta(),
+        ]);
         state.lastInstruction = loadInstruction();
         renderAll();
-        await loadPalettes();
-        await loadAssetMeta();
+        await wave1;
         bootVeil('building the viewport…', 78);
         await rebuildStage();
-        await refreshPromptPreview();
+        // fire-and-forget: the stage must not wait for the prompt preview
+        refreshPromptPreview().catch(() => {});
+        if (window.__recentsShelf) { try { window.__recentsShelf(); } catch {} }
         if (API.engine !== 'DESIGNBRIDGE_CORE') {
           toast('COMPILER MISSING', 'designbridge.py was not importable — put it next to studio_server.py and restart.', 'warn');
         }

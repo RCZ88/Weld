@@ -1249,6 +1249,25 @@ def _batch_grammar_base(kind: str, brief_line: str, runnable: bool = False) -> s
         return f"[{kind} grammar unavailable]"
 
 
+def _cut_brief(base: str) -> str:
+    """(2026.12.20-9) Remove THE BRIEF block - the heading and its lines,
+    through to the first BLANK line - and nothing else.
+
+    The operator's report: "im doing the visual effect, i have already
+    selected that type, so IT SHOULD INCLUDE THE VOCAB FOR IT." The old
+    batch cut ran from THE BRIEF to the next PURE-CAPS heading, and the
+    vfx/sfx manuals carry lowercase in their section titles ("THE DOCUMENT
+    - v1 statements and v2 blocks coexist in one bank"), so the cut ran
+    on through THE DOCUMENT, CURVES AND RAMPS, THE KINDS and CRAFT RULES
+    to OUTPUT CONTRACT - deleting 6,525 characters of the vfx statement
+    vocabulary and 2,927 of the sfx one. The repair/edit builders were
+    worse: they truncated AT THE BRIEF and kept only the role paragraph.
+    Every manual's brief block ends with a blank line, so THIS cut stops
+    there and leaves the grammar whole.
+    """
+    return re.sub(r"(?ms)^THE BRIEF\n.*?(?=\n\n)", "", base, count=1)
+
+
 def build_batch_prompt(payload):
     """ONE prompt for several assets - the grammar is taught once.
 
@@ -1293,10 +1312,9 @@ def build_batch_prompt(payload):
                                        runnable=bool(payload.get("runnable", False)))
         except Exception:
             return f"[{kind} grammar unavailable]"
-        # Cut "THE BRIEF" section (heading to the next all-caps heading).
-        m = re.search(r"(?m)^THE BRIEF\n.*?(?=\n\n[A-Z][A-Z0-9 _/&-]{3,}\n)", base, re.S)
-        if m:
-            base = base[:m.start()] + base[m.end():]
+        # Cut the brief block ONLY (2026.12.20-9: the old pure-caps-heading
+        # regex ate the whole vfx/sfx vocabulary - see _cut_brief).
+        base = _cut_brief(base)
         # Everything from OUTPUT CONTRACT on is replaced by the batch one.
         i = base.find("OUTPUT CONTRACT")
         if i >= 0:
@@ -1677,9 +1695,11 @@ def fixbatch_prompt(storage, folder: str = "", project_ids: list = None,
 
     for kind in kinds:
         base = _batch_grammar_base(kind, "(the broken assets are listed below)")
-        i = base.find("THE BRIEF")
-        if i >= 0:
-            base = base[:i]
+        # (2026.12.20-9) Cut the brief block only. The old truncate-at-
+        # THE BRIEF kept the vfx/sfx ROLE paragraph and threw away the
+        # entire statement vocabulary - a bank repair round answered in
+        # invented syntax. See _cut_brief.
+        base = _cut_brief(base)
         i = base.find("OUTPUT CONTRACT")
         if i >= 0:
             base = base[:i]
@@ -1855,9 +1875,9 @@ def editbatch_prompt(storage, project_ids: list = None, instruction: str = "",
 
     for kind in kinds:
         base = _batch_grammar_base(kind, "(the assets to edit are listed below)")
-        i = base.find("THE BRIEF")
-        if i >= 0:
-            base = base[:i]
+        # (2026.12.20-9) Cut the brief block only - the vocabulary rides
+        # the batch edit round too (see _cut_brief).
+        base = _cut_brief(base)
         i = base.find("OUTPUT CONTRACT")
         if i >= 0:
             base = base[:i]
@@ -1993,9 +2013,10 @@ def restyle_prompt(storage, folder: str = "", style_lock: str = "",
         "files each as the asset's next revision.")
     for kind in kinds:
         base = _batch_grammar_base(kind, "(the assets are listed below)")
-        i = base.find("THE BRIEF")
-        if i >= 0:
-            base = base[:i]
+        # (2026.12.20-9) Cut the brief block only - the vocabulary rides
+        # the restyle round too (see _cut_brief; the fourth and last
+        # truncate-at-THE BRIEF site).
+        base = _cut_brief(base)
         i = base.find("OUTPUT CONTRACT")
         if i >= 0:
             base = base[:i]

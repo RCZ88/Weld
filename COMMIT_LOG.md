@@ -8,7 +8,225 @@ trackable at a glance. Format: `type(scope): subject` plus the body a
 
 ---
 
-## 2026-12-20 — the pipeline round, then the consent round
+## 2026-12-21 — the flora-loads round, the fx-substance round, the formats round, the self-check-folder round
+
+**2026.12.21-1 — fix(flora+fx+formats+selfcheck): the operator's trees load - four cooperating false-FAIL causes found by reproduction and fixed at the root; opacity= and thickness= become grammar and the ghost sprites get substance; PLY/DAE/USDZ/TGA/BMP on every track through every door; the self-check folder is generated from the live tree with a drift gate that bites**
+
+```
+fix(flora): the compile validated BEFORE it built - florabridge's
+build() fills the parts' sampled points, validate() reads them, and
+the route called validate on a parsed-but-unbuilt doc, so every clean
+tree was "no geometry was built" (stored FAIL; the mesh door honestly
+refuses non-compiling geometry - a blank stage). Build first, then
+validate, one order everywhere. OOB samples and 1.5-2.9px section gaps
+demoted to honest warnings with fixes (the declared size= is the
+author's envelope claim, not a load gate); the contact pass walked
+the SMALLER list at stride //30 (the comment said the larger) so
+anchored canopies read as floating - the smaller list is now walked
+fully against a bucket grid, and build records _host on every attached
+part so validate unions the DECLARED attachment before sampling.
+preview_any gained the flora branch (the cards were faceless);
+export_any gained one too (the track exported nothing at all).
+
+feat(fx): opacity= / thickness= in the v2 grammar - the plain-words
+controls the operator asked for - on the spawn line, as effect-header
+defaults every emit inherits, and as the ribbon/beam/bolt width on
+the render line; ranges a..b; alpha0/size still win when written. The
+sprite atlas stops drawing ghosts (smoke 0.22->0.5, dust 0.07->0.18,
+flipbooks doubled, fog/distortion/decal multipliers un-ghosted), and
+the showcase chip gains the TUNE panel: two live sliders that scale
+every fired particle and copy the exact grammar lines for the AI.
+Measured in the browser: 59,270 px painted at defaults, 76,686 at
+tune 2.0/3.0.
+
+feat(formats): one generic writer set over the flat triangle list
+every track already produces - PLY (binary, vertex colours), Collada
+DAE 1.4.1 (a material per colour), USDZ (usda + stored zip), plus
+generic tris STL/OBJ twins (flora exports at all; structure finally
+gets the glb/obj/stl its scope list promised while the branch wrote
+only JSON+PNGs) and TGA/BMP for textures. Wired through the scope
+mapping, the export menu cards, the settings allowlist, the plan
+export op and the MIME table; the mangrove's door files measured
+(PLY 60KB / DAE 80KB / USDZ 135KB / GLB 59KB).
+
+feat(selfcheck): the folder is GENERATED - tools/build_selfcheck_bundle.py
+byte-copies the compilers + the stdlib closure of studio.selfcheck and
+the bank parsers, generates ops_registry.json from studio/runbook.py
+(45 ops, 12 scope keys), and SYNC-STAMP.json proves it; --check is
+wired into the battery and caught this round's own stamp sweep. The
+new dbcheck speaks the 45-op plan check, routes flora in the
+build-then-validate order, compiles banks through the bundled v2
+parser, and --selfcheck runs the AI EYES standalone (the same
+strata.selfcheck.v1, --json for tool-call readers). The README teaches
+the current truth. style(ui): the plan parse pages restyled into the
+version-control log's design language - state-toned row edges, the op
+pill on its own column, rail at log sizes with a state accent bar;
+the offline sheet patcher learned self-stretch / backdrop-blur / py-[]
+and the gate is green again.
+
+tests: verify_v50 (93 checks) - the operator's three trees PASS on
+both report paths with 1836/1516/2936 triangles and an honest-FAIL
+control, grammar precedence incl. header defaults and ranges, every
+format's real bytes through export_artifacts + the plan op + the live
+door, the bundle exercised from a scratch copy incl. a tamper proof,
+node checks, BUILD 2026.12.21-1. verify_all 47/47 top-level, v35-v50
+green; v47's chip gate accepts the block early-return; v49's
+elapsed-window probe pinned by label (it flapped under battery load).
+Browser-measured: the three trees paint 30-33% of the stage; the
+export menu carries six new cards; the runner walks the restyled
+pages. Evidence in the round folder.
+```
+
+---
+
+## 2026-12-20 — the pipeline round, the consent round, the chip/vocab/mapping round, the grammar-rules round, then the AI-eyes round
+
+**2026.12.20-11 — feat(eyes+speed+qol): the review an AI can run itself - tests, measures and a SEEING report - served to the operator's card, the plan, and the MCP client; the automation at parity with every user door; the model-open bill halved and then cached; the performance recorder with machine fingerprints; the palette on the keyboard, the reopen shelf, the honest shortcuts**
+
+```
+feat(eyes): strata.selfcheck.v1 - the AI reviews its own work without a
+relay. studio/selfcheck.py runs the real compile + the studio's own
+rules as named tests (geometry policy, boxmodel lint, size-vs-scope,
+slots bound, required clips, fx/sfx wiring, bank policy) + measures in
+voxels AND metres + THE SEEING REPORT: the rendered 4-angle turnaround
+(/api/eyes, server-rasterized), coverage, palette histogram, mirror
+symmetry, the ASCII footprint, bank telemetry. Three doors, one JSON:
+the CHECK MY WORK card, the plan op selfcheck, the MCP tools
+selfcheck/eyes/coverage. The CLI helpers moved into the module, so the
+script and the door are one truth.
+
+feat(automation): parity - coverage (the missing-clips matrix), audit
+(the four categories), fixbatch (the consolidated repair round as a
+flow stop), export (real files to the mirror, fenced) - plus the
+teaching fixed where it drifted: the real scope keys, the temporal
+query operators, the slotmap v2 rich values.
+
+perf(speed): the report builder off the viewport paths (it was half
+the mesh bill), mesh_json cached on (revision, library generation)
+with every mutation door bumping the generation (record_action /
+journal / undo / redo) and mid-write composite batches never trusted
+from cache; library_bank_defs memoized; the client keeps parsed
+payloads with ETag revalidation; boot is one parallel wave.
+
+feat(perf): THE PERFORMANCE RECORDER - every /api/ response timed,
+30s/60s/5min or unlimited background, the browser half (api, stage,
+fps) joined with its machine fingerprint, sessions persisted with
+per-op mean/p50/p95. /api/perf + the panel.
+
+feat(qol): the palette navigates by keyboard with a recents tier; the
+changed-since-you-left shelf; the honest shortcuts (CTRL+S, H, P, ?);
+docs/UX_QOL_REVIEW.md - the whole-project review with the ranked
+backlog.
+
+verify: verify_v49 (73 checks) + verify_all 46/46 + the v35-v48
+regressions + a real-browser pass (self-check card, palette keyboard
+run, shelf, perf round-trip, shortcuts) with screenshots in the
+evidence. build triple rebuilt to 2026.12.20-11.
+```
+
+
+
+**2026.12.20-10 — fix(compiler+manuals): the bezier the parser tore apart, one ease set everywhere, the colour track the grammar always promised, real line numbers, the mesh id in its own key, the scorch that is allowed to appear instantly - and the four rules stated where authors read them**
+
+```
+fix(curve): parse_curve splits stops bracket-aware, so bez(x1,y1,x2,y2)
+rides ONE intact ease token (the evaluator has solved it since the
+first v2 build; a bare split(",") reported "unknown ease 'bez(0.16'").
+
+fix(eases): one canonical set everywhere - _EASE_HELP rides all four
+error sites (no more EASE_NAMES[:8]+"..." hiding step/smooth), the vfx
+manual's fictional back_in_out is corrected to in_out_back, the sfx env
+curves teach the same set, and the client engine gains the missing
+step/bounce/elastic/ease_* spellings plus a real 24-step bez solve
+(parity probe: client and server agree to 1e-3).
+
+fix(light): light color=track:<id> finally honors what the grammar
+summary has promised since the first v2 manual - colour tracks resolve
+(scalar tracks on a colour field are a loud warning), spec_json carries
+color_track, the engine samples color_track and radius_track per frame
+like intensity_track, and wrapped light lines MERGE instead of wiping
+the line above them.
+
+fix(lines): an inline curve=(...) on emit is refused at parse time on
+its REAL line ("emit curve= takes a NAMED track"), deferred track
+references carry their source line, and the v1/v2 halves keep the
+ORIGINAL document's line count (blank padding) so every reported line -
+both halves - is the author's line. "line 0" is dead.
+
+fix(mesh): kind=mesh=<id> is rejected as chained '=' by name with the
+real syntax in the error, the manual (which TAUGHT the chained form)
+and the spec; kind=mesh with no mesh= warns (nothing to draw).
+
+fix(decal): decals and ground-marks (kind=decal or an id saying
+decal/scorch/ground_mark) are exempt from the attack<40ms reads-light
+flag - a 2.4s scorch appearing instantly is the point of a scorch; the
+tail flag still applies. The early-frame filmstrip sampling
+(t=0.03/0.08) is pinned by regression so it never regresses.
+
+docs(rules): four rules STATED for AI authors across prompt_vfx,
+prompt_sfx, the model manual and docs/VFX_SFX_v2_SPEC.md - the
+canonical eases + the kind=mesh mesh=<id> form; the inline-curve vs
+named-track matrix (normalized particle age vs real-second tracks,
+which light fields take track:); the units (seconds, metres, m/s,
+m/s², 16 voxels per metre - reach is metres); and the canonical weapon
+bindings muzzle_tip / hl_fire pinned across BOTH the model and VFX
+prompts so showcase: always binds.
+
+verify: verify_v48_fx2_grammar_rules.py (86 checks, offline: the six
+bugs reproduced from the audit's own lines, the four rules grepped in
+the built prompts, the client/server bez parity, the early-frame pin)
+wired into verify_all; build triple rebuilt to 2026.12.20-10.
+```
+
+**2026.12.20-9 — fix(consent+vocab+mapping): the dead chip retired while it is unusable, the selected type's vocabulary rides every batch prompt, the texture mapping sees its ladder, paints, edits inline, and carries the standing UPDATE CHILDREN button**
+
+```
+fix(consent): the FX SHOWCASE HUD exists only while an open bank has
+its own rows to control - no banks, no chip, no dead buttons in the
+bottom-left corner.
+
+THE DEAD CHIP ("theres like the vfx sfx thing from the background and
+like half transparent... on the left bottom side corner... why is it
+there and i cant even use it"): 114-fx-showcase.js painted the glass
+HUD on every screen - "no banks yet" with zero banks, a dead sentence
+with no bank open - while the consent law it serves requires an open
+bank for the buttons to do anything. The chip now appears only in the
+one state its PLAY/NEXT act on; everything else is no chip at all.
+
+THE MISSING VOCAB ("when i already select the types on the batch or
+like any input thing, it still doesnt give the specification of the
+language for that type... im doing the visual effect... IT SHOULD
+INCLUDE THE VOCAB FOR IT"): the batch grammar cut ran from THE BRIEF
+to the next PURE-CAPS heading, and the vfx/sfx manuals title their
+sections in lowercase - the cut deleted 6,525 characters of the vfx
+statement vocabulary and 2,927 of the sfx one, and the repair, edit
+and restyle builders truncated AT THE BRIEF and kept only the role
+paragraph. One _cut_brief() now removes only the brief block in all
+four builders: emit/spawn/age/render/curves ride the vfx round,
+cue/osc/layer/env ride the sfx round, measured. And the batch finally
+offers the types: #bulk-track and the per-item dropdown speak all
+seven kinds, the AUTO guesser recognises bank words, and a hand-pick
+still wins.
+
+THE BLIND TEXTURE MAPPING ("the texture mapping from color to texture
+has no visuals on the folder settings? it doesn't show the current
+parent that is still applied in this and not overridden... the popup
+for the update should be something on the ui itself not a separate
+one... a button to update the texture manually that applies to the
+child assets and dirs"): the settings page card now shows the
+EFFECTIVE map - every colour a child inherits, each tagged "set
+here" or "<- FOLDER (still applies - not overridden)", the ladder
+mirroring the server's own per-key merge - painted with colour
+swatches and texture preview thumbnails like the other cards' canvases;
+edited INLINE on the page (the old modal stays for the sourcing-folder
+picker only); and the standing UPDATE CHILD ASSETS & FOLDERS NOW
+button - the folder-scoped /api/slotmap/automap, preview, confirm,
+write, narrowed to the scope's folder and everything under it.
+
+verify_v47 (53, wired into verify_all) + verify_all 44 + the v35/v36/
+v37/v38/v45/v46 regressions + prompt ops + split blocks + geometry +
+tailwind gate, all green.
+```
 
 **2026.12.20-8 — fix(consent): nothing fires without an appointment — the autoplay epidemic ends, the client splitter tells the truth, the error center stops drinking extension noise**
 

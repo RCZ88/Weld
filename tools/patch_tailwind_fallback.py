@@ -110,6 +110,11 @@ MARKERS = {
     # utility and gets a generated rule (see the colour table), so it is
     # NOT a marker - listed here only if the generator refuses it.
     "db-mode-pill",
+    # (2026.12.21-1) three tokens the scanner meets that style nothing:
+    # fp is 116-perf-rec.js's machine-fingerprint variable (a JS const,
+    # not a class); self-check / self-review ride inside comment prose
+    # beside the real self-* utilities and are not classes either.
+    "fp", "self-check", "self-review",
 }
 
 
@@ -505,6 +510,34 @@ def css_of(token):
     m = re.fullmatch(r"(p|px|py|pt|pb|pl|pr|m|mx|my|mt|mb|ml|mr)-px", t)
     if m:
         return _multi(PROPS[m.group(1)], "1px")
+    # (2026.12.21-1) arbitrary spacing (py-[3px] etc.) - the plan rail's
+    # accent bar and the parse-page chip tune at sub-scale steps.
+    m = re.fullmatch(r"(p|px|py|pt|pb|pl|pr|gap|gap-x|gap-y)-\[([0-9.]+)" + UNIT + r"\]", t)
+    if m and m.group(1) in PROPS:
+        return _multi(PROPS[m.group(1)], f"{m.group(2)}{m.group(3)}")
+    # (2026.12.21-1) self-stretch (align-self:stretch) - the plan rail's
+    # state accent bar stretches the row's full height; the generator had
+    # start/end/center but not stretch.
+    if t == "self-stretch":
+        return "align-self:stretch"
+    # (2026.12.21-1) backdrop-blur-*: the self-check + perf cards' frosted
+    # glass - the backdrop-filter composition the CDN emits, frozen here
+    # so the offline sheet keeps the effect.
+    m = re.fullmatch(r"backdrop-blur-(none|sm|md|lg|xl|2xl|3xl)", t)
+    if m:
+        px = {"none": "0", "sm": "4px", "md": "8px", "lg": "12px",
+              "xl": "24px", "2xl": "40px", "3xl": "64px"}[m.group(1)]
+        return (f"--tw-backdrop-blur:blur({px});"
+                "-webkit-backdrop-filter:var(--tw-backdrop-blur) "
+                "var(--tw-backdrop-brightness) var(--tw-backdrop-contrast) "
+                "var(--tw-backdrop-grayscale) var(--tw-backdrop-hue-rotate) "
+                "var(--tw-backdrop-invert) var(--tw-backdrop-opacity) "
+                "var(--tw-backdrop-saturate) var(--tw-backdrop-sepia);"
+                "backdrop-filter:var(--tw-backdrop-blur) "
+                "var(--tw-backdrop-brightness) var(--tw-backdrop-contrast) "
+                "var(--tw-backdrop-grayscale) var(--tw-backdrop-hue-rotate) "
+                "var(--tw-backdrop-invert) var(--tw-backdrop-opacity) "
+                "var(--tw-backdrop-saturate) var(--tw-backdrop-sepia)")
 
     # --- typography ------------------------------------------------------
     m = re.fullmatch(r"text-\[([0-9.]+)px\]", t)

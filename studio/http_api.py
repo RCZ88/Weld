@@ -8,6 +8,7 @@ import argparse
 import base64
 import datetime
 import gzip
+import time as _time_mod
 import hashlib
 import io
 import json
@@ -36,6 +37,8 @@ from studio.prompts import (blockplan_prompt, build_batch_prompt,
 from studio.prompts_batch import blockshapes_prompt, slotmap_prompt_batch
 from studio.roles import role_prompt, roles_list
 from studio.runbook import plan_prompt_manifest, plan_runbook, runbook_prompt
+from studio.selfcheck import eyes_sheet_png, run_selfcheck, selfcheck_report_text
+from studio.perf import PerfRecorder
 from studio.sessionloop import session_context_prompt
 from studio.settings_ai import (settings_ai_apply, settings_ai_json,
                                 apply_provider_patch, mcp_info,
@@ -53,7 +56,7 @@ SCRIPT_DIR = Path(__file__).resolve().parent.parent
 # shows it in the header (#build-stamp) and /api/health reports it, so
 # "which build is running?" always has a one-glance answer. Keep it in
 # sync with the stamp in ui/index.html when you bump it.
-BUILD_ID = "2026.12.20-8"
+BUILD_ID = "2026.12.21-1"
 
 
 
@@ -440,6 +443,14 @@ def query_state(storage: StudioStorage, params: dict) -> dict:
 
 
 
+def _perf_of(storage) -> "PerfRecorder":
+    """The workspace's flight recorder, one per storage instance."""
+    rec = getattr(storage, "_perf_recorder", None)
+    if rec is None:
+        rec = storage._perf_recorder = PerfRecorder(storage.root)
+    return rec
+
+
 def make_handler(storage: StudioStorage, html_path: Path):
 
     # ===================================================================
@@ -647,6 +658,22 @@ def make_handler(storage: StudioStorage, html_path: Path):
                     self.close_connection = True
                 else:
                     raise
+            finally:
+                # (2026.12.21-1) THE PERFORMANCE HOOK. One sample per
+                # /api/ response: the handler's wall milliseconds and the
+                # payload bytes, keyed by the API op - the numbers the
+                # perf recorder aggregates (mean/p50/p95 per op) when a
+                # recording is on. Costs a dict lookup when off.
+                try:
+                    if getattr(self, "_perf_t0", None) is not None:
+                        path_ = urlparse(self.path).path
+                        if path_.startswith("/api/"):
+                            _perf_of(storage).record(
+                                path_, (_time_mod.perf_counter() - self._perf_t0) * 1000.0,
+                                nbytes=len(payload) if isinstance(payload, bytes) else 0,
+                                status=code)
+                except Exception:
+                    pass
 
         def _send_json(self, obj: dict, code: int = 200, extra_headers: dict = None):
             self._send_bytes(json.dumps(obj).encode("utf-8"), "application/json; charset=utf-8",
@@ -685,6 +712,7 @@ def make_handler(storage: StudioStorage, html_path: Path):
                 self._head_only = False
 
         def do_GET(self):
+            self._perf_t0 = _time_mod.perf_counter()
             parsed = urlparse(self.path)
             path = parsed.path
 
@@ -798,6 +826,22 @@ def make_handler(storage: StudioStorage, html_path: Path):
                     shapes.sort(key=lambda s: s["name"].lower())
                     return self._send_json({"ok": True, "shapes": shapes,
                                             "count": len(shapes)})
+
+                if path == "/api/perf":
+                    # (2026.12.21-1) THE PERFORMANCE RECORDER's read side:
+                    # is a recording on, what sessions exist, and (with
+                    # ?file=) one session's full numbers - mean/p50/p95 per
+                    # op, the slowest calls, the machine fingerprints.
+                    from urllib.parse import parse_qs as _pq
+                    rec = _perf_of(storage)
+                    q = _pq(parsed.query)
+                    out = {"ok": True, "build": BUILD_ID,
+                           "status": rec.status(),
+                           "sessions": rec.list_sessions()}
+                    fname = (q.get("file") or [""])[0]
+                    if fname:
+                        out["session"] = rec.load_session(fname)
+                    return self._send_json(out)
 
                 if path == "/api/stats":
                     from studio.stats import studio_stats
@@ -1079,6 +1123,33 @@ def make_handler(storage: StudioStorage, html_path: Path):
                                                 {"Cache-Control": "no-store"})
                     return self._send_bytes(b"", "image/png", 404)
 
+                if path.startswith("/api/eyes/"):
+                    # (2026.12.21-1) THE AI EYES, as pixels: the turnaround
+                    # an AI (or the operator) can actually LOOK at. ?a= picks
+                    # angles from iso/front/side/back/top (default 4); ?w=
+                    # sizes a tile (default 380). Server-rasterized with the
+                    # same software renderer the thumbnails use.
+                    parts = [unquote(x) for x in path.split("/") if x]
+                    if len(parts) == 4:
+                        _, _, pid, cid = parts
+                        from urllib.parse import parse_qs as _pq
+                        q = _pq(parsed.query)
+                        angles = None
+                        if q.get("a"):
+                            angles = [a.strip() for a in
+                                      (q["a"][0] if isinstance(q["a"], list)
+                                       else q["a"]).split(",") if a.strip()]
+                        try:
+                            w = int((q.get("w") or [380])[0])
+                        except (TypeError, ValueError):
+                            w = 380
+                        w = max(160, min(720, w))
+                        raw = eyes_sheet_png(storage, pid, cid, angles=angles, w=w)
+                        if raw:
+                            return self._send_bytes(raw, "image/png", 200,
+                                                    {"Cache-Control": "no-store"})
+                    return self._send_bytes(b"", "image/png", 404)
+
                 if path.startswith("/api/thumb/"):
                     parts = [unquote(x) for x in path.split("/") if x]
                     if len(parts) == 4:
@@ -1212,6 +1283,7 @@ def make_handler(storage: StudioStorage, html_path: Path):
                 return self._send_json({"ok": False, "error": str(exc)}, 400)
 
         def do_POST(self):
+            self._perf_t0 = _time_mod.perf_counter()
             parsed = urlparse(self.path)
             path = parsed.path
             parts = [unquote(x) for x in path.split("/") if x]
@@ -2053,20 +2125,26 @@ def make_handler(storage: StudioStorage, html_path: Path):
                     # bound to, what the library suggests for each (the
                     # binding the rest of the design already agrees on), and
                     # which textures nothing wears yet. Read-only.
+                    # (2026.12.20-9) `folder` scopes the read to the folder
+                    # and everything under it (the settings page's UPDATE
+                    # CHILDREN button). Empty = the whole workspace.
                     return self._send_json(storage.slotmap_unmapped(
                         (body.get("workspaceId") or "").strip(),
-                        limit=int(body.get("limit") or 400)))
+                        limit=int(body.get("limit") or 400),
+                        folder=(body.get("folder") or "").strip()))
 
                 if path == "/api/slotmap/automap":
                     # The write half: bind the unmapped colours that carry a
                     # suggestion, through the same plan/apply machinery the
                     # paste door uses (apply=false is the preview the
                     # confirm dialog shows before anything is written).
+                    # (2026.12.20-9) `folder` scopes the update the same way.
                     try:
                         res = storage.slotmap_automap(
                             (body.get("workspaceId") or "").strip(),
                             apply=bool(body.get("apply")),
-                            limit=int(body.get("limit") or 400))
+                            limit=int(body.get("limit") or 400),
+                            folder=(body.get("folder") or "").strip())
                     except (TypeError, ValueError):
                         res = {"ok": False, "error": "bad limit"}
                     return self._send_json(res, 200 if res.get("ok") else 400)
@@ -2669,6 +2747,57 @@ def make_handler(storage: StudioStorage, html_path: Path):
                                              "compiles": bool(res.ok),
                                              "bounds": getattr(res, "bounds", "") or "",
                                              "errors": errs, "warnings": warns})
+                if path == "/api/selfcheck/run":
+                    # (2026.12.21-1) THE AI EYES AS AN API DOOR: the review
+                    # an AI runs on its own work - asset(s), a folder, or a
+                    # raw source that is not saved anywhere yet. Read-only.
+                    try:
+                        report = run_selfcheck(storage, body)
+                    except Exception as exc:
+                        return self._send_json(
+                            {"ok": False,
+                             "error": f"the self-check could not run: {exc}"}, 400)
+                    report["reportText"] = selfcheck_report_text(report)[:30000]
+                    return self._send_json(report)
+
+                if path == "/api/perf":
+                    # (2026.12.21-1) the recorder's controls: start (a
+                    # windowed capture in seconds, or unlimited), stop
+                    # (persists + answers with the aggregate), status.
+                    rec = _perf_of(storage)
+                    action = str(body.get("action") or "").strip().lower()
+                    if action == "start":
+                        seconds = body.get("seconds")
+                        if seconds is not None:
+                            try:
+                                seconds = int(seconds)
+                            except (TypeError, ValueError):
+                                seconds = None
+                        r = rec.start(seconds=seconds,
+                                      label=str(body.get("label") or ""))
+                        return self._send_json(r, 200 if r.get("ok") else 400)
+                    if action == "stop":
+                        r = rec.stop()
+                        return self._send_json(r, 200 if r.get("ok") else 400)
+                    if action == "clear":
+                        storage.root.joinpath("perf").mkdir(parents=True,
+                                                            exist_ok=True)
+                        for f in storage.root.joinpath("perf").glob("perf_*.json"):
+                            try:
+                                f.unlink()
+                            except Exception:
+                                pass
+                        return self._send_json({"ok": True,
+                                                "status": rec.status()})
+                    return self._send_json({"ok": True, "status": rec.status()})
+
+                if path == "/api/perf/client":
+                    # (2026.12.21-1) the BROWSER's half of a recording:
+                    # machine fingerprint (UA, cores, deviceMemory, GPU),
+                    # stage-open timings, API call timings, fps samples.
+                    rec = _perf_of(storage)
+                    return self._send_json(rec.attach_client(body))
+
                 if path == "/api/llm/run":
                     return self._send_json(storage.run_direct_llm(body.get("prompt", "")))
                 if path == "/api/prompt":

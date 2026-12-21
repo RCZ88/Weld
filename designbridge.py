@@ -138,6 +138,45 @@ class Image:
         with open(path, "wb") as f:
             f.write(self.to_png_bytes())
 
+    # (2026.12.21-1) TWO MORE COMMON IMAGE FORMATS, stdlib-only like the
+    # PNG writer: uncompressed TGA (the game-art classic) and BMP (the
+    # every-tool classic). Textures now export png/jpg/tga/bmp - the
+    # export menu, the export op and the per-track scope mapping all
+    # speak the same list.
+    def to_tga_bytes(self):
+        """Uncompressed 32-bit top-down TGA (origin bit set: row 0 first)."""
+        head = struct.pack("<BBBHHBHHHHBB", 0, 0, 2, 0, 0, 0, 0, 0,
+                           self.w, self.h, 32, 0x28)   # 0x20 top-down | 0x08 alpha
+        body = bytearray()
+        for p in self.px:
+            body += bytes((p[2], p[1], p[0], p[3]))     # B,G,R,A
+        return head + bytes(body) + b"\0\0\0\0\0\0\0\0"
+
+    def save_tga(self, path):
+        with open(path, "wb") as f:
+            f.write(self.to_tga_bytes())
+
+    def to_bmp_bytes(self):
+        """Uncompressed 24-bit BMP (BGRA -> BGR, alpha dropped: the
+        format has none). Bottom-up rows, as the spec demands."""
+        row = bytearray()
+        for p in self.px:
+            row += bytes((p[2], p[1], p[0]))
+        pad = (4 - (self.w * 3) % 4) % 4
+        body = bytearray()
+        for y in range(self.h - 1, -1, -1):
+            body += row[y * self.w * 3:(y + 1) * self.w * 3]
+            body += b"\0" * pad
+        data_off = 54
+        header = struct.pack("<2sIHHI", b"BM", 54 + len(body), 0, 0, data_off)
+        info = struct.pack("<IiiHHIIiiII", 40, self.w, self.h, 1, 24,
+                           0, len(body), 2835, 2835, 0, 0)
+        return header + info + bytes(body)
+
+    def save_bmp(self, path):
+        with open(path, "wb") as f:
+            f.write(self.to_bmp_bytes())
+
 
 # ---------------------------------------------------------------- 3D preview render
 def _normalize(v):
@@ -4862,6 +4901,255 @@ def write_svg(doc, path):
     open(path, "w").write("\n".join(out))
 
 
+# (2026.12.21-1) THE GENERIC MESH WRITERS - more common format types, one
+# convention. Every one takes the SAME shape: a flat triangle list
+# [(a, b, c, rgba)] - the exact list mesh_payload/florabridge/structure-
+# bridge already produce - so every track with triangles (model, prop,
+# structure, flora) exports through the same doors and no track is left
+# out because "its doc looks different". STL/OBJ here are the tris-based
+# twins of the doc-specific writers above; PLY, DAE and USDZ are new.
+def _flat_tris(tris):
+    """[(a,b,c,rgba-or-None)] -> deduped vertices + faces + colours."""
+    verts, faces, cols = [], [], []
+    index = {}
+    for t in tris:
+        tri, rgba = t[:3], (t[3] if len(t) > 3 else None)
+        face = []
+        for v in tri:
+            k = (round(v[0], 5), round(v[1], 5), round(v[2], 5))
+            i = index.get(k)
+            if i is None:
+                i = len(verts)
+                index[k] = i
+                verts.append(v)
+                if rgba and len(rgba) >= 3:
+                    cols.append((int(rgba[0]), int(rgba[1]), int(rgba[2])))
+                else:
+                    cols.append((160, 160, 175))
+            face.append(i)
+        faces.append(tuple(face))
+    return verts, faces, cols
+
+
+def write_tris_stl(tris, path, name="mesh"):
+    """Binary STL from a flat tris list (the tris-based twin of write_stl)."""
+    class _Bag:
+        pass
+    bag = _Bag()
+    bag.tris = [tuple(t[:3]) for t in tris]
+    bag.name = name
+    write_stl(bag, path, binary=True)
+
+
+def write_tris_obj(tris, path, name="mesh"):
+    """OBJ with one object; vertices deduped so importers stay small."""
+    verts, faces, _cols = _flat_tris(tris)
+    with open(path, "w") as f:
+        f.write(f"# DesignBridge {VERSION} - {name}\n")
+        for v in verts:
+            f.write(f"v {v[0]:.5f} {v[1]:.5f} {v[2]:.5f}\n")
+        f.write(f"o {name}\n")
+        for a, b, c in faces:
+            f.write(f"f {a + 1} {b + 1} {c + 1}\n")
+
+
+def write_tris_ply(tris, path, name="mesh"):
+    """Binary little-endian PLY with per-vertex colour (red/green/blue
+    uchar, the convention MeshLab/Blender/assimp all read)."""
+    verts, faces, cols = _flat_tris(tris)
+    with open(path, "wb") as f:
+        head = (f"ply\nformat binary_little_endian 1.0\n"
+                f"comment DesignBridge {VERSION} - {name}\n"
+                f"element vertex {len(verts)}\n"
+                "property float x\nproperty float y\nproperty float z\n"
+                "property uchar red\nproperty uchar green\nproperty uchar blue\n"
+                f"element face {len(faces)}\n"
+                "property list uchar int vertex_indices\n"
+                "end_header\n")
+        f.write(head.encode("ascii"))
+        for v, c in zip(verts, cols):
+            f.write(struct.pack("<3fBBB", v[0], v[1], v[2], c[0], c[1], c[2]))
+        for a, b, c in faces:
+            f.write(struct.pack("<B3i", 3, a, b, c))
+
+
+def write_tris_dae(tris, path, name="mesh"):
+    """Collada 1.4.1: one <geometry>, one <node>, per-colour <material>s
+    (hex-named) so the colours survive the round trip."""
+    verts, faces, cols = _flat_tris(tris)
+    mats = {}
+    for c in cols:
+        mats.setdefault(c, "m" + "".join("%02X" % x for x in c))
+    pos = []
+    for v in verts:
+        pos += [v[0], v[1], v[2]]
+    by_mat = {}
+    for fi, (a, b, c) in enumerate(faces):
+        by_mat.setdefault(cols[a], []).append((a, b, c))
+    out = ['<?xml version="1.0" encoding="UTF-8"?>',
+           '<COLLADA xmlns="http://www.collada.org/2005/11/COLLADASchema" '
+           'version="1.4.1">',
+           '  <asset><contributor><authoring_tool>DesignBridge ' + VERSION
+           + '</authoring_tool></contributor><up_axis>Y_UP</up_axis></asset>',
+           '  <library_materials>']
+    for c, mid in sorted(mats.items()):
+        hexv = "#%02X%02X%02X" % c
+        out += [f'    <material id="{mid}" name="{hexv}">',
+                f'      <instance_effect url="#{mid}_fx"/>',
+                '    </material>']
+    out.append('  </library_materials>')
+    out.append('  <library_effects>')
+    for c, mid in sorted(mats.items()):
+        out += [f'    <effect id="{mid}_fx">',
+                '      <profile_COMMON>',
+                '        <technique sid="common">',
+                '          <lambert>',
+                f'            <diffuse><color>{c[0] / 255:.6f} {c[1] / 255:.6f} '
+                f'{c[2] / 255:.6f} 1</color></diffuse>',
+                '          </lambert>',
+                '        </technique>',
+                '      </profile_COMMON>',
+                '    </effect>']
+    out.append('  </library_effects>')
+    out += ['  <library_geometries>',
+            f'    <geometry id="{name}-geom" name="{name}">',
+            '      <mesh>',
+            '        <source id="%s-positions">' % name,
+            f'          <float_array id="{name}-pos" count="{len(pos)}">'
+            + " ".join(f"{p:.5f}" for p in pos) + "</float_array>",
+            '          <technique_common>',
+            f'            <accessor source="#{name}-pos" count="{len(verts)}" '
+            'stride="3">',
+            '              <param name="X" type="float"/>'
+            '<param name="Y" type="float"/><param name="Z" type="float"/>',
+            '            </accessor>',
+            '          </technique_common>',
+            '        </source>',
+            f'        <vertices id="{name}-vtx"><input semantic="POSITION" '
+            f'source="#{name}-positions"/></vertices>']
+    for c, tri in sorted(by_mat.items()):
+        mid = mats[c]
+        out.append(f'        <triangles material="{mid}" count="{len(tri)}">')
+        out.append('          <input semantic="VERTEX" source="#%s-vtx" offset="0"/>' % name)
+        out.append('          <p>' + " ".join(f"{a} {b} {cc}" for a, b, cc in tri) + '</p>')
+        out.append('        </triangles>')
+    out += ['      </mesh>', '    </geometry>', '  </library_geometries>',
+            '  <library_visual_scenes>',
+            '    <visual_scene id="Scene">',
+            f'      <node id="{name}" name="{name}">',
+            f'        <instance_geometry url="#{name}-geom">',
+            '          <bind_material><technique_common>'
+            + "".join(f'<instance_material symbol="{mid}" target="#{mid}">'
+                      f'</instance_material>' for mid in sorted(mats.values()))
+            + '</technique_common></bind_material>',
+            '        </instance_geometry>', '      </node>',
+            '    </visual_scene>', '  </library_visual_scenes>',
+            '  <scene><instance_visual_scene url="#Scene"/></scene>',
+            '</COLLADA>']
+    open(path, "w", encoding="utf-8").write("\n".join(out))
+
+
+def write_tris_usdz(tris, path, name="mesh"):
+    """USDZ: one ASCII .usda (Mesh with displayColor primvars) STORED in a
+    zip - the spec's uncompressed, usda-first layout, so macOS Quick Look,
+    Blender and every usd tools chain opens it without a converter."""
+    verts, faces, cols = _flat_tris(tris)
+    # USD faceVertexIndices are flattened; counts are all 3
+    counts = [3] * len(faces)
+    idx = []
+    for a, b, c in faces:
+        idx += [a, b, c]
+    mats = []
+    for c in cols:
+        mats.append([round(c[0] / 255, 4), round(c[1] / 255, 4), round(c[2] / 255, 4)])
+    pts = " ".join(f"({v[0]:.5f}, {v[1]:.5f}, {v[2]:.5f})" for v in verts)
+    usda = "\n".join([
+        "#usda 1.0",
+        "(",
+        '    doc = """',
+        f"        Generated by DesignBridge {VERSION} - exported from the Studio.",
+        '    """',
+        ")",
+        "",
+        'def Xform "Root" (',
+        '    kind = "component"',
+        ")",
+        "{",
+        f'    def Mesh "{name}"',
+        "    {",
+        f'        int[] faceVertexCounts = [{", ".join(str(x) for x in counts)}]',
+        f'        int[] faceVertexIndices = [{", ".join(str(x) for x in idx)}]',
+        f'        point3f[] points = [{pts}]',
+        '        color3f[] primvars:displayColor = ['
+        + ", ".join(f"({m[0]}, {m[1]}, {m[2]})" for m in mats) + "] (",
+        '            interpolation = "vertex"',
+        "        )",
+        "        uniform token subdivisionScheme = \"none\"",
+        "    }",
+        "}",
+    ])
+    fname = re.sub(r"[^A-Za-z0-9_.-]+", "_", name) or "asset"
+    import zipfile                                    # stdlib, local: the
+    with zipfile.ZipFile(path, "w", zipfile.ZIP_STORED) as zf:  # spec: stored
+        zf.writestr(f"{fname}.usda", usda)
+
+
+def write_tris_glb(tris, path, name="mesh"):
+    """glTF 2.0 binary with per-vertex colours - the GENERIC tris-based
+    writer for tracks whose doc shape export_glb does not know (flora,
+    structure), so the game-facing format is one writer everywhere."""
+    verts, faces, cols = _flat_tris(tris)
+    pos = bytearray()
+    col = bytearray()
+    for v, c in zip(verts, cols):
+        pos += struct.pack("<3f", v[0], v[1], v[2])
+        col += struct.pack("<4B", c[0], c[1], c[2], 255)
+    idx = bytearray()
+    for a, b, c in faces:
+        idx += struct.pack("<3I", a, b, c)
+    pad4 = lambda b: b + b"\0" * ((4 - len(b) % 4) % 4)
+    blobs = [pad4(bytes(pos)), pad4(bytes(col)), pad4(bytes(idx))]
+    lens = [len(b) for b in blobs]
+    buffer_len = sum(lens)
+    doc = {
+        "asset": {"version": "2.0", "generator": f"DesignBridge {VERSION}"},
+        "scene": 0,
+        "scenes": [{"nodes": [0]}],
+        "nodes": [{"mesh": 0, "name": name}],
+        "meshes": [{"name": name, "primitives": [{
+            "attributes": {"POSITION": 0, "COLOR_0": 1},
+            "indices": 2, "mode": 4,
+            "material": 0}]}],
+        "materials": [{"name": name, "pbrMetallicRoughness": {
+            "baseColorFactor": [0.8, 0.8, 0.8, 1.0],
+            "metallicFactor": 0.0, "roughnessFactor": 0.9},
+            "doubleSided": True}],
+        "accessors": [
+            {"bufferView": 0, "componentType": 5126, "count": len(verts),
+             "type": "VEC3", "min": [min(v[k] for v in verts) for k in range(3)],
+             "max": [max(v[k] for v in verts) for k in range(3)]},
+            {"bufferView": 1, "componentType": 5121, "count": len(verts),
+             "type": "VEC4", "normalized": False},
+            {"bufferView": 2, "componentType": 5125, "count": len(faces) * 3,
+             "type": "SCALAR"}],
+        "bufferViews": [
+            {"buffer": 0, "byteOffset": 0, "byteLength": lens[0]},
+            {"buffer": 0, "byteOffset": lens[0], "byteLength": lens[1]},
+            {"buffer": 0, "byteOffset": lens[0] + lens[1],
+             "byteLength": lens[2], "target": 34963}],
+        "buffers": [{"byteLength": buffer_len}],
+    }
+    js = json.dumps(doc, separators=(",", ":")).encode("utf-8")
+    js += b" " * ((4 - len(js) % 4) % 4)
+    out = bytearray()
+    out += b"glTF" + struct.pack("<II", 2, 12 + 8 + len(js) + 8 + buffer_len)
+    out += struct.pack("<II", len(js), 0x4E4F534A) + js
+    out += struct.pack("<II", buffer_len, 0x004E4942)
+    for b in blobs:
+        out += b
+    open(path, "wb").write(bytes(out))
+
+
 # ---------------------------------------------------------------- grammar doc
 GRAMMAR = """\
 THE LANGUAGE (complete - there is nothing else)
@@ -5231,7 +5519,12 @@ def prompt_model(brief, runnable=False):
   bone <name> [parent=<bone>] [pivot=(x,y,z)]
     box from=(x,y,z) to=(x,y,z) color=#rrggbb
     box ...                                      # a bone can hold several boxes
-  socket <name> bone=<bone> offset=(x,y,z)       # a named tip point: fist, muzzle
+  socket <name> bone=<bone> offset=(x,y,z)       # a named tip point: fist_r,
+                                                # muzzle_tip (the weapon muzzle)
+  CANONICAL BINDINGS: a weapon's muzzle socket is muzzle_tip; a hand-
+  weapon's fire clip is hl_fire. fx banks bind exactly those names
+  (showcase <weapon> socket=muzzle_tip anim=hl_fire); `muzzle` and
+  `fire` do not resolve.
   GEOMETRY POLICY - strata.geometry.v1: BOXES ONLY. cyl, tube, sphere,
   cone, pyramid, wedge, hexagon, ngon, prism and dome are REFUSED by the
   model door (they compile only when an operator explicitly opens a
@@ -5516,6 +5809,12 @@ def prompt_vfx(brief, runnable=False):
     P.append("      #        | ring=<r> | surface=<bone|socket> | mesh=<bone|socket>")
     P.append("      spawn speed=40..80 dir=cone=62|sphere|+Z|-Z|(x,y,z) size=a..b")
     P.append("            life=a..b spin=-540..540 mass=a..b alpha0=0..1")
+    P.append("            opacity=0.85 thickness=2.5   # the plain-words controls:")
+    P.append("            #   opacity = how SOLID every particle draws (0..1; 1 = solid,")
+    P.append("            #             0.2 = a ghost; alpha0's alias). Set on the effect")
+    P.append("            #             header it is the default for every emit.")
+    P.append("            #   thickness = how MEATY (>0): a size multiplier on sprite")
+    P.append("            #             kinds, the width of ribbons/beams/bolts.")
     P.append("      age size=<curve> alpha=<curve> color=<ramp> spin=<curve>")
     P.append("          drag=<curve> gravityScale=<curve> emissive=<curve> width=<curve>")
     P.append("      field gravity=(x,y,z) drag=0.55 wind=(x,y,z)")
@@ -5524,8 +5823,10 @@ def prompt_vfx(brief, runnable=False):
     P.append("            attract at=<socket> strength=n falloff=inv2|lin|exp")
     P.append("            collide surface=ground bounce=0.3..0.5 friction=0.6 [kill=true]")
     P.append("            buoyancy=n")
-    P.append("      render kind=billboard|oriented|velocity|mesh=<key>|ribbon|beam|bolt")
+    P.append("      render kind=billboard|oriented|velocity|mesh|ribbon|beam|bolt")
     P.append("             |flipbook|light|decal|distortion|fog")
+    P.append("             # kind= NEVER chains '=' - a mesh render names its id in")
+    P.append("             # its own separate key: render kind=mesh mesh=slag_chunk")
     P.append("             blend=add|alpha|premul soft=<m> fresnel=0..1 hdr=<n>")
     P.append("             uvscroll=(u,v) flipbook=<cols,rows,fps> tess=<n>")
     P.append("             widthOverLength=<curve> noise=(amp,scale,speed)")
@@ -5542,9 +5843,35 @@ def prompt_vfx(brief, runnable=False):
     P.append("CURVES AND RAMPS (inline literals, usable wherever a curve is)")
     P.append("  curve=(0:1.0@out_back, 0.35:1.4@smooth, 1:0.0@in)")
     P.append("  ramp=(0:#FFE0A8, 0.15:#FF6A1A, 1:#3A3F45)")
-    P.append("  Eases: linear smooth ease_in ease_out ease_in_out back_in back_out")
-    P.append("  back_in_out elastic_in elastic_out step bounce, plus bez(x1,y1,x2,y2).")
+    P.append("  EASES - ONE canonical set, the same one every compile error names:")
+    P.append("    linear smooth step bounce ease_in ease_out ease_in_out back_in")
+    P.append("    back_out elastic_in elastic_out in_out_back, short aliases")
+    P.append("    in out in_out in_back out_back in_elastic out_elastic, plus")
+    P.append("    bez(x1,y1,x2,y2) - e.g. 0:1.2@bez(0.16,1.0,0.3,1.0).")
+    P.append("    There is NO back_in_out - the in/out back is in_out_back.")
     P.append("  An unknown ease is a compile ERROR naming the line - no silent linear.")
+    P.append("")
+    P.append("WHERE A CURVE IS INLINE VS WHERE IT IS A NAMED TRACK")
+    P.append("  INLINE curve=(...)/ramp=(...): stops span the normalized 0..1")
+    P.append("    PARTICLE AGE - age size= alpha= color=<ramp> spin= drag=")
+    P.append("    gravityScale= emissive= width=, and render widthOverLength=.")
+    P.append("  NAMED track: the envelope lives in REAL SECONDS on a declared")
+    P.append("    track, and the statement references its id:")
+    P.append("      emit <shape> rate=<n/s> over=<t0>..<t1> curve=<track-id>")
+    P.append("        (a NAMED track only - an inline curve=(...) on emit is a")
+    P.append("        compile error naming the line; declare track <id> scalar, key")
+    P.append("        t=<s> v=<n> lines, then reference curve=<id>)")
+    P.append("      light color=track:<id> intensity=<n|track:> radius=<n|track:>")
+    P.append("        (a colour track: track <id> color, key t=<s> v=#hex - a")
+    P.append("        scalar track on light color= is a loud warning, not a ramp)")
+    P.append("    track key ease= and per-key v=1.0@<ease> take the same ease set.")
+    P.append("")
+    P.append("UNITS - stated, never guessed: times in SECONDS; distances, radii,")
+    P.append("  cull= and reach in METRES; spawn speed= in m/s; field gravity=")
+    P.append("  in m/s^2. The stage draws 16 voxels per metre and scales every")
+    P.append("  metre up 16x - author in SI, never in voxels. reach in the")
+    P.append("  report is metres: 18 m in under a second means speed= was")
+    P.append("  authored like a mortar shell - tune the number, not the unit.")
     P.append("")
     P.append("THE KINDS (v1 recipes; each is a motion, you tune the numbers)")
     for k, desc in FX_KINDS.items():
@@ -5582,6 +5909,13 @@ def prompt_vfx(brief, runnable=False):
     P.append("     compile verifies it by running the strip twice.")
     P.append(" 10. READ THE TELEMETRY BEFORE YOU ANSWER: predicted peak, quads,")
     P.append("     lights, attack/tail ms, reach vs cull, the 5-frame filmstrip.")
+    P.append(" 11. CANONICAL BINDINGS, BOTH ENDS: a weapon's muzzle socket is")
+    P.append("     ALWAYS muzzle_tip (model side: socket muzzle_tip bone=<barrel>")
+    P.append("     offset=(0,0,-Z)), and a hand-weapon's fire clip is ALWAYS")
+    P.append("     hl_fire. Bind the bank with exactly those - showcase <weapon>")
+    P.append("     socket=muzzle_tip anim=hl_fire. `muzzle`, `muzzle_flash` and")
+    P.append("     plain `fire` do not resolve: the showcase silently stands on")
+    P.append("     the pivot instead of the barrel tip.")
     P.append("")
     P.append("OUTPUT CONTRACT")
     P.append("One fenced block, one complete document, the bank's own name on")
@@ -5653,6 +5987,9 @@ def prompt_sfx(brief, runnable=False):
     P.append("            freq=<hz> [freq2=<hz>] [sweep=exp|lin] [detune=<cents>]")
     P.append("            [unison=<2..8>] [spread=<ms>]")
     P.append("        env a=<s> h=<s> d=<s> s=<0..1> r=<s>   [aCurve|hCurve|dCurve|rCurve=<ease>]")
+    P.append("        # eases: linear smooth step bounce ease_in ease_out ease_in_out")
+    P.append("        # back_in back_out elastic_in elastic_out in_out_back (short:")
+    P.append("        # in out in_out in_back out_back in_elastic out_elastic) + bez(x1,y1,x2,y2)")
     P.append("        filter type=low|high|band|notch cutoff=<hz|track:> q=<v>")
     P.append("        lfo <lid2> wave=... rate=<hz> depth=<v> phase=<deg>")
     P.append("             target=freq|gain|cutoff|pan|pitch")
@@ -6280,6 +6617,23 @@ def preview_any(kind, doc, path, big=10):
         # and returned None - the lazy thumbnail route 404'd and the tree
         # paid a console error per card. structurebridge owns the
         # structure renderer; the banks get the procedural icons.
+        #
+        # (2026.12.21-1) THE FLORA THUMBNAIL. flora has parts, so it fell
+        # through to the prop branch below - whose `p.mesh` does not exist
+        # on a flora part - raised, and was swallowed by the except: every
+        # flora card in the tree was faceless while the stage showed
+        # nothing because of the compile-order bug. florabridge's build()
+        # is the same triangle list the mesh payload carries.
+        if kind == "flora":
+            try:
+                import florabridge as _fb
+                tris = [((a, b, c), col) for (a, b, c, col) in (_fb.build(doc) or [])]
+                if not tris:
+                    return None
+                render_mesh_png(tris, 460, 380).save_png(path)
+                return path
+            except Exception:
+                return None
         if kind == "structure":
             try:
                 import structurebridge as _sb
@@ -6337,6 +6691,10 @@ def export_any(kind, doc, outdir, slug):
             wrote_any = True
         if not wrote_any:
             return made
+        # (2026.12.21-1) TGA + BMP: the two other common image formats,
+        # same albedo bytes, stdlib-only writers on the Image class.
+        alb.save_tga(j(outdir, slug + ".tga")); made.append(j(outdir, slug + ".tga"))
+        alb.save_bmp(j(outdir, slug + ".bmp")); made.append(j(outdir, slug + ".bmp"))
         with open(j(outdir, slug + ".recipe.json"), "w") as f:
             json.dump(recipe_json(doc), f, indent=2)
         made.append(j(outdir, slug + ".recipe.json"))
@@ -6347,12 +6705,53 @@ def export_any(kind, doc, outdir, slug):
         export_obj(doc, j(outdir, slug + ".obj")); made.append(j(outdir, slug + ".obj"))
         export_strata_json(doc, j(outdir, slug + ".boxmodel.json"))
         made.append(j(outdir, slug + ".boxmodel.json"))
+        # (2026.12.21-1) THE NEW COMMON FORMATS: PLY (vertex colours), DAE
+        # (Collada, per-colour materials) and USDZ (ASCII usda, stored zip)
+        # - from the same coloured triangle list the preview renders
+        # (re-paired into the flat (a,b,c,rgba) shape the writers take).
+        ctris = [t + (rgba,) for t, rgba in colored_tris(doc)]
+        if ctris:
+            write_tris_ply(ctris, j(outdir, slug + ".ply"), slug)
+            made.append(j(outdir, slug + ".ply"))
+            write_tris_dae(ctris, j(outdir, slug + ".dae"), slug)
+            made.append(j(outdir, slug + ".dae"))
+            write_tris_usdz(ctris, j(outdir, slug + ".usdz"), slug)
+            made.append(j(outdir, slug + ".usdz"))
         cues = export_cuesheet(doc)
         if cues["clips"]:
             cp = j(outdir, slug + "_cues.json")
             with open(cp, "w") as f:
                 json.dump(cues, f, indent=2)
             made.append(cp)
+        p = preview_any(kind, doc, j(outdir, slug + "_preview.png"))
+        if p: made.append(p)
+    elif kind == "flora":
+        # (2026.12.21-1) FLORA EXPORTS AT ALL. There was no branch: a
+        # flora doc fell into the prop else-below, whose merged(doc) does
+        # not exist on a flora Doc - so a track whose scope format list
+        # PROMISED glb/obj/stl exported NOTHING. florabridge's build() is
+        # the same coloured triangle list the mesh payload and the
+        # thumbnail now render; every generic writer takes it as-is.
+        if getattr(doc, "errors", None):
+            return made
+        try:
+            import florabridge as _fb
+            ftris = _fb.build(doc) or []
+        except Exception:
+            ftris = []
+        if ftris:
+            write_tris_glb(ftris, j(outdir, slug + ".glb"), slug)
+            made.append(j(outdir, slug + ".glb"))
+            write_tris_stl(ftris, j(outdir, slug + ".stl"), slug)
+            made.append(j(outdir, slug + ".stl"))
+            write_tris_obj(ftris, j(outdir, slug + ".obj"), slug)
+            made.append(j(outdir, slug + ".obj"))
+            write_tris_ply(ftris, j(outdir, slug + ".ply"), slug)
+            made.append(j(outdir, slug + ".ply"))
+            write_tris_dae(ftris, j(outdir, slug + ".dae"), slug)
+            made.append(j(outdir, slug + ".dae"))
+            write_tris_usdz(ftris, j(outdir, slug + ".usdz"), slug)
+            made.append(j(outdir, slug + ".usdz"))
         p = preview_any(kind, doc, j(outdir, slug + "_preview.png"))
         if p: made.append(p)
     else:
@@ -6363,6 +6762,16 @@ def export_any(kind, doc, outdir, slug):
             write_stl(m, j(outdir, slug + ".stl")); made.append(j(outdir, slug + ".stl"))
             write_obj(doc, j(outdir, slug + ".obj")); made.append(j(outdir, slug + ".obj"))
             export_mesh_glb(doc, j(outdir, slug + ".glb")); made.append(j(outdir, slug + ".glb"))
+            # (2026.12.21-1) the prop track gets the new common formats
+            # too, from the merged mesh with its default colour (flat
+            # (a,b,c,rgba) shape for the generic writers).
+            ptris = [t + ((150, 160, 175, 255),) for t in m.tris]
+            write_tris_ply(ptris, j(outdir, slug + ".ply"), slug)
+            made.append(j(outdir, slug + ".ply"))
+            write_tris_dae(ptris, j(outdir, slug + ".dae"), slug)
+            made.append(j(outdir, slug + ".dae"))
+            write_tris_usdz(ptris, j(outdir, slug + ".usdz"), slug)
+            made.append(j(outdir, slug + ".usdz"))
         if doc.profiles:
             write_svg(doc, j(outdir, slug + "_profiles.svg")); made.append(j(outdir, slug + "_profiles.svg"))
         p = preview_any(kind, doc, j(outdir, slug + "_preview.png"))

@@ -28,10 +28,16 @@ parse, one report, two channels of errors.
 vfxbank / soundbank documents may carry:
   track <id> [scalar|color|vec] [defaultEase=<ease>]   + key t= v= [ease=]
   effect <id> [loop] [dur] [seed] [budget] [cull] [lod0/1/2]
+          [opacity=0..1] [thickness=n]     header defaults for every emit
     emit <shape> rate=<n/s> over=<t0>..<t1> [curve=<track>]
     emit <shape> count=<n> at=<t>          burst=<n>@<t> [n@t ...]
     spawn speed=40..80 dir=cone=62|sphere|+Z|(x,y,z) size=a..b life=a..b
           spin=-540..540 mass=a..b alpha0=0..1
+          opacity=0..1 thickness=n          (the plain-words controls:
+            opacity = how SOLID every particle draws, alpha0's alias;
+            thickness = how MEATY - a size multiplier, the ribbon/beam/
+            bolt width. Both take a..b ranges; effect-header defaults
+            [opacity=] [thickness=] fill any spawn that does not)
     age size/alpha/color/spin/drag/gravityScale/emissive/width = <curve>
     field gravity=(x,y,z) drag wind | turbulence strength/scale/speed [curl]
           | vortex axis/strength/radius | attract at/strength/falloff
@@ -39,8 +45,10 @@ vfxbank / soundbank documents may carry:
     render kind=billboard|oriented|velocity|mesh|ribbon|beam|bolt|flipbook
            |light|decal|distortion|fog   blend=add|alpha|premul   soft
            fresnel hdr uvscroll flipbook=<c,r,fps> tess widthOverLength
-           noise orient sheet
-    light color|track: intensity|track: radius flicker=<hz,amp> [shadows]
+           noise orient sheet mesh=<id>   # kind= never chains '=' -
+                                        # a mesh render: kind=mesh mesh=<id>
+    light color=<#|track:> intensity=<n|track:> radius=<n|track:>
+           flicker=<hz,amp> [shadows]
     at <t> fire <effect> [at=] [scale=] [seed=]
     on birth|death|collide fire <effect> [inherit=vel|color|size]
   cue <id> [dur] [loop] [gain] [pitch] [variance=p,g,d] [bus] [duck]
@@ -56,8 +64,29 @@ vfxbank / soundbank documents may carry:
 ```
 
 Curve literals `curve=(0:1.0@out_back, ...)` and ramps `ramp=(0:#hex, ...)`;
-the ease vocabulary is `strata.ease/1` plus `bez(x1,y1,x2,y2)`. An unknown
-ease is a compile ERROR naming the line — no silent linear fallback.
+the ease vocabulary is `strata.ease/1` plus `bez(x1,y1,x2,y2)` — ONE
+canonical set in every error, every manual (2026.12.20-10): linear
+smooth step bounce ease_in ease_out ease_in_out back_in back_out
+elastic_in elastic_out in_out_back (short aliases in out in_out in_back
+out_back in_elastic out_elastic) and bez(x1,y1,x2,y2). There is no
+`back_in_out` — the in/out back is `in_out_back`. An unknown ease is a
+compile ERROR naming the line — no silent linear fallback.
+
+Where curves are INLINE vs where they are NAMED tracks (stated,
+2026.12.20-10): an inline `curve=(...)`/`ramp=(...)` spans the
+NORMALIZED 0..1 particle age — `age` size/alpha/color/spin/drag/
+gravityScale/emissive/width and `render widthOverLength`. A NAMED track
+is the REAL-SECONDS envelope: `emit ... curve=<track-id>` (a named track
+only — an inline curve on emit is a compile error naming the line) and
+`light color=/intensity=/radius= track:<id>` (a colour track is
+`track <id> color` + `key t= v=#hex`; a scalar track on `light color=`
+is a loud warning). Track `key ... ease=` and per-key `v=1.0@<ease>`
+take the same canonical ease set.
+
+UNITS (stated, 2026.12.20-10): times in seconds; distances, radii,
+`cull=` and reach in metres; `spawn speed=` in m/s; `field gravity=`
+in m/s². The stage draws 16 voxels per metre (`FX2_M`) — author in SI,
+never in voxels.
 
 ## 3. The static gates (compile-time, before anything runs)
 
@@ -71,7 +100,11 @@ ease is a compile ERROR naming the line — no silent linear fallback.
   dynamic light).
 * **The temporal envelope** — attack (0 → peak emission), sustain,
   tail (last spawn → last death). A heavy (dur ≥ 0.6 s) with attack
-  < 40 ms or tail < 300 ms is flagged `reads light`.
+  < 40 ms or tail < 300 ms is flagged `reads light`. Decals and
+  ground-marks (render kind=decal, or an id saying decal/scorch/
+  ground_mark) are exempt from the attack flag (2026.12.20-10) —
+  appearing instantly is what a burn mark does; the tail flag
+  still applies.
 * **Determinism** — same `seed=` ⇒ identical filmstrip and identical
   predicted peak. The compile RUNS THE STRIP TWICE and compares; a
   mismatch is a SYSTEM error (the evaluator broke, not the document).
@@ -98,6 +131,12 @@ Audio: layer body + texture + transient + tail; always `variance=` on
 anything that repeats; filter sweeps are motion; loudness is relative
 (-12..-6 dBFS regular, 0 dBFS reserved for the one boom); route every
 cue to a bus.
+
+Canonical bindings, both ends (2026.12.20-10): a weapon's muzzle
+socket is `muzzle_tip` and a hand-weapon's fire clip is `hl_fire`;
+the bank binds with exactly those (`showcase <weapon>
+socket=muzzle_tip anim=hl_fire`) — `muzzle`, `muzzle_flash` and `fire`
+do not resolve, and the showcase silently stands on the pivot.
 
 ## 5. Declined (with reasons)
 

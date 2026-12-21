@@ -817,6 +817,64 @@
 
   let _stageRebuildGen = 0;
 
+  /* (2026.12.21-1) THE STAGE MESH CACHE, ETag-revalidated. The mesh
+   * payload of (asset, commit) is immutable EXCEPT for the slot bindings
+   * and bank merges baked into it - a mapping or a bank edit changes the
+   * bytes for the SAME url. The server already answers every mesh with
+   * an ETag (the hash of the exact bytes) and honours If-None-Match
+   * with a 304; its own compile is cached on its library generation, so
+   * a revalidation costs a dict lookup + a hash, not a recompile. So the
+   * client cache stores {payload, etag}: a hit asks ONCE, conditionally -
+   * 304 means reuse the parsed payload (no recompile, no JSON.parse of
+   * 100 KB), a 200 means the bindings really changed and the fresh
+   * payload is parsed and stored. Always correct, never stale, and the
+   * second open of the same asset is a localhost round trip. */
+  const _meshPayloadCache = new Map();
+  const MESH_CACHE_MAX = 24;
+
+  async function fetchMeshPayload(pid, cid) {
+    const key = pid + '/' + cid;
+    const path = `/api/mesh/${encodeURIComponent(pid)}/${encodeURIComponent(cid)}`;
+    const hit = _meshPayloadCache.get(key);
+    if (hit) {
+      try {
+        const res = await fetch(API.BASE + path,
+                                { headers: hit.etag ? { 'If-None-Match': hit.etag } : {} });
+        if (res.status === 304) return hit.payload;      // unchanged
+        if (res.ok) {
+          const etag = res.headers.get('ETag') || '';
+          const payload = await res.json();
+          if (_meshPayloadCache.size >= MESH_CACHE_MAX) _meshPayloadCache.delete(_meshPayloadCache.keys().next().value);
+          _meshPayloadCache.set(key, { payload, etag });
+          return payload;
+        }
+      } catch { /* fall through to the plain fetch below */ }
+    }
+    try {
+      const res = await fetch(API.BASE + path);
+      const text = await res.text();
+      let payload = {};
+      try { payload = text ? JSON.parse(text) : {}; } catch { payload = { error: text }; }
+      const etag = res.headers.get('ETag') || '';
+      if (_meshPayloadCache.size >= MESH_CACHE_MAX) _meshPayloadCache.delete(_meshPayloadCache.keys().next().value);
+      _meshPayloadCache.set(key, { payload, etag });
+      return payload;
+    } catch (err) {
+      return { ok: false, error: err.message };
+    }
+  }
+
+  function meshCacheForget(pid, cid) {
+    if (cid) _meshPayloadCache.delete(pid + '/' + cid);
+    else for (const k of [..._meshPayloadCache.keys()]) if (k.startsWith(pid + '/')) _meshPayloadCache.delete(k);
+  }
+  /* hard invalidation for the doors that write bindings for the same
+   * commit (slotmap pastes, binds, customize) - they know they changed
+   * the library and skip the revalidation round trip entirely. */
+  window.__meshCacheInvalidate = () => _meshPayloadCache.clear();
+  window.__meshCacheForget = meshCacheForget;
+  window.__meshCacheInfo = () => ({ entries: _meshPayloadCache.size });
+
   async function rebuildStage() {
     // (2026.12.16-5) RE-ENTRANCY GUARD. The bank display awaits a second
     // mesh fetch (the example model), so two overlapping rebuilds - an
@@ -852,12 +910,9 @@
 
     // The mesh is fetched whether or not the 3D stage exists — the 2D
     // blueprints and the telemetry panel are driven from the same payload.
-    let payload = null;
-    try {
-      payload = await apiCall(`/api/mesh/${encodeURIComponent(p.id)}/${encodeURIComponent(c.id)}`);
-    } catch (err) {
-      payload = { ok: false, error: err.message };
-    }
+    // (2026.12.21-1) through the stage cache: a revisited revision is a
+    // dict lookup and a JSON.parse the browser already paid for.
+    const payload = await fetchMeshPayload(p.id, c.id);
     if (stale()) { stageBusy(false); return; }   // a newer rebuild owns the stage
     state.mesh = payload;
     // The texture display remembers the payload so the shape picker can

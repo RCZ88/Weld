@@ -315,6 +315,10 @@
         <button id="fx-showcase-next" title="Fire the open bank's next effect now (one click, one effect)"
           class="w-5 h-5 rounded-full bg-white/[0.08] hover:bg-white/20 border border-white/15 flex items-center justify-center tactile-btn">
           <span class="material-symbols-outlined text-[11px] text-zinc-200">skip_next</span>
+        </button>
+        <button id="fx-showcase-tune" title="TUNE - live OPACITY and THICKNESS sliders: drag to preview, copy the lines for your AI"
+          class="w-5 h-5 rounded-full bg-white/[0.08] hover:bg-white/20 border border-white/15 flex items-center justify-center tactile-btn">
+          <span class="material-symbols-outlined text-[11px] text-zinc-200">tune</span>
         </button>`;
       parent.appendChild(el);
       el.querySelector('#fx-showcase-toggle').addEventListener('click', () => {
@@ -326,8 +330,87 @@
       el.querySelector('#fx-showcase-next').addEventListener('click', () => {
         window.__fxShowcase.next();
       });
+      el.querySelector('#fx-showcase-tune').addEventListener('click', (e) => {
+        e.stopPropagation();
+        tunePanel();
+      });
     }
     return el;
+  }
+
+  /* (2026.12.21-1) THE TUNE PANEL - "the ai can play with the opacity and
+   * the thickness" made literal. Two live sliders scale EVERY particle
+   * the showcase fires (FX2.setPreview), each drag re-fires the last
+   * effect so the change is seen, and the COPY button produces the
+   * exact grammar lines so the AI can bake the chosen values into the
+   * bank. Nothing here writes the bank; it previews and it teaches. */
+  function tunePanel() {
+    let el = document.getElementById('fx-tune-panel');
+    if (el) { el.remove(); return; }
+    const chip = chipEl();
+    if (!chip) return;
+    el = document.createElement('div');
+    el.id = 'fx-tune-panel';
+    el.className = 'absolute bottom-16 left-3 z-10 w-64 glass-pod-panel rounded-2xl p-3 flex flex-col gap-2 font-mono pointer-events-auto';
+    el.innerHTML = `
+      <div class="flex items-center gap-1.5">
+        <span class="material-symbols-outlined text-[12px] text-amber-300">tune</span>
+        <span class="text-[9.5px] font-bold text-zinc-100 uppercase tracking-wide">Tune the preview</span>
+        <div class="flex-1"></div>
+        <span id="fx-tune-close" class="material-symbols-outlined text-[13px] text-zinc-500 hover:text-white cursor-pointer">close</span>
+      </div>
+      <label class="flex items-center gap-2 text-[9px] text-zinc-400">
+        <span class="w-14 shrink-0 font-bold text-zinc-300">OPACITY</span>
+        <input id="fx-tune-alpha" type="range" min="0.1" max="2" step="0.05" value="1"
+          class="flex-1 accent-amber-400 h-1"/>
+        <span id="fx-tune-alpha-v" class="w-8 text-right text-amber-200 font-bold">1.00x</span>
+      </label>
+      <label class="flex items-center gap-2 text-[9px] text-zinc-400">
+        <span class="w-14 shrink-0 font-bold text-zinc-300">THICKNESS</span>
+        <input id="fx-tune-size" type="range" min="0.2" max="3" step="0.05" value="1"
+          class="flex-1 accent-amber-400 h-1"/>
+        <span id="fx-tune-size-v" class="w-8 text-right text-amber-200 font-bold">1.00x</span>
+      </label>
+      <div class="text-[8.5px] text-zinc-500 leading-snug">every particle the showcase fires now carries these; the next NEXT re-fires with the new look.</div>
+      <button id="fx-tune-copy" class="px-2 py-1.5 rounded-full bg-emerald-400/15 hover:bg-emerald-400/25 border border-emerald-400/30 text-[9px] font-bold text-emerald-200 tactile-btn">COPY THE LINES FOR YOUR AI</button>
+      <button id="fx-tune-reset" class="px-2 py-1 rounded-full text-[8.5px] text-zinc-500 hover:text-white underline tactile-btn">reset to 1.00x</button>`;
+    chip.parentElement.appendChild(el);
+    const alpha = el.querySelector('#fx-tune-alpha');
+    const size = el.querySelector('#fx-tune-size');
+    const av = el.querySelector('#fx-tune-alpha-v');
+    const sv = el.querySelector('#fx-tune-size-v');
+    const apply = () => {
+      try { FX2.setPreview(+alpha.value, +size.value); } catch {}
+      av.textContent = (+alpha.value).toFixed(2) + 'x';
+      sv.textContent = (+size.value).toFixed(2) + 'x';
+    };
+    alpha.addEventListener('input', () => { apply(); window.__fxShowcase.next(); });
+    size.addEventListener('input', () => { apply(); window.__fxShowcase.next(); });
+    el.querySelector('#fx-tune-close').addEventListener('click', () => el.remove());
+    el.querySelector('#fx-tune-copy').addEventListener('click', async () => {
+      const op = Math.max(0, Math.min(1, +alpha.value));
+      const th = Math.max(0.05, +size.value);
+      const txt = [
+        'To make this bank\'s effects look like the preview you just approved, add to each effect (header or spawn line):',
+        '',
+        `  opacity=${op.toFixed(2)}  thickness=${th.toFixed(2)}`,
+        '',
+        '- opacity (0..1) = how SOLID every particle draws. 1 = solid, 0.2 = a ghost. alpha0= is the same knob.',
+        '- thickness (>0) = how MEATY: a size multiplier on billboard/oriented kinds;',
+        '  ribbons/beams/bolts read it as their width.',
+        '- fade over life with: age alpha=curve=(0:1, 0.6:0.8, 1:0.0)',
+      ].join('\n');
+      try {
+        await copyTextRobust(txt);
+        toast('LINES COPIED', 'Paste them to your AI - opacity and thickness, baked into the bank.', 'ok');
+      } catch (err) { toast('COPY FAILED', err.message, 'err'); }
+    });
+    el.querySelector('#fx-tune-reset').addEventListener('click', () => {
+      alpha.value = 1; size.value = 1; apply();
+      try { FX2.setPreview(1, 1); } catch {}
+      window.__fxShowcase.next();
+    });
+    apply();
   }
 
   function paintChip() {
@@ -339,21 +422,31 @@
     const { fx, sfx } = window.__fxShowcase.counts();
     const m = openBank();
     const own = ownRows().length;
-    if (!fx && !sfx) {
-      label.textContent = 'FX SHOWCASE · no banks yet';
-      label.className = 'text-zinc-400';
-      if (icon) icon.textContent = 'play_arrow';
+    /* (2026.12.20-9) THE CHIP EXISTS ONLY WHILE IT IS USABLE. The
+     * operator's report: a half-transparent "FX SHOWCASE" HUD sat in the
+     * bottom-left corner on every screen - with no banks, or with no bank
+     * open - and its buttons legally did nothing ("why is it there and I
+     * can't even use it"). The consent law is right; the dead HUD is not.
+     * The chip appears only when the open asset IS a bank WITH its own
+     * rows - the one state its two buttons act on. Everything else: gone. */
+    const usable = !!(m && own);
+    el.style.display = usable ? '' : 'none';
+    if (!usable) {
+      // the panel and the live scales only make sense for the open bank;
+      // the moment a model/texture/flora takes the stage they reset, so
+      // a model's own animation fx never inherits the tune values.
+      const panel = document.getElementById('fx-tune-panel');
+      if (panel) panel.remove();
+      try { FX2.setPreview(1, 1); } catch {}
       return;
     }
-    const bankBit = m
-      ? `${(m.bank || '').toUpperCase()} · ${own} fx of its own`
-      : 'no bank open — effects fire on their bank, its transport, or its appointed model\u2019s animation';
+    const bankBit = `${(m.bank || '').toUpperCase()} · ${own} of its own`;
     if (FXSC.on) {
       const last = FXSC.lastFired ? FXSC.lastFired.name : 'starting…';
       label.textContent = `FX SHOWCASE · ROTATING ${last} · ${bankBit}`;
       label.className = 'text-amber-200';
     } else {
-      label.textContent = `FX SHOWCASE · idle · ${bankBit} · ${fx} fx · ${sfx} sfx in the library`;
+      label.textContent = `FX SHOWCASE · ${bankBit} · ${fx} fx · ${sfx} sfx in the library`;
       label.className = 'text-zinc-400';
     }
     if (icon) icon.textContent = FXSC.on ? 'pause' : 'play_arrow';

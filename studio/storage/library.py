@@ -52,7 +52,34 @@ class LibraryMixin:
         effect/cue (serialized by studio.vfx2.spec_json/cue_json), so a
         model's events can fire a v2 bank effect by name and the
         viewport renders the real recipe - not just the v1 defs.
+
+        (2026.12.21-1) MEMOIZED on the library generation: this read
+        re-parses EVERY bank head on EVERY mesh/prompt/scope call, which
+        is O(library) per request. The memo empties on every mutation
+        (the same bump the mesh cache keys on). The returned dict is a
+        fresh top-level copy each call, so a caller that mutates the
+        shape cannot poison the memo; the per-name def dicts are shared
+        read-only, exactly what every existing caller does with them.
         """
+        # (2026.12.21-1, fixed same day) MID-COMPOSITE-WRITE HONESTY. An
+        # intake round journals its per-document writes SUPPRESSED and
+        # files one journal entry at the end - so a bank filed moments
+        # ago does not bump the generation yet, and a model compiling in
+        # the SAME batch would have read this memo and missed it (the
+        # v44 regression: the third document's fx= landed as an error).
+        # While a composite writer is mid-flight the memo is not trusted
+        # and not written: fresh read, correct answer, and the final
+        # journal() bumps the generation for the normal path anyway.
+        mid_write = bool(getattr(self, "_journal_suppress", False))
+        gen = self.library_generation()
+        memo = getattr(self, "_library_banks_memo", None)
+        if memo is None:
+            memo = self._library_banks_memo = {}
+        hit = None if mid_write else memo.get(gen)
+        if hit is not None:
+            return {"fx": dict(hit["fx"]), "sfx": dict(hit["sfx"]),
+                    "fx2": dict(hit["fx2"]), "sfx2": dict(hit["sfx2"]),
+                    "models": list(hit["models"])}
         out = {"fx": {}, "sfx": {}, "fx2": {}, "sfx2": {}, "models": []}
         try:
             boot = self.get_bootstrap_state()
@@ -178,6 +205,12 @@ class LibraryMixin:
                 out["models"].append({"name": proj.get("name") or pid,
                                       "projectId": pid,
                                       "commitId": head.get("id") or ""})
+        if len(memo) > 4:          # a few generations back is plenty; the
+            memo.clear()           # bump already emptied the live caches
+        if not mid_write:
+            memo[gen] = {"fx": dict(out["fx"]), "sfx": dict(out["sfx"]),
+                         "fx2": dict(out["fx2"]), "sfx2": dict(out["sfx2"]),
+                         "models": list(out["models"])}
         return out
 
     def _library_compile_map(self) -> dict:

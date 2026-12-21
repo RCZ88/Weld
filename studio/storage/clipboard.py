@@ -77,6 +77,16 @@ class ClipboardMixin:
         """
         if getattr(self, "_journal_suppress", False):
             return
+        # (2026.12.21-1) every journaled mutation bumps the library
+        # generation, so the mesh/bank caches keyed on it empty exactly
+        # when something real changed. This is the journal door: the
+        # clipboard/compile/intake/projects writers that call journal()
+        # directly are all mutations that can change what a cached mesh
+        # payload would have said.
+        try:
+            self.bump_library_generation()
+        except Exception:
+            pass
         data = self._journal_read()
         # A new action forgets the redo branch, the way every undo stack works.
         cursor = max(0, min(int(data.get("cursor") or 0), len(data["entries"])))
@@ -182,6 +192,9 @@ class ClipboardMixin:
             note = self._apply_op(entry["undo"], undoing=True)
             # (2026.12.17-1) the ledger row follows its journal entry
             self.mark_ledger_undone(entry.get("id"), True)
+            # (2026.12.21-1) undo re-applies real state under suppress,
+            # so journal() did not bump - the caches must still empty.
+            self.bump_library_generation()
         except Exception as exc:
             return {"ok": False, "error": f"Undo failed: {exc}"}
         finally:
@@ -213,6 +226,8 @@ class ClipboardMixin:
             note = self._apply_op(entry["redo"], undoing=False)
             # (2026.12.17-1) the ledger row follows its journal entry
             self.mark_ledger_undone(entry.get("id"), False)
+            # (2026.12.21-1) same as undo: the replay suppressed journal()
+            self.bump_library_generation()
         except Exception as exc:
             return {"ok": False, "error": f"Redo failed: {exc}"}
         finally:

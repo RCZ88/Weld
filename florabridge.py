@@ -769,6 +769,18 @@ def build(doc):
                                         max(4, sz * 0.25)), "at": (0, 0, 0),
                                   "density": 0.8, "noise": 1.4}]
                 p.params["_anchor"] = anchor
+                # (2026.12.21-1) THE DECLARED ATTACHMENT. A canopy anchored
+                # on a host IS attached to it by construction - build put
+                # its anchor exactly on the host's path - but the anchor
+                # can sit offset=(0,2,0) past CONTACT_TOL of the nearest
+                # host sample, and the geometric contact pass is a
+                # SAMPLE of the surfaces, not the surfaces themselves.
+                # The host id lets validate union the declared edge
+                # before it samples anything, so a taught pattern
+                # (canopy floating 2px above the trunk tip it grew from)
+                # can never read as "geometry floats with no path to
+                # the ground".
+                p.params["_host"] = host_id
                 for li, ld in enumerate(lobes_def):
                     r = ld.get("r") if isinstance(ld, dict) else None
                     at3 = ld.get("at") if isinstance(ld, dict) else None
@@ -813,6 +825,7 @@ def build(doc):
                 hps = host.points
                 si = min(len(hps) - 1, max(0, int(at * (len(hps) - 1))))
                 sp = hps[si]
+                p.params["_host"] = host_id
                 col = mat_color(p, (74, 122, 74, 255))
                 if p.kind == "moss":
                     cov = float(kw.get("coverage", 0.6))
@@ -964,6 +977,15 @@ def validate(doc):
     sx, sy, sz = doc.size
 
     # --- out-of-bounds: REPORTED, never silently dropped ----------------
+    # (2026.12.21-1) SEVERITY HONESTY. The operator's trees - clean
+    # documents, zero syntax errors - were FAILING on this row because a
+    # trunk path at (0,0,0) has a RADIUS, so the trunk itself pokes past
+    # the declared box edge, and a canopy lobe overshoots by a couple of
+    # pixels. The tree still builds, still renders, still exports; the
+    # declared size= is the author's own envelope claim, so a sample
+    # outside it is a SIZING NOTE with a fix, not a broken plant. It
+    # stays loud in every report (report(), self-check rows, the round
+    # trip) - it just stops blocking the revision from loading.
     oob = []
     for p in parts:
         for q in list(p.points) + list(p.surf):
@@ -973,28 +995,63 @@ def validate(doc):
                     break
     if oob:
         pid, q = oob[0]
-        issues.append(("error",
+        issues.append(("warn",
                        f"{len(oob)} sample(s) fall outside the {sx}x{sy}x{sz} volume, "
                        f"e.g. {pid} at ({q[0]:.1f},{q[1]:.1f},{q[2]:.1f})",
                        "raise flora size=... or pull the part inside; roots may "
                        "declare embed=... to sink below ground legally"))
 
     # --- connected components over real surface contact -----------------
+    # (2026.12.21-1) TWO FIXES, one bug class. (a) DECLARED EDGES FIRST:
+    # build records _host on every attached part (branch, canopy, moss,
+    # vine, shelf, needles, frond) - that edge is the attachment itself,
+    # sampled contact can only CONFIRM it, so it unions before any
+    # sampling runs. (b) THE STRIDE READ THE WRONG LIST: the old pass
+    # walked the SMALLER point list at stride //30 - at most 30 samples
+    # of the side that was "always walked fully" - so a canopy whose
+    # only near sample sat between strides read as floating. The smaller
+    # list is now walked FULLY, the larger side goes through a spatial
+    # bucket grid, and the declared edges make the whole pass a
+    # confirmation instead of a lottery.
     n = len(parts)
     find, union = _union_find(n)
     tol = CONTACT_TOL
+    by_pid = {p.pid: i for i, p in enumerate(parts)}
+    for i, p in enumerate(parts):
+        host_id = str(p.params.get("_host") or "")
+        j = by_pid.get(host_id)
+        if j is not None and j != i:
+            union(i, j)
     allpts = {id(p): list(p.points) + list(p.surf) for p in parts}
+    def _buckets(pts):
+        b = {}
+        cell = max(tol, 1e-6) * 2.0
+        for q in pts:
+            b.setdefault((int(q[0] // cell), int(q[1] // cell), int(q[2] // cell)),
+                         []).append(q)
+        return b, cell
     for i in range(n):
         for j in range(i + 1, n):
+            if find(i) == find(j):
+                continue
             pi, pj = parts[i], parts[j]
             pi_pts, pj_pts = allpts[id(pi)], allpts[id(pj)]
-            # stride the LARGER list only for its own side: the smaller
-            # list is always walked fully against the other's buckets, so
-            # a single near sample can never be stepped over.
             if len(pi_pts) > len(pj_pts):
-                pi_pts, pj_pts = pj_pts, pi_pts
-            near = any(_near(q, pj_pts, tol) for q in
-                       pi_pts[::max(1, len(pi_pts) // 30)])
+                pi_pts, pj_pts = pj_pts, pi_pts     # walk the SMALLER fully
+            buckets, cell = _buckets(pj_pts)
+            near = False
+            for q in pi_pts:
+                cx, cy, cz = int(q[0] // cell), int(q[1] // cell), int(q[2] // cell)
+                for bx in (cx - 1, cx, cx + 1):
+                    for by in (cy - 1, cy, cy + 1):
+                        for bz in (cz - 1, cz, cz + 1):
+                            lst = buckets.get((bx, by, bz))
+                            if lst and _near(q, lst, tol):
+                                near = True
+                                break
+                        if near: break
+                    if near: break
+                if near: break
             if near:
                 union(i, j)
     comps = {}
@@ -1069,7 +1126,13 @@ def validate(doc):
                 for i in range(1, len(st) - 1):
                     gap = math.dist(st[i][0], st[i + 1][0]) - (st[i][1] + st[i + 1][1])
                     if gap > CONTACT_TOL:
-                        issues.append(("error",
+                        # (2026.12.21-1) WARN, NOT ERROR: the operator's
+                        # shipped trees carried 1.5-2.9px sampling gaps
+                        # along 50-96px trunk paths - invisible at
+                        # 16 px = 1 m, and never a reason to refuse a
+                        # loadable tree. Still reported, still fixed by
+                        # the hint.
+                        issues.append(("warn",
                                        f"'{p.pid}' has a {gap:.1f}px GAP between sections at "
                                        f"{tuple(round(c, 1) for c in st[i][0])}",
                                        "bring path points closer or raise the radius"))

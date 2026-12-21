@@ -582,6 +582,7 @@
         method: 'POST', body: JSON.stringify({ batch: true, text }),
       }));
       if (!r.ok) { toast('MAPPING REFUSED', r.error || 'See the preview in the mapping door.', 'err'); return; }
+      if (window.__meshCacheInvalidate) window.__meshCacheInvalidate(); // (2026.12.21-1) same-commit payloads just changed
       await loadTextureList();
       // (2026.12.16-6) The slots payload rides along BEFORE the repaint:
       // the card's effective bindings + sources must reflect what just

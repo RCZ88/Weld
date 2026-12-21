@@ -138,6 +138,45 @@ class Image:
         with open(path, "wb") as f:
             f.write(self.to_png_bytes())
 
+    # (2026.12.21-1) TWO MORE COMMON IMAGE FORMATS, stdlib-only like the
+    # PNG writer: uncompressed TGA (the game-art classic) and BMP (the
+    # every-tool classic). Textures now export png/jpg/tga/bmp - the
+    # export menu, the export op and the per-track scope mapping all
+    # speak the same list.
+    def to_tga_bytes(self):
+        """Uncompressed 32-bit top-down TGA (origin bit set: row 0 first)."""
+        head = struct.pack("<BBBHHBHHHHBB", 0, 0, 2, 0, 0, 0, 0, 0,
+                           self.w, self.h, 32, 0x28)   # 0x20 top-down | 0x08 alpha
+        body = bytearray()
+        for p in self.px:
+            body += bytes((p[2], p[1], p[0], p[3]))     # B,G,R,A
+        return head + bytes(body) + b"\0\0\0\0\0\0\0\0"
+
+    def save_tga(self, path):
+        with open(path, "wb") as f:
+            f.write(self.to_tga_bytes())
+
+    def to_bmp_bytes(self):
+        """Uncompressed 24-bit BMP (BGRA -> BGR, alpha dropped: the
+        format has none). Bottom-up rows, as the spec demands."""
+        row = bytearray()
+        for p in self.px:
+            row += bytes((p[2], p[1], p[0]))
+        pad = (4 - (self.w * 3) % 4) % 4
+        body = bytearray()
+        for y in range(self.h - 1, -1, -1):
+            body += row[y * self.w * 3:(y + 1) * self.w * 3]
+            body += b"\0" * pad
+        data_off = 54
+        header = struct.pack("<2sIHHI", b"BM", 54 + len(body), 0, 0, data_off)
+        info = struct.pack("<IiiHHIIiiII", 40, self.w, self.h, 1, 24,
+                           0, len(body), 2835, 2835, 0, 0)
+        return header + info + bytes(body)
+
+    def save_bmp(self, path):
+        with open(path, "wb") as f:
+            f.write(self.to_bmp_bytes())
+
 
 # ---------------------------------------------------------------- 3D preview render
 def _normalize(v):
@@ -255,8 +294,61 @@ def _fbm(x, y, seed, scale, octaves=3):
     return v / tot
 
 
+# (2026.12.16-6) TOROIDAL / PERIODIC NOISE. The plain lattice samples at
+# absolute coordinates, so pixel x=15 and pixel x=0 see unrelated lattice
+# points - a tile made of it shows a hard grid seam where the edges meet.
+# wrap=true resamples on a lattice whose period divides the tile: each
+# octave uses M = round(N / cell) cells across, lattice indices wrap mod
+# M, and pixel N lands exactly on lattice point 0 again - seamless
+# edge-to-edge tiling for organic surfaces (chitin, bark, moss, concrete).
+def _vnoise_mod(x, y, seed, M, N):
+    """Value noise on a lattice that repeats every M cells across an N-wide
+    tile - the torus. M >= 1; M == 1 is a flat constant (legal, useless)."""
+    fx, fy = x * M / N, y * M / N
+    ix, iy = math.floor(fx), math.floor(fy)
+    tx, ty = fx - ix, fy - iy
+    sx, sy = tx * tx * (3 - 2 * tx), ty * ty * (3 - 2 * ty)
+    def g(cx, cy): return _hash01(cx % M, cy % M, seed)
+    x0, y0 = ix % M, iy % M
+    x1, y1 = (x0 + 1) % M, (y0 + 1) % M
+    a = g(x0, y0) + sx * (g(x1, y0) - g(x0, y0))
+    b = g(x0, y1) + sx * (g(x1, y1) - g(x0, y1))
+    return a + sy * (b - a)
+
+
+def _fbm_wrap(x, y, seed, scale, octaves, N):
+    """_fbm's toroidal twin: every octave's lattice wraps at the tile edge,
+    so the noise tiles perfectly. The per-octave cell count is rounded to
+    an integer number of cells across (a fractional count cannot wrap)."""
+    v, amp, tot, sc = 0.0, 1.0, 0.0, float(scale)
+    for o in range(octaves):
+        M = max(1, int(round(N / sc)))
+        v += amp * _vnoise_mod(x, y, seed + o * 37, M, N)
+        tot += amp; amp *= 0.5; sc *= 0.5
+    return v / tot
+
+
 TEXTURE_LAYERS = ("fill", "noise", "gradient", "brick", "planks", "checker",
-                  "scatter", "veins", "bevel", "outline", "dither", "border", "stripes")
+                  "scatter", "veins", "bevel", "outline", "dither", "border", "stripes",
+                  # (2026.12.15-4) THE SPATIAL LAYERS - exact placement, not
+                  # chance. The operator's round: "the AI has no control over
+                  # where the colour changes are." These put every boundary
+                  # where the author SAYS it is.
+                  "band", "spot", "rect", "px", "ramp")
+
+# (2026.12.15-4) Face sections. A texture may declare separate tile stacks
+# for the faces of a block: up, down, and side (the four lateral faces
+# share one tile). `face all` or layers before any face line are the base
+# stack - exactly the texture every earlier document is. A faces document
+# exports one PNG + material per declared face, and the studio binds them
+# per face in the viewport. Strictly additive: a document with no `face`
+# line compiles and exports byte-identically to before.
+FACE_ALIASES = {"up": "up", "top": "up",
+                "down": "down", "bottom": "down",
+                "side": "side", "lateral": "side", "north": "side",
+                "south": "side", "east": "side", "west": "side",
+                "all": "all"}
+FACE_ORDER = ("up", "side", "down")
 
 
 class TexLayer:
@@ -267,6 +359,7 @@ class TexLayer:
 class TexDoc:
     def __init__(self):
         self.name, self.size, self.layers = "texture", 16, []
+        self.faces = {}            # canonical face -> [TexLayer] (2026.12.15-4)
         self.diags, self.repairs = [], []
         self.metallic, self.roughness = 0.0, 0.8     # defaults for the material map
 
@@ -280,19 +373,81 @@ class TexDoc:
     def errors(self): return [d for d in self.diags if d[0] == "error"]
 
 
-def paint(doc):
-    """Run the layer stack into an albedo Image."""
+def _only_keep(a, N):
+    """(2026.12.15-4) The `only=` region modifier, as a pixel predicate.
+
+    Regions: top:R  bottom:R  left:C  right:C  y=a..b  x=a..b (all in
+    pixels, inclusive). Returns a callable(x, y) -> bool, or None when the
+    layer carries no `only=`. Validation is loud and happens at PARSE time
+    (a typo must never silently widen to the whole tile); this re-derivation
+    is for validated documents only and is total.
+    """
+    spec = a.get("only")
+    if spec is None:
+        return None
+    s = str(spec).strip().lower()
+    import re as _re
+    m = _re.match(r"^(top|bottom|left|right):(\d+)$", s)
+    if m:
+        n = int(m.group(2))
+        which = m.group(1)
+        if which == "top":    return lambda x, y: y < n
+        if which == "bottom": return lambda x, y: y >= N - n
+        if which == "left":   return lambda x, y: x < n
+        return lambda x, y: x >= N - n
+    m = _re.match(r"^([xy]):(-?\d+)\.\.(-?\d+)$", s)
+    if m:
+        axis, a0, b0 = m.group(1), int(m.group(2)), int(m.group(3))
+        if axis == "y": return lambda x, y: a0 <= y <= b0
+        return lambda x, y: a0 <= x <= b0
+    return lambda x, y: False       # unparseable - parse already errored
+
+
+def _run_layers(img, layers, doc, seedbase):
+    """Run one layer stack into an Image (2026.12.15-4: shared by the base
+    stack and every face stack; the per-layer math is unchanged for the
+    layers that existed before this round).
+
+    (2026.12.16-6) THE PBR MASKS RIDE ALONG. A spatial layer that carries
+    metallic=/roughness=/emissive= paints its values into parallel mask
+    images, created lazily and initialised to the document's header
+    defaults; material_map() reads them per pixel instead of the flat
+    scalars, and the emissive mask becomes _emissive.png on export. The
+    masks are returned THROUGH THE DOC (doc._pbr) so every existing call
+    site - paint, paint_face, the exporter, the self-check - keeps its
+    signature."""
     N = doc.size
-    img = Image(N, N, (0, 0, 0, 0))
-    seedbase = int(_hash01(doc.name) * 1e6)
-    palette = set()
+    pbr = None
+    emi_any = [False]
 
-    def note_palette(im):
-        pass
+    def ensure_pbr():
+        nonlocal pbr
+        if pbr is None:
+            pbr = {
+                "met": Image(N, N, (int(max(0, min(1, doc.metallic)) * 255),) * 3 + (255,)),
+                "rgh": Image(N, N, (int(max(0, min(1, doc.roughness)) * 255),) * 3 + (255,)),
+                "emi": Image(N, N, (0, 0, 0, 255)),
+            }
+        return pbr
 
-    for layer in doc.layers:
+    def paint_pbr(x, y, a):
+        """One pixel of the per-layer PBR overrides (only the ones the
+        layer actually declares - unmentioned channels keep the base)."""
+        if "metallic" in a:
+            ensure_pbr()["met"].put(x, y, (int(a["metallic"] * 255),) * 3 + (255,), blend=False)
+        if "roughness" in a:
+            ensure_pbr()["rgh"].put(x, y, (int(a["roughness"] * 255),) * 3 + (255,), blend=False)
+        if "emissive" in a:
+            ensure_pbr()["emi"].put(x, y, (int(a["emissive"] * 255),) * 3 + (255,), blend=False)
+            emi_any[0] = True
+
+    def layer_has_pbr(a):
+        return ("metallic" in a or "roughness" in a or "emissive" in a)
+
+    for layer in layers:
         k, a = layer.kind, layer.args
         seed = seedbase + int(a.get("seed", 0))
+        keep = _only_keep(a, N)
         if k == "fill":
             img.fill(parse_color(a.get("color", "#808080")))
         elif k == "noise":
@@ -300,9 +455,13 @@ def paint(doc):
             hi = parse_color(a.get("light", a.get("b", "#ffffff40")))
             scale = float(a.get("scale", 4)); oct = int(a.get("octaves", 3))
             amt = float(a.get("amount", a.get("contrast", 0.5)))
+            wrap = str(a.get("wrap", "")).lower() in ("true", "1", "yes", "on")
             for y in range(N):
                 for x in range(N):
-                    t = _fbm(x, y, seed, max(1.0, scale), oct)
+                    if keep and not keep(x, y):
+                        continue
+                    t = (_fbm_wrap(x, y, seed, max(1.0, scale), oct, N) if wrap
+                         else _fbm(x, y, seed, max(1.0, scale), oct))
                     t = 0.5 + (t - 0.5) * amt * 2
                     c = mix(lo, hi, max(0.0, min(1.0, t)))
                     img.put(x, y, c)
@@ -351,6 +510,8 @@ def paint(doc):
             amt = float(a.get("amount", 0.2)); sz = int(a.get("size", 1))
             for y in range(N):
                 for x in range(N):
+                    if keep and not keep(x, y):
+                        continue
                     if _hash01(x, y, seed) < amt:
                         for dy in range(sz):
                             for dx in range(sz):
@@ -358,15 +519,21 @@ def paint(doc):
         elif k == "veins":
             col = parse_color(a.get("color", "#d0a030"))
             scale = float(a.get("scale", 5)); thr = float(a.get("amount", 0.12))
+            wrap = str(a.get("wrap", "")).lower() in ("true", "1", "yes", "on")
             for y in range(N):
                 for x in range(N):
-                    n = _fbm(x, y, seed, scale, 2)
+                    if keep and not keep(x, y):
+                        continue
+                    n = (_fbm_wrap(x, y, seed, scale, 2, N) if wrap
+                         else _fbm(x, y, seed, scale, 2))
                     if abs(n - 0.5) < thr:
                         img.put(x, y, col)
         elif k == "dither":
             col = parse_color(a.get("color", "#00000040")); amt = float(a.get("amount", 0.5))
             for y in range(N):
                 for x in range(N):
+                    if keep and not keep(x, y):
+                        continue
                     if (x + y) % 2 == 0 and _hash01(x, y, seed) < amt:
                         img.put(x, y, col)
         elif k == "bevel":
@@ -382,16 +549,153 @@ def paint(doc):
                 for x in range(N):
                     img.put(x, i, col); img.put(x, N - 1 - i, col)
                     img.put(i, x, col); img.put(N - 1 - i, x, col)
+        # ---- (2026.12.15-4) THE SPATIAL LAYERS --------------------------
+        # Every boundary is where the author said it is. All ranges were
+        # validated loudly at parse time; paint trusts them here.
+        elif k == "band":
+            col = parse_color(a.get("color", "#ffffff"))
+            edge = str(a.get("edge", "crisp")).lower()
+            amp = max(0, min(8, int(a.get("amp", 1) or 1)))
+            rng = a.get("x") if "x" in a else a.get("y")
+            vertical = "x" in a
+            a0, b0 = rng
+            for c in range(N):
+                # Displace only the FAR edge (b0): the near edge is usually
+                # the rim of the tile. jagged = whole-pixel steps; soft =
+                # one 50/50 row at the boundary.
+                if edge == "jagged":
+                    d = int(round((_hash01(c, 31, seed) * 2 - 1) * amp))
+                else:
+                    d = 0
+                hi = b0 + d
+                pbr_on = layer_has_pbr(a)
+                for i in range(a0, hi + 1):
+                    if i < 0 or i >= N:
+                        continue
+                    x, y = (i, c) if vertical else (c, i)
+                    if edge == "soft" and i == hi and i != a0:
+                        prev = img.get(x, y)
+                        img.put(x, y, mix(prev, col, 0.5))
+                    else:
+                        img.put(x, y, col)
+                    if pbr_on:
+                        paint_pbr(x, y, a)
+        elif k == "spot":
+            col = parse_color(a.get("color", "#ffffff"))
+            cx, cy = a.get("at")
+            r = float(a.get("r", 1) or 1)
+            soft = str(a.get("edge", "crisp")).lower() == "soft"
+            r2 = r * r
+            pbr_on = layer_has_pbr(a)
+            for y in range(N):
+                for x in range(N):
+                    d2 = (x - cx) ** 2 + (y - cy) ** 2
+                    if d2 <= r2:
+                        img.put(x, y, col)
+                        if pbr_on:
+                            paint_pbr(x, y, a)
+                    elif soft and d2 <= (r + 1.0) ** 2:
+                        # one-pixel falloff ring at 50/50
+                        prev = img.get(x, y)
+                        img.put(x, y, mix(prev, col, 0.5))
+        elif k == "rect":
+            col = parse_color(a.get("color", "#ffffff"))
+            x0, y0 = a.get("x"), a.get("y")
+            w, h = a.get("w"), a.get("h")
+            pbr_on = layer_has_pbr(a)
+            for y in range(y0, y0 + h):
+                for x in range(x0, x0 + w):
+                    img.put(x, y, col)
+                    if pbr_on:
+                        paint_pbr(x, y, a)
+        elif k == "px":
+            col = parse_color(a.get("color", "#ffffff"))
+            x0, y0 = a.get("at")
+            img.put(x0, y0, col)
+            if layer_has_pbr(a):
+                paint_pbr(x0, y0, a)
+        elif k == "ramp":
+            stops = a.get("_stops")
+            d = str(a.get("dir", "v")).lower()
+            for y in range(N):
+                for x in range(N):
+                    if d == "h":
+                        t = x / (N - 1)
+                    elif d == "d":
+                        t = (x / (N - 1) + y / (N - 1)) / 2.0
+                    else:
+                        t = y / (N - 1)
+                    if t <= stops[0][0]:
+                        c = stops[0][1]
+                    elif t >= stops[-1][0]:
+                        c = stops[-1][1]
+                    else:
+                        for si in range(len(stops) - 1):
+                            p0, c0s = stops[si]
+                            p1, c1s = stops[si + 1]
+                            if p0 <= t <= p1:
+                                u = 0.0 if p1 == p0 else (t - p0) / (p1 - p0)
+                                c = mix(c0s, c1s, u)
+                                break
+                    img.put(x, y, c)
+        elif k == "grid":
+            # (2026.12.16-6) THE ASCII GRID - one character per pixel, the
+            # legend names the colours. A space means "leave the pixel
+            # alone" so grids compose over whatever is beneath them.
+            legend = a.get("legend") or {}
+            rows = a.get("rows") or []
+            pbr_on = layer_has_pbr(a)
+            for y, row in enumerate(rows):
+                if y >= N:
+                    break
+                for x, ch in enumerate(row):
+                    if x >= N or ch == " " or ch not in legend:
+                        continue
+                    img.put(x, y, parse_color(legend[ch]))
+                    if pbr_on:
+                        paint_pbr(x, y, a)
+    # Hand the masks (if any) to the caller through the doc: material_map
+    # and the exporter read doc._pbr, and paint_face overwrites it so a
+    # face's material map sees THAT face's masks.
+    doc._pbr = pbr
+    doc._emi_any = emi_any[0]
     return img
+
+
+def paint(doc):
+    """Run the base layer stack into an albedo Image (2026.12.15-4: the
+    shared engine; a faceless document is exactly the texture it always was)."""
+    N = doc.size
+    img = Image(N, N, (0, 0, 0, 0))
+    seedbase = int(_hash01(doc.name) * 1e6)
+    return _run_layers(img, doc.layers, doc, seedbase)
+
+
+def paint_face(doc, face):
+    """(2026.12.15-4) Run ONE face's stack into its own tile. A face stack
+    is independent - it does not inherit the base stack; an author who
+    wants the same base everywhere writes the base lines in each face."""
+    N = doc.size
+    img = Image(N, N, (0, 0, 0, 0))
+    seedbase = int(_hash01(doc.name) * 1e6) + 977 * (FACE_ORDER.index(face) + 1) if face in FACE_ORDER else int(_hash01(doc.name) * 1e6)
+    return _run_layers(img, doc.faces.get(face) or [], doc, seedbase)
 
 
 def material_map(doc, albedo):
     """Build the RG=normal, B=metallic, A=roughness tile from a height estimate
-    (luminance as a cheap heightfield) plus the declared metallic/roughness."""
+    (luminance as a cheap heightfield) plus the declared metallic/roughness.
+
+    (2026.12.16-6) PER-PIXEL PBR: when the paint run left masks on the doc
+    (doc._pbr, set by _run_layers for spatial layers carrying metallic=/
+    roughness=), those override the header scalars per pixel - matte iron
+    with polished brass rivets in one tile. The masks travel through the
+    doc because paint()/paint_face() set them right before this is called,
+    so every existing call site keeps its signature."""
     N = doc.size
     mat = Image(N, N, (128, 128, 0, 0))
     met = int(max(0, min(255, doc.metallic * 255)))
     rgh = int(max(0, min(255, doc.roughness * 255)))
+    pbr = getattr(doc, "_pbr", None)
 
     def lum(x, y):
         c = albedo.get(x % N, y % N)
@@ -404,8 +708,24 @@ def material_map(doc, albedo):
             L = math.sqrt(nx * nx + ny * ny + nz * nz) or 1.0
             r = int((nx / L * 0.5 + 0.5) * 255)
             g = int((ny / L * 0.5 + 0.5) * 255)
-            mat.put(x, y, (r, g, met, rgh), blend=False)
+            m, rg = met, rgh
+            if pbr is not None:
+                m = pbr["met"].get(x, y)[0]
+                rg = pbr["rgh"].get(x, y)[0]
+            mat.put(x, y, (r, g, m, rg), blend=False)
     return mat
+
+
+def emissive_map(doc):
+    """(2026.12.16-6) The emissive mask as a greyscale tile, or None when
+    nothing in the document glows. Exported as <name>_emissive.png - the
+    channel the material map has no room for (RG=normal, B=metallic,
+    A=roughness), so glowing filaments get their own file and the engine
+    adds it on top of the albedo."""
+    pbr = getattr(doc, "_pbr", None)
+    if pbr is None or not getattr(doc, "_emi_any", False):
+        return None
+    return pbr["emi"]
 
 
 def palette_of(img):
@@ -418,11 +738,21 @@ def palette_of(img):
 
 
 def recipe_json(doc):
-    return {
+    out = {
         "name": doc.name, "size": doc.size,
         "metallic": doc.metallic, "roughness": doc.roughness,
-        "layers": [{"kind": l.kind, **{k: v for k, v in l.args.items()}} for l in doc.layers],
+        "layers": [{"kind": l.kind, **{k: v for k, v in l.args.items()
+                                     if not k.startswith("_")}}
+                   for l in doc.layers],
     }
+    # (2026.12.15-4) Face stacks ride as their own top-level map - strictly
+    # additive; a faceless recipe is exactly the JSON it always was.
+    if doc.faces:
+        out["faces"] = {f: [{"kind": l.kind, **{k: v for k, v in l.args.items()
+                                              if not k.startswith("_")}}
+                             for l in ls]
+                        for f, ls in doc.faces.items()}
+    return out
 
 
 # ---------------------------------------------------------------- texture parse
@@ -486,8 +816,151 @@ def _suggest(word, opts):
                 cur.append(min(prev[j + 1] + 1, cur[j] + 1, prev[j] + (ca != cb)))
             prev = cur
         return prev[-1]
-    best = min(opts, key=lambda o: lev(word.lower(), o.lower()))
-    return best if lev(word.lower(), best.lower()) <= 2 else None
+    # (2026.12.16-5) A key with no bone at all used to land here as None
+    # and crash the compiler with AttributeError - an honest diagnostic is
+    # worth more than a stack trace.
+    word = str(word or "").strip().lower()
+    if not word or not opts:
+        return None
+    best = min(opts, key=lambda o: lev(word, o.lower()))
+    return best if lev(word, best.lower()) <= 2 else None
+
+
+# (2026.12.16-6) The layers that may carry per-pixel PBR overrides. The
+# header's metallic=/roughness= stay global defaults; these layers can
+# shine their own values into exactly the pixels they paint, so matte
+# iron and polished brass and glowing filaments coexist in one tile.
+_PBR_LAYERS = ("rect", "spot", "band", "px", "grid")
+
+
+def _v_texture_layer(doc, ln, kind, kw):
+    """(2026.12.15-4) Loud validation for the spatial layers and the only=
+    modifier. A typo is an error with the fix in the message - never a
+    silently widened region (rule: silent approximation is a bug).
+    (2026.12.16-6) Also validates wrap= (noise/veins only) and the
+    per-layer PBR overrides (rect/spot/band/px/grid)."""
+    N = doc.size
+    if "wrap" in kw and kind not in ("noise", "veins"):
+        doc.err(ln, f"'{kind}' does not take wrap=",
+                "wrap=true works on noise and veins (seamless tiling)", "WRAP")
+    if kind in _PBR_LAYERS:
+        for pk in ("metallic", "roughness", "emissive"):
+            if pk in kw:
+                try:
+                    v = float(kw[pk])
+                    if not 0.0 <= v <= 1.0:
+                        raise ValueError
+                    kw[pk] = v
+                except (TypeError, ValueError):
+                    doc.err(ln, f"{kind} {pk}={kw[pk]!s} is not 0..1",
+                            f"{pk}=0.6", "PBR")
+    if "only" in kw:
+        if kind not in ("noise", "scatter", "veins", "dither"):
+            doc.err(ln, f"'{kind}' does not take only=",
+                    "only= works on noise, scatter, veins and dither", "ONLY")
+        else:
+            s = str(kw["only"]).strip().lower()
+            if not (_re_only_top.match(s) or _re_only_axis.match(s)):
+                doc.err(ln, f"only={kw['only']!s} is not a region",
+                        "only=top:3 | bottom:4 | left:2 | right:6 | y=4..15 | x=2..8",
+                        "ONLY")
+    if kind == "band":
+        key = "x" if "x" in kw else ("y" if "y" in kw else None)
+        if not key:
+            doc.err(ln, "band needs y=a..b, or x=a..b for a vertical band",
+                    "band y=0..3 color=#5FA83B edge=jagged amp=1", "BAND")
+        else:
+            m = _re_range.match(str(kw[key]).strip())
+            ok = bool(m)
+            a0 = b0 = 0
+            if ok:
+                a0, b0 = int(m.group(1)), int(m.group(2))
+                ok = 0 <= a0 <= b0 <= N - 1
+            if ok:
+                kw[key] = (a0, b0)
+            else:
+                doc.err(ln, f"band {key}={kw[key]!s} is not a pixel range inside 0..{N - 1}",
+                        f"band {key}=0..{N - 2} color=#hex", "BAND")
+        edge = str(kw.get("edge", "crisp")).lower()
+        if edge not in ("crisp", "jagged", "soft"):
+            doc.err(ln, f"edge={kw.get('edge')!s} must be crisp, jagged or soft",
+                    "edge=jagged amp=1", "BAND")
+        try:
+            amp = int(kw.get("amp", 1))
+            if not 0 <= amp <= 8:
+                raise ValueError
+            kw["amp"] = amp
+        except (TypeError, ValueError):
+            doc.err(ln, "band amp must be an integer 0..8",
+                    "edge=jagged amp=1", "BAND")
+    elif kind == "spot":
+        t = _tuple(kw.get("at"))
+        if t is None or len(t) != 2 or not (0 <= t[0] <= N - 1 and 0 <= t[1] <= N - 1):
+            doc.err(ln, "spot needs at=(x,y) inside the tile",
+                    f"spot at=({N // 2},{N // 2}) r=2 color=#hex", "SPOT")
+        else:
+            kw["at"] = (float(t[0]), float(t[1]))
+        try:
+            r = float(kw.get("r", 1))
+            if not 0.5 <= r <= N:
+                raise ValueError
+            kw["r"] = r
+        except (TypeError, ValueError):
+            doc.err(ln, "spot r must be 0.5..N pixels",
+                    "spot at=(8,8) r=2.5 color=#hex", "SPOT")
+        edge = str(kw.get("edge", "crisp")).lower()
+        if edge not in ("crisp", "soft"):
+            doc.err(ln, "spot edge must be crisp or soft",
+                    "spot at=(8,8) r=2 color=#hex edge=soft", "SPOT")
+    elif kind == "rect":
+        try:
+            x, y, w, h = (int(kw[k]) for k in ("x", "y", "w", "h"))
+            if not (0 <= x and 0 <= y and w >= 1 and h >= 1 and x + w <= N and y + h <= N):
+                raise ValueError
+            kw.update(x=x, y=y, w=w, h=h)
+        except (KeyError, TypeError, ValueError):
+            doc.err(ln, "rect needs x= y= w= h= as integers inside the tile",
+                    f"rect x=4 y=4 w=8 h=8 color=#hex  (0..{N - 1})", "RECT")
+    elif kind == "px":
+        t = _tuple(kw.get("at"))
+        if (t is None or len(t) != 2 or float(t[0]) != int(t[0])
+                or float(t[1]) != int(t[1])
+                or not (0 <= t[0] <= N - 1 and 0 <= t[1] <= N - 1)):
+            doc.err(ln, "px needs at=(x,y) as integer pixel coordinates",
+                    "px at=(3,4) color=#hex", "PX")
+        else:
+            kw["at"] = (int(t[0]), int(t[1]))
+    elif kind == "ramp":
+        raw = str(kw.get("stops", "")).strip()
+        chunks = _re_stop.findall(raw)
+        pairs, bad = [], []
+        for pos_s, hx in chunks:
+            pos = float(pos_s)
+            if not 0.0 <= pos <= 1.0 or not _re_hex6ish.match(hx):
+                bad.append(f"{pos_s}:{hx}")
+                continue
+            pairs.append((pos, parse_color(hx)))
+        if bad:
+            doc.err(ln, "ramp stops has bad entries: " + ", ".join(bad[:3]),
+                    "every stop is pos:#rrggbb with pos in 0..1", "RAMP")
+        if len(pairs) < 2 or any(pairs[i][0] >= pairs[i + 1][0]
+                                  for i in range(len(pairs) - 1)):
+            doc.err(ln, f"ramp needs >=2 stops with positions increasing 0..1 (got {raw[:48]!s})",
+                    "ramp stops=(0:#111418, 0.5:#3A3F45, 1:#C9D4DE) dir=v", "RAMP")
+        else:
+            kw["_stops"] = pairs
+        d = str(kw.get("dir", "v")).lower()
+        if d not in ("v", "h", "d"):
+            doc.err(ln, "ramp dir must be v (vertical), h (horizontal) or d (diagonal)",
+                    "ramp stops=(...) dir=d", "RAMP")
+
+
+import re as _re_mod
+_re_only_top = _re_mod.compile(r"^(top|bottom|left|right):\d+$")
+_re_only_axis = _re_mod.compile(r"^[xy]:-?\d+\.\.-?\d+$")
+_re_range = _re_mod.compile(r"^(-?\d+)\.\.(-?\d+)$")
+_re_stop = _re_mod.compile(r"([0-9.]+)\s*[:=]\s*(#[0-9a-fA-F]{3,8})")
+_re_hex6ish = _re_mod.compile(r"^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$")
 
 
 def parse_texture(text, doc=None):
@@ -505,10 +978,52 @@ def parse_texture(text, doc=None):
         if sm in text:
             text = text.replace(sm, pl); doc.repairs.append("normalized smart quotes")
 
+    _cur_face = [None]      # (2026.12.15-4) the current face section, None = base
+    # (2026.12.16-6) THE ASCII GRID'S PARSE STATE. `grid` opens a block of
+    # N pixel-row lines; while _grid_pending > 0 every line is a ROW, not a
+    # statement. The legend is document-wide: symbols defined once serve
+    # every grid.
+    _legend = {}
+    _grid_pending = 0
+    _grid_layer = None
+    _grid_blocks = []
+    _grid_indent = ""
     for ln, raw in enumerate(text.splitlines(), 1):
         line = _strip_comment(raw).strip()
         if not line: continue
+        # A grid block eats exactly N row lines. A row is rstripped and
+        # must be exactly N chars - anything else is the loud error, never
+        # a silently truncated row. Blank lines never count as rows.
+        if _grid_pending > 0:
+            row = raw.rstrip("\r\n")
+            if _grid_indent and row.startswith(_grid_indent):
+                row = row[len(_grid_indent):]
+            if not row.strip():
+                continue
+            if len(row) != doc.size:
+                doc.err(ln, f"grid row {doc.size - _grid_pending + 1} is {len(row)} char(s), "
+                        f"the tile is {doc.size} wide",
+                        f"every row is exactly {doc.size} characters (pad with spaces)", "GRID")
+                _grid_pending -= 1
+                continue
+            _grid_layer.args.setdefault("rows", []).append(row)
+            _grid_pending -= 1
+            continue
         toks = _split_kv(line)
+        head = toks[0].lower()
+        # (2026.12.15-4) Tuple values may carry spaces after commas -
+        # `stops=(0:#111, 0.5:#456, 1:#789)` is one value, not four tokens.
+        # Re-join a token whose value opens a bracket but has not closed it.
+        joined = []
+        for t in toks:
+            if (joined and "=" in joined[-1]
+                    and not joined[-1].rstrip(" ").endswith(")")
+                    and ("(" in joined[-1].split("=", 1)[1]
+                        or "[" in joined[-1].split("=", 1)[1])):
+                joined[-1] = joined[-1] + t
+            else:
+                joined.append(t)
+        toks = joined
         head = toks[0].lower()
         words = [t for t in toks[1:] if "=" not in t]
         kw = {}
@@ -533,14 +1048,105 @@ def parse_texture(text, doc=None):
             if "roughness" in kw: doc.roughness = float(kw["roughness"])
             continue
         if head in TEXTURE_LAYERS:
-            doc.layers.append(TexLayer(head, kw, ln))
+            # (2026.12.15-4) The spatial layers and only= are validated
+            # loudly HERE, at parse time, with the line number - this is
+            # also what the studio's live lint surface reads.
+            _v_texture_layer(doc, ln, head, kw)
+            target = doc.faces.setdefault(_cur_face[0], []) if _cur_face[0] else doc.layers
+            target.append(TexLayer(head, kw, ln))
             continue
-        alt = _suggest(head, list(TEXTURE_LAYERS) + ["texture", "material"])
+        if head == "legend":
+            # (2026.12.16-6) `legend .=#292F34 r=#B89B5E c=#1CE8FF` - each
+            # token is <symbol>=<colour>. One legend serves every grid in
+            # the document; redefining a symbol is last-write-wins, the
+            # same rule every palette in the studio follows.
+            for t in toks[1:]:
+                if "=" not in t:
+                    doc.err(ln, f"legend entry '{t}' has no =",
+                            'legend .=#292F34 r=#B89B5E', "LEGEND"); continue
+                sym, col = t.split("=", 1)
+                sym = sym.strip()
+                if len(sym) != 1:
+                    doc.err(ln, f"legend symbol '{sym}' must be ONE character",
+                            'legend .=#292F34 r=#B89B5E', "LEGEND"); continue
+                if sym == " ":
+                    doc.err(ln, "a space cannot be a legend symbol (it means 'leave the pixel alone')",
+                            "use a visible character, e.g. . or _", "LEGEND"); continue
+                try:
+                    parse_color(col.strip())
+                except Exception:
+                    doc.err(ln, f"legend colour '{col.strip()}' is not a colour",
+                            "legend r=#B89B5E", "LEGEND"); continue
+                _legend[sym] = col.strip()
+            continue
+        if head == "grid" or head == "pixels":
+            # (2026.12.16-6) THE ASCII GRID BLOCK. The statement opens a
+            # block of N row lines (consumed by the pending-rows branch at
+            # the top of the loop); optional metallic=/roughness=/emissive=
+            # on this line paint the PBR masks over every grid pixel.
+            if _grid_pending > 0:
+                doc.err(ln, "a grid block is already open - finish its rows first",
+                        f"the open grid still needs {_grid_pending} row(s)", "GRID")
+                continue
+            _v_texture_layer(doc, ln, "grid", kw)
+            layer = TexLayer("grid", dict(kw), ln)
+            layer.args["legend"] = dict(_legend)
+            target = doc.faces.setdefault(_cur_face[0], []) if _cur_face[0] else doc.layers
+            target.append(layer)
+            _grid_blocks.append(layer)
+            _grid_layer = layer
+            _grid_pending = doc.size
+            # The rows under the statement usually share its indentation -
+            # that indent is DSL layout, not pixels, so it comes off each
+            # row (flush-left grids work exactly as they are).
+            _grid_indent = (raw[:len(raw) - len(raw.lstrip())]
+                            if raw[:1] in (" ", "\t") else "")
+            continue
+        if head == "face":
+            # (2026.12.15-4) A face section: layers after this line belong
+            # to that face's tile. `face all` returns to the base stack.
+            nm = (words[0].lower() if words else "")
+            canon = FACE_ALIASES.get(nm)
+            if canon is None:
+                doc.err(ln, f"face '{words[0] if words else ''}' is not a face",
+                        "face up | top | down | bottom | side | north/south/east/west | all",
+                        "FACE")
+            else:
+                _cur_face[0] = None if canon == "all" else canon
+                if _cur_face[0]:
+                    doc.faces.setdefault(_cur_face[0], [])   # an empty section is loud at the end
+            continue
+        alt = _suggest(head, list(TEXTURE_LAYERS) + ["texture", "material", "face"])
         doc.err(ln, f"unknown texture layer '{head}'",
                 f"did you mean '{alt}'?" if alt else
                 "layers: " + ", ".join(TEXTURE_LAYERS), "LAYER")
 
-    if not doc.layers and not doc.errors:
+    # (2026.12.15-4) A face section that never got a layer is a loud error,
+    # never a silently empty tile.
+    for f, ls in (doc.faces or {}).items():
+        if not ls:
+            doc.err(0, f"face {f} has no layers - nothing to paint for that face",
+                    f"face {f}\n  fill color=#hex  (then more layers)", "FACE")
+    # (2026.12.16-6) Grid blocks: enough rows, every symbol known. A symbol
+    # the legend never defined is an error naming the symbol - never a
+    # silently skipped pixel.
+    if _grid_pending > 0:
+        doc.err(0, f"a grid block is missing {_grid_pending} row(s)",
+                f"a grid needs exactly {doc.size} rows of {doc.size} characters", "GRID")
+    for layer in _grid_blocks:
+        rows = layer.args.get("rows") or []
+        legend = layer.args.get("legend") or {}
+        unknown = sorted({ch for row in rows for ch in row
+                          if ch != " " and ch not in legend})
+        if unknown:
+            doc.err(layer.line,
+                    "grid uses symbol(s) " + " ".join(repr(u) for u in unknown)
+                    + " the legend never defined",
+                    "add them:  legend " + " ".join(f"{u}=#RRGGBB" for u in unknown), "GRID")
+        if not legend:
+            doc.err(layer.line, "grid has no legend - define the symbols first",
+                    'legend .=#292F34 r=#B89B5E', "GRID")
+    if not doc.layers and not doc.faces and not doc.errors:
         doc.err(0, "texture has no layers - nothing to paint",
                 "start with a fill:  fill color=#808080", "EMPTY")
     return doc
@@ -586,6 +1192,30 @@ def texture_report(doc, img=None, grid=True):
             if fix: L.append(f"          FIX: {fix}")
     L.append("")
     L.append(f"LAYERS ({len(doc.layers)}): " + " -> ".join(l.kind for l in doc.layers))
+    # (2026.12.15-4) THE FACE TILES - one stack per face of a block.
+    if doc.faces:
+        L.append("")
+        L.append(f"FACES ({len(doc.faces)}): " + ", ".join(
+            f"{f}({len(ls)} layers)" for f, ls in doc.faces.items()))
+        L.append("  Each face paints its own tile; a face does NOT inherit the base stack.")
+        for f, ls in doc.faces.items():
+            fimg = paint_face(doc, f) if not doc.errors else None
+            L.append("")
+            L.append(f"FACE {f.upper()} - layers: " + " -> ".join(l.kind for l in ls))
+            if fimg is not None:
+                fpal = palette_of(fimg)
+                L.append(f"  palette ({len(fpal)}): " + " ".join(hex_of(c) for c, _ in fpal[:8]))
+                step = max(1, doc.size // 32)
+                for y in range(0, doc.size, step):
+                    row = "  |"
+                    for x in range(0, doc.size, step):
+                        c = fimg.get(x, y)
+                        if c[3] == 0:
+                            row += " "
+                        else:
+                            lu = (0.299 * c[0] + 0.587 * c[1] + 0.114 * c[2]) / 255.0
+                            row += _RAMP[min(len(_RAMP) - 1, int(lu * (len(_RAMP) - 1) + 0.5))]
+                    L.append(row + "|")
     if img is not None:
         pal = palette_of(img)
         L.append("")
@@ -659,6 +1289,36 @@ def _ease_bounce(f):
     return n1 * f * f + 0.984375
 
 
+def _ease_out_elastic(f):
+    """Springy settle: overshoots and wobbles home. Fuses, jelly hits."""
+    if f <= 0.0: return 0.0
+    if f >= 1.0: return 1.0
+    c = (2.0 * math.pi) / 3.0
+    return 2.0 ** (-10.0 * f) * math.sin((f * 10.0 - 0.75) * c) + 1.0
+
+
+def _ease_in_elastic(f):
+    if f <= 0.0: return 0.0
+    if f >= 1.0: return 1.0
+    c = (2.0 * math.pi) / 3.0
+    return -(2.0 ** (10.0 * f - 10.0)) * math.sin((f * 10.0 - 0.75) * c)
+
+
+def _ease_in_out_back(f):
+    """Anticipation on the way in AND overshoot on the way out."""
+    c2 = 1.70158 * 1.525
+    g = f * 2.0
+    if g < 1.0:
+        return (g * g * ((c2 + 1.0) * g - c2)) / 2.0
+    g -= 2.0
+    return (g * g * ((c2 + 1.0) * g + c2)) / 2.0 + 1.0
+
+
+def _ease_step(f):
+    """Hold the start pose, then snap: animating on twos. Chunky and snappy."""
+    return 0.0 if f < 1.0 else 1.0
+
+
 EASES = {
     "linear":   lambda f: f,
     "smooth":   lambda f: f * f * (3.0 - 2.0 * f),
@@ -667,6 +1327,10 @@ EASES = {
     "in_out":   lambda f: 2 * f * f if f < 0.5 else 1 - 2 * (1 - f) ** 2,
     "in_back":  lambda f: 2.70158 * f ** 3 - 1.70158 * f * f,   # anticipation
     "out_back": lambda f: 1 + 2.70158 * (f - 1) ** 3 + 1.70158 * (f - 1) ** 2,  # settle
+    "in_out_back": _ease_in_out_back,      # tell AND overshoot, one ease
+    "out_elastic": _ease_out_elastic,      # springy settle
+    "in_elastic":  _ease_in_elastic,
+    "step":     _ease_step,                 # hold then snap - stepped feel
     "bounce":   _ease_bounce,
 }
 
@@ -702,10 +1366,21 @@ FX_KINDS = {
     "projectile": "a moving glowing shot that carries its own trail",
     "aura":       "particles orbiting the bone - charge-ups and buffs",
     "debris":     "heavy chunks that fall with gravity",
+    # (2026.12.16-7) THE TWO MISSING COMBAT PRIMITIVES. "beam is a rigid
+    # laser rod; spark is flying dots. Neither reads as erratic, branching
+    # high-voltage lightning" - bolt is the jagged midpoint-displaced arc,
+    # ribbon is the continuous tapered slash wave a greatsword swing is.
+    "bolt":       "jagged lightning: midpoint-displaced segments, branches, flicker",
+    "ribbon":     "a continuous tapered trail mesh - slash waves and arcs",
 }
 
 FX_PARAMS = ("color", "color2", "size", "count", "life", "speed", "spread",
-             "gravity", "up", "dir", "width", "radius", "fade")
+             "gravity", "up", "dir", "width", "radius", "fade",
+             # (2026.12.16-7) bolt/ribbon shaping + over-lifetime curves.
+             # ramp/size_curve take stop-lists: ramp=(0:#FFF,0.35:#1CE8FF,1:#1E3A8A).
+             "segments", "jitter", "branch", "flicker",
+             "width_start", "width_end", "uv_scroll", "texture",
+             "drag", "ramp", "size_curve", "hitstop_freeze", "delay")
 
 FX_DEFAULTS = {
     "spark":      {"color": "#ffd34d", "color2": "#ff7a1a", "size": 1.6, "count": 14, "life": 0.30, "speed": 60, "spread": 25, "gravity": 60},
@@ -719,7 +1394,98 @@ FX_DEFAULTS = {
     "projectile": {"color": "#fca5a5", "color2": "#fef08a", "size": 2.2, "count": 1, "life": 0.90, "speed": 90},
     "aura":       {"color": "#a78bfa", "size": 1.6, "count": 12, "life": 0.80, "speed": 8},
     "debris":     {"color": "#a8a29e", "size": 2.2, "count": 9, "life": 0.80, "speed": 40, "gravity": 140},
+    "bolt":       {"color": "#1CE8FF", "color2": "#FFFFFF", "size": 1.1, "count": 1, "life": 0.18,
+                   "segments": 7, "jitter": 2.4, "branch": 1, "flicker": 30, "speed": 0, "width": 10},
+    "ribbon":     {"color": "#e0f2fe", "color2": "#7dd3fc", "size": 2.2, "count": 1, "life": 0.24,
+                   "width_start": 3.0, "width_end": 0.4, "speed": 0},
 }
+
+# (2026.12.16-7) Over-lifetime stop-list params. A stop is `t:value` and a
+# param is a parenthesised comma list of them:
+#   ramp=(0:#FFFFFF, 0.35:#1CE8FF, 1:#1E3A8A)
+#   size_curve=(0:0.4, 0.15:1.3, 1:0.0)
+# The t stops need not start at 0 or end at 1 - the renderer clamps to the
+# first/last stop exactly like a keyframe track. Returns (stops, error).
+def parse_fx_stops(value, color=False):
+    stops = []
+    for m in re.finditer(r"([0-9]*\.?[0-9]+)\s*:\s*([^,()\s]+)", str(value or "")):
+        t, v = float(m.group(1)), m.group(2)
+        if color:
+            # parse_color() DEFAULTS rather than failing, so a stop colour
+            # is validated by shape: #rgb / #rrggbb / #rrggbbaa (or a name
+            # from its small table). Anything else is a loud error, never
+            # a silent black.
+            sv = str(v).strip().lower()
+            named = sv in ("black", "white", "red", "green", "blue", "yellow",
+                           "orange", "purple", "brown", "gray", "grey", "cyan",
+                           "magenta", "pink", "lime", "navy", "teal", "olive",
+                           "maroon", "silver", "gold", "tan")
+            hexed = re.fullmatch(r"#?(?:[0-9a-f]{3}|[0-9a-f]{6}|[0-9a-f]{8})", sv)
+            if not (named or hexed):
+                return None, f"stop colour '{v}' is not a #rrggbb"
+            v = hex_of(parse_color(sv))
+        else:
+            try:
+                v = float(v)
+            except ValueError:
+                return None, f"stop value '{v}' is not a number"
+        stops.append([round(t, 4), v])
+    if not stops:
+        return None, "no `t:value` stops found"
+    stops.sort(key=lambda s: s[0])
+    return stops, ""
+
+# The numeric params shared by the model track's fx statement and the bank
+# grammars, with their clamps. Anything not here needs its own branch.
+FX_NUM_CLAMPS = {
+    "size": (0.05, 64), "life": (0.02, 6), "speed": (0, 400), "spread": (0, 90),
+    "gravity": (-400, 400), "up": (-200, 200), "width": (0, 200), "radius": (0, 400),
+    "segments": (3, 16), "jitter": (0, 8), "branch": (0, 3), "flicker": (0, 120),
+    "width_start": (0, 64), "width_end": (0, 64), "uv_scroll": (-16, 16),
+    "drag": (0, 1), "delay": (0, 2),
+}
+
+
+# Sound voices. Like particle kinds, a voice is a recipe the compiler
+# owns; the AI tunes the numbers. The viewport synthesises them with
+# WebAudio (no audio files, no licensing, no loading); an engine can
+# either do the same from these params or drop in a sample that matches.
+# GENERATION: the studio also RENDERS each cue to a real .wav - the sound
+# bank export (fmt 'sfx') - with the same recipe, so preview and download
+# are the same sound.
+SFX_VOICES = {
+    "thump":  "low body hit with a fast drop - impacts, footsteps, slams",
+    "slash":  "bright noise swept down - sword swings, claws",
+    "boom":   "noise over a deep sine, long tail - explosions, crashes",
+    "chime":  "clean tone with an octave shimmer - pickups, UI, success",
+    "whoosh": "noise that swells and fades - dashes, throws, wind-ups",
+    "laser":  "a fast falling buzz - shots, beams, sci-fi",
+    "roar":   "gritty saw with noise - boss abilities, engines",
+    "blip":   "a dry tick - menu cues, ticks, footsteps in UI",
+}
+
+SFX_PARAMS = ("wave", "freq", "freq2", "dur", "gain", "attack", "decay",
+              "noise", "sweep", "tune")
+
+SFX_DEFAULTS = {
+    "thump":  {"wave": "sine", "freq": 160, "freq2": 45, "dur": 0.16, "gain": 0.8, "attack": 0.002, "decay": 0.14, "noise": 0.12},
+    "slash":  {"wave": "saw", "freq": 2400, "freq2": 300, "dur": 0.14, "gain": 0.5, "attack": 0.002, "decay": 0.12, "noise": 0.75},
+    "boom":   {"wave": "sine", "freq": 110, "freq2": 30, "dur": 0.6, "gain": 0.9, "attack": 0.004, "decay": 0.55, "noise": 0.55},
+    "chime":  {"wave": "sine", "freq": 880, "freq2": 880, "dur": 0.35, "gain": 0.45, "attack": 0.004, "decay": 0.3, "noise": 0.0, "tune": 2.0},
+    "whoosh": {"wave": "noise", "freq": 400, "freq2": 900, "dur": 0.3, "gain": 0.5, "attack": 0.08, "decay": 0.2, "noise": 1.0},
+    "laser":  {"wave": "saw", "freq": 1800, "freq2": 120, "dur": 0.12, "gain": 0.5, "attack": 0.001, "decay": 0.1, "noise": 0.15, "sweep": "exp"},
+    "roar":   {"wave": "saw", "freq": 90, "freq2": 55, "dur": 0.8, "gain": 0.85, "attack": 0.05, "decay": 0.7, "noise": 0.6},
+    "blip":   {"wave": "square", "freq": 660, "freq2": 660, "dur": 0.05, "gain": 0.35, "attack": 0.001, "decay": 0.04, "noise": 0.0},
+}
+
+
+def sfx_resolved(sfx):
+    """An SFXDef with its voice's defaults filled in - what the viewport
+    synthesises from and any engine renders from. Declared values win."""
+    out = {"voice": sfx.voice}
+    out.update(SFX_DEFAULTS.get(sfx.voice, {}))
+    out.update(sfx.params or {})
+    return out
 
 
 def fx_resolved(fx):
@@ -735,12 +1501,49 @@ class Bone:
     def __init__(self, name, pivot, parent, line):
         self.name, self.pivot, self.parent, self.line = name, pivot, parent, line
         self.boxes = []
+        # Shaped primitives (cyl, sphere, hexagon, ...): a list of
+        # (tris, rgba) with world-space triangles, so every consumer that
+        # already walks boxes can also walk these with one extra loop.
+        self.prim_tris = []
+
+
+class Socket:
+    """A named point on a bone - a tool tip, a muzzle, a fist.
+
+    Hits and fx used to spawn at the bone's pivot, which is a shoulder or a
+    hip: the spark appeared inside the body. A socket is pivot + offset in
+    the bone's local space, so it rides the limb wherever the clip swings
+    it. Events pick one with at=<socket>.
+    """
+    def __init__(self, name, bone, offset, line):
+        self.name, self.bone, self.offset, self.line = name, bone, offset, line
 
 
 class Keyframe:
-    def __init__(self, t, bone, rot=None, pos=None, scale=None, ease=None):
+    def __init__(self, t, bone, rot=None, pos=None, scale=None, ease=None,
+                 color=None, visible=None, line=0):
         self.t, self.bone, self.rot, self.pos = t, bone, rot, pos
         self.scale, self.ease = scale, ease
+        # Visual tracks: a colour tint (flash white on hit, glow while
+        # charging) and visibility (shield pops in and out) - telegraph and
+        # emphasis without touching the geometry.
+        self.color, self.visible = color, visible
+        self.line = line
+
+
+class Shake:
+    """Procedural tremor on a bone: idle tremble, damaged machinery, jittery
+    lurkers - motion with no keys at all.
+    amp is in degrees, freq in hertz."""
+    def __init__(self, bone, amp, freq, line):
+        self.bone, self.amp, self.freq, self.line = bone, amp, freq, line
+
+
+class Spin:
+    """Constant rotation: turbines, drills, wheels. rate is deg/s about one
+    axis, so a 360-degree loop is automatic and never jumps."""
+    def __init__(self, bone, axis, rate, line):
+        self.bone, self.axis, self.rate, self.line = bone, axis, rate, line
 
 
 class AnimEvent:
@@ -749,10 +1552,12 @@ class AnimEvent:
 
     The tool never decides what a hit MEANS; it names the moment so the
     engine, the sound bank and the VFX can all land on the same frame.
+    at=<socket> (or bone= plus offset=) says WHERE it lands.
     """
-    def __init__(self, type_, name, t, bone, params, line):
+    def __init__(self, type_, name, t, bone, params, line, socket=None):
         self.type, self.name, self.t = type_, name, t
         self.bone, self.params, self.line = bone, params, line
+        self.socket = socket
 
 
 class FXDef:
@@ -764,11 +1569,32 @@ class FXDef:
         self.name, self.kind, self.params, self.line = name, kind, params, line
 
 
+class SFXDef:
+    """A named sound cue described by synthesis, not by a file.
+
+    `sfx slam boom dur=0.5` is a sound the studio can PREVIEW with zero
+    assets: the viewport synthesises it with WebAudio from these numbers.
+    Events fire one with sfx=<name>, the world can cue one directly, and
+    an engine either synthesises the same way or drops in a sample that
+    matches the recipe. Custom SFX are first-class citizens of a model
+    document, like fx defs - authored, versioned, restyled.
+    """
+    def __init__(self, name, voice, params, line):
+        self.name, self.voice, self.params, self.line = name, voice, params, line
+
+
 class Anim:
-    def __init__(self, name, loop, line):
+    def __init__(self, name, loop, line, dur=None, mirror=False, close=False, fps=None):
         self.name, self.loop, self.line = name, loop, line
         self.keys = []
         self.events = []
+        # Loop helpers. mirror=true time-mirrors the half you wrote into the
+        # half you did not (write half a walk, get the other half). close=true
+        # appends a final key equal to the t=0 pose at t=dur, so a loop cannot
+        # jump. fps= plays back stepped (fps=12 is animating on twos).
+        self.dur, self.mirror, self.close, self.fps = dur, mirror, close, fps
+        self.shakes = []
+        self.spins = []
 
 
 class ModelDoc:
@@ -778,6 +1604,8 @@ class ModelDoc:
         self.order = []
         self.anims = {}
         self.fx = {}               # name -> FXDef
+        self.sfx = {}              # name -> SFXDef
+        self.sockets = {}          # name -> Socket (tip points on bones)
         self.diags, self.repairs = [], []
 
     def err(self, line, msg, fix="", code=""):
@@ -819,6 +1647,181 @@ def box_tris(box):
     return tris
 
 
+# ------------------------------------------------- shaped primitives
+# The model track used to speak in axis-aligned boxes only - every curve on
+# every asset was a staircase of cubes. These generators add real geometric
+# primitives to the SAME grammar, the SAME bones and the SAME exporters:
+# hexagons / n-gon prisms, cylinders and tubes, spheres, cones, pyramids and
+# wedges, each with yaw (spin), pitch (tilt) and an array stamp. Everything
+# is emitted as world-space triangles and rides `bone.prim_tris`, so the
+# preview renderer, the viewport payload, the GLB/OBJ export and the ASCII
+# views all pick the shapes up with no new plumbing per consumer.
+def _rot_pts(pts, at, spin=0.0, tilt=0.0):
+    """Yaw (around Y) then tilt (around X) about the point `at`. Degrees."""
+    cx, cy, cz = at
+    sr, cr = math.sin(math.radians(spin)), math.cos(math.radians(spin))
+    st, ct = math.sin(math.radians(tilt)), math.cos(math.radians(tilt))
+    out = []
+    for (x, y, z) in pts:
+        dx, dy, dz = x - cx, y - cy, z - cz
+        dx, dz = dx * cr - dz * sr, dx * sr + dz * cr          # yaw
+        dy, dz = dy * ct - dz * st, dy * st + dz * ct          # tilt
+        out.append((dx + cx, dy + cy, dz + cz))
+    return out
+
+
+def _ngon_pts(at, r, n, spin):
+    """The n-gon base ring, Y-up. Angles DECREASE with i - with Y up and Z
+    toward the viewer that is counter-clockwise seen from outside, which is
+    the winding every wall and cap below assumes (inward rings made the
+    signed volume negative). First vertex at angle 0 (east), so a hexagon
+    with spin=30 has flats facing north/south like a tile."""
+    pts = []
+    for i in range(int(n)):
+        a = math.radians(spin) - 2 * math.pi * i / int(n)
+        pts.append((at[0] + r * math.cos(a), at[1], at[2] + r * math.sin(a)))
+    return pts
+
+
+def _quad(a, b, c, d):
+    return [(a, b, c), (a, c, d)]
+
+
+def _ngon_prism_tris(at, r, h, n, spin=0.0, tilt=0.0):
+    """An n-gon prism standing on its base centred at `at` (y = base)."""
+    n = int(max(3, min(64, n)))
+    ring = _ngon_pts(at, r, n, spin)
+    top = [(x, y + h, z) for (x, y, z) in ring]
+    tris = []
+    for i in range(n):
+        j = (i + 1) % n
+        tris += _quad(ring[i], ring[j], top[j], top[i])    # walls
+    for i in range(1, n - 1):                              # caps
+        tris.append((ring[0], ring[i + 1], ring[i]))       # bottom (down)
+        tris.append((top[0], top[i], top[i + 1]))          # top (up)
+    return _rot_tris(tris, at, 0.0, tilt)
+
+
+def _rot_tris(tris, at, spin=0.0, tilt=0.0):
+    """Rotate a triangle list about `at` (yaw then tilt)."""
+    flat = _rot_pts([p for tri in tris for p in tri], at, spin, tilt)
+    return [tuple(flat[i * 3:i * 3 + 3]) for i in range(len(tris))]
+
+
+def _cyl_tris(at, r, h, seg=14, r2=None, hole=0.0, spin=0.0, tilt=0.0):
+    """Cylinder / frustum / tube standing on its base centred at `at`.
+    r2 = top radius (taper); hole = inner radius -> a tube with walls."""
+    seg = int(max(6, min(48, seg)))
+    r2 = r if r2 is None else r2
+    outer, outer_t = _ngon_pts(at, r, seg, spin), _ngon_pts(at, r2, seg, spin)
+    tris = []
+    if hole > 0:
+        inner, inner_t = _ngon_pts(at, hole, seg, spin), _ngon_pts(at, hole, seg, spin)
+        inner_t = [(x, y + h, z) for (x, y, z) in inner]
+        inner = [(x, y, z) for (x, y, z) in inner]
+        for i in range(seg):
+            j = (i + 1) % seg
+            tris += _quad(outer[i], outer[j], outer_t[j], outer_t[i])      # outer wall
+            tris += _quad(inner[j], inner[i], inner_t[i], inner_t[j])      # inner wall
+            tris.append((outer[i], inner[i], inner_t[i]))                  # top ring
+            tris.append((outer[i], inner_t[i], outer_t[i]))
+            tris.append((outer[j], outer[j], inner[j]))                    # base ring
+            tris.append((outer[j], inner[j], inner[j]))
+    else:
+        top = [(x, y + h, z) for (x, y, z) in outer]
+        for i in range(seg):
+            j = (i + 1) % seg
+            tris += _quad(outer[i], outer[j], top[j], top[i])
+        for i in range(1, seg - 1):
+            tris.append((outer[0], outer[i + 1], outer[i]))   # base cap
+            tris.append((top[0], top[i], top[i + 1]))         # top cap
+    return _rot_tris(tris, at, 0.0, tilt)
+
+
+def _sphere_tris(at, r, seg=12):
+    """UV sphere centred at `at`. seg = latitude rings; longitude tracks 2x."""
+    seg = int(max(6, min(32, seg)))
+    sect = max(8, seg * 2)
+    tris = []
+    def pt(i, j):
+        th = math.pi * i / seg          # 0..pi from north pole
+        ph = 2 * math.pi * j / sect
+        return (at[0] + r * math.sin(th) * math.cos(ph),
+                at[1] + r * math.cos(th),
+                at[2] + r * math.sin(th) * math.sin(ph))
+    for i in range(seg):
+        for j in range(sect):
+            jn = (j + 1) % sect
+            tris.append((pt(i, j), pt(i + 1, j), pt(i + 1, jn)))
+            tris.append((pt(i, j), pt(i + 1, jn), pt(i, jn)))
+    return tris
+
+
+def _cone_tris(at, r, h, seg=14, spin=0.0, tilt=0.0):
+    """Cone: base ring at `at`, apex h above it."""
+    seg = int(max(6, min(48, seg)))
+    ring = _ngon_pts(at, r, seg, spin)
+    apex = (at[0], at[1] + h, at[2])
+    tris = []
+    for i in range(seg):
+        j = (i + 1) % seg
+        tris.append((ring[i], ring[j], apex))
+    for i in range(1, seg - 1):
+        tris.append((ring[0], ring[i + 1], ring[i]))
+    return _rot_tris(tris, at, 0.0, tilt)
+
+
+def _pyramid_tris(at, w, d, h, spin=0.0, tilt=0.0):
+    """Square pyramid: base centred at `at` (y = base), apex h above."""
+    x, y, z = at
+    hw, hd = w / 2.0, d / 2.0
+    base = [(x - hw, y, z - hd), (x + hw, y, z - hd),
+            (x + hw, y, z + hd), (x - hw, y, z + hd)]
+    apex = (x, y + h, z)
+    tris = [(base[i], base[(i + 1) % 4], apex) for i in range(4)]
+    tris += _quad(base[0], base[3], base[2], base[1])
+    return _rot_tris(tris, at, spin, tilt)
+
+
+def _wedge_tris(at, w, h, d, direction="north", spin=0.0, tilt=0.0):
+    """Ramp: full height at the back, sloping down to the `direction` side.
+    north = -Z, south = +Z, east = +X, west = -X (same compass the box
+    faces use). Base centred at `at`."""
+    x, y, z = at
+    hw, hd = w / 2.0, d / 2.0
+    dirv = str(direction).lower()
+    if dirv == "north":   axis, sign = "z", -1
+    elif dirv == "south": axis, sign = "z", 1
+    elif dirv == "east":  axis, sign = "x", 1
+    elif dirv == "west":  axis, sign = "x", -1
+    else:                 axis, sign = "z", -1
+    if axis == "z":
+        g1, g2 = (x - hw, y, z + sign * hd), (x + hw, y, z + sign * hd)
+        b1, b2 = (x - hw, y, z - sign * hd), (x + hw, y, z - sign * hd)
+        t1, t2 = (x - hw, y + h, z - sign * hd), (x + hw, y + h, z - sign * hd)
+        slope_a, slope_b = (x - hw, y + h, z + sign * hd), (x + hw, y + h, z + sign * hd)
+        tris = [
+            (g1, g2, slope_b), (g1, slope_b, slope_a),            # slope
+            (b1, t2, t1), (b1, b2, t2),                            # back wall
+            (g1, slope_a, t1), (g1, t1, b1),                       # side -x
+            (g2, b2, t2), (g2, t2, slope_b),                       # side +x
+            (g1, b1, b2), (g1, b2, g2),                            # base
+        ]
+    else:
+        g1, g2 = (x + sign * hw, y, z - hd), (x + sign * hw, y, z + hd)
+        b1, b2 = (x - sign * hw, y, z - hd), (x - sign * hw, y, z + hd)
+        t1, t2 = (x - sign * hw, y + h, z - hd), (x - sign * hw, y + h, z + hd)
+        slope_a, slope_b = (x + sign * hw, y + h, z - hd), (x + sign * hw, y + h, z + hd)
+        tris = [
+            (g1, g2, slope_b), (g1, slope_b, slope_a),
+            (b1, t2, t1), (b1, b2, t2),
+            (g1, slope_a, t1), (g1, t1, b1),
+            (g2, b2, t2), (g2, t2, slope_b),
+            (g1, b1, b2), (g1, b2, g2),
+        ]
+    return _rot_tris(tris, at, spin, tilt)
+
+
 def colored_tris(doc):
     """All triangles with their part colour, for the software preview render."""
     out = []
@@ -826,12 +1829,18 @@ def colored_tris(doc):
         for box in doc.bones[name].boxes:
             for t in box_tris(box):
                 out.append((t, box.color))
+        for tris, color in getattr(doc.bones[name], "prim_tris", []) or []:
+            for t in tris:
+                out.append((t, color))
     return out
 
 
 def bbox(doc):
     pts = [c for name in doc.order for box in doc.bones[name].boxes
            for c in (box.lo, box.hi)]
+    pts += [p for name in doc.order for tris, _c in
+            (getattr(doc.bones[name], "prim_tris", []) or [])
+            for tri in tris for p in tri]
     if not pts:
         return (0, 0, 0), (0, 0, 0)
     return (tuple(min(p[i] for p in pts) for i in range(3)),
@@ -840,8 +1849,9 @@ def bbox(doc):
 
 # ---------------------------------------------------------------- GLB export
 def _pack_mesh(doc):
-    """Flatten every box into interleaved position+normal+color vertices,
-    grouped per bone so glTF nodes can carry the animation."""
+    """Flatten every box and shaped primitive into interleaved
+    position+normal+color vertices, grouped per bone so glTF nodes can
+    carry the animation."""
     bone_prims = []
     for name in doc.order:
         bone = doc.bones[name]
@@ -863,6 +1873,23 @@ def _pack_mesh(doc):
                     col.append((r / 255.0, g / 255.0, b / 255.0, a / 255.0))
                 idx += [n, n + 1, n + 2, n, n + 2, n + 3]
                 n += 4
+        # Shaped primitives: one flat-shaded triangle each, normal from the
+        # cross product - the same convention the prop mesh export uses.
+        for prims, rgba in getattr(bone, "prim_tris", []) or []:
+            r, g, b, a = rgba
+            for tri in prims:
+                u = (tri[1][0] - tri[0][0], tri[1][1] - tri[0][1], tri[1][2] - tri[0][2])
+                w = (tri[2][0] - tri[0][0], tri[2][1] - tri[0][1], tri[2][2] - tri[0][2])
+                nx, ny, nz = (u[1] * w[2] - u[2] * w[1], u[2] * w[0] - u[0] * w[2],
+                              u[0] * w[1] - u[1] * w[0])
+                ln = math.sqrt(nx * nx + ny * ny + nz * nz) or 1.0
+                nv = (nx / ln, ny / ln, nz / ln)
+                for v in tri:
+                    pos.append((v[0] - bone.pivot[0], v[1] - bone.pivot[1], v[2] - bone.pivot[2]))
+                    nrm.append(nv)
+                    col.append((r / 255.0, g / 255.0, b / 255.0, a / 255.0))
+                idx += [n, n + 1, n + 2]
+                n += 3
         bone_prims.append((name, bone, pos, nrm, col, idx))
     return bone_prims
 
@@ -929,6 +1956,26 @@ def export_glb(doc, path):
     for i, kids in children_of.items():
         if kids: nodes[i]["children"] = kids
 
+    # Child node translations are PARENT-RELATIVE (pivot - parent_pivot);
+    # roots keep their absolute pivot. glTF composes a child's transform on
+    # top of its parent's, so an absolute pivot on a child would double-count
+    # the parent's offset and displace every nested bone (the round-2 D1
+    # finding: same source bytes, two different GLBs depending on which door
+    # produced them, because only the studio download doors patched the
+    # bytes afterwards). The vertices are already pivot-relative
+    # (_pack_mesh), so with this rule the composed world translation equals
+    # bones[].pivot for every bone - the same transform the studio viewport
+    # applies (05-stage-core.js "the same transform the GLB exporter needs")
+    # and the engine JSON declares. One producer, one truth: the CLI, the
+    # on-disk exports/ cache and every download door now emit the same,
+    # composition-correct bytes (round 4).
+    for i, kids in children_of.items():
+        for c in kids:
+            bone = doc.bones[nodes[c]["name"]]
+            pp = doc.bones[bone.parent].pivot
+            nodes[c]["translation"] = [
+                float(bone.pivot[k] - pp[k]) for k in range(3)]
+
     gltf = {
         "asset": {"version": "2.0", "generator": "DesignBridge"},
         "scene": 0, "scenes": [{"nodes": roots}],
@@ -964,6 +2011,25 @@ def export_glb(doc, path):
         by_bone = {}
         for k in anim.keys:
             by_bone.setdefault(k.bone, []).append(k)
+        span = max([k.t for k in anim.keys]
+                   + [e.t for e in anim.events], default=0.0)
+        # A pure spin (a bone with a spin= but no authored rot keys in this
+        # clip) bakes to two linear keys: 0 -> rate*span about one axis.
+        # Linear interpolation is a constant turn, so the loop is exact and
+        # every glTF consumer plays the turbine the way the studio does.
+        for sp in getattr(anim, "spins", []) or []:
+            if sp.bone in by_bone and any(k.rot is not None for k in by_bone[sp.bone]):
+                continue      # authored keys + spin stays procedural (extras)
+            axis = sp.axis.lower()
+            if axis not in ("x", "y", "z"):
+                continue
+            idx = ("x", "y", "z").index(axis)
+            span = max(span, 1e-3)
+            r0 = [0.0, 0.0, 0.0]
+            r1 = [0.0, 0.0, 0.0]
+            r1[idx] = sp.rate * span
+            by_bone.setdefault(sp.bone, []).append(Keyframe(0.0, sp.bone, tuple(r0), None, None, "linear"))
+            by_bone[sp.bone].append(Keyframe(round(span, 5), sp.bone, tuple(r1), None, None, "linear"))
         channels, samplers = [], []
         for bname, keys in by_bone.items():
             if bname not in name_to_node: continue
@@ -1042,14 +2108,54 @@ def _event_row(ev):
     row = {"t": round(float(ev.t), 4), "type": ev.type, "name": ev.name}
     if ev.bone:
         row["bone"] = ev.bone
+    if getattr(ev, "socket", None):
+        row["socket"] = ev.socket
     if ev.params:
         row["params"] = {k: _plain(v) for k, v in ev.params.items()}
     return row
 
 
+def _sockets_json(doc):
+    """Sockets as engine-readable JSON: where the tip points are."""
+    return {n: {"bone": s.bone, "offset": list(s.offset)}
+            for n, s in (getattr(doc, "sockets", None) or {}).items()}
+
+
+def _anim_extras(anim):
+    """The runtime-only tracks (shake, spin, stepped fps) as JSON, so an
+    engine that reads extras can play exactly what the studio plays."""
+    out = {}
+    if anim.shakes:
+        out["shake"] = [{"bone": s.bone, "amp": s.amp, "freq": s.freq}
+                        for s in anim.shakes]
+    if anim.spins:
+        out["spin"] = [{"bone": s.bone, "axis": s.axis, "rate": s.rate}
+                       for s in anim.spins]
+    if anim.fps:
+        out["fps"] = anim.fps
+    return out
+
+
 def _extras_payload(doc, anim):
     """Events + the fx they reference, JSON-safe for glTF extras."""
     out = {"events": [_event_row(ev) for ev in sorted(anim.events, key=lambda e: e.t)]}
+    out.update(_anim_extras(anim) or {})
+    if getattr(doc, "sockets", None):
+        out["sockets"] = _sockets_json(doc)
+    # Visual tracks (colour tint / visibility per key) ride along too: glTF
+    # has no channel for them, but the engine that reads extras gets the
+    # same flashes the studio plays.
+    visual = []
+    for k in sorted(anim.keys, key=lambda k: k.t):
+        if getattr(k, "color", None) or getattr(k, "visible", None) is not None:
+            row = {"t": round(float(k.t), 4), "bone": k.bone}
+            if getattr(k, "color", None):
+                row["color"] = k.color
+            if getattr(k, "visible", None) is not None:
+                row["visible"] = bool(k.visible)
+            visual.append(row)
+    if visual:
+        out["visual"] = visual
     used = {str(ev.params.get("fx")) for ev in anim.events
             if ev.params.get("fx") is not None}
     if doc.fx:
@@ -1072,11 +2178,24 @@ def export_obj(doc, path):
                     f.write(f"f {n} {n+1} {n+2}\n"); n += 3
 
 
+# THE ONE CONVERSION, declared once: 16 vox = 1 metre = 1 block.
+# Every export carries it; no consumer ever re-derives it.
+VOX_PER_METRE = 16
+
+
 def export_strata_json(doc, path):
     """Box-model JSON close to STRATA's MobRenderer blocky models: a list of
     bones, each with a pivot and axis-aligned cubes (origin+size) and colour.
-    STRATA already renders boxes with per-vertex colour, so this maps directly."""
-    out = {"name": doc.name, "format": "designbridge.boxmodel.v1", "bones": []}
+    STRATA already renders boxes with per-vertex colour, so this maps directly.
+
+    THE UNITS LINE answers the implementers' critique ("pivots are in
+    voxels, cuboid from/to are voxel units, some models carry a scale
+    root... three overlapping scale sources"): every export declares its
+    own units once, and NO scale rides the file - the ONE display scale
+    lives wherever the machine is registered, never here.
+    """
+    out = {"name": doc.name, "format": "designbridge.boxmodel.v1",
+           "units": "vox", "voxPerMetre": VOX_PER_METRE, "bones": []}
     for name in doc.order:
         bone = doc.bones[name]
         out["bones"].append({
@@ -1093,12 +2212,17 @@ def export_strata_json(doc, path):
                  **({"rot": list(k.rot)} if k.rot else {}),
                  **({"pos": list(k.pos)} if k.pos else {}),
                  **({"scale": list(k.scale)} if k.scale else {}),
-                 **({"ease": k.ease} if k.ease else {})}
+                 **({"ease": k.ease} if k.ease else {}),
+                 **({"color": k.color} if k.color else {}),
+                 **({"visible": k.visible} if k.visible is not None else {})}
                 for k in anim.keys]}
             if anim.events:
                 entry["events"] = [_event_row(ev)
                                    for ev in sorted(anim.events, key=lambda e: e.t)]
+            entry.update(_anim_extras(anim) or {})
             out["animations"][aname] = entry
+    if getattr(doc, "sockets", None):
+        out["sockets"] = _sockets_json(doc)
     if doc.fx:
         out["fx"] = {n: {"kind": f.kind,
                          **{k: _plain(v) for k, v in f.params.items()}}
@@ -1167,6 +2291,33 @@ def _tuple(s):
     return None
 
 
+def _array_copies(words, kw, line, doc):
+    """Parse `array count=5 dx=2 dy=0 dz=1` (array is a bare word) into a
+    list of copy offsets. Bad numbers are loud errors, never silent ones."""
+    if "array" not in [w.lower() for w in words]:
+        return [(0.0, 0.0, 0.0)]
+    n_arr = _num_or(kw.get("count"), None, line, doc, "array count=5 dx=2")
+    if n_arr is None:
+        return [(0.0, 0.0, 0.0)]
+    n_arr = int(max(1, min(64, n_arr)))
+    dx = _num_or(kw.get("dx"), 0.0, line, doc, "dx=2") or 0.0
+    dy = _num_or(kw.get("dy"), 0.0, line, doc, "dy=0") or 0.0
+    dz = _num_or(kw.get("dz"), 0.0, line, doc, "dz=0") or 0.0
+    return [(dx * i, dy * i, dz * i) for i in range(n_arr)]
+
+
+def _num_or(v, default, line, doc, example):
+    """Parse a number keyword; a non-number is an error with a FIX line,
+    never a silent 0 - a silent 0 turns a typo into invisible geometry."""
+    if v is None:
+        return default
+    try:
+        return float(str(v).strip())
+    except (TypeError, ValueError):
+        doc.err(line, f"'{v}' is not a number", example, "NUM")
+        return None
+
+
 def _time(v):
     v = str(v).strip()
     if v.endswith("s"):
@@ -1174,7 +2325,18 @@ def _time(v):
     return float(v)
 
 
-def parse_model(text, doc=None):
+def parse_model(text, doc=None, library=None):
+    """Parse a model document.
+
+    (2026.12.16-5) `library` is the workspace's bank vocabulary when the
+    studio compiles - {"fx": {name: resolved}, "sfx": {name: resolved}}.
+    An event's fx=/sfx= may name an effect that lives in a BANK ASSET
+    instead of this document ("this animation of attack is using this
+    sort of visual effects" - the cross-asset reuse the operator asked
+    for); with the library in hand the reference resolves instead of
+    erroring, and the mesh payload merges the bank's own numbers in so
+    the viewport fires the real thing.
+    """
     doc = doc or ModelDoc()
     if "<<<DESIGN" in text:
         text = text.split("<<<DESIGN", 1)[1].split(">>>", 1)[0]
@@ -1236,30 +2398,279 @@ def parse_model(text, doc=None):
             if cur_bone is None:
                 doc.err(ln, "box is outside any bone",
                         "declare a bone first:  bone body\\n  box from=... to=...", "ORDER"); continue
-            cur_bone.boxes.append(box)
+            # array count= dx= dy= dz= - stamp copies stepping by the offset,
+            # so ribs, spikes, teeth and fence posts are one line. `array` is
+            # a bare word (it carries no =), count= names how many; n= stays
+            # reserved for prism side counts.
+            copies = _array_copies(words, kw, ln, doc)
+            for off in copies:
+                blo = tuple(lo[i] + off[i] for i in range(3))
+                bhi = tuple(hi[i] + off[i] for i in range(3))
+                cur_bone.boxes.append(Box(blo, bhi, color, ln))
+            continue
+        if head in ("cyl", "tube", "sphere", "cone", "pyramid", "wedge",
+                    "hexagon", "ngon", "prism", "dome"):
+            # SHAPED PRIMITIVES - real geometry in the same grammar. Every
+            # command:  <shape> at=(x,y,z) <size params> [spin=deg] [tilt=deg]
+            #           [array n= dx= dy= dz=] color=#hex
+            if cur_bone is None:
+                doc.err(ln, f"{head} is outside any bone",
+                        "declare a bone first:  bone body", "ORDER"); continue
+            at = _tuple(kw.get("at", "")) or (0.0, 0.0, 0.0)
+            at = tuple(list(at) + [0.0] * (3 - len(at)))[:3]
+            color = parse_color(kw.get("color", "#b0b0b0"))
+            spin = _num_or(kw.get("spin"), 0.0, ln, doc, "spin=30") or 0.0
+            tilt = _num_or(kw.get("tilt"), 0.0, ln, doc, "tilt=15") or 0.0
+            seg = _num_or(kw.get("seg"), None, ln, doc, "seg=16")
+            bad = False
+
+            def need(key, label, example):
+                nonlocal bad
+                if kw.get(key) is None:
+                    doc.err(ln, f"{head} needs {key}=", example, "DIM")
+                    bad = True
+                    return 0.0
+                v = _num_or(kw.get(key), None, ln, doc, example)
+                if v is None:
+                    bad = True
+                    return 0.0
+                if v <= 0:
+                    doc.err(ln, f"{head} {key}={kw.get(key)} must be positive",
+                            example, "DIM")
+                    bad = True
+                    return 0.0
+                return v
+
+            try:
+                tris = []
+                if head in ("cyl", "tube", "dome"):
+                    r = need("r", "radius", "cyl at=(0,0,0) r=4 h=12")
+                    h = need("h", "height", "cyl at=(0,0,0) r=4 h=12")
+                    r2 = kw.get("r2")
+                    r2v = _num_or(r2, None, ln, doc, "r2=2") if r2 is not None else None
+                    hole = 0.0
+                    if kw.get("hole") is not None:
+                        hole = _num_or(kw.get("hole"), 0.0, ln, doc, "hole=2") or 0.0
+                        if hole >= r:
+                            doc.err(ln, f"hole={hole} must be smaller than r={r}",
+                                    "hole=2 with r=4", "DIM")
+                            bad = True
+                    if not bad:
+                        if head == "dome":
+                            # a dome is the upper half of a sphere, built as
+                            # a tapered cylinder closing to a small flat top
+                            tris = _cyl_tris(at, r, h, seg=seg or 16, r2=r * 0.02,
+                                             spin=spin, tilt=tilt)
+                        else:
+                            tris = _cyl_tris(at, r, h, seg=seg or 14, r2=r2v,
+                                             hole=hole, spin=spin, tilt=tilt)
+                elif head == "sphere":
+                    r = need("r", "radius", "sphere at=(0,8,0) r=5")
+                    if not bad:
+                        tris = _sphere_tris(at, r, seg=seg or 12)
+                elif head == "cone":
+                    r = need("r", "radius", "cone at=(0,0,0) r=4 h=10")
+                    h = need("h", "height", "cone at=(0,0,0) r=4 h=10")
+                    if not bad:
+                        tris = _cone_tris(at, r, h, seg=seg or 14, spin=spin, tilt=tilt)
+                elif head == "pyramid":
+                    w = need("w", "width", "pyramid at=(0,0,0) w=6 d=6 h=8")
+                    d = need("d", "depth", "pyramid at=(0,0,0) w=6 d=6 h=8")
+                    h = need("h", "height", "pyramid at=(0,0,0) w=6 d=6 h=8")
+                    if not bad:
+                        tris = _pyramid_tris(at, w, d, h, spin=spin, tilt=tilt)
+                elif head == "wedge":
+                    w = need("w", "width", "wedge at=(0,0,0) w=6 h=4 d=8 dir=north")
+                    h = need("h", "height", "wedge at=(0,0,0) w=6 h=4 d=8 dir=north")
+                    d = need("d", "depth", "wedge at=(0,0,0) w=6 h=4 d=8 dir=north")
+                    direction = (kw.get("dir") or "north").strip()
+                    if direction.lower() not in ("north", "south", "east", "west"):
+                        doc.err(ln, f"dir='{direction}' is not a compass point",
+                                "dir=north | south | east | west", "ARG")
+                        bad = True
+                    if not bad:
+                        tris = _wedge_tris(at, w, h, d, direction, spin=spin, tilt=tilt)
+                else:   # hexagon / ngon / prism - the n-gon prism family
+                    r = need("r", "radius", "hexagon at=(0,0,0) r=5 h=2")
+                    h = need("h", "height", "hexagon at=(0,0,0) r=5 h=2")
+                    if head == "hexagon":
+                        n_sides, ex = 6, ""
+                    elif head == "ngon":
+                        n_sides, ex = 8, ""
+                    else:   # prism
+                        n_sides = 4
+                        ex = ""
+                    if kw.get("n") is not None:
+                        nv = _num_or(kw.get("n"), None, ln, doc, "n=8")
+                        if nv is None:
+                            bad = True
+                        else:
+                            if nv < 3 or nv > 64:
+                                doc.err(ln, f"n={int(nv)} is outside 3..64 (a prism needs 3+ sides)",
+                                        "n=6", "DIM")
+                                bad = True
+                            n_sides = int(nv)
+                    if not bad:
+                        tris = _ngon_prism_tris(at, r, h, n_sides, spin=spin, tilt=tilt)
+            except Exception:
+                tris = []
+                doc.err(ln, f"{head} could not be built with these parameters",
+                        "check the numbers: " + line.strip(), "NUM")
+                bad = True
+            if bad:
+                continue
+            # array stamping works on prims exactly like on boxes.
+            copies = _array_copies(words, kw, ln, doc)
+            for off in copies:
+                moved = [tuple(p[i] + off[i] for i in range(3))
+                         for tri in tris for p in tri]
+                cur_bone.prim_tris.append(
+                    ([tuple(moved[i * 3:i * 3 + 3]) for i in range(len(tris))], color))
             continue
         if head in ("animation", "anim"):
             if not words:
                 doc.err(ln, "animation needs a name", 'animation "attack" loop=false', "NAME"); continue
             nm = words[0].strip("\"'")
             loop = str(kw.get("loop", "false")).lower() in ("true", "yes", "1", "on", "loop")
-            a = Anim(nm, loop, ln); doc.anims[nm] = a
+            dur = _time(kw.get("dur")) if kw.get("dur") else None
+            mirror = str(kw.get("mirror", "false")).lower() in ("true", "yes", "1", "on")
+            close = str(kw.get("close", "false")).lower() in ("true", "yes", "1", "on")
+            fps = None
+            if kw.get("fps"):
+                try:
+                    fps = max(1.0, min(60.0, float(kw.get("fps"))))
+                except ValueError:
+                    doc.warn(ln, f"fps={kw.get('fps')} is not a number", "fps=12", "NUM")
+            a = Anim(nm, loop, ln, dur=dur, mirror=mirror, close=close, fps=fps)
+            doc.anims[nm] = a
             cur_anim, cur_bone = a, None
+            continue
+        if head == "socket":
+            # socket fist_r bone=arm_r offset=(0,-14,0) - a named tip point
+            # events can spawn at (at=fist_r) so hits land at the fist, not
+            # the shoulder pivot.
+            if not words:
+                doc.err(ln, "socket needs a name", "socket fist_r bone=arm_r offset=(0,-14,0)", "NAME"); continue
+            snm = words[0].strip("\"'")
+            if snm in doc.sockets:
+                doc.err(ln, f"socket '{snm}' already defined", "use a different name", "DUP"); continue
+            sbone = (kw.get("bone") or "").strip()
+            if not sbone:
+                doc.err(ln, f"socket '{snm}' needs bone=", "socket muzzle bone=cannon offset=(0,0,-10)", "REF"); continue
+            if sbone not in doc.bones:
+                alt = _suggest_m(sbone, list(doc.bones))
+                doc.err(ln, f"socket '{snm}' targets unknown bone '{sbone}'",
+                        f"did you mean '{alt}'?" if alt else
+                        f"bones: {', '.join(doc.order)}", "REF"); continue
+            off = _tuple(kw.get("offset", "(0,0,0)")) or (0, 0, 0)
+            off = tuple(list(off) + [0.0] * (3 - len(off)))[:3]
+            doc.sockets[snm] = Socket(snm, sbone, off, ln)
+            cur_bone = cur_anim = None
+            continue
+        if head in ("shake", "tremor"):
+            # shake body amp=1.2 freq=7 - procedural jitter, no keys needed.
+            if cur_anim is None:
+                doc.err(ln, "shake outside an animation", 'put it under:  animation "name"', "ORDER"); continue
+            if not words:
+                doc.err(ln, "shake needs a bone", "shake body amp=1.2 freq=7", "NAME"); continue
+            shb = words[0].strip("\"'")
+            if shb not in doc.bones:
+                alt = _suggest_m(shb, list(doc.bones))
+                doc.err(ln, f"shake targets unknown bone '{shb}'",
+                        f"did you mean '{alt}'?" if alt else
+                        f"bones: {', '.join(doc.order)}", "REF"); continue
+            try:
+                amp = float(kw.get("amp", 1.0))
+            except ValueError:
+                doc.err(ln, f"shake amp={kw.get('amp')} is not a number", "amp=1.2", "NUM"); continue
+            try:
+                freq = max(0.1, float(kw.get("freq", 8)))
+            except ValueError:
+                doc.err(ln, f"shake freq={kw.get('freq')} is not a number", "freq=8", "NUM"); continue
+            cur_anim.shakes.append(Shake(shb, amp, freq, ln))
+            continue
+        if head == "spin":
+            # spin turbine axis=y rate=360 - constant rotation, loop-safe.
+            if cur_anim is None:
+                doc.err(ln, "spin outside an animation", 'put it under:  animation "name"', "ORDER"); continue
+            if not words:
+                doc.err(ln, "spin needs a bone", "spin turbine axis=y rate=360", "NAME"); continue
+            spb = words[0].strip("\"'")
+            if spb not in doc.bones:
+                alt = _suggest_m(spb, list(doc.bones))
+                doc.err(ln, f"spin targets unknown bone '{spb}'",
+                        f"did you mean '{alt}'?" if alt else
+                        f"bones: {', '.join(doc.order)}", "REF"); continue
+            axis = (kw.get("axis") or "y").strip().lower()
+            if axis not in ("x", "y", "z"):
+                doc.err(ln, f"spin axis={axis} is not x, y or z", "axis=y", "DIM"); continue
+            try:
+                rate = float(kw.get("rate", 360))
+            except ValueError:
+                doc.err(ln, f"spin rate={kw.get('rate')} is not a number", "rate=360 (deg/s)", "NUM"); continue
+            cur_anim.spins.append(Spin(spb, axis, rate, ln))
             continue
         if head in ("key", "keyframe") or (cur_anim is not None and head in doc.bones):
             # forms:  key bone=arm t=0.2 rot=(-90,0,0)
             #         key arm t=0.2 rot=(...)      (bone as first word)
+            #         key arm 0.2 rot=(...)        (bare time after the bone)
+            #         key 0.2 arm rot=(...)        (time first - the order
+            #                                     half the models write)
             #         arm t=0.2 rot=(...)          (bone as the statement head)
             if cur_anim is None:
                 doc.err(ln, "keyframe outside an animation",
                         'put it under:  animation "name"', "ORDER"); continue
-            bone = kw.get("bone") or (words[0] if words and head in ("key", "keyframe") else head)
+
+            def _is_time_token(tok):
+                """A bare number (or 12s / 0.2s) that is NOT a bone name."""
+                if not tok or tok in doc.bones:
+                    return False
+                try:
+                    _time(tok)
+                    return True
+                except (ValueError, TypeError):
+                    return False
+
+            bone = kw.get("bone") or None
+            t_tok = kw.get("t") or kw.get("at") or kw.get("time") or None
+            if head in ("key", "keyframe"):
+                # Sort the bare words into bone and time, in either order.
+                for w in words[:2]:
+                    if bone and t_tok:
+                        break
+                    if not bone and w in doc.bones:
+                        bone = w
+                    elif not t_tok and _is_time_token(w):
+                        t_tok = w
+                if not bone and words and words[0] not in doc.bones and not _is_time_token(words[0]):
+                    bone = words[0]          # near-miss name: let the
+                    # suggester answer it below, which is a better error
+                    # than "unknown bone '0'".
+            else:
+                bone = bone or head
+            if not bone and words:
+                bone = words[0]
+            if bone is None:
+                doc.err(ln, "keyframe has no bone - say which joint it moves",
+                        "key bone=body t=0.2 rot=(0,90,0)", "REF"); continue
             if bone not in doc.bones:
                 from_sg = _suggest_m(bone, list(doc.bones))
                 doc.err(ln, f"keyframe targets unknown bone '{bone}'",
                         f"did you mean '{from_sg}'?" if from_sg else
                         f"bones: {', '.join(doc.order)}", "REF"); continue
-            t = _time(kw.get("t", kw.get("at", "0")))
+            # frame counts become seconds through the clip's fps (12 by
+            # default), so `frame=6` and `t=0.5` agree.
+            _fps = cur_anim.fps or 12.0
+            if t_tok is None and "frame" in kw:
+                try:
+                    t_tok = str(float(kw["frame"]) / _fps)
+                except (TypeError, ValueError):
+                    t_tok = "0"
+            try:
+                t = _time(t_tok if t_tok is not None else "0")
+            except (ValueError, TypeError):
+                doc.err(ln, f"key time '{t_tok}' is not a number",
+                        "t=0.25 (seconds) or frame=6 (frames)", "NUM"); continue
             rot = _tuple(kw.get("rot", "")) if "rot" in kw else None
             pos = _tuple(kw.get("pos", "")) if "pos" in kw else None
             scale = _tuple(kw.get("scale", "")) if "scale" in kw else None
@@ -1276,10 +2687,21 @@ def parse_model(text, doc=None):
                 doc.err(ln, f"unknown ease '{ease}'",
                         f"did you mean '{alt}'?" if alt else "eases: " + ", ".join(EASES), "EASE")
                 ease = None
-            if rot is None and pos is None and scale is None:
-                doc.err(ln, "keyframe does nothing (no rot=, pos= or scale=)",
+            color = None
+            if "color" in kw or "tint" in kw:
+                color = parse_color(kw.get("color") or kw.get("tint") or "")
+                if color is None:
+                    doc.err(ln, f"key color={kw.get('color')} is not a colour",
+                            "color=#ffffff flashes white on that bone", "COLOR"); color = None
+                else:
+                    color = hex_of(color)
+            visible = None
+            if "visible" in kw:
+                visible = str(kw.get("visible")).lower() in ("true", "yes", "1", "on")
+            if rot is None and pos is None and scale is None and color is None and visible is None:
+                doc.err(ln, "keyframe does nothing (no rot=, pos=, scale=, color= or visible=)",
                         "key arm t=0.2 rot=(-90,0,0)", "EMPTY"); continue
-            cur_anim.keys.append(Keyframe(t, bone, rot, pos, scale, ease))
+            cur_anim.keys.append(Keyframe(t, bone, rot, pos, scale, ease, color, visible, ln))
             continue
         if head == "event":
             # event hit "impact" t=0.35 bone=arm_r fx=hit_spark sfx="sfx_impact"
@@ -1303,6 +2725,19 @@ def parse_model(text, doc=None):
                          'event hit "impact" t=0.35', "TIME")
                 t = 0.0
             bone = (kw.get("bone") or "").strip() or None
+            socket = (kw.get("socket") or "").strip() or None
+            if socket:
+                # socket=fist_r spawns the event at a named tip point, so the
+                # spark lands at the fist instead of the shoulder pivot.
+                if socket not in doc.sockets:
+                    alt = _suggest_m(socket, list(doc.sockets))
+                    doc.err(ln, f"event targets unknown socket '{socket}'",
+                            f"did you mean '{alt}'?" if alt else
+                            (f"sockets: {', '.join(doc.sockets)}" if doc.sockets
+                             else "no socket is defined - add one first:  socket fist_r bone=arm_r offset=(0,-14,0)"),
+                            "REF"); continue
+                if bone is None:
+                    bone = doc.sockets[socket].bone
             if bone and bone not in doc.bones:
                 alt = _suggest_m(bone, list(doc.bones))
                 doc.err(ln, f"event targets unknown bone '{bone}'",
@@ -1310,17 +2745,72 @@ def parse_model(text, doc=None):
                         f"bones: {', '.join(doc.order)}", "REF"); continue
             params = {}
             for k, v in kw.items():
-                if k in ("t", "at", "bone"):
+                if k in ("t", "at", "bone", "socket"):
                     continue
                 if k == "dir":
                     params["dir"] = _tuple(v) or (0, 0, 1)
+                elif k == "offset":
+                    # offset=(x,y,z) nudges the spawn point off the bone, for
+                    # when a whole socket would be overkill.
+                    params["offset"] = _tuple(v) or (0, 0, 0)
                 else:
                     try:
                         params[k] = float(v)
                     except ValueError:
                         params[k] = v.strip('"\'')
-            cur_anim.events.append(AnimEvent(etype, ename, t, bone, params, ln))
+            cur_anim.events.append(AnimEvent(etype, ename, t, bone, params, ln, socket))
             continue
+        if head == "sfx":
+            # sfx slam boom dur=0.5 noise=0.6
+            if len(words) < 2:
+                doc.err(ln, "sfx needs a name and a voice",
+                        'sfx slam boom dur=0.5', "NAME"); continue
+            sname, svoice = words[0], words[1].lower()
+            if svoice not in SFX_VOICES:
+                alt = _suggest_m(svoice, list(SFX_VOICES))
+                doc.err(ln, f"unknown sfx voice '{svoice}'",
+                        f"did you mean '{alt}'?" if alt else "voices: " + ", ".join(SFX_VOICES),
+                        "VOICE"); continue
+            if sname in doc.sfx:
+                doc.err(ln, f"sfx '{sname}' already defined", "use a different name", "DUP"); continue
+            params = {}
+            bad = False
+            for k, v in kw.items():
+                if k == "wave":
+                    w = v.strip().lower()
+                    if w not in ("sine", "square", "saw", "triangle", "noise"):
+                        doc.err(ln, f"sfx wave={v} is not a wave",
+                                "wave=sine|square|saw|triangle|noise", "WAVE")
+                        bad = True
+                    else:
+                        params["wave"] = w
+                elif k == "sweep":
+                    s = v.strip().lower()
+                    params["sweep"] = s if s in ("exp", "lin") else "exp"
+                elif k in ("freq", "freq2", "dur", "gain", "attack", "decay",
+                           "noise", "tune"):
+                    try:
+                        f = float(v)
+                    except ValueError:
+                        doc.err(ln, f"sfx {k}={v} is not a number", f"{k}=0.5", "NUM")
+                        bad = True
+                    else:
+                        # Ranges that keep a cue audible rather than
+                        # subsonic/ultrasonic by typo.
+                        if k in ("freq", "freq2"):
+                            f = max(20, min(12000, f))
+                        elif k in ("gain", "noise"):
+                            f = max(0, min(1, f))
+                        elif k in ("dur", "attack", "decay"):
+                            f = max(0.01, min(4, f))
+                        params[k] = f
+                else:
+                    doc.warn(ln, f"sfx '{sname}' ignores unknown param '{k}'",
+                             "known: " + ", ".join(SFX_PARAMS), "PARAM")
+            if not bad:
+                doc.sfx[sname] = SFXDef(sname, svoice, params, ln)
+            continue
+
         if head == "fx":
             # fx hit_spark spark color=#ffd34d count=16 life=0.35
             if len(words) < 2:
@@ -1353,7 +2843,34 @@ def parse_model(text, doc=None):
                         bad = True
                 elif k == "fade":
                     params[k] = str(v).lower() in ("true", "yes", "1", "on")
-                elif k in ("size", "life", "speed", "spread", "gravity", "up", "width", "radius"):
+                elif k == "hitstop_freeze":
+                    # (2026.12.16-7) freezes particle decay during combat
+                    # hitstop frames - a feel parameter, not a number.
+                    params[k] = str(v).lower() in ("true", "yes", "1", "on")
+                elif k in ("ramp", "size_curve"):
+                    # (2026.12.16-7) over-lifetime stop lists.
+                    stops, err = parse_fx_stops(v, color=(k == "ramp"))
+                    if err:
+                        doc.err(ln, f"fx {k}={v}: {err}",
+                                f"{k}=(0:0.4, 0.15:1.3, 1:0.0)" if k == "size_curve"
+                                else "ramp=(0:#FFFFFF, 0.5:#1CE8FF, 1:#1E3A8A)", "NUM")
+                        bad = True
+                    else:
+                        params[k] = stops
+                elif k == "texture":
+                    # ribbon: the imported PNG or authored texture the slash
+                    # wave UV-scrolls. A name, validated like every other
+                    # reference name in the DSL.
+                    t = str(v).strip().strip('"\'')
+                    if not re.fullmatch(r"[A-Za-z0-9_\-]{1,48}", t):
+                        doc.err(ln, f"fx texture={v} is not a texture name",
+                                "texture=arc_slash_png", "NAME")
+                        bad = True
+                    else:
+                        params[k] = t
+                elif k in ("size", "life", "speed", "spread", "gravity", "up", "width", "radius",
+                           "segments", "jitter", "branch", "flicker", "width_start",
+                           "width_end", "uv_scroll", "drag", "delay"):
                     try:
                         params[k] = float(v)
                     except ValueError:
@@ -1366,10 +2883,13 @@ def parse_model(text, doc=None):
                 doc.fx[fname] = FXDef(fname, fkind, params, ln)
             continue
 
-        alt = _suggest_m(head, ["model", "bone", "box", "animation", "key", "event", "fx"])
+        alt = _suggest_m(head, ["model", "bone", "box", "cyl", "tube", "sphere",
+                                "cone", "pyramid", "wedge", "hexagon", "prism",
+                                "animation", "key", "event", "fx", "sfx"])
         doc.err(ln, f"unknown statement '{head}'",
                 f"did you mean '{alt}'?" if alt else
-                "statements: model, bone, box, animation, key, event, fx", "STMT")
+                "statements: model, bone, box, cyl, tube, sphere, cone, pyramid, "
+                "wedge, hexagon, prism, animation, key, event, fx, sfx", "STMT")
 
     # validation
     for nm, b in doc.bones.items():
@@ -1397,7 +2917,7 @@ def parse_model(text, doc=None):
             if fxref is None:
                 continue
             fxref = str(fxref)
-            if fxref not in doc.fx:
+            if fxref not in doc.fx and fxref not in (library or {}).get("fx", {}):
                 alt = _suggest_m(fxref, list(doc.fx))
                 doc.err(ev.line, f"event '{ev.name}' references unknown fx '{fxref}'",
                         f"did you mean '{alt}'?" if alt else
@@ -1406,6 +2926,33 @@ def parse_model(text, doc=None):
                         "REF")
             else:
                 used_fx.add(fxref)
+    # sfx= on an event names either a custom sfx in this document or a
+    # cue in the engine's sound bank - both are legal, so an unknown name
+    # is only a WARNING when the document defines custom sfx at all (then
+    # a typo most likely meant one of them).
+    if doc.sfx:
+        for anim in doc.anims.values():
+            for ev in anim.events:
+                ref = ev.params.get("sfx")
+                if ref is None or str(ref) in doc.sfx:
+                    continue
+                if str(ref) in (library or {}).get("sfx", {}):
+                    continue     # a bank asset defines it - not a typo
+                doc.warn(ev.line, f"event '{ev.name}' cues sfx '{ref}' which this"
+                         " document does not define",
+                         "it will fall back to the engine's bank voice - define"
+                         f" it with:  sfx {ref} thump", "REF")
+    used_sfx = set()
+    for anim in doc.anims.values():
+        for ev in anim.events:
+            ref = ev.params.get("sfx")
+            if ref is not None:
+                used_sfx.add(str(ref))
+    if doc.anims:
+        for name, s in doc.sfx.items():
+            if name not in used_sfx:
+                doc.warn(s.line, f"sfx '{name}' is never fired by any event",
+                         f'fire it from a clip:  event sfx "{name}" t=0.3 sfx={name}', "DEAD")
     if doc.anims:
         for name, f in doc.fx.items():
             if name not in used_fx:
@@ -1426,6 +2973,92 @@ def parse_model(text, doc=None):
                     doc.warn(a.line, f"'{anim.name}': bone '{bn}' rotates >200 degrees "
                              f"between t={a.t:g} and t={b.t:g} - that reads as a spin",
                              "split the swing with an extra key, or mean it and keep it", "POSE")
+
+    # --- loop helpers: mirror= and close= expand the keys you wrote -------
+    # mirror=true time-mirrors the first half of the clip into the second, so
+    # a symmetric cycle (a walk's contact-passing-contact) is written once.
+    # close=true appends a final key equal to the t=0 pose at t=dur, so a
+    # loop cannot end on a jump. Both run here, after parsing, so the
+    # expanded keys ride into every export exactly as written keys would.
+    for anim in doc.anims.values():
+        if not anim.keys:
+            continue
+        tmax = max(k.t for k in anim.keys)
+        if anim.mirror:
+            # T is the full cycle: dur= when given, else twice the half you
+            # wrote. Keys at or past the midpoint are left alone; the rest
+            # are reflected to T - t, so t=0 lands on T and the loop closes
+            # for free.
+            T = anim.dur if anim.dur else tmax * 2.0
+            fresh = []
+            for k in anim.keys:
+                if k.t >= T / 2.0 - 1e-6:
+                    continue
+                m = Keyframe(round(T - k.t, 5), k.bone, k.rot, k.pos, k.scale,
+                             k.ease, k.color, k.visible)
+                m.line = k.line
+                fresh.append(m)
+            anim.keys.extend(fresh)
+            anim.keys.sort(key=lambda k: k.t)
+            tmax = max(k.t for k in anim.keys)
+        if anim.close:
+            if not anim.dur:
+                doc.warn(anim.line, f"'{anim.name}' has close=true but no dur= - "
+                         "nothing to close onto",
+                         'animation "walk" loop=true close=true dur=1.2', "TIME")
+            else:
+                first = {}
+                for k in sorted(anim.keys, key=lambda k: k.t):
+                    if abs(k.t) < 1e-6 or k.bone not in first:
+                        if k.bone not in first:
+                            first.setdefault(k.bone, k)
+                for bn, k0 in first.items():
+                    if any(abs(k.t - anim.dur) < 1e-6 and k.bone == bn
+                           for k in anim.keys):
+                        continue
+                    m = Keyframe(anim.dur, bn, k0.rot, k0.pos, k0.scale, None,
+                                 None, k0.visible)
+                    m.line = k0.line
+                    anim.keys.append(m)
+                anim.keys.sort(key=lambda k: k.t)
+                tmax = max(tmax, anim.dur)
+        if tmax > 10.0:
+            doc.warn(anim.line, f"'{anim.name}' runs {tmax:.1f}s - clips are read in "
+                     "fractions of a second; over 10s will not read as one move",
+                     "split it into stages, or trim the recovery", "TIME")
+
+    # --- loop closure: a looping clip must end where it started ----------
+    # The one bug a player sees from across the room. Checked per bone per
+    # channel after mirror/close, so those helpers genuinely fix it.
+    for anim in doc.anims.values():
+        if not anim.loop or not anim.keys:
+            continue
+        tmax = max(k.t for k in anim.keys)
+        if tmax <= 1e-6:
+            continue
+        for field, tol, unit in (("rot", 5.0, "deg"), ("pos", 1.0, "px")):
+            by_bone = {}
+            for k in anim.keys:
+                v = getattr(k, field)
+                if v is not None:
+                    by_bone.setdefault(k.bone, []).append((k.t, v))
+            for bn, ks in by_bone.items():
+                ks.sort(key=lambda x: x[0])
+                a, b = ks[0][1], ks[-1][1]
+                if any(abs(b[i] - a[i]) > tol for i in range(len(a))):
+                    doc.warn(anim.line, f"loop '{anim.name}' does not close: bone '{bn}' "
+                             f"{field} starts {tuple(round(x,1) for x in a)} and ends "
+                             f"{tuple(round(x,1) for x in b)} ({unit}) - it will pop",
+                             "end on the t=0 pose, or add close=true dur=<tmax>", "LOOP")
+    # Footstep events name the leg bone - there are no foot bones in this
+    # rig vocabulary, and a footstep on the body reads as nothing.
+    for anim in doc.anims.values():
+        for ev in anim.events:
+            if ev.type == "footstep" and ev.bone and ("leg_l" in doc.bones or "leg_r" in doc.bones) \
+                    and not ev.bone.startswith(("leg", "foot")):
+                doc.warn(ev.line, f"footstep '{ev.name}' is on bone '{ev.bone}' - use "
+                         "leg_l / leg_r (there are no foot bones)",
+                         'event footstep "step" t=0.25 bone=leg_l', "REF")
     return doc
 
 
@@ -1468,6 +3101,65 @@ BUILD_VOLUME = (220.0, 220.0, 250.0)   # typical desktop FDM printer
 PRIMS = ("circle", "rect", "poly", "path", "hole", "ellipse", "ngon", "slot")
 OPS = ("extrude", "revolve", "loft")
 KEYWORDS = ("design", "profile", "solid", "assembly", "part", "note")
+
+# ---------------------------------------------------------------------
+# THE STRATA MODEL GEOMETRY POLICY (2026.12.6-4)
+#
+# The operator's explicit requirement: "Every STRATA model must be built
+# exclusively from cuboid `box` geometry." It overrides the general shaped-
+# primitive capability for STRATA model assets, and it is CENTRAL - one
+# rule, one lint, every door reads it (the model prompt, the engineered
+# prompt, the batch/AUTO/restyle/fix prompts, the compile preflight, the
+# self-check and the regression suite). Bones, pivots, sockets and
+# animations do not relax it.
+#
+# The compiler keeps its shaped-primitive capability: a scope that is
+# genuinely NOT STRATA (or an operator who says so) flips the scoped
+# setting "model geometry" to "any" and the door stops refusing. Old
+# revisions compiled before the policy are never re-judged - restore,
+# resize and undo re-file existing geometry and are not authoring doors.
+STRATA_GEOMETRY_RULE = "strata.geometry.v1"
+STRATA_GEOMETRY_SINCE = "2026.12.6-4"
+STRATA_MODEL_SHAPES = ("cyl", "tube", "sphere", "cone", "pyramid", "wedge",
+                       "hexagon", "ngon", "prism", "dome")
+
+
+def strata_geometry_lint(source):
+    """Find every non-box geometry declaration in a MODEL document.
+
+    Returns a list of {no, shape, text} - one per offending line, in
+    document order. Purely textual: no compile needed, so the same
+    function serves the paste-door preflight, the plan preview, the
+    self-check and the regression suite. Callers that are NOT about a
+    model document simply never call it.
+    """
+    hits = []
+    for no, raw in enumerate(str(source or "").splitlines(), 1):
+        ln = raw.strip()
+        if not ln or ln.startswith("#"):
+            continue
+        head = ln.split()[0].lower() if ln.split() else ""
+        if head in STRATA_MODEL_SHAPES:
+            hits.append({"no": no, "shape": head,
+                         "text": ln[:100]})
+    return hits
+
+
+def strata_geometry_refusal(violations, override_hint=""):
+    """The one refusal message every door shows. Names the rule, the
+    lines, the fix (stepped box profiles) and the escape hatch."""
+    lines = ", ".join(str(v["no"]) for v in violations[:8]) or "-"
+    shapes = ", ".join(sorted({v["shape"] for v in violations})) or "-"
+    fix = ("STRATA MODELS ARE BOXES ONLY (rule " + STRATA_GEOMETRY_RULE
+           + ", since build " + STRATA_GEOMETRY_SINCE + "). "
+           + f"Line(s) {lines} use {shapes} - a non-box primitive. "
+           "Build the mass as a stepped box profile instead: 2-4 boxes of "
+           "decreasing size stacked to fake the taper, plates for bevels, "
+           "a box-built joint where things hinge. Bones, pivots, sockets "
+           "and animations do not relax this rule.")
+    if override_hint:
+        fix += " (Genuinely not a STRATA model? " + override_hint + ".)"
+    return fix
 
 
 # ---------------------------------------------------------------- utils
@@ -3209,6 +4901,255 @@ def write_svg(doc, path):
     open(path, "w").write("\n".join(out))
 
 
+# (2026.12.21-1) THE GENERIC MESH WRITERS - more common format types, one
+# convention. Every one takes the SAME shape: a flat triangle list
+# [(a, b, c, rgba)] - the exact list mesh_payload/florabridge/structure-
+# bridge already produce - so every track with triangles (model, prop,
+# structure, flora) exports through the same doors and no track is left
+# out because "its doc looks different". STL/OBJ here are the tris-based
+# twins of the doc-specific writers above; PLY, DAE and USDZ are new.
+def _flat_tris(tris):
+    """[(a,b,c,rgba-or-None)] -> deduped vertices + faces + colours."""
+    verts, faces, cols = [], [], []
+    index = {}
+    for t in tris:
+        tri, rgba = t[:3], (t[3] if len(t) > 3 else None)
+        face = []
+        for v in tri:
+            k = (round(v[0], 5), round(v[1], 5), round(v[2], 5))
+            i = index.get(k)
+            if i is None:
+                i = len(verts)
+                index[k] = i
+                verts.append(v)
+                if rgba and len(rgba) >= 3:
+                    cols.append((int(rgba[0]), int(rgba[1]), int(rgba[2])))
+                else:
+                    cols.append((160, 160, 175))
+            face.append(i)
+        faces.append(tuple(face))
+    return verts, faces, cols
+
+
+def write_tris_stl(tris, path, name="mesh"):
+    """Binary STL from a flat tris list (the tris-based twin of write_stl)."""
+    class _Bag:
+        pass
+    bag = _Bag()
+    bag.tris = [tuple(t[:3]) for t in tris]
+    bag.name = name
+    write_stl(bag, path, binary=True)
+
+
+def write_tris_obj(tris, path, name="mesh"):
+    """OBJ with one object; vertices deduped so importers stay small."""
+    verts, faces, _cols = _flat_tris(tris)
+    with open(path, "w") as f:
+        f.write(f"# DesignBridge {VERSION} - {name}\n")
+        for v in verts:
+            f.write(f"v {v[0]:.5f} {v[1]:.5f} {v[2]:.5f}\n")
+        f.write(f"o {name}\n")
+        for a, b, c in faces:
+            f.write(f"f {a + 1} {b + 1} {c + 1}\n")
+
+
+def write_tris_ply(tris, path, name="mesh"):
+    """Binary little-endian PLY with per-vertex colour (red/green/blue
+    uchar, the convention MeshLab/Blender/assimp all read)."""
+    verts, faces, cols = _flat_tris(tris)
+    with open(path, "wb") as f:
+        head = (f"ply\nformat binary_little_endian 1.0\n"
+                f"comment DesignBridge {VERSION} - {name}\n"
+                f"element vertex {len(verts)}\n"
+                "property float x\nproperty float y\nproperty float z\n"
+                "property uchar red\nproperty uchar green\nproperty uchar blue\n"
+                f"element face {len(faces)}\n"
+                "property list uchar int vertex_indices\n"
+                "end_header\n")
+        f.write(head.encode("ascii"))
+        for v, c in zip(verts, cols):
+            f.write(struct.pack("<3fBBB", v[0], v[1], v[2], c[0], c[1], c[2]))
+        for a, b, c in faces:
+            f.write(struct.pack("<B3i", 3, a, b, c))
+
+
+def write_tris_dae(tris, path, name="mesh"):
+    """Collada 1.4.1: one <geometry>, one <node>, per-colour <material>s
+    (hex-named) so the colours survive the round trip."""
+    verts, faces, cols = _flat_tris(tris)
+    mats = {}
+    for c in cols:
+        mats.setdefault(c, "m" + "".join("%02X" % x for x in c))
+    pos = []
+    for v in verts:
+        pos += [v[0], v[1], v[2]]
+    by_mat = {}
+    for fi, (a, b, c) in enumerate(faces):
+        by_mat.setdefault(cols[a], []).append((a, b, c))
+    out = ['<?xml version="1.0" encoding="UTF-8"?>',
+           '<COLLADA xmlns="http://www.collada.org/2005/11/COLLADASchema" '
+           'version="1.4.1">',
+           '  <asset><contributor><authoring_tool>DesignBridge ' + VERSION
+           + '</authoring_tool></contributor><up_axis>Y_UP</up_axis></asset>',
+           '  <library_materials>']
+    for c, mid in sorted(mats.items()):
+        hexv = "#%02X%02X%02X" % c
+        out += [f'    <material id="{mid}" name="{hexv}">',
+                f'      <instance_effect url="#{mid}_fx"/>',
+                '    </material>']
+    out.append('  </library_materials>')
+    out.append('  <library_effects>')
+    for c, mid in sorted(mats.items()):
+        out += [f'    <effect id="{mid}_fx">',
+                '      <profile_COMMON>',
+                '        <technique sid="common">',
+                '          <lambert>',
+                f'            <diffuse><color>{c[0] / 255:.6f} {c[1] / 255:.6f} '
+                f'{c[2] / 255:.6f} 1</color></diffuse>',
+                '          </lambert>',
+                '        </technique>',
+                '      </profile_COMMON>',
+                '    </effect>']
+    out.append('  </library_effects>')
+    out += ['  <library_geometries>',
+            f'    <geometry id="{name}-geom" name="{name}">',
+            '      <mesh>',
+            '        <source id="%s-positions">' % name,
+            f'          <float_array id="{name}-pos" count="{len(pos)}">'
+            + " ".join(f"{p:.5f}" for p in pos) + "</float_array>",
+            '          <technique_common>',
+            f'            <accessor source="#{name}-pos" count="{len(verts)}" '
+            'stride="3">',
+            '              <param name="X" type="float"/>'
+            '<param name="Y" type="float"/><param name="Z" type="float"/>',
+            '            </accessor>',
+            '          </technique_common>',
+            '        </source>',
+            f'        <vertices id="{name}-vtx"><input semantic="POSITION" '
+            f'source="#{name}-positions"/></vertices>']
+    for c, tri in sorted(by_mat.items()):
+        mid = mats[c]
+        out.append(f'        <triangles material="{mid}" count="{len(tri)}">')
+        out.append('          <input semantic="VERTEX" source="#%s-vtx" offset="0"/>' % name)
+        out.append('          <p>' + " ".join(f"{a} {b} {cc}" for a, b, cc in tri) + '</p>')
+        out.append('        </triangles>')
+    out += ['      </mesh>', '    </geometry>', '  </library_geometries>',
+            '  <library_visual_scenes>',
+            '    <visual_scene id="Scene">',
+            f'      <node id="{name}" name="{name}">',
+            f'        <instance_geometry url="#{name}-geom">',
+            '          <bind_material><technique_common>'
+            + "".join(f'<instance_material symbol="{mid}" target="#{mid}">'
+                      f'</instance_material>' for mid in sorted(mats.values()))
+            + '</technique_common></bind_material>',
+            '        </instance_geometry>', '      </node>',
+            '    </visual_scene>', '  </library_visual_scenes>',
+            '  <scene><instance_visual_scene url="#Scene"/></scene>',
+            '</COLLADA>']
+    open(path, "w", encoding="utf-8").write("\n".join(out))
+
+
+def write_tris_usdz(tris, path, name="mesh"):
+    """USDZ: one ASCII .usda (Mesh with displayColor primvars) STORED in a
+    zip - the spec's uncompressed, usda-first layout, so macOS Quick Look,
+    Blender and every usd tools chain opens it without a converter."""
+    verts, faces, cols = _flat_tris(tris)
+    # USD faceVertexIndices are flattened; counts are all 3
+    counts = [3] * len(faces)
+    idx = []
+    for a, b, c in faces:
+        idx += [a, b, c]
+    mats = []
+    for c in cols:
+        mats.append([round(c[0] / 255, 4), round(c[1] / 255, 4), round(c[2] / 255, 4)])
+    pts = " ".join(f"({v[0]:.5f}, {v[1]:.5f}, {v[2]:.5f})" for v in verts)
+    usda = "\n".join([
+        "#usda 1.0",
+        "(",
+        '    doc = """',
+        f"        Generated by DesignBridge {VERSION} - exported from the Studio.",
+        '    """',
+        ")",
+        "",
+        'def Xform "Root" (',
+        '    kind = "component"',
+        ")",
+        "{",
+        f'    def Mesh "{name}"',
+        "    {",
+        f'        int[] faceVertexCounts = [{", ".join(str(x) for x in counts)}]',
+        f'        int[] faceVertexIndices = [{", ".join(str(x) for x in idx)}]',
+        f'        point3f[] points = [{pts}]',
+        '        color3f[] primvars:displayColor = ['
+        + ", ".join(f"({m[0]}, {m[1]}, {m[2]})" for m in mats) + "] (",
+        '            interpolation = "vertex"',
+        "        )",
+        "        uniform token subdivisionScheme = \"none\"",
+        "    }",
+        "}",
+    ])
+    fname = re.sub(r"[^A-Za-z0-9_.-]+", "_", name) or "asset"
+    import zipfile                                    # stdlib, local: the
+    with zipfile.ZipFile(path, "w", zipfile.ZIP_STORED) as zf:  # spec: stored
+        zf.writestr(f"{fname}.usda", usda)
+
+
+def write_tris_glb(tris, path, name="mesh"):
+    """glTF 2.0 binary with per-vertex colours - the GENERIC tris-based
+    writer for tracks whose doc shape export_glb does not know (flora,
+    structure), so the game-facing format is one writer everywhere."""
+    verts, faces, cols = _flat_tris(tris)
+    pos = bytearray()
+    col = bytearray()
+    for v, c in zip(verts, cols):
+        pos += struct.pack("<3f", v[0], v[1], v[2])
+        col += struct.pack("<4B", c[0], c[1], c[2], 255)
+    idx = bytearray()
+    for a, b, c in faces:
+        idx += struct.pack("<3I", a, b, c)
+    pad4 = lambda b: b + b"\0" * ((4 - len(b) % 4) % 4)
+    blobs = [pad4(bytes(pos)), pad4(bytes(col)), pad4(bytes(idx))]
+    lens = [len(b) for b in blobs]
+    buffer_len = sum(lens)
+    doc = {
+        "asset": {"version": "2.0", "generator": f"DesignBridge {VERSION}"},
+        "scene": 0,
+        "scenes": [{"nodes": [0]}],
+        "nodes": [{"mesh": 0, "name": name}],
+        "meshes": [{"name": name, "primitives": [{
+            "attributes": {"POSITION": 0, "COLOR_0": 1},
+            "indices": 2, "mode": 4,
+            "material": 0}]}],
+        "materials": [{"name": name, "pbrMetallicRoughness": {
+            "baseColorFactor": [0.8, 0.8, 0.8, 1.0],
+            "metallicFactor": 0.0, "roughnessFactor": 0.9},
+            "doubleSided": True}],
+        "accessors": [
+            {"bufferView": 0, "componentType": 5126, "count": len(verts),
+             "type": "VEC3", "min": [min(v[k] for v in verts) for k in range(3)],
+             "max": [max(v[k] for v in verts) for k in range(3)]},
+            {"bufferView": 1, "componentType": 5121, "count": len(verts),
+             "type": "VEC4", "normalized": False},
+            {"bufferView": 2, "componentType": 5125, "count": len(faces) * 3,
+             "type": "SCALAR"}],
+        "bufferViews": [
+            {"buffer": 0, "byteOffset": 0, "byteLength": lens[0]},
+            {"buffer": 0, "byteOffset": lens[0], "byteLength": lens[1]},
+            {"buffer": 0, "byteOffset": lens[0] + lens[1],
+             "byteLength": lens[2], "target": 34963}],
+        "buffers": [{"byteLength": buffer_len}],
+    }
+    js = json.dumps(doc, separators=(",", ":")).encode("utf-8")
+    js += b" " * ((4 - len(js) % 4) % 4)
+    out = bytearray()
+    out += b"glTF" + struct.pack("<II", 2, 12 + 8 + len(js) + 8 + buffer_len)
+    out += struct.pack("<II", len(js), 0x4E4F534A) + js
+    out += struct.pack("<II", buffer_len, 0x004E4942)
+    for b in blobs:
+        out += b
+    open(path, "wb").write(bytes(out))
+
+
 # ---------------------------------------------------------------- grammar doc
 GRAMMAR = """\
 THE LANGUAGE (complete - there is nothing else)
@@ -3421,36 +5362,113 @@ def prompt_texture(brief, runnable=False):
   4. DEPTH. bevel or an outline to fake edges and read at 16px.
   5. MATERIAL MAP. metallic (0 = non-metal, 1 = metal) and roughness (0 = mirror,
      1 = matte) go on the texture line; the compiler derives the normal map.
-  Keep the palette tight - 6 to 16 colours reads as clean pixel-art.""")
+  Keep the palette tight - 6 to 16 colours reads as clean pixel-art.
+  WHY TEXTURES TURN OUT GRAINY - and the rule that prevents it: noise and
+  veins are unwrapped lattice noise, which on a 16x16 tile reads as muddy
+  pixel static and shows a grid seam at the tile edges. So: NEVER use noise
+  or veins on mechanical, armour or mob plating. Build clean pixel art from
+  fill + ramp + staggered brick/rect seams + crisp spot rivets + hand-placed
+  px specular highlights and rust flecks - and when an organic surface
+  (chitin, bark, concrete, moss) genuinely needs noise, say wrap=true so it
+  tiles without the seam.""")
     P.append("")
     P.append("""THE LANGUAGE (one statement per line, '#' starts a comment)
   texture "<name>" size=16 [metallic=0..1] [roughness=0..1]
   then any number of layers, painted in order:
     fill     color=#rrggbb
     noise    dark=#rrggbbaa light=#rrggbbaa scale=<px> amount=0..1 [seed=N]
+             [only=<region>]   # grain confined to a region - see SPATIAL CONTROL
     gradient from=#.. to=#.. dir=v|h
+    ramp     stops=(0:#111418, 0.5:#3A3F45, 1:#C9D4DE) dir=v|h|d
+             # a real multi-stop ramp - three or more colours in one pass
     brick    color=#.. mortar=#.. w=<px> h=<px> line=1 [jitter=0..1]
     planks   color=#.. mortar=#.. h=<px> line=1
     checker  a=#.. b=#.. size=<px>
     stripes  a=#.. b=#.. size=<px> dir=v|h
-    scatter  color=#.. amount=0..1 size=1 [seed=N]      # specks: moss, rust, stars
-    veins    color=#.. scale=<px> amount=0..1 [seed=N]  # ore veins, cracks
-    dither   color=#rrggbbaa amount=0..1
+    scatter  color=#.. amount=0..1 size=1 [seed=N] [only=<region>]
+    veins    color=#.. scale=<px> amount=0..1 [seed=N] [only=<region>]
+    dither   color=#rrggbbaa amount=0..1 [only=<region>]
     bevel    light=#rrggbbaa dark=#rrggbbaa [width=1]    # fake raised edge
     outline  color=#.. [width=1]
+  SPATIAL CONTROL (2026.12.15-4) - put every boundary exactly where you
+  mean it, instead of hoping noise lands there:
+    band y=A..B color=#.. [edge=crisp|jagged|soft] [amp=1] [seed=N]
+             # a horizontal stripe over rows A..B inclusive; x=A..B is
+             vertical. jagged displaces the FAR edge by +/-amp pixels per
+             column (deterministic); soft mixes one 50/50 row at the edge.
+             THE grass-side move: dirt below, a jagged grass lip on top.
+    spot at=(x,y) r=<px> color=#.. [edge=crisp|soft]  # a disc at exact
+             coordinates - knots, rivets, ore clusters, eyes
+    rect x=A y=B w=W h=H color=#..  # an exact rectangle - plates, screens
+    px at=(x,y) color=#..           # one single pixel - the last 1% detail
+    only=<region> on noise/scatter/veins/dither, where a region is
+             top:R  bottom:R  left:C  right:C  y=a..b  x=a..b (pixels,
+             inclusive). scatter under only=y=5..15 never touches the top.
+  SEAMLESS TILING (2026.12.16-6) - organic surfaces that must tile:
+    noise ... wrap=true    # toroidal lattice: pixel 15 meets pixel 0 with
+    veins ... wrap=true    # NO seam - moss, bark, chitin, concrete tile
+                           # edge-to-edge. Without wrap, keep noise away
+                           from the tile edges or the grid seams show.
+  PER-LAYER PBR (2026.12.16-6) - matte iron with polished brass rivets and
+  glowing filaments in ONE tile. The header metallic=/roughness= are the
+  tile-wide defaults; rect, spot, band, px and grid may override them per
+  pixel, and emissive= paints a glow mask exported as <name>_emissive.png:
+    rect x=2 y=2 w=3 h=3 color=#B89B5E metallic=1.0 roughness=0.25
+    spot at=(10,10) r=2 color=#1CE8FF emissive=0.9
+    band y=13..15 color=#3A3F45 roughness=0.9
+  THE ASCII GRID (2026.12.16-6) - paint every single pixel deterministically
+  in 17 lines. The legend names each symbol's colour; the grid block is
+  then one line per row, one character per pixel. A space leaves the pixel
+  as it was (grids compose over the layers below):
+    legend .=#292F34 r=#B89B5E c=#1CE8FF
+    grid
+    ................
+    ..rrrr....cc....
+    (16 rows of 16 characters, exactly)
+  FACES (2026.12.15-4) - one texture, different tile per side of the block:
+    face up      # everything after this line paints the UP tile
+    face side    # the four lateral faces share ONE tile
+    face down
+    face all     # back to the base stack (rarely needed)
+    A face does NOT inherit the base stack - write each face complete.
+    A grass block: face up = grass top; face side = dirt with a jagged
+    grass band at the top edge; face down = plain dirt. Exports one PNG
+    + material per face (<name>_up.png, <name>_side.png, <name>_down.png).
   Colours are #rgb, #rrggbb, #rrggbbaa, or names (moss is not a name - use a hex).
-  An 8-digit hex ends in an alpha byte: #4a7a3a80 is half-transparent.""")
+  An 8-digit hex ends in an alpha byte: #4a7a3a80 is half-transparent.
+  A bad range, a bad only=, a bad stop list - each is an ERROR naming the
+  line, never a silently widened region.""")
     P.append("")
-    P.append("""WORKED EXAMPLE - mossy cobblestone
+    P.append("""WORKED EXAMPLE 1 - mossy cobblestone (single tile)
 <<<DESIGN
 texture "mossy_cobble" size=16 roughness=0.9
 fill color=#6b6b6b
 noise dark=#55555570 light=#88888870 scale=3 amount=0.6
 brick color=#6b6b6b mortar=#3f3f3f w=8 h=5 line=1 jitter=0.18
-scatter color=#4a7a3a amount=0.22 seed=3
+scatter color=#4a7a3a amount=0.22 seed=3 only=top:8
 bevel light=#9a9a9a50 dark=#40404060
 >>>
-Stone base, noisy grain, cobble courses, moss specks, a soft bevel for depth.""")
+Stone base, noisy grain, cobble courses, moss ONLY on the upper half, a bevel.""")
+    P.append("")
+    P.append("""WORKED EXAMPLE 2 - a grass block, different on every face
+<<<DESIGN
+texture "grass_block" size=16 roughness=0.95
+face up
+fill color=#5FA83B
+noise dark=#4C8A2F light=#72C24E scale=5 amount=0.4
+face side
+fill color=#7A5A3A
+noise dark=#6B4E32 light=#8A6B47 scale=6 amount=0.3
+band y=0..2 color=#5FA83B edge=jagged amp=1 seed=2
+scatter color=#4E7D32 amount=0.10 only=top:4
+face down
+fill color=#7A5A3A
+noise dark=#6B4E32 light=#8A6B47 scale=6 amount=0.3
+spot at=(8,8) r=1.5 color=#5C4530 edge=soft
+>>>
+UP: living grass. SIDE: dirt with a jagged grass lip hanging over the top
+edge and a few grass pixels caught just below it. DOWN: plain dirt with one
+soft pebble. Three tiles, one document, no guessing where anything lands.""")
     P.append("")
     P.append(_OUTPUT_CONTRACT)
     if runnable:
@@ -3479,43 +5497,90 @@ def prompt_model(brief, runnable=False):
     P.append("THE BRIEF\n  " + brief.strip())
     P.append("")
     P.append("""HOW TO THINK ABOUT A MODEL
-  1. PARTS. List the body parts as boxes: body, head, two arms, two legs, tail...
+  1. PARTS. List the body parts as bones: body, head, two arms, two legs, tail...
   2. SIZES in pixels (16 px = 1 block). A humanoid mob is about 12 wide, 30 tall.
      Anchor to that: a boss is just bigger. Head ~8 cube, limbs ~4 thick.
   3. BONES and PIVOTS. Each movable part is a bone. Its pivot is the joint it
      rotates about - a shoulder pivot sits at the top of the arm, not its centre.
      Parent limbs to the body so moving the body moves everything.
-  4. PLACEMENT. A box is two opposite corners in world space (from and to). Put
-     the model's feet near y=0 and build upward; centre it on x=0.
-  5. ANIMATION. A keyframe rotates or moves one bone at a time t (seconds). Two
+  4. PLACEMENT. A box is two opposite corners (from and to). Feet near
+     y=0, build upward, centre on x=0.
+  5. ROUND THINGS ARE STEPPED, NOT SMOOTH. STRATA models are BOXES ONLY
+     (rule strata.geometry.v1): a barrel is 3 boxes of decreasing width, a
+     dome is a 2-3 step pyramid cap, a slope is 2-3 stacked shelves, a
+     crystal is a box turned 45deg by its bone. 2-4 steps read as round at
+     Minecraft scale; the model door REFUSES cyl/sphere/cone/dome/wedge
+     and every other shaped primitive.
+  6. ANIMATION. A keyframe rotates or moves one bone at a time t (seconds). Two
      or three keys make a swing: rest -> extreme -> rest.""")
     P.append("")
-    P.append("""THE LANGUAGE (two-space indent puts a box inside the bone above it)
+    P.append("""THE LANGUAGE (two-space indent puts geometry inside the bone above it)
   model "<name>"
   bone <name> [parent=<bone>] [pivot=(x,y,z)]
     box from=(x,y,z) to=(x,y,z) color=#rrggbb
     box ...                                      # a bone can hold several boxes
-  animation "<name>" [loop=true|false]
-    key <bone> t=<seconds> rot=(rx,ry,rz)        # degrees, about the pivot
+  socket <name> bone=<bone> offset=(x,y,z)       # a named tip point: fist_r,
+                                                # muzzle_tip (the weapon muzzle)
+  CANONICAL BINDINGS: a weapon's muzzle socket is muzzle_tip; a hand-
+  weapon's fire clip is hl_fire. fx banks bind exactly those names
+  (showcase <weapon> socket=muzzle_tip anim=hl_fire); `muzzle` and
+  `fire` do not resolve.
+  GEOMETRY POLICY - strata.geometry.v1: BOXES ONLY. cyl, tube, sphere,
+  cone, pyramid, wedge, hexagon, ngon, prism and dome are REFUSED by the
+  model door (they compile only when an operator explicitly opens a
+  non-STRATA scope). Curves are stepped box profiles:
+    barrel   3 nested boxes shrinking 12 -> 9 -> 6 in width
+    dome     a 2-3 step cap: 12x2, then 8x2, then 4x1
+    slope    2-3 shelves stepping down
+    limb     one box, or two boxes offset for a bent elbow
+  Boxes accept [array count=<n> dx=.. dy=.. dz=..] (stamp n copies stepping
+  by the offset - ribs, spikes, teeth, fence posts in ONE line).
+  animation "<name>" [loop=true|false] [dur=<s>] [mirror=true] [close=true] [fps=12]
+    key <bone> t=<seconds> rot=(rx,ry,rz)        # degrees, XYZ, about the pivot
     key <bone> t=<seconds> pos=(dx,dy,dz)        # offset in pixels
     key <bone> t=<seconds> scale=(sx,sy,sz)      # multiplier, 1 = rest
-    key <bone> t=<seconds> ... ease=out_back     # curve INTO the next key
-    event <type> "<name>" t=<seconds> [bone=]    # fires gameplay at a moment
+    key <bone> t=<seconds> color=#rrggbb         # tint flash (glow, hit-white)
+    key <bone> t=<seconds> visible=false         # pop a part in/out
+    key <bone> t=<seconds> ... ease=<curve>      # curve INTO the next key
+    shake <bone> amp=1.2 freq=8                  # procedural tremor, no keys
+    spin <bone> axis=y rate=360                  # constant deg/s, loop-safe
+    event <type> "<name>" t=<seconds> [bone=|socket=] [params]
   fx <name> <kind> color=#rrggbb count=16 ...    # particle effect, used by events
+  sfx <name> <voice> freq=440 dur=0.2 ...        # custom sound cue, used by events
   pivot defaults to (0,0,0); parent defaults to none (a root bone).
-  eases: linear smooth in out in_out in_back out_back bounce
+  mirror=true writes half a symmetric loop and reflects it; close=true ends
+  a loop on its t=0 pose; fps=12 plays stepped (animating on twos).
+  eases: linear smooth in out in_out in_back out_back in_out_back
+         out_elastic in_elastic step bounce
   event types: hit window telegraph fx sfx camera footstep projectile message
-  fx kinds: spark burst ring flash smoke trail muzzle beam projectile aura debris""")
+  hit params: dur= radius= dmg= knock= hitstop= (passed through to the engine)
+  fx kinds: spark burst ring flash smoke trail muzzle beam projectile aura debris
+  sfx voices: thump slash boom chime whoosh laser roar blip
+  sfx params: wave=sine|square|saw|triangle|noise freq= freq2= dur= gain=0..1
+               attack= decay= noise=0..1 sweep=exp|lin tune=
+               (freq sweeps freq -> freq2 over dur; noise layers a hiss;
+               tune adds a harmonic multiple, e.g. tune=2 is one octave up)
+  ORIENTATION: the model faces -Z (the default camera sees its front).
+  +X rotation swings a limb hanging at rest FORWARD (toward the front);
+  -X swings it backward. Front of the head, toes and weapons point -Z.""")
     P.append("")
     P.append("""TIMING IS THE ANIMATION
   An attack is anticipation -> strike -> follow-through -> recover. Wind the
-  limb BACK first (ease=in_back overshoots nicely), snap it forward fast
-  (ease=out), then settle home slowly. Mark the moment it lands with
-  event hit - that is the frame damage goes active, sparks spawn and the
-  camera shakes. Boss attacks get a telegraph event during the windup so the
-  player can see it coming.""")
+  limb UP AND BACK past rest first (ease=in_back overshoots nicely), snap it
+  down and through fast (ease=out_back; the overshoot is free), then settle
+  home slowly. Mark the moment it lands with event hit - that is the frame
+  damage goes active, sparks spawn and the camera shakes. Boss attacks get a
+  telegraph event during the windup so the player can see it coming; the gap
+  between telegraph and hit IS the dodge window (0.35s minimum to feel fair;
+  0.6-0.9s for a heavy; 0.8-1.2s for a boss's big one).
+  KEY BUDGET: up to 8 keys per bone per clip; 3-5 is plenty for a limb, and
+  secondary bones (turbines, shields) want 3 at most. Keys are per bone, not
+  per clip, so a walk with arms, legs and body fits easily.
+  CLIP LENGTH: keep clips under 10 seconds; most reads are 0.3-1.2s.
+  Clips can be played back at any speed at runtime (events scale with it).""")
     P.append("")
-    P.append("""WORKED EXAMPLE - a simple boss torso with a swinging arm
+    P.append("""WORKED EXAMPLE - a boss torso with an overhead slam (arm swings UP to
+wind up, then DOWN through the front to strike; +X raises a hanging arm)
 <<<DESIGN
 model "sentinel"
 bone body pivot=(0,0,0)
@@ -3524,16 +5589,31 @@ bone head parent=body pivot=(0,16,0)
   box from=(-5,16,-5) to=(5,24,5) color=#5f6f4a
 bone arm_r parent=body pivot=(-7,15,0)
   box from=(-11,3,-3) to=(-7,15,3) color=#47553a
+socket fist_r bone=arm_r offset=(0,-12,0)
 fx slam_dust ring color=#d8c9a3 size=3 count=22 life=0.5
+sfx slam_thud boom dur=0.5 noise=0.6 freq2=32
 animation "slam" loop=false
-  key arm_r t=0 rot=(0,0,0)
-  key arm_r t=0.3 rot=(-120,0,0) ease=in_back
-  key arm_r t=0.6 rot=(0,0,0) ease=out
+  key arm_r t=0 rot=(0,0,0) ease=in_back
+  key arm_r t=0.25 rot=(150,0,0) ease=out_back
+  key arm_r t=0.36 rot=(30,0,0)
+  key arm_r t=0.42 rot=(30,0,0)
+  key arm_r t=0.9 rot=(0,0,0) ease=in_out
   event telegraph "windup" t=0.05 bone=arm_r
-  event hit "impact" t=0.32 bone=arm_r
-  event fx "slam_dust_pop" t=0.32 bone=arm_r fx=slam_dust
+  event hit "impact" t=0.36 socket=fist_r dur=0.1 radius=2.5 dmg=12 knock=8 hitstop=0.06
+  event sfx "thud" t=0.36 socket=fist_r sfx=slam_thud
+  event fx "dust" t=0.36 socket=fist_r fx=slam_dust
+  event camera "shake" t=0.36 strength=0.5
+  event sfx "boom" t=0.36 sfx="sfx_slam_heavy"
 >>>
-The arm's pivot is its shoulder (-7,15,0), so it swings from the top, not the middle.""")
+An event's fx=/sfx= may also name an effect that lives in one of the
+workspace's BANK ASSETS (a vfxbank or soundbank you can see in the
+studio) instead of this document: the studio resolves the name against
+every bank. When a prompt lists the workspace's effects and cues, prefer
+reusing one of those over re-defining it here.
+The wind-up key (t=0, ease=in_back) curves the rise to the overhead pose;
+the strike key (t=0.25, ease=out_back) curves the snap down and overshoots
+past it for free. The hold at t=0.42 is a cheap hit-stop. The hit lands at
+the fist socket, not the shoulder.""")
     P.append("")
     P.append("""READING THE VIEWS
   FRONT, SIDE, TOP are ray-cast silhouettes. Count the masses - they should equal
@@ -3562,7 +5642,420 @@ def prompt_for(kind, brief, runnable=False):
         return prompt_texture(brief, runnable)
     if kind == "model":
         return prompt_model(brief, runnable)
+    if kind == "sfx":
+        return prompt_sfx(brief, runnable)
+    if kind == "vfx":
+        return prompt_vfx(brief, runnable)
     return prompt(brief, runnable=runnable)
+
+
+def prompt_sfx(brief, runnable=False):
+    """THE SFX TRACK'S OWN GRAMMAR - a sound bank as the asset itself.
+
+    The AI authors CUES, not files: every voice is a recipe the studio
+    synthesises for preview and renders to real WAV on export, so what
+    was heard is what ships. Same statement shape as the model track's
+    sfx lines - one grammar, two homes."""
+    P = []
+    P.append("You are designing a SOUND BANK. You will not write audio, notes or "
+             "file names -\nyou write named cues by synthesis, and the studio "
+             "renders each one to a\nreal WAV whose preview and whose download "
+             "are the same samples.")
+    P.append("")
+    P.append("THE BRIEF\n  " + brief.strip())
+    P.append("")
+    P.append("THE DOCUMENT")
+    P.append("  soundbank <name>_bank [example=<model>]")
+    P.append("    sfx <cue_name> <voice> [params]")
+    P.append("    note \"what this bank is for\"       # optional, one line")
+    P.append("  # comments with #, blank lines, nothing else.")
+    P.append("")
+    P.append("DECLARATIONS ARE LENIENT - both of these compile:")
+    P.append("  soundbank foundry_bank        # the canonical form")
+    P.append("  sfx foundry_bank              # the same thing, vfx-style")
+    P.append("A bank with no declaration line at all still compiles (it is named")
+    P.append("after its first cue, with a warning) - but write the declaration.")
+    P.append("")
+    P.append("THE DISPLAY MODEL - example=<model name> on the declaration (or an")
+    P.append("  example <model> line in the body) says which EXISTING model asset")
+    P.append("  this bank is heard against: the stage loads that model and pulses")
+    P.append("  it while the cues play. The prompt lists the workspace's model")
+    P.append("  names when any exist - pick a real one; a name that does not exist")
+    P.append("  is reported as missing, not guessed. No example = the stage shows")
+    P.append("  the bank's own waveform display instead.")
+    P.append("")
+    P.append("THE SHOWCASE DIRECTIVE (2026.12.16-7) - example= grew up:")
+    P.append("  showcase <model_name> [bone=<bone>] [socket=<socket>] [anim=<clip>] [loop=true|false]")
+    P.append("  Says which rig the bank belongs on, WHERE on the rig (a socket or")
+    P.append("  bone), and WHICH CLIP demonstrates it - the studio's transport bar")
+    P.append("  plays that clip and fires the bank's cues at its event frames.")
+    P.append("  The showcase is OPTIONAL (2026.12.18-2): a bank without one")
+    P.append("  plays standalone - the studio's transport plays its cues with no")
+    P.append("  host at all. Name one only when the bank belongs on a specific")
+    P.append("  rig; a socket or bone that model does not have is reported with")
+    P.append("  the real list.")
+    P.append("")
+    P.append("COMPOUND GROUPS (2026.12.16-7) - a heavy impact is one cue, not three:")
+    P.append("  group hit_arc_heavy")
+    P.append("    layer thump  wave=triangle freq=140 freq2=28 dur=0.18 gain=0.75 delay=0.00")
+    P.append("    layer slash  wave=saw freq=2600 freq2=220 dur=0.14 gain=0.55 noise=0.75 delay=0.00")
+    P.append("    layer laser  wave=square freq=4400 freq2=180 dur=0.16 gain=0.60 noise=0.65 tune=6 delay=0.02")
+    P.append("  Every layer is a full cue recipe plus delay= (seconds, the")
+    P.append("  millisecond choreography); the group is the name a model's event")
+    P.append("  fires with sfx=<group_name>. Layer lines name their voice (layer")
+    P.append("  thump ...) or a name and a voice (layer sub_thump thump ...).")
+    P.append("")
+    P.append("TELEMETRY - the compile report measures every cue from the same")
+    P.append("  synth the WAV export renders: peak/RMS dBFS, a clipping PASS/FAIL")
+    P.append("  and an ASCII amplitude envelope. Read it - a cue that clips or")
+    P.append("  hides at -40 dBFS is a cue to re-tune, and the report says so in")
+    P.append("  numbers you can act on.")
+    P.append("")
+    P.append("THE VOICES - each is a recipe; you tune the numbers")
+    for v, desc in SFX_VOICES.items():
+        d = SFX_DEFAULTS[v]
+        P.append(f"  {v:<8} {desc}")
+        P.append(f"           defaults: wave={d.get('wave')} freq={d.get('freq')} "
+                 f"freq2={d.get('freq2')} dur={d.get('dur')} gain={d.get('gain')} "
+                 f"noise={d.get('noise', 0)}")
+    P.append("")
+    P.append("THE PARAMS (all optional; each voice's defaults fill the gaps)")
+    P.append("  wave = sine | square | saw | triangle | noise   the oscillator")
+    P.append("  freq, freq2 = 20..12000 Hz     the sweep start and end")
+    P.append("  sweep = exp | lin             how freq reaches freq2")
+    P.append("  dur = 0.01..4 s               the hold")
+    P.append("  gain = 0..1                   loudness")
+    P.append("  attack, decay = seconds       the envelope's rise and fall")
+    P.append("  noise = 0..1                  the bandpassed noise layer riding it")
+    P.append("  tune = 1..8                   a harmonic shimmer at 0.4 gain")
+    P.append("")
+    P.append("NAMING - the convention that lets any player pick the right cue")
+    P.append("  ui_* (menu ticks), hit_*, swing_*, cast_*, loop_* (ambient, "
+             "machinery - long\n  dur), step_* (footsteps: vary with a second cue, "
+             "not with random fields).\n  A cue name is forever: it is what models "
+             "reference in events (sfx=<name>) and\n  what world ops cue.")
+    P.append("")
+    P.append("REUSE - a model's event may cue one of these by name (sfx=<cue_name>)")
+    P.append("  even though its own document does not define it: the studio resolves")
+    P.append("  the name against every bank in the workspace. Models are told this")
+    P.append("  bank's cue names in their own prompts, so the names you choose here")
+    P.append("  are the names other assets will fire.")
+    P.append("")
+    P.append("CRAFT")
+    P.append("  - A bank is a SET, not a pile: one per machine/zone/character, "
+             "every cue named\n    for its trigger.")
+    P.append("  - Loudness is relative: leave headroom (gain 0.35..0.7 for "
+             "regular cues, 0.8+\n    reserved for the one boom).")
+    P.append("  - Duration is the cue's cost: impacts die fast (dur <= 0.2), "
+             "ambients loop long.")
+    P.append("  - freq sweeps give motion: a falling sweep reads as a hit, a "
+             "rising one as a\n    charge, a flat one as a hum.")
+    P.append("  - 3..10 cues per bank. More belongs in a second bank with its "
+             "own theme.")
+    P.append("")
+    P.append("OUTPUT CONTRACT")
+    P.append("One fenced block, one complete document, the bank's own name on "
+             "the first line.")
+    P.append("```")
+    P.append("soundbank foundry_bank")
+    P.append("  sfx press_slam   thump  dur=0.4 gain=0.9")
+    P.append("  sfx steam_hiss   whoosh dur=0.8 noise=1.0 freq=400 freq2=900")
+    P.append("  sfx alarm_chime  chime  freq=880 tune=2.0")
+    P.append("```")
+    if runnable:
+        P.append("")
+        P.append("SELF-CHECK: checks/self_check_source.py dry-runs this document "
+                 "through the real\ncompiler - say so, and ask for its report.")
+    return "\n".join(P)
+
+
+def prompt_vfx(brief, runnable=False):
+    """THE VFX TRACK'S MANUAL - SECTION: VFX DEFINITIONS (v2, 2026.12.19-4).
+
+    One grammar, two generations, one truth: the v1 fx statement and the
+    v2 effect block parse side by side in the SAME bank, and everything
+    this manual teaches is exactly what the compiler accepts - the
+    reference manual and the parser are the same document now, which is
+    the whole point: the operator's complaint was a prompt that taught
+    syntax the parser rejected. Every statement below is verified by
+    checks/verify_v44_fx2.py against studio/vfx2.py.
+    """
+    P = []
+    P.append("You are a VFX ANIMATOR, not a particle-picker. You author")
+    P.append("TIMELINES: when each beat happens, where it spawns, how many")
+    P.append("spread over what range, what each particle does over its own")
+    P.append("life, what pushes it, how it faces, what it renders as, what")
+    P.append("it costs, and what it causes. The studio previews every")
+    P.append("effect live on the rig that fires it and ships the same")
+    P.append("numbers as engine JSON.")
+    P.append("")
+    P.append("THE BRIEF")
+    P.append("  " + brief.strip())
+    P.append("")
+    P.append("THE DOCUMENT - v1 statements and v2 blocks coexist in one bank")
+    P.append("  vfxbank <name>_fx [example=<model>]")
+    P.append("    showcase <model> [bone=|socket=] [anim=<clip>] [loop=true|false]")
+    P.append("    # v1: one line, one recipe")
+    P.append("    fx <name> <kind> [params]")
+    P.append("    group <name>                  # a compound cue: layers with")
+    P.append("      layer <kind> [params] [delay=s]   # millisecond offsets")
+    P.append("    # v2: a block, a timeline, a budget")
+    P.append("    effect <id> [loop=true] [dur=s] [seed=n] [budget=<maxParticles>]")
+    P.append("            [cull=<metres>] [lod0=m lod1=m lod2=m]")
+    P.append("      emit <shape> rate=<n/s> over=<t0>..<t1> [curve=<track>]")
+    P.append("      emit <shape> count=<n> at=<t>          # one burst")
+    P.append("      emit <shape> burst=<n>@<t> [<n>@<t> ...]   # scheduled bursts")
+    P.append("      # shapes: point | sphere=<r> | box=<w,h,d> | cone=<deg,depth>")
+    P.append("      #        | ring=<r> | surface=<bone|socket> | mesh=<bone|socket>")
+    P.append("      spawn speed=40..80 dir=cone=62|sphere|+Z|-Z|(x,y,z) size=a..b")
+    P.append("            life=a..b spin=-540..540 mass=a..b alpha0=0..1")
+    P.append("            opacity=0.85 thickness=2.5   # the plain-words controls:")
+    P.append("            #   opacity = how SOLID every particle draws (0..1; 1 = solid,")
+    P.append("            #             0.2 = a ghost; alpha0's alias). Set on the effect")
+    P.append("            #             header it is the default for every emit.")
+    P.append("            #   thickness = how MEATY (>0): a size multiplier on sprite")
+    P.append("            #             kinds, the width of ribbons/beams/bolts.")
+    P.append("      age size=<curve> alpha=<curve> color=<ramp> spin=<curve>")
+    P.append("          drag=<curve> gravityScale=<curve> emissive=<curve> width=<curve>")
+    P.append("      field gravity=(x,y,z) drag=0.55 wind=(x,y,z)")
+    P.append("            turbulence strength=6 scale=2.2 speed=1.4 [curl=true]")
+    P.append("            vortex axis=(x,y,z) strength=n radius=r")
+    P.append("            attract at=<socket> strength=n falloff=inv2|lin|exp")
+    P.append("            collide surface=ground bounce=0.3..0.5 friction=0.6 [kill=true]")
+    P.append("            buoyancy=n")
+    P.append("      render kind=billboard|oriented|velocity|mesh|ribbon|beam|bolt")
+    P.append("             |flipbook|light|decal|distortion|fog")
+    P.append("             # kind= NEVER chains '=' - a mesh render names its id in")
+    P.append("             # its own separate key: render kind=mesh mesh=slag_chunk")
+    P.append("             blend=add|alpha|premul soft=<m> fresnel=0..1 hdr=<n>")
+    P.append("             uvscroll=(u,v) flipbook=<cols,rows,fps> tess=<n>")
+    P.append("             widthOverLength=<curve> noise=(amp,scale,speed)")
+    P.append("             orient=billboard|velocity|axis=(x,y,z)|spin sheet=<png>")
+    P.append("      light color=#hex|track:<id> intensity=<n|track:> radius=<n|track:>")
+    P.append("            flicker=<hz,amp> [shadows=false]")
+    P.append("      at <t> fire <effect> [at=<socket|bone|(x,y,z)] [scale=n] [seed=n]")
+    P.append("      on birth|death|collide fire <effect> [inherit=vel|color|size]")
+    P.append("    track <id> [scalar|color|vec] [defaultEase=<ease>]")
+    P.append("      key t=<s> v=<value|#hex|(x,y,z)> [ease=<ease|bez(a,b,c,d)>]")
+    P.append("    note \"what this bank is for\"")
+    P.append("  # comments with #, blank lines, nothing else.")
+    P.append("")
+    P.append("CURVES AND RAMPS (inline literals, usable wherever a curve is)")
+    P.append("  curve=(0:1.0@out_back, 0.35:1.4@smooth, 1:0.0@in)")
+    P.append("  ramp=(0:#FFE0A8, 0.15:#FF6A1A, 1:#3A3F45)")
+    P.append("  EASES - ONE canonical set, the same one every compile error names:")
+    P.append("    linear smooth step bounce ease_in ease_out ease_in_out back_in")
+    P.append("    back_out elastic_in elastic_out in_out_back, short aliases")
+    P.append("    in out in_out in_back out_back in_elastic out_elastic, plus")
+    P.append("    bez(x1,y1,x2,y2) - e.g. 0:1.2@bez(0.16,1.0,0.3,1.0).")
+    P.append("    There is NO back_in_out - the in/out back is in_out_back.")
+    P.append("  An unknown ease is a compile ERROR naming the line - no silent linear.")
+    P.append("")
+    P.append("WHERE A CURVE IS INLINE VS WHERE IT IS A NAMED TRACK")
+    P.append("  INLINE curve=(...)/ramp=(...): stops span the normalized 0..1")
+    P.append("    PARTICLE AGE - age size= alpha= color=<ramp> spin= drag=")
+    P.append("    gravityScale= emissive= width=, and render widthOverLength=.")
+    P.append("  NAMED track: the envelope lives in REAL SECONDS on a declared")
+    P.append("    track, and the statement references its id:")
+    P.append("      emit <shape> rate=<n/s> over=<t0>..<t1> curve=<track-id>")
+    P.append("        (a NAMED track only - an inline curve=(...) on emit is a")
+    P.append("        compile error naming the line; declare track <id> scalar, key")
+    P.append("        t=<s> v=<n> lines, then reference curve=<id>)")
+    P.append("      light color=track:<id> intensity=<n|track:> radius=<n|track:>")
+    P.append("        (a colour track: track <id> color, key t=<s> v=#hex - a")
+    P.append("        scalar track on light color= is a loud warning, not a ramp)")
+    P.append("    track key ease= and per-key v=1.0@<ease> take the same ease set.")
+    P.append("")
+    P.append("UNITS - stated, never guessed: times in SECONDS; distances, radii,")
+    P.append("  cull= and reach in METRES; spawn speed= in m/s; field gravity=")
+    P.append("  in m/s^2. The stage draws 16 voxels per metre and scales every")
+    P.append("  metre up 16x - author in SI, never in voxels. reach in the")
+    P.append("  report is metres: 18 m in under a second means speed= was")
+    P.append("  authored like a mortar shell - tune the number, not the unit.")
+    P.append("")
+    P.append("THE KINDS (v1 recipes; each is a motion, you tune the numbers)")
+    for k, desc in FX_KINDS.items():
+        d = FX_DEFAULTS.get(k, {})
+        bits = " ".join(f"{kk}={vv}" for kk, vv in d.items())
+        P.append(f"  {k:<11} {desc}")
+        P.append(f"              defaults: {bits}")
+    P.append("")
+    P.append("CRAFT RULES - these are why effects read expensive or cheap")
+    P.append("  1. THREE-BEAT IMPACT: flash 0-80 ms (hdr>=3, tiny life), core")
+    P.append("     80-250 ms (burst/ring), linger 250 ms+ (smoke/debris/embers")
+    P.append("     with drag and gravity). Missing the linger is the #1 cheap")
+    P.append("     tell. The compiler MEASURES it: attack/sustain/tail in ms,")
+    P.append("     and a heavy with attack < 40 ms or tail < 300 ms is flagged")
+    P.append("     'reads light' in the report.")
+    P.append("  2. WEIGHT IS TIMING: heavy = long windup gap, slow debris, tail")
+    P.append("     >= 0.6 s. Light = snap, tail <= 0.25 s. Never the reverse.")
+    P.append("  3. NEVER one scalar for a burst: always a..b ranges on")
+    P.append("     speed/size/life and spin on debris. Clones read as fakes.")
+    P.append("  4. SMOKE AND FIRE: prefer render kind=flipbook with a baked")
+    P.append("     sheet at hdr 1.5-2.5 over 40 live smoke particles. One good")
+    P.append("     quad beats a cloud of stickers, and the draw budget is tight.")
+    P.append("  5. EVERY EXPLOSION GETS A LIGHT: light emitter, flicker 18-30 Hz,")
+    P.append("     intensity decaying to near zero in <= 0.3 s.")
+    P.append("  6. DEBRIS MUST BOUNCE: collide bounce=0.3-0.5 friction=0.6, spin")
+    P.append("     range, gravity full. Debris that floats is worse than none.")
+    P.append("  7. COLOUR IS IDENTITY: one telegraph colour and one hit colour per")
+    P.append("     element, consistent across every enemy (the 12 LUT hexes).")
+    P.append("  8. BUDGET OR IT DOES NOT SHIP: declare budget=; the compiler")
+    P.append("     predicts the peak particle count and ERRORS over budget -")
+    P.append("     reduce count, shorten life, or switch to flipbook. Never")
+    P.append("     raise the budget to make the error go away.")
+    P.append("  9. DETERMINISM: set seed= on anything reviewed twice. Same seed")
+    P.append("     => identical filmstrip and identical predicted peak, and the")
+    P.append("     compile verifies it by running the strip twice.")
+    P.append(" 10. READ THE TELEMETRY BEFORE YOU ANSWER: predicted peak, quads,")
+    P.append("     lights, attack/tail ms, reach vs cull, the 5-frame filmstrip.")
+    P.append(" 11. CANONICAL BINDINGS, BOTH ENDS: a weapon's muzzle socket is")
+    P.append("     ALWAYS muzzle_tip (model side: socket muzzle_tip bone=<barrel>")
+    P.append("     offset=(0,0,-Z)), and a hand-weapon's fire clip is ALWAYS")
+    P.append("     hl_fire. Bind the bank with exactly those - showcase <weapon>")
+    P.append("     socket=muzzle_tip anim=hl_fire. `muzzle`, `muzzle_flash` and")
+    P.append("     plain `fire` do not resolve: the showcase silently stands on")
+    P.append("     the pivot instead of the barrel tip.")
+    P.append("")
+    P.append("OUTPUT CONTRACT")
+    P.append("One fenced block, one complete document, the bank's own name on")
+    P.append("the first line.")
+    P.append("```")
+    P.append("vfxbank foundry_fx")
+    P.append("  showcase press_pylon socket=steam_vent anim=press_slam loop=false")
+    P.append("  fx press_slam    ring    count=30 speed=38 life=0.55 color=#7dd3fc color2=#e0f2fe")
+    P.append("  fx anvil_sparks  spark   count=24 speed=70 spread=25 gravity=60 color=#ffd34d drag=0.3")
+    P.append("  group impact_press")
+    P.append("    layer flash color=#FFFFFF size=7.0 life=0.10 delay=0.00")
+    P.append("    layer spark count=28 speed=80 spread=60 life=0.30 delay=0.02")
+    P.append("  effect steam_vent dur=1.2 seed=21 budget=48 cull=30")
+    P.append("    emit sphere=<0.5> rate=22 over=0.05..0.5")
+    P.append("    spawn speed=2..6 dir=+Z size=2.2..4.0 life=0.6..0.95")
+    P.append("    age size=curve=(0:0.6,0.5:1.5@smooth,1:1.9@in) alpha=curve=(0:0.5,1:0@in)")
+    P.append("    field buoyancy=3.2 turbulence strength=3 scale=3 speed=0.8")
+    P.append("    render kind=flipbook sheet=smoke_column_4x4 flipbook=4,4,24 blend=alpha soft=0.6")
+    P.append("    light color=#C9D4DE intensity=track:steam_glow radius=5 flicker=12,0.2")
+    P.append("  track steam_glow scalar")
+    P.append("    key t=0.05 v=0")
+    P.append("    key t=0.08 v=6.0@out_back")
+    P.append("    key t=0.40 v=0.4@in")
+    P.append("    key t=0.6 v=0")
+    P.append("  note \"the press line - slam, sparks, and the steam it sits in\"")
+    P.append("```")
+    if runnable:
+        P.append("")
+        P.append("SELF-CHECK: checks/self_check_source.py dry-runs this document")
+        P.append("through the real compiler - say so, and ask for its report.")
+    return "\n".join(P)
+
+
+def prompt_sfx(brief, runnable=False):
+    """THE SFX TRACK'S MANUAL - SECTION: SOUND BANKS (v2, 2026.12.19-4).
+
+    The v1 voice statement and the v2 cue block coexist in one bank; the
+    craft rules are the operator's, verbatim in intent: a cue is a small
+    mix (body + texture + transient + tail), variance on anything that
+    repeats, filter sweeps as motion, loudness relative with headroom,
+    and every cue routed to a bus. What the manual teaches is exactly
+    what studio/vfx2.py accepts - verified by checks/verify_v44_fx2.py.
+    """
+    P = []
+    P.append("You are a SOUND DESIGNER. A cue is a small mix, not a beep.")
+    P.append("The studio renders every cue to a real WAV whose preview and")
+    P.append("whose download are the same samples, and the compile MEASURES")
+    P.append("it: simultaneous voices vs maxVoices, LUFS-ish loudness,")
+    P.append("spectral centroid, clipping PASS/FAIL, layer offsets.")
+    P.append("")
+    P.append("THE BRIEF")
+    P.append("  " + brief.strip())
+    P.append("")
+    P.append("THE DOCUMENT - v1 statements and v2 blocks coexist in one bank")
+    P.append("  soundbank <name>_bank")
+    P.append("    showcase <model> [socket=] [anim=] [loop=]")
+    P.append("    # v1: one line, one voice")
+    P.append("    sfx <cue_name> <voice> [params]")
+    P.append("    group <name>                     # a compound cue: layers with")
+    P.append("      layer <voice> [params] [delay=s]    # millisecond offsets")
+    P.append("    # v2: a block, a mix, a routing")
+    P.append("    cue <id> [dur=s] [loop=true] [gain=n] [pitch=ratio|st]")
+    P.append("        [variance=<pitch+-,gain+-,dur+->]     # per-play variation")
+    P.append("        [bus=master|combat|ambient|ui|water] [duck=<amt,dur>]")
+    P.append("        [reverb=<0..1>] [distance=<min,max,curve>] [occlude=true]")
+    P.append("        [doppler=<0..1>] [priority=<0..1>] [maxVoices=<n>] [seed=n]")
+    P.append("      layer <lid> at=<s> [gain] [pitch] [pan=<-1..1|track:>]")
+    P.append("        osc wave=sine|square|saw|triangle|noise:white|noise:pink|noise:brown")
+    P.append("            freq=<hz> [freq2=<hz>] [sweep=exp|lin] [detune=<cents>]")
+    P.append("            [unison=<2..8>] [spread=<ms>]")
+    P.append("        env a=<s> h=<s> d=<s> s=<0..1> r=<s>   [aCurve|hCurve|dCurve|rCurve=<ease>]")
+    P.append("        # eases: linear smooth step bounce ease_in ease_out ease_in_out")
+    P.append("        # back_in back_out elastic_in elastic_out in_out_back (short:")
+    P.append("        # in out in_out in_back out_back in_elastic out_elastic) + bez(x1,y1,x2,y2)")
+    P.append("        filter type=low|high|band|notch cutoff=<hz|track:> q=<v>")
+    P.append("        lfo <lid2> wave=... rate=<hz> depth=<v> phase=<deg>")
+    P.append("             target=freq|gain|cutoff|pan|pitch")
+    P.append("        sample=<imported wav> [start=<s>] [rate=<v>] [loop=true]")
+    P.append("      mod <src> -> <dst> amount=<v|track:> [curve=<curve>]")
+    P.append("         # src: lfo_<lid> | env_<lid> | track:<id> | velocity | distance | health")
+    P.append("         # dst: freq | gain | cutoff | pan | pitch")
+    P.append("      at <t> <action>   # stop | pitchbend=<st> | sweep=<hz> |")
+    P.append("                        # duckOther=<amt,dur> | fire=<cueId>")
+    P.append("    track <id> [scalar|color|vec] [defaultEase=<ease>]")
+    P.append("      key t=<s> v=<value> [ease=<ease|bez(a,b,c,d)>]")
+    P.append("    note \"what this bank is for\"")
+    P.append("")
+    P.append("THE VOICES (v1 recipes; the v2 layer is the open version of one)")
+    for v, desc in SFX_VOICES.items():
+        d = SFX_DEFAULTS[v]
+        P.append(f"  {v:<8} {desc}")
+        P.append(f"           defaults: wave={d.get('wave')} freq={d.get('freq')} "
+                 f"freq2={d.get('freq2')} dur={d.get('dur')} gain={d.get('gain')} "
+                 f"noise={d.get('noise', 0)}")
+    P.append("")
+    P.append("CRAFT RULES")
+    P.append("  1. LAYER IT: body (low osc/thump) + texture (noise colour) +")
+    P.append("     transient (fast sweep or click) + tail (filter-swept noise")
+    P.append("     or a reverb send).")
+    P.append("  2. ALWAYS variance= on anything that repeats (swings, steps,")
+    P.append("     hits): pitch +/- 3-6%, gain +/- 1-2 dB. Identical repeats")
+    P.append("     are the tell.")
+    P.append("  3. FILTER SWEEPS ARE MOTION: a lowpass closing is a muffle,")
+    P.append("     opening is a reveal. Use env->cutoff mod, not a static cutoff.")
+    P.append("  4. LOUDNESS IS RELATIVE: regular cues peak -12..-6 dBFS;")
+    P.append("     reserve 0 dBFS headroom for the one boom per bank.")
+    P.append("  5. ROUTE IT: bus= and duck= for stingers over ambience;")
+    P.append("     distance= for world cues. A cue with no bus is a cue")
+    P.append("     nobody can mix.")
+    P.append("")
+    P.append("OUTPUT CONTRACT")
+    P.append("One fenced block, one complete document, the bank's own name on")
+    P.append("the first line.")
+    P.append("```")
+    P.append("soundbank foundry_bank")
+    P.append("  showcase press_pylon socket=steam_vent anim=press_slam loop=false")
+    P.append("  sfx press_slam   thump  dur=0.4 gain=0.9")
+    P.append("  sfx steam_hiss   whoosh dur=0.8 noise=1.0 freq=400 freq2=900")
+    P.append("  cue anvil_hit dur=0.6 gain=0.7 variance=0.05,0.015,0.04")
+    P.append("      bus=combat duck=0.3,0.4 distance=2,48,lin priority=0.8 maxVoices=3")
+    P.append("    layer body at=0")
+    P.append("      osc wave=sine freq=150 freq2=30 sweep=exp")
+    P.append("      env a=0.002 h=0.01 d=0.3 s=0.0 r=0.2")
+    P.append("    layer texture at=0")
+    P.append("      osc wave=noise:brown freq=900")
+    P.append("      filter type=low cutoff=2400 q=1.4")
+    P.append("      env a=0.001 h=0.0 d=0.25 s=0.0 r=0.15 gain=0.6")
+    P.append("    layer transient at=0")
+    P.append("      osc wave=square freq=3200 freq2=300 sweep=exp")
+    P.append("      env a=0.0005 h=0.0 d=0.05 s=0.0 r=0.04 gain=0.4")
+    P.append("  group hit_anvil_double")
+    P.append("    layer thump wave=triangle freq=170 freq2=40 dur=0.2 gain=0.8 delay=0.00")
+    P.append("    layer laser wave=square freq=2400 freq2=200 dur=0.12 gain=0.5 delay=0.01")
+    P.append("  note \"the press bank - every cue tuned to the foundry ambience\"")
+    P.append("```")
+    if runnable:
+        P.append("")
+        P.append("SELF-CHECK: checks/self_check_source.py dry-runs this document")
+        P.append("through the real compiler - say so, and ask for its report.")
+    return "\n".join(P)
 
 
 def prompt(brief, tier="high", runnable=False, tokens=True):
@@ -3674,7 +6167,184 @@ def _model_mesh(doc):
         for box in doc.bones[name].boxes:
             for t in box_tris(box):
                 m.add(*t)
+        for tris, _c in (getattr(doc.bones[name], "prim_tris", []) or []):
+            for t in tris:
+                m.add(*t)
     return m
+
+
+def _anim_clip_report(doc, an, width=58):
+    """The eyes for motion: everything a combat read needs, per clip.
+
+    A compile report that only talks about geometry leaves an author writing
+    motion blind. This reads the timing back the way a designer argues about
+    it: the dodge window, the active time, the punish window, whether the
+    loop closes, how far the biggest joint swings, the pose at every key,
+    and how fast the walk actually travels (rigid legs slide if the swing
+    does not match the move speed).
+    """
+    L = []
+    span = max([k.t for k in an.keys] + [e.t for e in an.events], default=0)
+    movers = sorted({k.bone for k in an.keys})
+    tags = []
+    if an.fps:
+        tags.append(f"stepped fps={an.fps:g}")
+    if an.mirror:
+        tags.append("mirrored")
+    if an.spins:
+        tags.append("spin " + ", ".join(f"{s.bone}:{s.axis}={s.rate:g}deg/s" for s in an.spins))
+    if an.shakes:
+        tags.append("shake " + ", ".join(f"{s.bone} {s.amp:g}deg@{s.freq:g}Hz" for s in an.shakes))
+    head = (f"  {an.name}  {'loop' if an.loop else 'once'}  {span:.2f}s  "
+            f"{len(an.keys)} keys on: {', '.join(movers) or 'no bones'}")
+    if tags:
+        head += "   [" + "; ".join(tags) + "]"
+    L.append(head)
+
+    # --- the event timeline, drawn --------------------------------------
+    evs = sorted(an.events, key=lambda e: e.t)
+    if evs and span > 0:
+        marks = {}
+        glyph = {"telegraph": "T", "hit": "H", "window": "W", "fx": "F",
+                 "sfx": "S", "camera": "C", "footstep": "P", "projectile": ">"}
+        for ev in evs:
+            i = min(width - 1, max(0, int(round(ev.t / span * (width - 1)))))
+            marks.setdefault(i, []).append(glyph.get(ev.type, "*"))
+        bar = ["."] * width
+        for i, gs in marks.items():
+            bar[i] = gs[0] if len(gs) == 1 else str(min(9, len(gs)))
+        L.append("      timeline  0s " + "".join(bar) + f" {span:.2f}s")
+        L.append("                T=telegraph H=hit W=window F=fx S=sfx C=camera "
+                 "P=footstep >=shot")
+        for ev in evs:
+            bits = [f"t={ev.t:g}", ev.type, f'"{ev.name}"']
+            if ev.socket:
+                bits.append(f"socket={ev.socket}")
+            elif ev.bone:
+                bits.append(f"bone={ev.bone}")
+            for k, v in (ev.params or {}).items():
+                bits.append(f"{k}=" + (f"({','.join(str(x) for x in v)})"
+                                       if isinstance(v, tuple) else str(v)))
+            L.append("        " + "  ".join(bits))
+
+    # --- attack anatomy: the numbers a combat designer argues about ------
+    tel = [e for e in evs if e.type == "telegraph"]
+    hits = [e for e in evs if e.type == "hit"]
+    if hits:
+        first_hit = min(e.t for e in hits)
+        hit_ev = next(e for e in hits if abs(e.t - first_hit) < 1e-9)
+        p = hit_ev.params or {}
+        if tel:
+            gap = first_hit - min(e.t for e in tel)
+            verdict = ("TIGHT - fine for a small fast enemy" if gap < 0.25 else
+                       "FAIR - pack enemy pace" if gap < 0.45 else
+                       "HEAVY - big slow enemy pace" if gap < 0.9 else
+                       "BOSS - big tell, big punish")
+            L.append(f"      dodge window: telegraph {min(e.t for e in tel):.2f}s -> hit "
+                     f"{first_hit:.2f}s = {gap:.2f}s   ({verdict})")
+        dur = float(p.get("dur", 0) or 0)
+        extra = []
+        for key, lab in (("dmg", "dmg"), ("radius", "radius"), ("knock", "knock"),
+                         ("hitstop", "hitstop")):
+            if key in p:
+                extra.append(f"{lab}={p[key]:g}")
+        L.append(f"      active: hit at {first_hit:.2f}s"
+                 + (f", active {dur:.2f}s" if dur else "")
+                 + (f"   ({', '.join(extra)})" if extra else ""))
+        rec = span - first_hit - dur
+        L.append(f"      recovery: {max(0.0, rec):.2f}s punish window after the hit"
+                 + ("  (>=3x the strike reads heavy - good)" if dur and rec > 3 * dur else ""))
+
+    # --- biggest joint angle: does the swing actually travel -------------
+    biggest = (0.0, "", 0.0, 0.0, "")
+    by_bone = {}
+    for k in an.keys:
+        by_bone.setdefault(k.bone, []).append(k)
+    for bn, keys in by_bone.items():
+        rk = sorted([k for k in keys if k.rot], key=lambda k: k.t)
+        for a, b in zip(rk, rk[1:]):
+            swing = max(abs(b.rot[i] - a.rot[i]) for i in range(3))
+            if swing > biggest[0]:
+                # Playback eases a span by its START key's ease (_baked here,
+                # sampleBone in the viewport): the report describes the same
+                # span, so it must name the same ease. The old form printed
+                # the closing key's ease, which for Fixture B named in_out
+                # for the span that actually plays linear (round-3 finding
+                # N2 - display only, the JSON always carried the truth).
+                biggest = (swing, bn, a.t, b.t, a.ease or "linear")
+    if biggest[0] >= 5:
+        L.append(f"      biggest swing: {biggest[1]} {biggest[0]:.0f} deg "
+                 f"(t={biggest[2]:.2f} -> {biggest[3]:.2f}, ease={biggest[4]})"
+                 + ("  - under 30 deg barely reads, go bigger" if biggest[0] < 30 else ""))
+    keys_per_bone = max((len(v) for v in by_bone.values()), default=0)
+    if keys_per_bone > 8:
+        L.append(f"      {keys_per_bone} keys on one bone - 8 is the budget; "
+                 "let eases do the curving")
+
+    # --- the pose table: every key, every channel ------------------------
+    if movers:
+        L.append("      pose keys (what each bone does, when):")
+    for bn in movers:
+        ks = sorted(by_bone[bn], key=lambda k: k.t)
+        cells = []
+        for k in ks:
+            what = []
+            if k.rot is not None:
+                what.append(f"({','.join(f'{x:g}' for x in k.rot)})")
+            if k.pos is not None:
+                what.append(f"pos({','.join(f'{x:g}' for x in k.pos)})")
+            if k.scale is not None:
+                what.append(f"scale({','.join(f'{x:g}' for x in k.scale)})")
+            if k.color:
+                what.append(f"color={k.color}")
+            if k.visible is not None:
+                what.append("show" if k.visible else "hide")
+            cells.append(f"t{k.t:g} " + " ".join(what)
+                         + (f" {k.ease}" if k.ease else ""))
+        L.append(f"        {bn:<12} " + " | ".join(cells))
+
+    # --- loop closure ------------------------------------------------------
+    if an.loop:
+        open_bones = []
+        for field, tol in (("rot", 5.0), ("pos", 1.0)):
+            for bn, keys in by_bone.items():
+                ks = sorted([k for k in keys if getattr(k, field) is not None],
+                            key=lambda k: k.t)
+                if not ks:
+                    continue
+                a, b = getattr(ks[0], field), getattr(ks[-1], field)
+                if any(abs(b[i] - a[i]) > tol for i in range(3)):
+                    open_bones.append(bn)
+                    break
+        L.append("      loop: " + ("closes cleanly" if not open_bones else
+                                  "POPS on " + ", ".join(sorted(set(open_bones)))
+                                  + " - end on the t=0 pose or add close=true"))
+
+    # --- foot slide estimate ----------------------------------------------
+    # Rigid legs, no IK: the planted foot only stays planted if the swing
+    # size matches the move speed. speed ~ 4 * L * sin(a) / T with L the hip
+    # height, a the swing angle, T the cycle time.
+    leg = next((n for n in ("leg_l", "leg_r") if n in by_bone), None)
+    looks_like_gait = an.loop and (leg is not None) and any(
+        w in an.name.lower() for w in ("walk", "run", "gait", "scurry", "trot"))
+    if looks_like_gait and leg:
+        L0 = doc.bones[leg].pivot[1]
+        rk = sorted([k for k in by_bone[leg] if k.rot], key=lambda k: k.t)
+        if rk and span > 0 and L0 > 0:
+            # The swing angle is how far the leg travels from rest and
+            # between keys - the stride the foot actually sweeps.
+            a = max([abs(k.rot[0]) for k in rk]
+                    + [abs(b.rot[0] - c.rot[0]) for b, c in zip(rk, rk[1:])]
+                    + [0.0])
+            a = min(80.0, a)
+            speed = 4 * L0 * math.sin(math.radians(a)) / span
+            bob = L0 * (1 - math.cos(math.radians(a)))
+            L.append(f"      gait: {leg} pivot height {L0:.0f}px, swing ~{a:.0f} deg, "
+                     f"cycle {span:.2f}s -> ground speed ~{speed:.0f}px/s "
+                     f"({speed/16:.2f} m/s)")
+            L.append("                move the entity at that speed or the feet slide; "
+                     f"body bob ~{bob:.1f}px")
+    return L
 
 
 def model_report(doc, width=40):
@@ -3684,12 +6354,16 @@ def model_report(doc, width=40):
     lo, hi = bbox(doc)
     size = [round(hi[i] - lo[i], 1) for i in range(3)]
     nboxes = sum(len(doc.bones[n].boxes) for n in doc.order)
+    nprims = sum(len(getattr(doc.bones[n], "prim_tris", []) or []) for n in doc.order)
     nevents = sum(len(a.events) for a in doc.anims.values())
     L.append(bar)
-    L.append(f"MODEL '{doc.name}'   {len(doc.order)} bones, {nboxes} boxes, "
+    shape_word = (f"{nboxes} boxes" + (f", {nprims} shaped prim(s)" if nprims else "")
+                  if (nboxes or nprims) else "no geometry")
+    L.append(f"MODEL '{doc.name}'   {len(doc.order)} bones, {shape_word}, "
              f"{len(doc.anims)} animation(s)"
              + (f", {nevents} event(s)" if nevents else "")
-             + (f", {len(doc.fx)} fx" if doc.fx else ""))
+             + (f", {len(doc.fx)} fx" if doc.fx else "")
+             + (f", {len(doc.sfx)} sfx cue(s)" if getattr(doc, "sfx", None) else ""))
     L.append(f"STATUS: {'PASS' if ok else 'FAIL'}   {len(doc.errors)} error(s), "
              f"{len(doc.warnings)} warning(s)")
     L.append(bar)
@@ -3722,8 +6396,10 @@ def model_report(doc, width=40):
     def walk(parent, depth):
         for n in kids.get(parent, []):
             b = doc.bones[n]
+            prims_n = len(getattr(b, "prim_tris", []) or [])
             L.append("  " + "  " * depth + f"{n}  pivot=({b.pivot[0]:.0f},{b.pivot[1]:.0f},"
-                     f"{b.pivot[2]:.0f})  {len(b.boxes)} box(es)")
+                     f"{b.pivot[2]:.0f})  {len(b.boxes)} box(es)"
+                     + (f", {prims_n} prim(s)" if prims_n else ""))
             walk(n, depth + 1)
     walk(None, 0)
     for n in doc.order:                     # orphans whose parent is unknown
@@ -3734,33 +6410,21 @@ def model_report(doc, width=40):
         L.append("")
         L.append("ANIMATIONS")
         for an in doc.anims.values():
-            span = max([k.t for k in an.keys], default=0)
-            movers = sorted({k.bone for k in an.keys})
-            L.append(f"  {an.name}  {'loop' if an.loop else 'once'}  {span:.2f}s  "
-                     f"{len(an.keys)} keys on: {', '.join(movers)}")
-            # Events are the combat layer: what fires, when, on which bone.
-            # Printed per clip so the author can check the timing reads.
-            for ev in sorted(an.events, key=lambda e: e.t):
-                bits = [f"t={ev.t:g}", ev.type, f'"{ev.name}"']
-                if ev.bone:
-                    bits.append(f"bone={ev.bone}")
-                for k, v in (ev.params or {}).items():
-                    bits.append(f"{k}=" + (f"({','.join(str(x) for x in v)})"
-                                           if isinstance(v, tuple) else str(v)))
-                L.append("      " + "  ".join(bits))
-            # Attack anatomy: windup -> active -> recover, straight from the
-            # hit events. The numbers a combat designer actually argues about.
-            hits = [ev.t for ev in an.events if ev.type == "hit"]
-            if hits:
-                L.append(f"      phases: windup 0->{min(hits):.2f}s -> active until "
-                         f"{max(hits):.2f}s -> recover to {span:.2f}s")
+            L += _anim_clip_report(doc, an)
     if doc.fx:
         L.append("")
         L.append("FX  (fired by events; kind + the params you set)")
         for f in doc.fx.values():
             ps = " ".join(f"{k}={v}" for k, v in f.params.items()) or "(all defaults)"
             L.append(f"  {f.name}  {f.kind}  {ps}")
-    if not doc.errors and nboxes:
+    if getattr(doc, "sfx", None):
+        L.append("")
+        L.append("SFX  (sound cues the viewport previews and the export GENERATES as .wav)")
+        for s in doc.sfx.values():
+            ps = " ".join(f"{k}={v}" for k, v in (s.params or {}).items()) or "(all defaults)"
+            L.append(f"  {s.name}  {s.voice}  {ps}")
+        L.append("  export fmt 'sfx' -> every cue as a real .wav file (bank zip + sfx.json)")
+    if not doc.errors and (nboxes or nprims):
         m = _model_mesh(doc)
         L.append("")
         L.append("VIEWS - three orthographic silhouettes. Each char is a ray fired through")
@@ -3775,7 +6439,8 @@ def model_report(doc, width=40):
     L.append(bar)
     if ok:
         L.append("PASS. Check the bone tree, the views and the colour preview, then this\n"
-                 "model exports to GLB (web/Blender/engine) + box JSON (STRATA) + OBJ.")
+                 "model exports to GLB (web/Blender/engine) + box JSON (STRATA) + OBJ"
+                 + (" + the sound bank as .wav (fmt 'sfx')" if getattr(doc, "sfx", None) else "") + ".")
     else:
         L.append("Fix the errors and resend the whole model between <<<DESIGN and >>>.")
     L.append(bar)
@@ -3856,13 +6521,16 @@ def kind_of(text):
     return "prop"
 
 
-def compile_any(text):
-    """Compile any of the three source kinds; returns (kind, doc)."""
+def compile_any(text, library=None):
+    """Compile any of the three source kinds; returns (kind, doc).
+
+    (2026.12.16-5) `library` carries the workspace's bank fx/sfx names so
+    a model's events can reference effects that live in bank assets."""
     k = kind_of(text)
     if k == "texture":
         return k, parse_texture(text)
     if k == "model":
-        return k, parse_model(text)
+        return k, parse_model(text, library=library)
     return k, compile_text(text)
 
 
@@ -3874,12 +6542,68 @@ def report_any(kind, doc, width=40):
     return report(doc, width=width)
 
 
+def _bank_preview_png(kind, path):
+    """A procedural thumbnail for a bank asset (2026.12.18-2).
+
+    A sound bank is heard and a VFX bank is seen - neither has geometry,
+    so the lazy thumbnail route 404'd for them (and for structures), and
+    the library tree paid a console error per bank card. These are drawn,
+    not decorated: a decaying waveform for sound, a radial burst for
+    effects - the same 460x380 canvas every other kind renders into.
+    """
+    import math
+    W, H, S = 46, 38, 10
+    if kind == "sfx":
+        img = Image(W, H, (10, 14, 20, 255))
+        for x in range(W):
+            env = math.exp(-3.0 * x / W) * 0.85 + 0.15
+            amp = env * (H * 0.36)
+            h = int(abs(math.sin(x * 0.55)) * amp) + 1
+            cy = H // 2
+            for y in range(max(0, cy - h), min(H, cy + h + 1)):
+                img.put(x, y, (56, 189, 248, 255), blend=True)
+        img.scale_nn(S).save_png(path)
+        return path
+    img = Image(W, H, (16, 12, 8, 255))
+    cx, cy = W / 2, H / 2
+    for i in range(14):
+        ang = i * (2 * math.pi / 14) + (0.3 if i % 2 else 0)
+        r0, r1 = 4 + (i % 3), 10 + (i % 4) * 3
+        for step in range(int(r1)):
+            t = step / max(1, r1 - 1)
+            x = int(cx + math.cos(ang) * (r0 + t * (r1 - r0)))
+            y = int(cy + math.sin(ang) * (r0 + t * (r1 - r0)))
+            if 0 <= x < W and 0 <= y < H:
+                a = int(255 * (1 - t * 0.7))
+                img.put(x, y, (251, 191, 36, a), blend=True)
+    for y in range(4, 9):
+        for x in range(20, 27):
+            img.put(x, y, (254, 240, 138, 255), blend=True)
+    img.scale_nn(S).save_png(path)
+    return path
+
+
 def preview_any(kind, doc, path, big=10):
     """Write a real PNG preview for the Studio UI. Returns the path or None."""
     try:
         if kind == "texture":
             if doc.errors:
                 return None
+            # (2026.12.15-4) A faces texture previews as one strip: its
+            # faces side by side in canonical order (up | side | down), so
+            # the card shows every tile at once. Faceless stays as it was.
+            if doc.faces:
+                tiles = [paint_face(doc, f) for f in FACE_ORDER if f in doc.faces]
+                W = sum(t.w for t in tiles)
+                strip = Image(W, doc.size, (0, 0, 0, 0))
+                ox = 0
+                for t in tiles:
+                    for y in range(doc.size):
+                        for x in range(t.w):
+                            strip.put(x + ox, y, t.get(x, y))
+                    ox += t.w
+                strip.scale_nn(big).save_png(path)
+                return path
             paint(doc).scale_nn(big).save_png(path)
             return path
         if kind == "model":
@@ -3888,6 +6612,36 @@ def preview_any(kind, doc, path, big=10):
                 return None
             render_mesh_png(tris, 460, 380).save_png(path)
             return path
+        # (2026.12.18-2) THE BANKS AND THE STRUCTURES GET REAL THUMBS.
+        # Neither has parts, so both fell through to the prop branch below
+        # and returned None - the lazy thumbnail route 404'd and the tree
+        # paid a console error per card. structurebridge owns the
+        # structure renderer; the banks get the procedural icons.
+        #
+        # (2026.12.21-1) THE FLORA THUMBNAIL. flora has parts, so it fell
+        # through to the prop branch below - whose `p.mesh` does not exist
+        # on a flora part - raised, and was swallowed by the except: every
+        # flora card in the tree was faceless while the stage showed
+        # nothing because of the compile-order bug. florabridge's build()
+        # is the same triangle list the mesh payload carries.
+        if kind == "flora":
+            try:
+                import florabridge as _fb
+                tris = [((a, b, c), col) for (a, b, c, col) in (_fb.build(doc) or [])]
+                if not tris:
+                    return None
+                render_mesh_png(tris, 460, 380).save_png(path)
+                return path
+            except Exception:
+                return None
+        if kind == "structure":
+            try:
+                import structurebridge as _sb
+                return _sb.preview_png(doc, path)
+            except Exception:
+                return None
+        if kind in ("sfx", "vfx"):
+            return _bank_preview_png(kind, path)
         # prop: render the merged mesh with a default colour
         tris = [(t, (150, 160, 175, 255)) for p in doc.parts if p.mesh for t in p.mesh.tris]
         if not tris:
@@ -3906,11 +6660,41 @@ def export_any(kind, doc, outdir, slug):
     if kind == "texture":
         if doc.errors:
             return made
-        alb = paint(doc)
-        alb.save_png(j(outdir, slug + ".png")); made.append(j(outdir, slug + ".png"))
-        alb.scale_nn(16).save_png(j(outdir, slug + "@16x.png")); made.append(j(outdir, slug + "@16x.png"))
-        material_map(doc, alb).save_png(j(outdir, slug + "_material.png"))
-        made.append(j(outdir, slug + "_material.png"))
+        # (2026.12.15-4) A faceless document exports exactly the files it
+        # always did, byte for byte. A faces document exports one PNG and
+        # one material per declared face instead of one misleading tile.
+        wrote_any = False
+        if doc.layers:
+            alb = paint(doc)
+            alb.save_png(j(outdir, slug + ".png")); made.append(j(outdir, slug + ".png"))
+            alb.scale_nn(16).save_png(j(outdir, slug + "@16x.png")); made.append(j(outdir, slug + "@16x.png"))
+            material_map(doc, alb).save_png(j(outdir, slug + "_material.png"))
+            made.append(j(outdir, slug + "_material.png"))
+            emi = emissive_map(doc)
+            if emi is not None:
+                emi.save_png(j(outdir, slug + "_emissive.png"))
+                made.append(j(outdir, slug + "_emissive.png"))
+            wrote_any = True
+        for f in FACE_ORDER:
+            if f not in (doc.faces or {}):
+                continue
+            falb = paint_face(doc, f)
+            fs = f"{slug}_{f}"
+            falb.save_png(j(outdir, fs + ".png")); made.append(j(outdir, fs + ".png"))
+            falb.scale_nn(16).save_png(j(outdir, fs + "@16x.png")); made.append(j(outdir, fs + "@16x.png"))
+            material_map(doc, falb).save_png(j(outdir, fs + "_material.png"))
+            made.append(j(outdir, fs + "_material.png"))
+            femi = emissive_map(doc)
+            if femi is not None:
+                femi.save_png(j(outdir, fs + "_emissive.png"))
+                made.append(j(outdir, fs + "_emissive.png"))
+            wrote_any = True
+        if not wrote_any:
+            return made
+        # (2026.12.21-1) TGA + BMP: the two other common image formats,
+        # same albedo bytes, stdlib-only writers on the Image class.
+        alb.save_tga(j(outdir, slug + ".tga")); made.append(j(outdir, slug + ".tga"))
+        alb.save_bmp(j(outdir, slug + ".bmp")); made.append(j(outdir, slug + ".bmp"))
         with open(j(outdir, slug + ".recipe.json"), "w") as f:
             json.dump(recipe_json(doc), f, indent=2)
         made.append(j(outdir, slug + ".recipe.json"))
@@ -3921,12 +6705,53 @@ def export_any(kind, doc, outdir, slug):
         export_obj(doc, j(outdir, slug + ".obj")); made.append(j(outdir, slug + ".obj"))
         export_strata_json(doc, j(outdir, slug + ".boxmodel.json"))
         made.append(j(outdir, slug + ".boxmodel.json"))
+        # (2026.12.21-1) THE NEW COMMON FORMATS: PLY (vertex colours), DAE
+        # (Collada, per-colour materials) and USDZ (ASCII usda, stored zip)
+        # - from the same coloured triangle list the preview renders
+        # (re-paired into the flat (a,b,c,rgba) shape the writers take).
+        ctris = [t + (rgba,) for t, rgba in colored_tris(doc)]
+        if ctris:
+            write_tris_ply(ctris, j(outdir, slug + ".ply"), slug)
+            made.append(j(outdir, slug + ".ply"))
+            write_tris_dae(ctris, j(outdir, slug + ".dae"), slug)
+            made.append(j(outdir, slug + ".dae"))
+            write_tris_usdz(ctris, j(outdir, slug + ".usdz"), slug)
+            made.append(j(outdir, slug + ".usdz"))
         cues = export_cuesheet(doc)
         if cues["clips"]:
             cp = j(outdir, slug + "_cues.json")
             with open(cp, "w") as f:
                 json.dump(cues, f, indent=2)
             made.append(cp)
+        p = preview_any(kind, doc, j(outdir, slug + "_preview.png"))
+        if p: made.append(p)
+    elif kind == "flora":
+        # (2026.12.21-1) FLORA EXPORTS AT ALL. There was no branch: a
+        # flora doc fell into the prop else-below, whose merged(doc) does
+        # not exist on a flora Doc - so a track whose scope format list
+        # PROMISED glb/obj/stl exported NOTHING. florabridge's build() is
+        # the same coloured triangle list the mesh payload and the
+        # thumbnail now render; every generic writer takes it as-is.
+        if getattr(doc, "errors", None):
+            return made
+        try:
+            import florabridge as _fb
+            ftris = _fb.build(doc) or []
+        except Exception:
+            ftris = []
+        if ftris:
+            write_tris_glb(ftris, j(outdir, slug + ".glb"), slug)
+            made.append(j(outdir, slug + ".glb"))
+            write_tris_stl(ftris, j(outdir, slug + ".stl"), slug)
+            made.append(j(outdir, slug + ".stl"))
+            write_tris_obj(ftris, j(outdir, slug + ".obj"), slug)
+            made.append(j(outdir, slug + ".obj"))
+            write_tris_ply(ftris, j(outdir, slug + ".ply"), slug)
+            made.append(j(outdir, slug + ".ply"))
+            write_tris_dae(ftris, j(outdir, slug + ".dae"), slug)
+            made.append(j(outdir, slug + ".dae"))
+            write_tris_usdz(ftris, j(outdir, slug + ".usdz"), slug)
+            made.append(j(outdir, slug + ".usdz"))
         p = preview_any(kind, doc, j(outdir, slug + "_preview.png"))
         if p: made.append(p)
     else:
@@ -3937,6 +6762,16 @@ def export_any(kind, doc, outdir, slug):
             write_stl(m, j(outdir, slug + ".stl")); made.append(j(outdir, slug + ".stl"))
             write_obj(doc, j(outdir, slug + ".obj")); made.append(j(outdir, slug + ".obj"))
             export_mesh_glb(doc, j(outdir, slug + ".glb")); made.append(j(outdir, slug + ".glb"))
+            # (2026.12.21-1) the prop track gets the new common formats
+            # too, from the merged mesh with its default colour (flat
+            # (a,b,c,rgba) shape for the generic writers).
+            ptris = [t + ((150, 160, 175, 255),) for t in m.tris]
+            write_tris_ply(ptris, j(outdir, slug + ".ply"), slug)
+            made.append(j(outdir, slug + ".ply"))
+            write_tris_dae(ptris, j(outdir, slug + ".dae"), slug)
+            made.append(j(outdir, slug + ".dae"))
+            write_tris_usdz(ptris, j(outdir, slug + ".usdz"), slug)
+            made.append(j(outdir, slug + ".usdz"))
         if doc.profiles:
             write_svg(doc, j(outdir, slug + "_profiles.svg")); made.append(j(outdir, slug + "_profiles.svg"))
         p = preview_any(kind, doc, j(outdir, slug + "_preview.png"))

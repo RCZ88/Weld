@@ -256,6 +256,85 @@ if _v44.stderr.strip():
     print(_v44.stderr.rstrip())
 check("verify_v44_fx_render exits 0", _v44.returncode == 0, f"exit {_v44.returncode}")
 
+# ------------------------------------------------- chip + vocab + texbind round (2026.12.20-9)
+# THE DEAD CHIP, THE MISSING VOCAB, THE BLIND TEXTURE MAPPING: the HUD
+# chip only exists while usable, the batch grammar cut stops at the brief
+# (the vfx/sfx vocabulary rides every builder), the batch type pickers
+# speak the bank kinds, the settings page shows the effective/inherited
+# map with previews, edits inline, and carries the folder-scoped UPDATE
+# CHILDREN button. The live section needs THIS server, so the port rides.
+_v47 = subprocess.run(
+    [sys.executable, str(Path(__file__).resolve().parent
+                         / "verify_v47_chip_vocab_texbind.py"),
+     sys.argv[1] if len(sys.argv) > 1 else "8765"],
+    capture_output=True, text=True)
+print(_v47.stdout.rstrip())
+if _v47.stderr.strip():
+    print(_v47.stderr.rstrip())
+check("verify_v47_chip_vocab_texbind exits 0", _v47.returncode == 0, f"exit {_v47.returncode}")
+
+# ------------------------------------------------- grammar rules round (2026.12.20-10)
+# THE batch3_weapons_fx V2 BANK AUDIT: bez(...) torn apart by a bare
+# comma split, two disagreeing ease lists, light color=track: promised by
+# the grammar but refused by the parser, emit curve errors at "line 0"
+# calling the curve a track name, kind=mesh=slag_chunk chained equals
+# with a kinds-only hint, and a 2.4s scorch decal flagged for landing
+# its flash and core on the same frame. Plus the four rules STATED for
+# AI authors: canonical eases + kind=mesh syntax, the inline-curve vs
+# named-track matrix, the units (metres, m/s, 16 voxels per metre), and
+# the canonical weapon bindings (muzzle_tip / hl_fire) in BOTH the model
+# and the VFX manuals. Fully offline - no server needed.
+_v48 = subprocess.run(
+    [sys.executable, str(Path(__file__).resolve().parent
+                         / "verify_v48_fx2_grammar_rules.py")],
+    capture_output=True, text=True)
+print(_v48.stdout.rstrip())
+if _v48.stderr.strip():
+    print(_v48.stderr.rstrip())
+check("verify_v48_fx2_grammar_rules exits 0", _v48.returncode == 0, f"exit {_v48.returncode}")
+
+# ------------------------------------------------- the AI eyes round (2026.12.21-1)
+# THE AI EYES: the self-check an AI can run itself (tests + measures +
+# the SEEING report - render metrics, footprint, turnaround PNG) served
+# over HTTP, the plan op and MCP with the same JSON; automation parity
+# (selfcheck/coverage/audit reads, the fixbatch repair stop, the export
+# write, the fence, the teaching); the speed work (report=False compile,
+# the mesh cache keyed on the library generation, the bank-defs memo,
+# undo/redo bumps); the performance recorder (windowed + unlimited, the
+# client half, persisted per-op numbers); and the client (node checks,
+# the mirrors, the new doors, BUILD 2026.12.21-1). Fully offline.
+_v49 = subprocess.run(
+    [sys.executable, str(Path(__file__).resolve().parent
+                         / "verify_v49_ai_eyes_perf.py")],
+    capture_output=True, text=True)
+print(_v49.stdout.rstrip())
+if _v49.stderr.strip():
+    print(_v49.stderr.rstrip())
+check("verify_v49_ai_eyes_perf exits 0", _v49.returncode == 0, f"exit {_v49.returncode}")
+
+# ------------------------------------------------- flora loads + fx substance (2026.12.21-1)
+# FLORA LOADS: the compile validated before it built (every clean tree
+# was "no geometry was built"), OOB samples and section gaps were
+# ERROR-level, and the contact stride read the smaller part - fixed to
+# build-first + declared-attachment unions + honest severities, and the
+# flora track gained a thumbnail and real exports at last. FX SUBSTANCE:
+# opacity=/thickness= join the v2 grammar (header defaults, spawn
+# precedence, render width), the sprite atlas and kind multipliers stop
+# drawing ghosts, the showcase TUNE panel previews and copies the lines.
+# MORE FORMATS: PLY/DAE/USDZ on every geometry track, TGA/BMP on
+# textures, wired through every door. THE SELF-CHECK FOLDER: rebuilt
+# byte-identical from the live tree by a build tool with a drift gate,
+# dbcheck speaking the 45-op registry and the AI-EYES review, exercised
+# from a scratch copy. Fully offline.
+_v50 = subprocess.run(
+    [sys.executable, str(Path(__file__).resolve().parent
+                         / "verify_v50_flora_fx_formats_selfcheck.py")],
+    capture_output=True, text=True)
+print(_v50.stdout.rstrip())
+if _v50.stderr.strip():
+    print(_v50.stderr.rstrip())
+check("verify_v50_flora_fx_formats_selfcheck exits 0", _v50.returncode == 0, f"exit {_v50.returncode}")
+
 print()
 print(f"{len(PASS)} passed, {len(FAIL)} failed")
 if FAIL:

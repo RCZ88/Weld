@@ -54,8 +54,8 @@
     }
   };
 </script>
-<link rel="stylesheet" href="ui/css/studio.css?v=2026.12.20-8">
-<script>window.DB_BUILD = '2026.12.20-8';</script>
+<link rel="stylesheet" href="ui/css/studio.css?v=2026.12.20-10">
+<script>window.DB_BUILD = '2026.12.21-1';</script>
 </head>
 <body class="h-screen w-screen relative overflow-hidden bg-[#08090c] cad-technical-workbench font-sans antialiased">
 
@@ -379,6 +379,10 @@
       </div>
     </div>
     <div class="hidden flex-col gap-1.5 px-2 py-2 mt-1 rounded-xl bg-white/[0.06] border border-white/[0.1]" id="select-bar"></div>
+    <!-- (2026.12.21-1) THE CHANGED-SINCE-YOU-LEFT SHELF (117-recents.js
+         paints it): the reopen answer - what moved since this browser
+         was last here, one click each. Hidden when there is nothing. -->
+    <div id="recents-shelf" hidden class="flex flex-col gap-1 shrink-0"></div>
     <div class="py-3 flex flex-col gap-1.5 overflow-y-auto pr-0.5 shrink-0" id="project-list-slot" style="height:190px"></div>
     <div class="opacity-0 transition-opacity shrink-0 -mt-1 mb-0.5 py-1.5 rounded-lg border border-dashed border-white/25 bg-white/[0.04] text-center font-mono text-[10px] font-semibold text-zinc-300" id="unfiled-drop">DROP TO UNFILE</div>
     <div class="pane-split" id="left-split" title="Drag to resize · double-click to reset">
@@ -492,6 +496,9 @@
           <span class="material-symbols-outlined text-[13px] text-zinc-500" id="hw-chevron">expand_less</span>
         </div>
         <div class="flex items-center gap-1 shrink-0">
+          <button class="w-6 h-6 rounded-full bg-white/[0.06] hover:bg-white/[0.16] border border-white/10 flex items-center justify-center text-zinc-400 hover:text-white tactile-btn" id="hw-perf-btn" title="THE PERFORMANCE RECORDER — record the speed of every operation (server op timings, stage rebuilds, api calls, fps), machine-fingerprinted so machines compare. 30s / 60s / 5 min windows or unlimited background">
+            <span class="material-symbols-outlined text-[14px]">speed</span>
+          </button>
           <button class="w-6 h-6 rounded-full bg-white/[0.06] hover:bg-white/[0.16] border border-white/10 flex items-center justify-center text-zinc-400 hover:text-white tactile-btn" id="hw-profiler-btn" title="THE PROFILER — RAM history, long tasks, event-loop lag, render quality. Where the memory goes and what to do about it">
             <span class="material-symbols-outlined text-[13px]">monitoring</span>
           </button>
@@ -2173,6 +2180,12 @@
          the whole-repository zip. The formats themselves did not
          change, only the door into them. -->
     <div class="flex items-center gap-2">
+      <!-- (2026.12.21-1) CHECK MY WORK: the strata.selfcheck.v1 review as
+           a key - tests with evidence, measures, and the SEEING report on
+           the open asset. 115-selfcheck.js paints the card. -->
+      <button class="flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white/[0.08] hover:bg-white/[0.16] border border-white/15 text-zinc-200 hover:text-white font-mono text-xs font-semibold tactile-btn" id="dock-selfcheck-btn" title="CHECK MY WORK — the studio's own review of the open asset: named tests with evidence, measures in voxels and metres, and the SEEING report (turnaround, coverage, palette, symmetry)">
+        <span class="material-symbols-outlined text-[15px]">fact_check</span><span class="hidden min-[1500px]:inline">SELF-CHECK</span>
+      </button>
       <button class="flex items-center gap-1.5 px-4 py-1.5 rounded-full bg-white hover:bg-zinc-100 text-zinc-950 font-mono text-xs font-semibold shadow-glow-white tactile-btn" id="dock-export-btn" title="The export menu — every format this asset can become, the settings-driven mapping first">
         <span class="material-symbols-outlined text-[15px]">download</span><span class="hidden min-[1500px]:inline">EXPORT</span>
         <span class="material-symbols-outlined text-[13px] text-zinc-500">expand_more</span>
@@ -3100,8 +3113,16 @@
           <option value="texture">TEXTURE</option>
           <option value="structure">STRUCTURE</option>
           <option value="flora">FLORA &mdash; a tree or plant</option>
-          <option value="vfx">VFX BANK &mdash; visual effects</option>
-          <option value="sfx">SOUND BANK &mdash; audio</option>
+          <!-- (2026.12.20-9) THE BANKS JOIN THE BATCH TRACK PICKER. The
+               operator's report: "im doing the visual effect, i have
+               already selected that type, so IT SHOULD INCLUDE THE VOCAB
+               FOR IT." The batch never OFFERED the type, so the prompt
+               taught the model grammar to a bank brief. Both bank kinds
+               are first-class tracks everywhere else - stage bar, NEW
+               ASSET dialog, manual packer - and the server states their
+               grammar per kind; the picker now says them too. -->
+          <option value="vfx">VFX BANK &mdash; particle effects by recipe</option>
+          <option value="sfx">SOUND BANK &mdash; cues by synthesis</option>
         </select>
       </div>
       <div>
@@ -3885,6 +3906,9 @@
 <script src="ui/js/112-display-modes.js?v=2026.12.20-8"></script>
 <script src="ui/js/113-fx2-engine.js?v=2026.12.20-8"></script>
 <script src="ui/js/114-fx-showcase.js?v=2026.12.20-8"></script>
-<script src="ui/js/45-boot.js?v=2026.12.20-8"></script>
+<script src="ui/js/115-selfcheck.js?v=2026.12.21-1"></script>
+<script src="ui/js/116-perf-rec.js?v=2026.12.21-1"></script>
+<script src="ui/js/117-recents.js?v=2026.12.21-1"></script>
+<script src="ui/js/45-boot.js?v=2026.12.21-1"></script>
 </body>
 </html>

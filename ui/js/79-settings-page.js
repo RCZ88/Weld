@@ -97,11 +97,11 @@
     { k: 'sfx', label: 'SFX BANK' },
   ];
   const SETTING_EXPORT_FORMATS = {
-    model: ['json', 'glb', 'obj', 'stl', 'png', 'jpg', 'dsl', 'zip', 'report'],
-    prop: ['json', 'glb', 'obj', 'stl', 'png', 'jpg', 'dsl', 'zip', 'report'],
-    texture: ['png', 'jpg', 'dsl', 'zip', 'report'],
-    structure: ['json', 'glb', 'obj', 'stl', 'png', 'dsl', 'zip', 'report'],
-    flora: ['json', 'glb', 'obj', 'stl', 'png', 'dsl', 'zip', 'report'],
+    model: ['json', 'glb', 'obj', 'stl', 'ply', 'dae', 'usdz', 'png', 'jpg', 'dsl', 'zip', 'report'],
+    prop: ['json', 'glb', 'obj', 'stl', 'ply', 'dae', 'usdz', 'png', 'jpg', 'dsl', 'zip', 'report'],
+    texture: ['png', 'jpg', 'tga', 'bmp', 'dsl', 'zip', 'report'],
+    structure: ['json', 'glb', 'obj', 'stl', 'ply', 'dae', 'usdz', 'png', 'dsl', 'zip', 'report'],
+    flora: ['json', 'glb', 'obj', 'stl', 'ply', 'dae', 'usdz', 'png', 'dsl', 'zip', 'report'],
     vfx: ['json', 'zip', 'dsl', 'report'],
     sfx: ['wav', 'zip', 'dsl', 'report'],
   };
@@ -342,6 +342,61 @@
    * export format mapping. Same API endpoints the scattered editors
    * used - this page only gathers them, it invents nothing.
    * ------------------------------------------------------------------ */
+  /* ------------------------------------------------------------------ *
+   * (2026.12.20-9) THE TEXTURE MAPPING LADDER, client-side - the same
+   * law the server resolves per asset (storage/scopes.py
+   * resolved_slot_bindings: merge per colour, general -> specific,
+   * innermost wins), minus the asset's own layer which has no vote at
+   * the folder-settings level. The chain mirrors scopes_for_folder:
+   * global, then the project whose root holds the folder, then every
+   * ancestor folder down to the scope itself.
+   * ------------------------------------------------------------------ */
+  function spBindLadder(scope) {
+    const chain = [''];
+    const folder = (scope || '').startsWith('dir:')
+      ? scope.slice(4).replace(/^\/+|\/+$/g, '') : '';
+    ((typeof state !== 'undefined' && state.workspaces) || []).forEach(ws => {
+      const root = String(ws.root || '').replace(/^\/+|\/+$/g, '');
+      if (root && (folder === root || folder.startsWith(root + '/'))
+          && !chain.includes('prj:' + ws.id)) chain.push('prj:' + ws.id);
+    });
+    if ((scope || '').startsWith('prj:') && !chain.includes(scope)) chain.push(scope);
+    if (folder) {
+      const acc = [];
+      folder.split('/').filter(Boolean).forEach(seg => {
+        acc.push(seg);
+        chain.push('dir:' + acc.join('/'));
+      });
+    }
+    return chain;
+  }
+
+  /** A binding value may be a plain texture name or a rich object - the
+   *  NAME is what a human reads either way (the server's own vote table
+   *  does the same, textures.py slot_binding_name). */
+  function spBindTex(v) {
+    if (v === null || v === undefined) return '';
+    if (typeof v === 'string') return v;
+    return String(v.name || v.texture || v.tex || v.id || '');
+  }
+
+  /** The EFFECTIVE map for a scope: every colour a child inherits, and
+   *  WHICH scope each key resolves from - the thing the old card never
+   *  showed ("it doesn't show the current parent that is still applied
+   *  in this and not overridden"). */
+  function spEffectiveBindings(scope) {
+    const rows = _setRows();
+    const merged = {};
+    spBindLadder(scope).forEach(sc => {
+      const v = (rows[sc] || {})['slot_bindings'];
+      if (!v || typeof v !== 'object') return;
+      Object.entries(v).forEach(([hx, tex]) => {
+        merged[String(hx).toUpperCase()] = { tex: spBindTex(tex), from: sc };
+      });
+    });
+    return merged;
+  }
+
   async function paintSettingsScope(scope) {
     const host = document.getElementById('settings-scope-panel');
     if (!host) return;
@@ -362,12 +417,6 @@
     const vfxVal = (vfxRow && vfxRow.value) || null;
     const sfxRow = _setRow(scope, 'sfx_policy');
     const sfxVal = (sfxRow && sfxRow.value) || null;
-
-    const bindChips = binds.map(([hx, tex]) => {
-      const sw = /^#[0-9A-F]{6}$/i.test(hx)
-        ? `<span class="inline-block w-2.5 h-2.5 rounded-sm border border-white/25" style="background:${escapeHtml(hx)}"></span>` : '';
-      return `<span class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-lg bg-white/[0.06] border border-white/[0.09] font-mono text-[9.5px] text-zinc-200">${sw}${escapeHtml(hx)}<span class="text-zinc-500">→</span>${escapeHtml(tex)}</span>`;
-    }).join(' ');
 
     const exportRows = SETTING_EXPORT_TRACKS.map(t => {
       const inherited = setInheritedExport(scope, t.k);
@@ -453,13 +502,37 @@
           <div class="flex-1"></div>
           <button type="button" class="flex items-center gap-1 px-2 py-1 rounded-full bg-amber-400/[0.12] hover:bg-amber-400/25 border border-amber-400/30 font-mono text-[9px] font-semibold text-amber-200 tactile-btn shrink-0" data-set-ai="slotBindings,blockshape,targetSize,style" title="Copy this card\u2019s prompt; paste the reply back here">AI</button>
         </div>
-        <div>
-          <div class="flex items-center gap-1.5">
+        <!-- (2026.12.20-9) TEXTURE MAPPING, MADE A FIRST-CLASS CARD. The
+             operator's audit: it never showed the PARENT folder's bindings
+             still in effect, it had no visuals like the other cards, the
+             edit lived in a separate popup, and there was no button to
+             apply the mapping to the child assets and folders. This block
+             shows the EFFECTIVE map (per colour, with where each key
+             resolves from), paints it (swatch → texture preview), edits
+             it INLINE, and carries the manual UPDATE CHILDREN door. -->
+        <div class="rounded-xl bg-black/25 border border-white/[0.07] p-2.5 flex flex-col gap-1.5">
+          <div class="flex items-center gap-1.5 flex-wrap">
             <span class="font-mono text-[9.5px] text-zinc-400 uppercase tracking-wider">texture mapping</span>
-            <button type="button" class="font-mono text-[9px] text-zinc-500 hover:text-white underline tactile-btn" id="sp-bind-edit" title="Open the mapping studio: colour → texture rows and the sourcing folder for this scope">MAPPING…</button>
+            <span class="font-mono text-[8.5px] ${bindRow ? 'text-emerald-300' : 'text-zinc-600'}" id="sp-bind-own-badge">${bindRow ? `${binds.length} set here` : 'nothing set here'}</span>
+            <div class="flex-1"></div>
+            <button type="button" class="font-mono text-[9px] text-zinc-300 hover:text-white underline tactile-btn" id="sp-bind-inline-toggle"
+              title="Edit this scope's own bindings right here - colour rows and texture picks, no separate window">EDIT HERE</button>
+            <button type="button" class="font-mono text-[9px] text-zinc-500 hover:text-white underline tactile-btn" id="sp-bind-edit"
+              title="The folder picker for WHERE the offered textures come from (the sourcing scope)">SOURCING…</button>
             ${bindRow ? '<button type="button" class="font-mono text-[9px] text-zinc-600 hover:text-red-300 underline tactile-btn" id="sp-bind-clear">CLEAR</button>' : ''}
           </div>
-          <div class="flex flex-wrap gap-1 mt-1">${bindChips || '<span class="font-mono text-[9.5px] text-zinc-600">none set — assets bind their own</span>'}</div>
+          <div class="font-mono text-[9px] text-zinc-500 leading-snug">
+            Every model and prop under ${escapeHtml(setScopeLabel(scope))} that carries a bound colour gets that texture.
+            The map below is what a child ACTUALLY inherits - each colour tagged with where it resolves from; a parent's colour still applies unless this scope binds the same colour itself.
+          </div>
+          <div class="flex flex-col gap-1" id="sp-bind-effective"></div>
+          <div class="hidden flex-col gap-1.5" id="sp-bind-inline"></div>
+          <div class="flex items-center gap-2 flex-wrap border-t border-white/[0.06] pt-1.5">
+            <button type="button" class="px-2.5 py-1 rounded-full bg-amber-400/[0.12] hover:bg-amber-400/25 border border-amber-400/30 font-mono text-[9px] font-semibold text-amber-200 tactile-btn"
+              id="sp-bind-apply" title="Bind the unmapped colours of every asset under this scope that the library already has an answer for - previewed before anything is written">
+              UPDATE CHILD ASSETS &amp; FOLDERS NOW</button>
+            <span class="font-mono text-[8.5px] text-zinc-600 leading-snug" id="sp-bind-apply-note">applies this folder's mapping to the children - preview first, then write</span>
+          </div>
         </div>
         <div class="flex items-center gap-3 flex-wrap">
           <div class="flex items-center gap-1.5">
@@ -707,22 +780,231 @@
     });
 
     /* --- scoped defaults wiring --- */
-    // (2026.12.15-3) THE MAP… DOOR IS THE DESIGNED STUDIO now (96-texbind.js):
-    // plain-words explanation, colour + texture ROWS instead of format
-    // syntax, the sourcing folder picker, and the inline AI round-trip.
+    // (2026.12.20-9) THE TEXTURE MAPPING CARD IS SELF-SUFFICIENT NOW.
+    // The operator's audit: the mapping had no visuals, never showed the
+    // parent folder's bindings still in effect, the edit lived in a
+    // separate popup, and there was no button to apply the mapping to
+    // the children. The card now carries all four itself; the modal
+    // stays openable for the SOURCING folder picker only.
+    const _spBindRefreshAll = async () => {
+      if (typeof loadScopedDefaults === 'function') await loadScopedDefaults();
+      if (typeof loadAssetMeta === 'function') { try { await loadAssetMeta(); } catch {} }
+      if (typeof renderSlots === 'function') { try { renderSlots(); } catch {} }
+      if (typeof rebuildStage === 'function') { try { rebuildStage(); } catch {} }
+      await paintSettingsRail(); await paintSettingsScope(scope);
+      if (typeof refreshPromptPreview === 'function') { try { refreshPromptPreview(); } catch {} }
+    };
     const mapBtn = host.querySelector('#sp-bind-edit');
     if (mapBtn) mapBtn.addEventListener('click', () => {
-      openTexBindModal({
-        scope,
-        onSaved: async () => {
-          if (typeof loadScopedDefaults === 'function') await loadScopedDefaults();
-          if (typeof loadAssetMeta === 'function') { try { await loadAssetMeta(); } catch {} }
-          if (typeof renderSlots === 'function') { try { renderSlots(); } catch {} }
-          if (typeof rebuildStage === 'function') { try { rebuildStage(); } catch {} }
-          await paintSettingsRail(); await paintSettingsScope(scope);
-          if (typeof refreshPromptPreview === 'function') { try { refreshPromptPreview(); } catch {} }
-        },
-      });
+      openTexBindModal({ scope, onSaved: _spBindRefreshAll });
+    });
+
+    /* ---- THE EFFECTIVE MAP, painted: every colour a child inherits,
+     *      where each key resolves from, WITH the texture previews. The
+     *      other cards lead with a canvas (style lock swatches, the clip
+     *      lab); the mapping leads with swatch → texture thumbnails. */
+    (async function spBindPaintEffective() {
+      const effHost = host.querySelector('#sp-bind-effective');
+      if (!effHost) return;
+      const merged = spEffectiveBindings(scope);
+      const keys = Object.keys(merged).sort();
+      if (!keys.length) {
+        effHost.innerHTML = '<span class="font-mono text-[9px] text-zinc-600">no bindings anywhere on this ladder yet — a child binds its own colours until a scope sets some.</span>';
+        return;
+      }
+      // The previews: every usable texture carries its render URL.
+      let textures = [];
+      try {
+        const tscope = (typeof texScopeAt === 'function') ? texScopeAt(scope) : '';
+        const r = await apiCall('/api/textures/usable', {
+          method: 'POST', body: JSON.stringify({ scope: tscope }) }, true);
+        textures = (r && r.textures) || [];
+      } catch { textures = []; }
+      const byName = new Map(textures.map(t => [String(t.name), t]));
+      let nHere = 0;
+      effHost.innerHTML = keys.map(hx => {
+        const { tex, from } = merged[hx];
+        const here = from === scope;
+        if (here) nHere++;
+        const t = byName.get(tex);
+        const srcTag = here
+          ? '<span class="text-emerald-300">set here</span>'
+          : `<span class="text-zinc-500">← ${escapeHtml(setScopeLabel(from))}${scope === from ? '' : ' (still applies - not overridden)'}</span>`;
+        return `
+        <div class="flex items-center gap-1.5 min-w-0">
+          <span class="inline-block w-3.5 h-3.5 rounded-sm border border-white/25 shrink-0" style="background:${/^#[0-9A-Fa-f]{6}$/.test(hx) ? escapeHtml(hx) : '#888'}"></span>
+          <span class="font-mono text-[9.5px] text-zinc-200 shrink-0">${escapeHtml(hx)}</span>
+          <span class="material-symbols-outlined text-[12px] text-zinc-600 shrink-0">arrow_forward</span>
+          ${t && t.url
+            ? `<img src="${escapeHtml(t.url)}" alt="" class="w-6 h-6 rounded-md border border-white/[0.12] object-cover shrink-0" loading="lazy" title="${escapeHtml(tex)}"/>`
+            : `<span class="w-6 h-6 rounded-md bg-white/[0.06] border border-dashed border-white/[0.12] shrink-0" title="no preview for this texture"></span>`}
+          <span class="font-mono text-[9.5px] text-zinc-200 truncate min-w-0">${escapeHtml(tex || '(flat colour)')}</span>
+          <span class="font-mono text-[8.5px] shrink-0 ml-auto pl-1">${srcTag}</span>
+        </div>`;
+      }).join('')
+        + `<div class="font-mono text-[8.5px] text-zinc-600 pt-0.5">${keys.length} colour(s) a child inherits · ${nHere} set here · ${keys.length - nHere} inherited and still in effect</div>`;
+    })();
+
+    /* ---- THE INLINE EDITOR - the update ON the page, not in a
+     *      separate popup. Same rows as the mapping studio (colour
+     *      picker + hex + texture dropdown), same validated save door
+     *      (/api/scopes/set slot_bindings), same post-save hooks. */
+    const inlineToggle = host.querySelector('#sp-bind-inline-toggle');
+    const inlineHost = host.querySelector('#sp-bind-inline');
+    if (inlineToggle && inlineHost) inlineToggle.addEventListener('click', async () => {
+      const open = !inlineHost.classList.contains('hidden');
+      inlineHost.classList.toggle('hidden', open);
+      inlineHost.classList.toggle('flex', !open);
+      inlineToggle.textContent = open ? 'EDIT HERE' : 'CLOSE EDITOR';
+      if (open) return;
+      let rows = Object.entries(
+        ((_setRow(scope, 'slot_bindings') || {}).value) || {});
+      let textures = [];
+      try {
+        const tscope = (typeof texScopeAt === 'function') ? texScopeAt(scope) : '';
+        const r = await apiCall('/api/textures/usable', {
+          method: 'POST', body: JSON.stringify({ scope: tscope }) }, true);
+        textures = ((r && r.textures) || []).slice()
+          .sort((a, b) => String(a.name).localeCompare(String(b.name)));
+      } catch { textures = []; }
+      const paintRows = () => {
+        inlineHost.innerHTML = `
+          <div class="font-mono text-[9px] text-zinc-500">THIS SCOPE'S OWN MAP - innermost wins: a colour bound here overrides every parent's same colour.</div>
+          <div class="flex flex-col gap-1" data-sp-bind-rows>
+            ${rows.map((rt, i) => `
+            <div class="flex items-center gap-1.5">
+              <input type="color" class="w-7 h-7 rounded-lg bg-black/50 border border-white/[0.12] cursor-pointer p-0.5 shrink-0" value="${/^#[0-9A-Fa-f]{6}$/.test(rt[0]) ? escapeHtml(rt[0]) : '#888888'}" data-sp-bind-color="${i}" title="The colour"/>
+              <input class="w-20 shrink-0 bg-black/50 border border-white/[0.1] rounded-lg px-1.5 py-1 font-mono text-[9.5px] text-zinc-100 uppercase" value="${escapeHtml(rt[0])}" data-sp-bind-hex="${i}" spellcheck="false"/>
+              <span class="material-symbols-outlined text-[12px] text-zinc-600 shrink-0">arrow_forward</span>
+              <select class="flex-1 min-w-0 bg-black/50 border border-white/[0.12] rounded-lg px-1.5 py-1 font-mono text-[9.5px] text-zinc-200" data-sp-bind-tex="${i}">
+                <option value="">— flat colour, no texture —</option>
+                ${textures.map(t => `<option value="${escapeHtml(t.name)}"${t.name === spBindTex(rt[1]) ? ' selected' : ''}>${escapeHtml(t.name)}${t.folder ? ' · ' + escapeHtml(t.folder) : ''}</option>`).join('')}
+              </select>
+              <button class="w-5 h-5 shrink-0 rounded-md bg-red-500/15 hover:bg-red-500/35 text-red-300 flex items-center justify-center tactile-btn" data-sp-bind-del="${i}" title="Remove"><span class="material-symbols-outlined text-[11px]">close</span></button>
+            </div>`).join('') || '<span class="font-mono text-[9px] text-zinc-600">no own bindings yet - add one below</span>'}
+          </div>
+          <div class="flex items-center gap-1.5 flex-wrap">
+            <button class="px-2.5 py-1 rounded-full bg-sky-400/10 hover:bg-sky-400/20 border border-sky-400/25 font-mono text-[9px] font-semibold text-sky-200 tactile-btn" data-sp-bind-add>+ ADD A BINDING</button>
+            <div class="flex-1"></div>
+            <button class="px-3 py-1 rounded-full bg-white/[0.07] hover:bg-white/[0.16] border border-white/[0.08] font-mono text-[9px] font-semibold text-zinc-200 tactile-btn" data-sp-bind-cancel>CANCEL</button>
+            <button class="px-3 py-1 rounded-full bg-white hover:bg-zinc-100 text-zinc-950 font-mono text-[9px] font-bold tactile-btn" data-sp-bind-save>SAVE BINDINGS</button>
+          </div>`;
+        inlineHost.querySelectorAll('[data-sp-bind-color]').forEach(el =>
+          el.addEventListener('input', () => {
+            const i = +el.dataset.spBindColor; rows[i][0] = el.value.toUpperCase();
+            const hx = inlineHost.querySelector(`[data-sp-bind-hex="${i}"]`);
+            if (hx) hx.value = rows[i][0];
+          }));
+        inlineHost.querySelectorAll('[data-sp-bind-hex]').forEach(el =>
+          el.addEventListener('input', () => {
+            const i = +el.dataset.spBindHex;
+            const v = el.value.trim().toUpperCase();
+            if (/^#[0-9A-F]{6}$/.test(v)) {
+              rows[i][0] = v;
+              const c = inlineHost.querySelector(`[data-sp-bind-color="${i}"]`);
+              if (c) c.value = v;
+            }
+          }));
+        inlineHost.querySelectorAll('[data-sp-bind-tex]').forEach(el =>
+          el.addEventListener('change', () => { rows[+el.dataset.spBindTex][1] = el.value; }));
+        inlineHost.querySelectorAll('[data-sp-bind-del]').forEach(el =>
+          el.addEventListener('click', () => { rows.splice(+el.dataset.spBindDel, 1); paintRows(); }));
+        inlineHost.querySelector('[data-sp-bind-add]').addEventListener('click', () => {
+          rows.push(['#8B5A2B', '']); paintRows();
+          const last = inlineHost.querySelector(`[data-sp-bind-rows] > div:last-of-type input[type="color"]`);
+          if (last) last.focus();
+        });
+        inlineHost.querySelector('[data-sp-bind-cancel]').addEventListener('click', () => {
+          inlineHost.classList.add('hidden'); inlineHost.classList.remove('flex');
+          inlineToggle.textContent = 'EDIT HERE';
+        });
+        inlineHost.querySelector('[data-sp-bind-save]').addEventListener('click', async () => {
+          const value = {};
+          rows.forEach(([hx, tex]) => {
+            const h = String(hx).trim().toUpperCase();
+            const tx = String(spBindTex(tex) || '').trim();
+            if (/^#[0-9A-F]{6}$/.test(h) && tx) value[h] = tx;
+          });
+          try {
+            await apiCall('/api/scopes/set', { method: 'POST',
+              body: JSON.stringify({ scope, key: 'slot_bindings', value }) });
+            toast('BINDINGS SAVED',
+              `${Object.keys(value).length} binding(s) for ${setScopeLabel(scope)}`, 'ok');
+            // (2026.12.17-3) A texture configuration just changed - the one
+            // trigger the update-the-unmapped ask fires from.
+            window.dispatchEvent(new CustomEvent('db:texconfig', { detail: {
+              label: `the texture bindings for ${setScopeLabel(scope)}`,
+            } }));
+            await _spBindRefreshAll();
+          } catch (err) { toast('SAVE FAILED', err.message, 'err'); }
+        });
+      };
+      paintRows();
+    });
+
+    /* ---- THE MANUAL APPLY: update the child assets and folders NOW.
+     *      The folder-scoped /api/slotmap/automap - preview, confirm,
+     *      write - the same validated machinery the batch mapping door
+     *      uses, narrowed to this scope's folder and everything under
+     *      it. A standing button, not a one-time popup. */
+    const applyBtn = host.querySelector('#sp-bind-apply');
+    const applyNote = host.querySelector('#sp-bind-apply-note');
+    if (applyBtn) applyBtn.addEventListener('click', async () => {
+      const w = (typeof activeWorkspace === 'function') ? activeWorkspace() : null;
+      const folder = scope.startsWith('dir:') ? scope.slice(4) : '';
+      const whereLabel = folder ? `${folder}/ and everything under it` : setScopeLabel(scope);
+      try {
+        applyBtn.disabled = true;
+        applyNote.textContent = 'reading the children…';
+        const prev = await withBusy('PLANNING THE UPDATE…', () => apiCall('/api/slotmap/automap', {
+          method: 'POST',
+          body: JSON.stringify({ workspaceId: (w || {}).id || '', folder, apply: false }),
+        }));
+        if (!prev || !prev.ok) {
+          applyNote.textContent = 'nothing to update - every colour is bound or has no suggestion yet';
+          toast('NOTHING TO UPDATE', (prev && prev.error)
+            || 'Every colour under this scope is bound, or has no suggestion the library agrees on yet.', 'warn');
+          return;
+        }
+        const changed = (prev.assets || []).filter(a =>
+          (a.bound && Object.keys(a.bound).length) || (a.cleared || []).length);
+        if (!changed.length) {
+          applyNote.textContent = 'nothing to update - every colour is bound or has no suggestion yet';
+          toast('NOTHING TO UPDATE', 'Every colour under this scope is bound, or has no suggestion the library agrees on yet.', 'warn');
+          return;
+        }
+        const lines = changed.slice(0, 10).map(a => `
+          <div class="flex items-start gap-1.5">
+            <span class="material-symbols-outlined text-[11px] text-zinc-500 shrink-0 mt-0.5">texture</span>
+            <span class="font-mono text-[9.5px] text-zinc-300 leading-snug min-w-0">
+              <span class="text-zinc-100">${escapeHtml(a.name)}</span> —
+              ${Object.entries(a.bound || {}).slice(0, 4).map(([hx, tx]) =>
+                `<span class="text-emerald-300">${escapeHtml(hx)}</span>→${escapeHtml(tx)}`).join(' ')}
+            </span>
+          </div>`).join('');
+        const okGo = await askConfirm({
+          title: `UPDATE ${changed.length} CHILD ASSET(S) — PREVIEWED`,
+          bodyHtml: `<div class="font-mono text-[9px] text-zinc-400 mb-1.5">in ${escapeHtml(whereLabel)} — following the mapping the library already agreed on:</div>
+            <div class="flex flex-col gap-1 max-h-56 overflow-y-auto">${lines}</div>`,
+          confirmLabel: 'APPLY THE UPDATE',
+        });
+        if (!okGo) { applyNote.textContent = 'preview refused - nothing written'; return; }
+        const res = await withBusy('UPDATING THE CHILDREN…', () => apiCall('/api/slotmap/automap', {
+          method: 'POST',
+          body: JSON.stringify({ workspaceId: (w || {}).id || '', folder, apply: true }),
+        }));
+        if (!res || !res.ok) { toast('UPDATE REFUSED', (res && res.error) || 'See the preview.', 'err'); return; }
+        await _spBindRefreshAll();
+        if (typeof loadTextureList === 'function') { try { await loadTextureList(); } catch {} }
+        applyNote.textContent = `last update: ${res.textured || 0} colour(s) textured across ${(res.assets || []).length} asset(s)`;
+        toast('CHILDREN UPDATED',
+          `${res.textured || 0} colour(s) textured under ${whereLabel}, following the established mapping.`, 'ok');
+      } catch (err) {
+        toast('UPDATE FAILED', err.message, 'err');
+        applyNote.textContent = 'the update refused - see the toast';
+      } finally {
+        applyBtn.disabled = false;
+      }
     });
     const clearBind = host.querySelector('#sp-bind-clear');
     if (clearBind) clearBind.addEventListener('click', async () => {

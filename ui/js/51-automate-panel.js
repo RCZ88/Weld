@@ -56,6 +56,58 @@
         </button>
       </div>
       <div class="flex-1 min-h-0 overflow-y-auto px-4 py-3 flex flex-col gap-3" id="automate-body">
+        <!-- (2026.12.21-5) THE AUTOMATION OVERVIEW - three cards that make
+             this surface the ONE screen that shows EVERYTHING automation:
+             the clear total of all the stuff that is done, every plan
+             action categorized, and the export + download doors. They sit
+             above every other card; the renderers live in
+             58-automate-extras.js and re-read on every panel open. -->
+        <div class="flex flex-col gap-3" id="automate-overview-cards">
+          <!-- THE SESSION TOTALS: "the clear total and all the stuff
+               that is done by the automation" - sessions, rounds,
+               steps ran, steps failed, assets touched, by category. -->
+          <div class="p-3 rounded-2xl bg-white/[0.04] border border-white/[0.08] flex flex-col gap-2" id="automate-totals-card">
+            <div class="flex items-center gap-1.5">
+              <span class="material-symbols-outlined text-[14px] text-emerald-300">functions</span>
+              <div class="font-mono text-[10px] font-bold text-zinc-200 uppercase tracking-wide">All the stuff that is done</div>
+              <div class="flex-1"></div>
+              <span class="font-mono text-[8px] text-zinc-600 shrink-0">sessions + automation history</span>
+            </div>
+            <div id="automate-totals-body" class="flex flex-col gap-1.5">
+              <div class="font-mono text-[9px] text-zinc-500">reading the tally…</div>
+            </div>
+          </div>
+          <!-- THE ACTION CATALOGUE: "every action, categorized" - every
+               plan op in its six categories, each with its fields, its
+               purpose and a copy-a-step-example button. Falls back to
+               the local registry when /api/runbook/ops is not there. -->
+          <div class="p-3 rounded-2xl bg-white/[0.04] border border-white/[0.08] flex flex-col gap-2" id="automate-ops-card">
+            <div class="flex items-center gap-1.5 min-w-0">
+              <span class="material-symbols-outlined text-[14px] text-amber-300">menu_book</span>
+              <div class="font-mono text-[10px] font-bold text-zinc-300 uppercase tracking-wide truncate">What a plan can do — every action, categorized</div>
+              <div class="flex-1"></div>
+              <span class="font-mono text-[8px] px-1.5 py-0.5 rounded-full bg-white/[0.07] text-zinc-400 border border-white/10 shrink-0" id="automate-ops-budget">—</span>
+            </div>
+            <div id="automate-ops-body" class="flex flex-col gap-1 max-h-64 overflow-y-auto pr-0.5">
+              <div class="font-mono text-[9px] text-zinc-500">reading the action catalogue…</div>
+            </div>
+          </div>
+          <!-- THE EXPORTS & DOWNLOADS card: the mirror, the newest
+               export files, and the quick export-the-selection door.
+               Every new endpoint is feature-detected; an old server
+               shows one honest line, never an error. -->
+          <div class="p-3 rounded-2xl bg-white/[0.04] border border-white/[0.08] flex flex-col gap-2" id="automate-exports-card">
+            <div class="flex items-center gap-1.5">
+              <span class="material-symbols-outlined text-[14px] text-sky-300">download</span>
+              <div class="font-mono text-[10px] font-bold text-zinc-300 uppercase tracking-wide">Exports &amp; downloads</div>
+              <div class="flex-1"></div>
+              <span class="font-mono text-[8px] text-zinc-600 shrink-0">the files the studio wrote</span>
+            </div>
+            <div id="automate-exports-body" class="flex flex-col gap-1.5">
+              <div class="font-mono text-[9px] text-zinc-500">reading the export doors…</div>
+            </div>
+          </div>
+        </div>
         <!-- THE PLAN IN PROGRESS + THE RECENT PLANS: a closed-but-unfinished
              plan is REOPENABLE from here, and every plan that ran before
              stays in the list below - the previous automations are one
@@ -314,6 +366,23 @@
    * UI - it sits next to the build stamp in the top bar now, where the
    * version it manages is announced. Nothing project-level stays in the
    * automate panel. */
+
+  /* (2026.12.21-5) THE OVERVIEW ORDER. The AI-loop card (90) prepends
+   * itself when its file parses and the sessions card (91) inserts
+   * itself after it on DOMContentLoaded - both files load after this
+   * one, so the overview stack would end up BELOW the cards that
+   * arrive later. One guarded pass - at window load, when both inserts
+   * have happened, and on every panel open - moves the overview
+   * wrapper back to the top of the body. */
+  function automateOverviewOrder() {
+    const body = document.getElementById('automate-body');
+    const wrap = document.getElementById('automate-overview-cards');
+    if (!body || !wrap || wrap.parentNode !== body) return;
+    if (body.firstChild === wrap) return;
+    body.insertBefore(wrap, body.firstChild);
+  }
+  window.addEventListener('load', () => automateOverviewOrder());
+
   function setAutomateOpen(open) {
     automateOpen = open;
     automateDom();
@@ -321,6 +390,14 @@
     if (open) {
       refreshAutomatePlanCard();
       if (typeof refreshVcsHeaderPill === 'function') refreshVcsHeaderPill();
+      // (2026.12.21-5) THE OVERVIEW CARDS: the totals strip, the action
+      // catalogue and the exports doors re-read on every open, so the
+      // numbers this surface is trusted for are never stale. Each is a
+      // typeof-guarded call - the panel works with 58 absent too.
+      if (typeof renderAutomateTotals === 'function') renderAutomateTotals();
+      if (typeof renderAutomateOpsCatalogue === 'function') renderAutomateOpsCatalogue();
+      if (typeof renderAutomateExportsCard === 'function') renderAutomateExportsCard();
+      automateOverviewOrder();
     }
     // The slab now has four surfaces: CAD, AUTOMATE, SCENE, WORLD. Entering
     // AUTOMATE leaves the stage modes; the segmented control and the slab

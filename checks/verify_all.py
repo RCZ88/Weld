@@ -335,6 +335,55 @@ if _v50.stderr.strip():
     print(_v50.stderr.rstrip())
 check("verify_v50_flora_fx_formats_selfcheck exits 0", _v50.returncode == 0, f"exit {_v50.returncode}")
 
+# (2026.12.21-2) LOAD HONESTY: a failing geometry asset renders its real
+# triangles as a partial payload with the reasons named, the thumbnail is
+# evidence rather than a reward, the stage + the card say the verdict, the
+# plan runner files through the same doors as a paste, and every reference
+# doc example compiles. Fully offline.
+_v51 = subprocess.run(
+    [sys.executable, str(Path(__file__).resolve().parent
+                         / "verify_v51_load_honesty.py")],
+    capture_output=True, text=True)
+print(_v51.stdout.rstrip())
+if _v51.stderr.strip():
+    print(_v51.stderr.rstrip())
+check("verify_v51_load_honesty exits 0", _v51.returncode == 0, f"exit {_v51.returncode}")
+
+# (2026.12.21-3) THE COPYABLE ERRORS, THE NEUTRAL PACKER, THE STAGE-AND-STEP
+# RUNNER, THE SEQUENCES DOOR: one fix-package format on every error surface
+# (live-lint, report tab, intake receipt, scope compile; server+client
+# parsers dedupe on sev/line/message), the manual packer neutral by
+# default with opt-in customization (note, REFER TO assets, folder-scope
+# context, saved selections), the stage-and-step runner (stage headers
+# with dates, numbered chips, per-step reports + change cards, ask pages
+# showing the work, the final change report), the sequences door in the
+# ANIMATE panel + the tracks-line plan + the dock's FX pill. The round
+# shipped the script but never wired it into the battery - wired now.
+_v52 = subprocess.run(
+    [sys.executable, str(Path(__file__).resolve().parent
+                         / "verify_v52_copy_neutral_packer.py")],
+    capture_output=True, text=True)
+print(_v52.stdout.rstrip())
+if _v52.stderr.strip():
+    print(_v52.stderr.rstrip())
+check("verify_v52_copy_neutral_packer exits 0", _v52.returncode == 0, f"exit {_v52.returncode}")
+
+# (2026.12.21-4) THE PLAYBACK ROUND: the bank plays itself (PLAY runs the
+# open bank's cues, standalone by default - no auto-seeded showcase host,
+# the stage shows the totem/pad), the EFFECT picker switches between the
+# many cues one bank holds (a selected cue is what PLAY plays), "no host"
+# rebuilds the standalone stage, and SYNC TO CLIP is the opt-in
+# model-side demonstration that REFUSES a clip wiring none of the cues -
+# plus sequence-step fx anchored on the rig. Fully offline.
+_v53 = subprocess.run(
+    [sys.executable, str(Path(__file__).resolve().parent
+                         / "verify_v53_bank_playback.py")],
+    capture_output=True, text=True)
+print(_v53.stdout.rstrip())
+if _v53.stderr.strip():
+    print(_v53.stderr.rstrip())
+check("verify_v53_bank_playback exits 0", _v53.returncode == 0, f"exit {_v53.returncode}")
+
 print()
 print(f"{len(PASS)} passed, {len(FAIL)} failed")
 if FAIL:

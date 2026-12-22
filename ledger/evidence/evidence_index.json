@@ -1,6 +1,6 @@
 {
  "index_version": 1,
- "updated": "2026.12.20-11",
+ "updated": "2026.12.21-4",
  "root": "/home/z/my-project",
  "note": "INDEX ONLY - the evidence files stay under download/ and are never copied into the ledger. round stamp -> { dir, exists, files }.",
  "evidence": {
@@ -130,6 +130,30 @@
    "dir": "download/round_2026_12_20_11_ai_eyes/evidence",
    "exists": true,
    "files": 8
+  },
+  "2026.12.21-1": {
+   "dir": "download/round_2026_12_21_1_flora_fx_formats/evidence/",
+   "exists": true,
+   "files": 17,
+   "note": "flora trees loading on stage, the TUNE panel at defaults and at 2.0/3.0, the fired bank, the export menu with the new formats, the parse-page restyle, verify_v50 + battery logs, the bundle gate"
+  },
+  "2026.12.21-2": {
+   "dir": "download/round_2026_12_21_2_load_honesty/evidence",
+   "exists": true,
+   "files": 11,
+   "note": "stage chips (partial model, refused empty model, partial structure, the bank), library cards with ERRORS chips + restored thumbnails, the error center MODEL rows, verify_v50 + verify_v51 outputs, the battery log"
+  },
+  "2026.12.21-3": {
+   "dir": "download/round_2026_12_21_3_copy_neutral_packer/evidence",
+   "exists": true,
+   "files": 4,
+   "note": "the fix package on every error surface, the neutral packer with customization, the stage-and-step runner with change cards, the sequences door. Indexed late, with round 2026.12.21-4: the round shipped its evidence folder without its index entry, which the v43 ledger gate caught on the next battery run."
+  },
+  "2026.12.21-4": {
+   "dir": "download/round_2026_12_21_4_bank_playback/evidence",
+   "exists": true,
+   "files": 3,
+   "note": "the playback round: the live-door payloads of both probe banks (the showcase directive rides the payload while the stage stays standalone), the verify_v53 output (41 checks incl. the node harness that drives the real 102 transport: no auto-seed, the pass, the selected cue, the attach, the SYNC refusal, the wired SYNC, the no-host rebuild), the full battery log (50/50 live)."
   }
  }
 }

@@ -21,9 +21,17 @@
 
   /* The panel's whole state. Manuals and their sizes come from the
    * server (the registry lives there, with every other prompt); the
-   * picked set and the note survive a reload via localStorage, because
-   * a packing session is not a per-asset thing - it is a standing
-   * selection you adjust and re-copy. */
+   * picked set, the note and the customization blocks survive a
+   * reload via localStorage, because a packing session is not a
+   * per-asset thing - it is a standing selection you adjust and
+   * re-copy.
+   *
+   * (2026.12.21-3) THE NEUTRAL-CUSTOMIZABLE CONTRACT: refer (asset
+   * names whose real heads ride a WHAT TO REFER TO block) and folder
+   * (one folder whose asset list rides a FOLDER CONTEXT block) are
+   * OPT-IN. Empty both + no note = the same context-free reference
+   * prompt the packer always built. Saved selections (presets) keep
+   * the whole customized state under a name. */
   const PACKER = {
     manuals: [],            // the registry, in server display order
     groups: [],
@@ -32,9 +40,23 @@
     built: null,            // last /api/manuals/build reply
     previewOpen: false,
     loaded: false,
+    refer: [],              // asset names to refer to ("what to refer to")
+    folder: '',             // the folder-scope context block
   };
 
   const PACKER_LS_KEY = 'designbridge.manualpacker';
+  const PACKER_PRESETS_KEY = 'designbridge.manualpacker.presets';
+
+  function packerPresetsAll() {
+    try {
+      const got = JSON.parse(localStorage.getItem(PACKER_PRESETS_KEY) || '[]');
+      return Array.isArray(got) ? got.filter(x => x && x.name) : [];
+    } catch { return []; }
+  }
+
+  function packerPresetsWrite(list) {
+    try { localStorage.setItem(PACKER_PRESETS_KEY, JSON.stringify(list.slice(0, 24))); } catch {}
+  }
 
   function packerLoadSaved() {
     try {
@@ -44,6 +66,8 @@
         const ta = document.getElementById('manual-packer-note');
         if (ta) ta.value = s.note;
       }
+      PACKER.refer = Array.isArray(s.refer) ? s.refer.filter(x => typeof x === 'string') : [];
+      PACKER.folder = typeof s.folder === 'string' ? s.folder : '';
     } catch {}
   }
 
@@ -53,6 +77,8 @@
       localStorage.setItem(PACKER_LS_KEY, JSON.stringify({
         ids: [...PACKER.picked],
         note: ta ? ta.value : '',
+        refer: PACKER.refer,
+        folder: PACKER.folder,
       }));
     } catch {}
   }
@@ -205,11 +231,12 @@
     if (count) count.textContent = 'BUILDING…';
     try {
       const r = await apiCall('/api/manuals/build', {
-        method: 'POST', body: JSON.stringify({ ids, note }),
+        method: 'POST', body: JSON.stringify({ ids, note,
+          refer: PACKER.refer, folder: PACKER.folder }),
       });
       PACKER.built = r;
       if (count) {
-        count.textContent = `${(r.sections || []).length} manual(s) · `
+        count.textContent = `${(r.sections || []).length} section(s) · `
           + `${(r.chars || 0).toLocaleString()} chars · ~${(r.tokens || 0).toLocaleString()} tokens`;
       }
       const pre = document.getElementById('manual-packer-preview');
@@ -217,6 +244,155 @@
     } catch (err) {
       if (count) count.textContent = 'build failed: ' + err.message;
     }
+  }
+
+  /* ------------------------------------------------------------------
+   * (2026.12.21-3) THE CUSTOMIZE SURFACES - refer chips, the folder
+   * select, the saved selections, and CLEAR ALL. All four touch
+   * PACKER state, save, and rebuild the prompt.
+   * ------------------------------------------------------------------ */
+  function packerLibraryNames() {
+    const projects = (state && state.projects) || {};
+    return Object.values(projects).map(p => p && p.name).filter(Boolean)
+      .sort((a, b) => a.toLowerCase().localeCompare(b.toLowerCase()));
+  }
+
+  function packerFillScopeControls() {
+    const list = document.getElementById('manual-packer-refer-list');
+    if (list) {
+      list.innerHTML = packerLibraryNames()
+        .map(n => `<option value="${escapeHtml(n)}"></option>`).join('');
+    }
+    const sel = document.getElementById('manual-packer-folder');
+    if (sel) {
+      const folders = [...new Set(Object.values((state && state.projects) || {})
+        .map(p => p && p.folder).filter(Boolean))].sort();
+      const cur = PACKER.folder;
+      sel.innerHTML = `<option value="">(none — neutral, no workspace context)</option>`
+        + folders.map(f => `<option value="${escapeHtml(f)}">${escapeHtml(f)}</option>`).join('');
+      sel.value = folders.includes(cur) ? cur : '';
+      if (cur && !folders.includes(cur)) PACKER.folder = '';
+    }
+    packerRenderRefer();
+    packerRenderPresets();
+  }
+
+  function packerRenderRefer() {
+    const host = document.getElementById('manual-packer-refer-chips');
+    if (!host) return;
+    if (!PACKER.refer.length) {
+      host.innerHTML = `<span class="font-mono text-[8.5px] text-zinc-600">nothing picked — the prompt stays neutral about your assets</span>`;
+      return;
+    }
+    host.innerHTML = PACKER.refer.map(n => `
+      <span class="flex items-center gap-1 pl-2 pr-1 py-0.5 rounded-full bg-violet-400/15 border border-violet-400/30 font-mono text-[9.5px] text-violet-100 shrink-0">
+        ${escapeHtml(n)}
+        <button class="w-4 h-4 rounded-full hover:bg-violet-400/30 flex items-center justify-center text-violet-200/70 hover:text-white tactile-btn" data-packer-refer-x="${escapeHtml(n)}" title="Remove this referent">
+          <span class="material-symbols-outlined text-[11px] leading-none">close</span>
+        </button>
+      </span>`).join('');
+    host.querySelectorAll('[data-packer-refer-x]').forEach(b =>
+      b.addEventListener('click', () => {
+        PACKER.refer = PACKER.refer.filter(x => x !== b.dataset.packerReferX);
+        packerRenderRefer(); packerSave(); packerRebuild();
+      }));
+  }
+
+  function packerAddRefer() {
+    const inp = document.getElementById('manual-packer-refer-in');
+    if (!inp) return;
+    const raw = (inp.value || '').trim();
+    if (!raw) return;
+    const known = packerLibraryNames();
+    const hit = known.find(n => n.toLowerCase() === raw.toLowerCase())
+      || known.find(n => n.toLowerCase().includes(raw.toLowerCase()));
+    if (!hit) {
+      toast('NO SUCH ASSET',
+        `Nothing in the library matches "${raw}" - pick one from the list as you type.`, 'warn');
+      return;
+    }
+    if (!PACKER.refer.includes(hit)) PACKER.refer.push(hit);
+    inp.value = '';
+    packerRenderRefer(); packerSave(); packerRebuild();
+  }
+
+  function packerPresetSnapshot() {
+    const ta = document.getElementById('manual-packer-note');
+    return { ids: [...PACKER.picked], note: ta ? ta.value : '',
+             refer: [...PACKER.refer], folder: PACKER.folder };
+  }
+
+  function packerApplySnapshot(s) {
+    const live = new Set(PACKER.manuals.map(m => m.id));
+    PACKER.picked = new Set((s.ids || []).filter(id => live.has(id)));
+    PACKER.refer = Array.isArray(s.refer) ? [...s.refer] : [];
+    PACKER.folder = typeof s.folder === 'string' ? s.folder : '';
+    const ta = document.getElementById('manual-packer-note');
+    if (ta) ta.value = typeof s.note === 'string' ? s.note : '';
+    packerFillScopeControls();
+    packerRenderList();
+    packerSave();
+    packerRebuild();
+  }
+
+  function packerRenderPresets() {
+    const host = document.getElementById('manual-packer-presets');
+    if (!host) return;
+    const list = packerPresetsAll();
+    if (!list.length) {
+      host.innerHTML = `<span class="font-mono text-[8.5px] text-zinc-600">none yet — tick your manuals, customize, and SAVE CURRENT AS…</span>`;
+      return;
+    }
+    host.innerHTML = list.map(p => `
+      <span class="flex items-center gap-1 pl-2 pr-1 py-0.5 rounded-full bg-violet-400/15 border border-violet-400/30 shrink-0" title="${escapeHtml(p.name)} — ${(p.ids || []).length} manual(s)${(p.refer || []).length ? ` · refers to ${(p.refer || []).length}` : ''}${p.folder ? ` · scope ${p.folder}` : ''}">
+        <button class="font-mono text-[9.5px] font-semibold text-violet-100 tactile-btn" data-packer-preset="${escapeHtml(p.name)}">${escapeHtml(p.name)}</button>
+        <button class="w-4 h-4 rounded-full hover:bg-violet-400/30 flex items-center justify-center text-violet-200/70 hover:text-white tactile-btn" data-packer-preset-x="${escapeHtml(p.name)}" title="Forget this selection">
+          <span class="material-symbols-outlined text-[11px] leading-none">close</span>
+        </button>
+      </span>`).join('');
+    host.querySelectorAll('[data-packer-preset]').forEach(b =>
+      b.addEventListener('click', () => {
+        const p = packerPresetsAll().find(x => x.name === b.dataset.packerPreset);
+        if (p) {
+          packerApplySnapshot(p);
+          toast('SELECTION LOADED', `"${p.name}" — the ticks and every customization block.`, 'ok');
+        }
+      }));
+    host.querySelectorAll('[data-packer-preset-x]').forEach(b =>
+      b.addEventListener('click', () => {
+        packerPresetsWrite(packerPresetsAll().filter(x => x.name !== b.dataset.packerPresetX));
+        packerRenderPresets();
+      }));
+  }
+
+  function packerSavePreset() {
+    const inp = document.getElementById('manual-packer-preset-name');
+    const name = (inp && inp.value || '').trim();
+    if (!name) {
+      toast('NAME IT FIRST', 'Type a name for this selection, then SAVE CURRENT AS….', 'warn');
+      return;
+    }
+    const list = packerPresetsAll().filter(x => x.name !== name);
+    list.unshift({ name, ...packerPresetSnapshot() });
+    packerPresetsWrite(list);
+    if (inp) inp.value = '';
+    packerRenderPresets();
+    toast('SELECTION SAVED',
+      `"${name}" — the ticks, the note, the referents and the folder scope. One click loads it back.`, 'ok');
+  }
+
+  function packerClearAll() {
+    PACKER.picked.clear();
+    PACKER.refer = [];
+    PACKER.folder = '';
+    const ta = document.getElementById('manual-packer-note');
+    if (ta) ta.value = '';
+    packerFillScopeControls();
+    packerRenderList();
+    packerSave();
+    packerRebuild();
+    toast('CLEARED — NEUTRAL',
+      'No manuals ticked, every customization empty. The next copy is exactly what you tick.', 'ok');
   }
 
   /* ------------------------------------------------------------------
@@ -235,7 +411,7 @@
       if (s) s.focus();
     }, 40);
     if (!PACKER.loaded) packerLoad();
-    else packerBuildNow();
+    else { packerFillScopeControls(); packerBuildNow(); }
   }
 
   function closeManualPacker() {
@@ -258,6 +434,7 @@
       const live = new Set(PACKER.manuals.map(m => m.id));
       [...PACKER.picked].forEach(id => { if (!live.has(id)) PACKER.picked.delete(id); });
       packerRenderList();
+      packerFillScopeControls();
       packerBuildNow();
     } catch (err) {
       toast('MANUALS UNAVAILABLE', err.message, 'err');
@@ -298,6 +475,23 @@
     const note = document.getElementById('manual-packer-note');
     if (note) note.addEventListener('input', packerRebuild);
 
+    // (2026.12.21-3) the customize surfaces
+    const refAdd = document.getElementById('manual-packer-refer-add');
+    if (refAdd) refAdd.addEventListener('click', packerAddRefer);
+    const refIn = document.getElementById('manual-packer-refer-in');
+    if (refIn) refIn.addEventListener('keydown', e => {
+      if (e.key === 'Enter') { e.preventDefault(); packerAddRefer(); }
+    });
+    const folderSel = document.getElementById('manual-packer-folder');
+    if (folderSel) folderSel.addEventListener('change', () => {
+      PACKER.folder = folderSel.value || '';
+      packerSave(); packerRebuild();
+    });
+    const presetSave = document.getElementById('manual-packer-preset-save');
+    if (presetSave) presetSave.addEventListener('click', packerSavePreset);
+    const clearAll = document.getElementById('manual-packer-clear-all');
+    if (clearAll) clearAll.addEventListener('click', packerClearAll);
+
     on('manual-packer-read', () => {
       const pre = document.getElementById('manual-packer-preview');
       const btn = document.getElementById('manual-packer-read');
@@ -327,13 +521,14 @@
         const noteTxt = (document.getElementById('manual-packer-note') || {}).value || '';
         const r = await withBusy('PACKING THE MANUALS…', () =>
           apiCall('/api/manuals/build', {
-            method: 'POST', body: JSON.stringify({ ids, note: noteTxt }) }));
+            method: 'POST', body: JSON.stringify({ ids, note: noteTxt,
+              refer: PACKER.refer, folder: PACKER.folder }) }));
         PACKER.built = r;
         await copyTextRobust(r.prompt || '');
         btn.classList.add('bg-emerald-400/90');
         setTimeout(() => btn.classList.remove('bg-emerald-400/90'), 700);
         const count = document.getElementById('manual-packer-count');
-        if (count) count.textContent = `${(r.sections || []).length} manual(s) · `
+        if (count) count.textContent = `${(r.sections || []).length} section(s) · `
           + `${(r.chars || 0).toLocaleString()} chars copied · ~${(r.tokens || 0).toLocaleString()} tokens`;
         toast('COMBINED PROMPT COPIED',
           `${(r.sections || []).length} manual(s), one prompt - paste it into your AI chat. Nothing comes back; this is one-way.`, 'ok');

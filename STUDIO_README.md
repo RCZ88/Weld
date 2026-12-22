@@ -1496,24 +1496,30 @@ model can write that. So it composes.
 ```
 structure foundry_ruin size=(24,12,20) seed=7
 
-material wall    soot_iron_plate      color=#3A3F45
-material pillar  brushed_brass        color=#C79A4B
+material wall    soot_iron_plate      color=#3A3F45 strength=56
+material floor   soot_basalt          color=#525659 strength=56
+material pillar  brushed_brass        color=#C79A4B strength=30
+material slag    molten_slag          color=#4E7D70 strength=12
 
-room (0,0,0) (23,9,19) walls=wall floor=floor ceiling=none
-door  south at=(10,0) width=4 height=6
-window east at=(3,3) width=2 every=5
+room (2,0,2) (21,7,17) walls=wall floor=floor ceiling=none
+door  south at=(10,2) width=4 height=5
+window east at=(3,3) width=2 every=4
 
-colonnade (4,1,4) to=(20,1,4) material=pillar form=column every=4 height=8
-stairs (2,1,17) to=(8,7,17) material=wall facing=east
+colonnade (4,1,4) to=(18,1,4) material=pillar form=column every=4 height=3
+stairs (4,0,16) to=(8,4,16) material=wall facing=east
 
-collapse roof amount=0.55
+collapse roof amount=0.3 seed=7
 rubble   amount=0.35 material=slag
 damage   amount=0.5
 ```
 
-Sixteen lines, 1,178 cells. `collapse`, `rubble` and `damage` are what make it
+Seventeen lines, 838 cells. `collapse`, `rubble` and `damage` are what make it
 a ruin generator rather than a block editor: all three are seeded, so the same
-document gives the same ruin every time and a new seed gives a sibling.
+document gives the same ruin every time and a new seed gives a sibling. The
+example above is REAL grammar - copy it, compile it, it passes - and it shows
+the two rules a ruin must respect: every material it names is declared above
+it, and the base cells are strong enough for what stands on them
+(`strength=` is part of the material line).
 
 ### What it reports
 

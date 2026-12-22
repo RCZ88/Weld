@@ -202,7 +202,11 @@
       }));
   }
 
-  /* ---- COMPILE SCOPE ----------------------------------------------------- */
+  /* ---- COMPILE SCOPE -----------------------------------------------------
+   * (2026.12.21-3) a failed re-verify NAMES ITS ERRORS and they copy:
+   * the row lists the first structured error straight off the report,
+   * and COPY FAILURES puts every failing asset's fix package (rows,
+   * FIX hints, the fix JSON) on the clipboard in one click. */
   async function sbCompile() {
     const btn = document.getElementById('scope-batch-compile');
     const body = document.getElementById('scope-batch-body');
@@ -214,16 +218,43 @@
         method: 'POST',
         body: JSON.stringify({ folder: SB.folder, depth: SB.depth }),
       });
-      const rows = (res.results || []).map(r => `
+      const fails = (res.results || []).filter(r => r.after === 'FAIL');
+      const sbFailPkg = r => ({
+        name: r.name, kind: r.kind, status: 'FAIL',
+        errors: (r.errorRows && r.errorRows.length
+          ? r.errorRows.filter(e => e.sev !== 'WARN').map(e => ({
+              line: e.line || 0, message: e.message, ...(e.fix ? { fix: e.fix } : {}),
+            }))
+          : (r.error ? [{ line: 0, message: r.error }] : [])),
+        warnings: [], source: '',
+      });
+      const rows = (res.results || []).map(r => {
+        const errs = (r.errorRows || []).filter(e => e.sev !== 'WARN');
+        const first = errs[0]
+          ? `${errs[0].line ? 'line ' + errs[0].line + ': ' : ''}${errs[0].message}`
+          : (r.error || '');
+        return `
         <div class="px-3 py-1.5 rounded-xl bg-black/40 border ${r.after === 'FAIL' ? 'border-red-500/25' : r.changed ? 'border-amber-400/25' : 'border-white/[0.07]'} flex items-center gap-2">
           <span class="material-symbols-outlined text-[12px] ${r.after === 'FAIL' ? 'text-red-300' : 'text-emerald-300'} shrink-0">${r.after === 'FAIL' ? 'cancel' : 'check_circle'}</span>
-          <span class="font-mono text-[10px] text-zinc-200 truncate flex-1">${escapeHtml(r.name)} <span class="text-zinc-600">· ${escapeHtml(r.kind)}</span></span>
+          <span class="font-mono text-[10px] text-zinc-200 truncate flex-1" title="${escapeHtml(first)}">${escapeHtml(r.name)} <span class="text-zinc-600">· ${escapeHtml(r.kind)}</span>${r.after === 'FAIL' && first ? `<span class="text-red-300"> — ${escapeHtml(first.slice(0, 110))}</span>` : ''}</span>
           ${r.changed ? `<span class="font-mono text-[8.5px] text-amber-300 shrink-0">${escapeHtml(r.before || '—')} → ${escapeHtml(r.after)}</span>`
                       : `<span class="font-mono text-[8.5px] text-zinc-500 shrink-0">${escapeHtml(r.after)}</span>`}
-        </div>`).join('');
+        </div>`; }).join('');
       body.innerHTML = `
-        <div class="font-mono text-[10px] font-bold text-zinc-300 mb-2">COMPILE SCOPE — ${res.compiled} asset(s) re-verified, ${res.changed} changed, ${res.failed} failed</div>
+        <div class="flex items-center gap-2 mb-2">
+          <div class="font-mono text-[10px] font-bold text-zinc-300 flex-1">COMPILE SCOPE — ${res.compiled} asset(s) re-verified, ${res.changed} changed, ${res.failed} failed</div>
+          ${fails.length ? `<button id="sb-copy-failures" class="px-2.5 py-1 rounded-full bg-red-400/15 hover:bg-red-400/30 border border-red-400/35 font-mono text-[9px] font-bold text-red-100 tactile-btn shrink-0" title="Every failing asset's errors - rows, FIX hints, the fix JSON - one paste for your AI">COPY FAILURES (${fails.length})</button>` : ''}
+        </div>
         <div class="flex flex-col gap-1">${rows || '<div class="font-mono text-[10px] text-zinc-600">Nothing in scope.</div>'}</div>`;
+      const cpy = body.querySelector('#sb-copy-failures');
+      if (cpy) cpy.addEventListener('click', async () => {
+        const text = dbFixPackagesText(fails.map(sbFailPkg));
+        try {
+          await copyTextRobust(text);
+          toast('FAILURES COPIED',
+            `${fails.length} asset(s) - every error row, every FIX hint, the fix JSON. Paste it to your AI.`, 'ok');
+        } catch (err) { toast('COPY FAILED', err.message, 'err'); }
+      });
       toast('SCOPE COMPILED', `${res.compiled} asset(s) re-verified in dependency order · ${res.failed} failed`, res.failed ? 'warn' : 'ok');
       await afterMutation(res, 'SCOPE COMPILED', `${res.compiled} asset(s)`, res.failed ? 'warn' : 'ok');
     } catch (err) {

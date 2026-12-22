@@ -54,8 +54,8 @@
     }
   };
 </script>
-<link rel="stylesheet" href="ui/css/studio.css?v=2026.12.20-10">
-<script>window.DB_BUILD = '2026.12.21-1';</script>
+<link rel="stylesheet" href="ui/css/studio.css?v=2026.12.21-4">
+<script>window.DB_BUILD = '2026.12.21-5';</script>
 </head>
 <body class="h-screen w-screen relative overflow-hidden bg-[#08090c] cad-technical-workbench font-sans antialiased">
 
@@ -2034,19 +2034,24 @@
       </button>
     </div>
 
-    <!-- (2026.12.16-7) THE BANK TRANSPORT BAR. When a vfxbank or soundbank
-         is on stage, the model console (VIEW / DISPLAY / LIGHT) hides and
-         THIS takes the dock's left end: play / pause / loop, 0.25x slow
-         motion for inspecting impact timing, the SHOWCASE HOST picker
-         (which model the bank plays on, at which socket or bone, driven
-         by which clip) and the ACTIVE STAGE STACK — every pinned cue
-         firing together on one beat. A bank is not a static mesh; its
-         controls are a transport, not a display menu. -->
+    <!-- (2026.12.16-7, reworked 2026.12.21-4) THE BANK TRANSPORT BAR. When a
+         vfxbank or soundbank is on stage, the model console (VIEW /
+         DISPLAY / LIGHT) hides and THIS takes the dock's left end. THE
+         BANK PLAYS ITSELF: PLAY runs the open bank's own cues —
+         standalone by default, no model hijacks the button; the EFFECT
+         picker switches between the many cues one bank can hold (pick
+         one and PLAY plays exactly it); a host model picked below is an
+         ANCHOR the cues land on ("no host" rebuilds the standalone
+         display); SYNC TO CLIP (opt-in, appears with host + clip) is the
+         model-side demonstration — the clip plays and the cues fire at
+         its event frames, refused up front if the clip wires none of
+         them. 0.25x slow motion for inspecting impact timing, and the
+         ACTIVE STAGE STACK — every pinned cue firing on one beat. -->
     <div class="hidden items-center gap-1.5 shrink-0" id="bank-transport-cluster">
-      <button class="w-8 h-8 rounded-full bg-amber-400/90 hover:bg-amber-300 text-zinc-950 flex items-center justify-center shadow-sm tactile-btn shrink-0" id="bank-tp-play" title="Play / pause the showcase demonstration">
+      <button class="w-8 h-8 rounded-full bg-amber-400/90 hover:bg-amber-300 text-zinc-950 flex items-center justify-center shadow-sm tactile-btn shrink-0" id="bank-tp-play" title="Play the open bank — its own cues">
         <span class="material-symbols-outlined text-[18px]">play_arrow</span>
       </button>
-      <button class="w-8 h-8 rounded-full bg-white/[0.08] hover:bg-white/[0.16] border border-white/15 flex items-center justify-center text-zinc-300 hover:text-white tactile-btn shrink-0" id="bank-tp-loop" title="Loop the showcase clip">
+      <button class="w-8 h-8 rounded-full bg-white/[0.08] hover:bg-white/[0.16] border border-white/15 flex items-center justify-center text-zinc-300 hover:text-white tactile-btn shrink-0" id="bank-tp-loop" title="Loop — repeat the pass (or the synced clip)">
         <span class="material-symbols-outlined text-[15px]">replay</span>
       </button>
       <div class="flex items-center gap-1 px-1.5 py-1 rounded-full bg-black/50 border border-white/[0.08] font-mono text-[10.5px] text-zinc-400 shadow-glass-well shrink-0" title="Playback speed — 0.25x is the frame-by-frame impact inspector">
@@ -2057,19 +2062,30 @@
           <option value="1" selected>1x</option>
         </select>
       </div>
+      <!-- (2026.12.21-4) THE EFFECT PICKER — one bank holds MANY named
+           cues; this is the switch between them. "(all N)" = PLAY runs
+           the bank in order; picking one cue makes PLAY play exactly it
+           — "the thing that is selected". -->
+      <div class="flex items-center gap-1 px-1.5 py-1 rounded-full bg-black/50 border border-white/[0.08] font-mono text-[10px] text-zinc-400 shadow-glass-well shrink-0 min-w-0" title="EFFECT — what PLAY plays: (all N) runs the bank in order; pick one cue to play just it">
+        <span class="material-symbols-outlined text-[13px] text-amber-300/80 shrink-0">flare</span>
+        <select class="bg-transparent font-mono text-[10px] text-zinc-200 focus:outline-none cursor-pointer max-w-[120px]" id="bank-tp-cue" title="The effect picker — one bank can hold many named effects; pick one and PLAY plays exactly it">
+          <option value="">(all cues)</option>
+        </select>
+      </div>
       <div class="flex items-center gap-1 px-1.5 py-1 rounded-full bg-black/50 border border-white/[0.08] shadow-glass-well shrink-0 min-w-0">
-        <span class="material-symbols-outlined text-[13px] text-amber-300/80 shrink-0" title="The showcase host — which model this bank plays on">theater_comedy</span>
-        <select class="bg-transparent font-mono text-[10px] text-zinc-200 focus:outline-none cursor-pointer max-w-[130px]" id="bank-tp-host" title="The showcase host model — the bank fires against this rig">
-          <option value="">(origin gizmo)</option>
+        <span class="material-symbols-outlined text-[13px] text-amber-300/80 shrink-0" title="The host anchor — optional. No host: the bank plays standalone (the default)">theater_comedy</span>
+        <select class="bg-transparent font-mono text-[10px] text-zinc-200 focus:outline-none cursor-pointer max-w-[130px]" id="bank-tp-host" title="WHERE the cues land — default: standalone, no model. Pick a model to land the cues on it (the bank's own showcase host leads, badged · showcase)">
+          <option value="">(no host — the bank plays standalone)</option>
         </select>
         <select class="bg-transparent font-mono text-[10px] text-zinc-300 focus:outline-none cursor-pointer max-w-[110px] hidden" id="bank-tp-attach" title="Where on the host — a socket or bone">
           <option value="">(centre)</option>
         </select>
-        <select class="bg-transparent font-mono text-[10px] text-zinc-300 focus:outline-none cursor-pointer max-w-[110px] hidden" id="bank-tp-anim" title="The clip that demonstrates the bank — its events can trigger the cues">
+        <select class="bg-transparent font-mono text-[10px] text-zinc-300 focus:outline-none cursor-pointer max-w-[110px] hidden" id="bank-tp-anim" title="SYNC source — the clip whose fx=/sfx= event frames fire the cues when SYNC TO CLIP is on">
           <option value="">(no clip)</option>
         </select>
-        <button class="w-6 h-6 rounded-full flex items-center justify-center tactile-btn shrink-0 text-zinc-500 hover:text-white" id="bank-tp-trigger" title="Trigger on anim event — the host clip's hit/fx/sfx events fire this bank's cues">
-          <span class="material-symbols-outlined text-[14px]">bolt</span>
+        <button class="px-2 h-6 rounded-full flex items-center gap-1 tactile-btn shrink-0 text-zinc-500 hover:text-white hidden" id="bank-tp-trigger" title="SYNC TO CLIP — the model-side demonstration">
+          <span class="material-symbols-outlined text-[13px]">bolt</span>
+          <span class="font-mono text-[8.5px] font-bold">SYNC</span>
         </button>
       </div>
       <div class="flex items-center gap-1 min-w-0 overflow-hidden shrink" id="bank-stage-stack" title="The STAGE stack — every pinned cue, fired together on one beat"></div>
@@ -2146,29 +2162,38 @@
           <option value="2">2x</option>
         </select>
       </div>
-      <button class="w-8 h-8 rounded-full bg-white/[0.08] hover:bg-white/[0.16] border border-white/15 flex items-center justify-center text-zinc-400 hover:text-white tactile-btn shrink-0 hidden min-[1200px]:flex" id="vfx-fx-btn" title="Toggle particle FX (events still fire and export)">
-        <span class="material-symbols-outlined text-[15px]">blur_on</span>
-      </button>
-      <button class="w-8 h-8 rounded-full bg-white/[0.08] hover:bg-white/[0.16] border border-white/15 flex items-center justify-center text-zinc-400 hover:text-white tactile-btn shrink-0 hidden min-[1200px]:flex" id="vfx-sfx-btn" title="Toggle synthesized cue blips (timing preview, not the real sound)">
-        <span class="material-symbols-outlined text-[15px]">graphic_eq</span>
-      </button>
-      <!-- (shipped with the previous round) THE GLOBAL MUTE - the one switch that silences
-           EVERYTHING: v1 synth voices, v2 cue buses, blips. Master gain 0. -->
-      <button class="w-8 h-8 rounded-full bg-white/[0.08] hover:bg-white/[0.16] border border-white/15 flex items-center justify-center text-zinc-400 hover:text-white tactile-btn shrink-0 hidden min-[1200px]:flex" id="vfx-mute-btn" title="MUTE - silence every synthesized sound in the studio at once">
-        <span class="material-symbols-outlined text-[15px]">volume_up</span>
-      </button>
-      <!-- (2026.12.19-2) THE HONEST AUDIO CHIP. The SFX toggle to its left
-           shows the studio's own flag — ON/OFF is what the OPERATOR asked
-           for, not what the BROWSER allows. This chip shows the REAL shared
-           AudioContext state: "audio: running" (green) / "audio: suspended —
-           click to unlock" (amber) / "audio: blocked" (red, a play attempt
-           failed) / "audio: unavailable" (no AudioContext). It repaints on
-           every onstatechange and after every play attempt, and clicking it
-           attempts resume() and reports the result. 52-vfx.js paints it. -->
-      <button class="hidden min-[1200px]:flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-black/50 border border-white/[0.08] font-mono text-[10.5px] text-zinc-400 shadow-glass-well shrink-0 cursor-pointer hover:border-white/25 transition-colors tactile-btn" id="audio-state-chip" title="The shared AudioContext state — click to attempt resume">
-        <span class="w-1.5 h-1.5 rounded-full" id="audio-state-dot" style="background:#52525b"></span>
-        <span id="audio-state-label">audio: —</span>
-      </button>
+      <!-- (2026.12.21-3) THE FX GROUP - one pill, every effect switch.
+           The three audio/fx buttons used to float as separate pills at
+           the dock's right end; grouped "properly, refined" now: one
+           recessed pill carries FX · SFX · MUTE and the honest audio
+           chip, the same design language as the console doors on the
+           left end. -->
+      <div class="hidden min-[1200px]:flex items-center gap-1 px-1.5 py-1 rounded-full bg-black/50 border border-white/[0.08] shadow-glass-well shrink-0" title="The stage's effects and sound: particles on/off, cue blips on/off, the global mute, and the browser's real audio state">
+        <span class="material-symbols-outlined text-[13px] text-zinc-600 hidden min-[1600px]:inline" title="The stage's effects and sound">graphic_eq</span>
+        <button class="w-7 h-7 rounded-full bg-white/[0.08] hover:bg-white/[0.16] border border-white/15 flex items-center justify-center text-zinc-400 hover:text-white tactile-btn shrink-0" id="vfx-fx-btn" title="Toggle particle FX (events still fire and export)">
+          <span class="material-symbols-outlined text-[15px]">blur_on</span>
+        </button>
+        <button class="w-7 h-7 rounded-full bg-white/[0.08] hover:bg-white/[0.16] border border-white/15 flex items-center justify-center text-zinc-400 hover:text-white tactile-btn shrink-0" id="vfx-sfx-btn" title="SFX — every synthesized cue on/off: bank cues, clip-event sounds, sequence steps">
+          <span class="material-symbols-outlined text-[15px]">graphic_eq</span>
+        </button>
+        <!-- (shipped with the previous round) THE GLOBAL MUTE - the one switch that silences
+             EVERYTHING: v1 synth voices, v2 cue buses, blips. Master gain 0. -->
+        <button class="w-7 h-7 rounded-full bg-white/[0.08] hover:bg-white/[0.16] border border-white/15 flex items-center justify-center text-zinc-400 hover:text-white tactile-btn shrink-0" id="vfx-mute-btn" title="MUTE - silence every synthesized sound in the studio at once">
+          <span class="material-symbols-outlined text-[15px]">volume_up</span>
+        </button>
+        <!-- (2026.12.19-2) THE HONEST AUDIO CHIP. The SFX toggle to its left
+             shows the studio's own flag — ON/OFF is what the OPERATOR asked
+             for, not what the BROWSER allows. This chip shows the REAL shared
+             AudioContext state: "audio: running" (green) / "audio: suspended —
+             click to unlock" (amber) / "audio: blocked" (red, a play attempt
+             failed) / "audio: unavailable" (no AudioContext). It repaints on
+             every onstatechange and after every play attempt, and clicking it
+             attempts resume() and reports the result. 52-vfx.js paints it. -->
+        <button class="flex items-center gap-1.5 px-2.5 py-1 rounded-full font-mono text-[10.5px] text-zinc-400 shrink-0 cursor-pointer hover:text-white transition-colors tactile-btn" id="audio-state-chip" title="The shared AudioContext state — click to attempt resume">
+          <span class="w-1.5 h-1.5 rounded-full" id="audio-state-dot" style="background:#52525b"></span>
+          <span id="audio-state-label">audio: —</span>
+        </button>
+      </div>
     </div>
 
     <!-- (2026.12.6-3) THE ONE EXPORT KEY. Six export keys used to line
@@ -2851,17 +2876,66 @@
         ever pasted back into the studio. Styles and animations are rows like any other —
         tick them in or leave them out.
       </p>
+      <!-- (2026.12.21-3) SAVED SELECTIONS: the multiple prompt selections
+           the operator asked for - a named snapshot of ticks + every
+           customization, one click to load, saved in this browser. -->
+      <div class="flex items-center gap-1.5 flex-wrap p-2 rounded-xl bg-white/[0.02] border border-white/[0.07]">
+        <span class="font-mono text-[9px] text-zinc-500 uppercase tracking-wider shrink-0">SAVED SELECTIONS</span>
+        <div id="manual-packer-presets" class="flex items-center gap-1 flex-wrap flex-1 min-w-0"></div>
+        <input id="manual-packer-preset-name" type="text" spellcheck="false"
+               class="w-32 px-2 py-1 rounded-full bg-black/50 border border-white/[0.1] font-mono text-[10px] text-zinc-100 placeholder:text-zinc-600 focus:outline-none focus:border-white/30"
+               placeholder="name this selection…" />
+        <button id="manual-packer-preset-save" class="px-2.5 py-1 rounded-full bg-violet-400/15 hover:bg-violet-400/30 border border-violet-400/30 font-mono text-[9.5px] font-bold text-violet-200 tactile-btn shrink-0">SAVE CURRENT AS…</button>
+        <button id="manual-packer-clear-all" class="px-2.5 py-1 rounded-full bg-white/[0.06] hover:bg-white/[0.14] border border-white/10 font-mono text-[9.5px] font-semibold text-zinc-300 tactile-btn shrink-0" title="Untick every manual and empty every customization block - the neutral start">CLEAR ALL</button>
+      </div>
       <div class="relative">
         <span class="material-symbols-outlined absolute left-2.5 top-1/2 -translate-y-1/2 text-[14px] text-zinc-500 pointer-events-none">search</span>
         <input id="manual-packer-search" type="text" placeholder="Filter the manuals — try: move, moving, texture, animation, styles…"
                class="ds-input w-full !pl-8 !py-1.5 font-mono !text-[11px] bg-black/40 border border-white/[0.1] rounded-xl !text-zinc-200 placeholder:text-zinc-600 focus:outline-none focus:border-white/25" />
       </div>
       <div id="manual-packer-list" class="space-y-3"></div>
-      <div class="p-3 rounded-2xl bg-black/30 border border-white/[0.09] flex flex-col gap-2">
-        <div class="font-mono text-[10px] font-semibold text-zinc-300 uppercase tracking-wide">Your note (optional — rides at the very end, after every manual)</div>
-        <textarea id="manual-packer-note" rows="3" spellcheck="false"
-          class="w-full px-3 py-2.5 rounded-xl bg-black/50 border border-white/[0.1] font-mono text-[11px] text-zinc-100 resize-y focus:outline-none focus:border-white/30"
-          placeholder="Anything specific to this ask — e.g. 'we are building the foundry set; keep parts under 40'"></textarea>
+      <!-- (2026.12.21-3) THE CUSTOMIZE BLOCK - the prompt selection is
+           NEUTRAL: the manuals are context-free reference, nothing about
+           this workspace rides unless the operator opts in below. Three
+           optional parts: additional instructions (their words), WHAT TO
+           REFER TO (named assets), and the FOLDER-SCOPE CONTEXT (one
+           folder's real asset list). Empty = not in the prompt at all. -->
+      <div class="p-3 rounded-2xl bg-black/30 border border-white/[0.09] flex flex-col gap-2.5">
+        <div class="flex items-center gap-2">
+          <span class="material-symbols-outlined text-[13px] text-zinc-400">tune</span>
+          <span class="font-mono text-[10px] font-semibold text-zinc-300 uppercase tracking-wide">Customize the selection — all optional</span>
+          <div class="flex-1"></div>
+          <span class="font-mono text-[8.5px] px-1.5 py-0.5 rounded-full bg-white/[0.06] border border-white/10 text-zinc-400 shrink-0" title="The ticked manuals are context-free reference - the same text in every workspace. The blocks below are the only workspace-dependent parts of the prompt, and only when you fill them.">NEUTRAL BY DEFAULT</span>
+        </div>
+        <div class="grid grid-cols-2 gap-2.5">
+          <div class="flex flex-col gap-1.5">
+            <label class="font-mono text-[9.5px] text-zinc-400 uppercase tracking-wide" for="manual-packer-note">Additional instructions (your words ride verbatim, at the very end)</label>
+            <textarea id="manual-packer-note" rows="5" spellcheck="false"
+              class="w-full px-3 py-2.5 rounded-xl bg-black/50 border border-white/[0.1] font-mono text-[11px] text-zinc-100 resize-y focus:outline-none focus:border-white/30"
+              placeholder="Anything specific to this ask — e.g. 'we are building the foundry set; keep parts under 40'"></textarea>
+          </div>
+          <div class="flex flex-col gap-2.5">
+            <div class="flex flex-col gap-1">
+              <label class="font-mono text-[9.5px] text-zinc-400 uppercase tracking-wide" for="manual-packer-refer-in">Refer to — which of your assets this ask is about</label>
+              <div class="flex items-center gap-1">
+                <input id="manual-packer-refer-in" list="manual-packer-refer-list" type="text" spellcheck="false"
+                  class="flex-1 min-w-0 px-2.5 py-1.5 rounded-xl bg-black/50 border border-white/[0.1] font-mono text-[10.5px] text-zinc-100 placeholder:text-zinc-600 focus:outline-none focus:border-white/30"
+                  placeholder="type an asset name — Enter or ADD" />
+                <button id="manual-packer-refer-add" class="px-2.5 py-1.5 rounded-xl bg-white/[0.08] hover:bg-white/[0.16] border border-white/10 font-mono text-[10px] font-semibold text-zinc-200 tactile-btn shrink-0">ADD</button>
+              </div>
+              <datalist id="manual-packer-refer-list"></datalist>
+              <div id="manual-packer-refer-chips" class="flex flex-wrap gap-1 min-h-[10px]"></div>
+            </div>
+            <div class="flex flex-col gap-1">
+              <label class="font-mono text-[9.5px] text-zinc-400 uppercase tracking-wide" for="manual-packer-folder">Folder-scope context — one folder's asset list rides the prompt</label>
+              <select id="manual-packer-folder"
+                class="px-2.5 py-1.5 rounded-xl bg-black/50 border border-white/[0.1] font-mono text-[10.5px] text-zinc-100 focus:outline-none focus:border-white/30 cursor-pointer">
+                <option value="">(none — neutral, no workspace context)</option>
+              </select>
+              <div class="font-mono text-[8.5px] text-zinc-600 leading-snug">Every asset under the picked folder is listed with its track and head status, so the AI knows what already exists in that scope.</div>
+            </div>
+          </div>
+        </div>
       </div>
       <pre id="manual-packer-preview" class="hidden max-h-64 overflow-auto rounded-xl bg-black/50 border border-white/[0.09] p-3 font-mono text-[10px] text-zinc-300 whitespace-pre-wrap"></pre>
     </div>
@@ -3676,7 +3750,7 @@
 <script src="ui/js/03-ui-kit.js?v=2026.12.20-8"></script>
 <script src="ui/js/03b-combo.js?v=2026.12.20-8"></script>
 <script src="ui/js/04-pods.js?v=2026.12.20-8"></script>
-<script src="ui/js/05-stage-core.js?v=2026.12.20-8"></script>
+<script src="ui/js/05-stage-core.js?v=2026.12.21-4"></script>
 <script src="ui/js/06-lit-mode.js?v=2026.12.20-8"></script>
 <script src="ui/js/07-slot-textures.js?v=2026.12.20-8"></script>
 <script src="ui/js/08-build-inspector.js?v=2026.12.20-8"></script>
@@ -3686,7 +3760,7 @@
 <script src="ui/js/12-prompt-engine.js?v=2026.12.20-8"></script>
 <script src="ui/js/13-dsl-well.js?v=2026.12.20-8"></script>
 <script src="ui/js/14-style-controls.js?v=2026.12.20-8"></script>
-<script src="ui/js/15-render.js?v=2026.12.20-8"></script>
+<script src="ui/js/15-render.js?v=2026.12.21-3"></script>
 <script src="ui/js/16-crud.js?v=2026.12.20-8"></script>
 <script src="ui/js/17-wiring.js?v=2026.12.20-8"></script>
 <script src="ui/js/18-tracks.js?v=2026.12.20-8"></script>
@@ -3697,7 +3771,7 @@
 <script src="ui/js/22-bulk-create.js?v=2026.12.20-8"></script>
 <script src="ui/js/23-batch-prompts.js?v=2026.12.20-8"></script>
 <script src="ui/js/24-hover-preview.js?v=2026.12.20-8"></script>
-<script src="ui/js/25-intake.js?v=2026.12.20-8"></script>
+<script src="ui/js/25-intake.js?v=2026.12.21-3"></script>
 <script src="ui/js/26-rename.js?v=2026.12.20-8"></script>
 <script src="ui/js/27-ctx-menu.js?v=2026.12.20-8"></script>
 <script src="ui/js/28-versions.js?v=2026.12.20-8"></script>
@@ -3707,7 +3781,7 @@
 <script src="ui/js/32-ask-dialogs.js?v=2026.12.20-8"></script>
 <script src="ui/js/33-dragdrop.js?v=2026.12.20-8"></script>
 <script src="ui/js/34-jsonpick.js?v=2026.12.20-8"></script>
-<script src="ui/js/35-animate.js?v=2026.12.20-8"></script>
+<script src="ui/js/35-animate.js?v=2026.12.21-3"></script>
 <script src="ui/js/36-setup-groups.js?v=2026.12.20-8"></script>
 <script src="ui/js/37-palettes.js?v=2026.12.20-8"></script>
 <script src="ui/js/38-prompt-shelf.js?v=2026.12.20-8"></script>
@@ -3722,15 +3796,22 @@
 <script src="ui/js/44-slotmap-doors.js?v=2026.12.20-8"></script>
 <script src="ui/js/46-runbook.js?v=2026.12.20-8"></script>
 <script src="ui/js/47-scoped-defaults.js?v=2026.12.20-8"></script>
-<script src="ui/js/48-plan-runner.js?v=2026.12.20-8"></script>
+<script src="ui/js/48-plan-runner.js?v=2026.12.21-5"></script>
+<!-- (2026.12.21-5) THE RUNNER'S LEFT LEDGER + THE LIVE RUN - the plan
+     rail as a real per-step ledger (rows with numbers, ops, state chips,
+     ms; stage sections with dates; failed/read rows expandable; session
+     rounds with report recovery) and the contract §1 live polling that
+     paints rows while the server works, falling back to the synchronous
+     apply whenever the new endpoints are not there yet. -->
+<script src="ui/js/48b-plan-ledger.js?v=2026.12.21-5"></script>
 <script src="ui/js/50-scene-mode.js?v=2026.12.20-8"></script>
-<script src="ui/js/51-automate-panel.js?v=2026.12.20-8"></script>
+<script src="ui/js/51-automate-panel.js?v=2026.12.21-5"></script>
 <script src="ui/js/52-vfx.js?v=2026.12.20-8"></script>
 <script src="ui/js/53-prompt-palette.js?v=2026.12.20-8"></script>
 <script src="ui/js/54-batch-mapping.js?v=2026.12.20-8"></script>
 <script src="ui/js/56-clipboard-keys.js?v=2026.12.20-8"></script>
 <script src="ui/js/57-light-controls.js?v=2026.12.20-8"></script>
-<script src="ui/js/58-automate-extras.js?v=2026.12.20-8"></script>
+<script src="ui/js/58-automate-extras.js?v=2026.12.21-5"></script>
 <script src="ui/js/59-style-locks-page.js?v=2026.12.20-8"></script>
 <script src="ui/js/60-bulk-bar.js?v=2026.12.20-8"></script>
 <script src="ui/js/61-feature-matrix.js?v=2026.12.20-8"></script>
@@ -3790,7 +3871,7 @@
 <!-- (2026.12.6-3) THE ANIMATION RACK - the video-player layer over the
      scrubber: key/event/fx/sfx markers on the track, a second.millisecond
      readout, and hover previews on clip names. -->
-<script src="ui/js/89-anim-rack.js?v=2026.12.20-8"></script>
+<script src="ui/js/89-anim-rack.js?v=2026.12.21-3"></script>
 
   <!-- (2026.12.6-5) THE AI LOOP - the relay as four numbered moves,
        with THE CONTEXT BUILDER (strata.context.v1) inside it. -->
@@ -3801,7 +3882,7 @@
        the continuation composer (timeline + paste-the-next-plan + the
        session-aware copy), a session ends only on the AI's explicit
        session.status=complete marker or the operator's own action. -->
-  <script src="ui/js/91-sessions.js?v=2026.12.20-8"></script>
+  <script src="ui/js/91-sessions.js?v=2026.12.21-5"></script>
 
   <!-- (2026.12.15-1) THE INLINE AI ROUND-TRIP - paste lives IN the
        setting it serves. One component for every AI prompt/paste pair:
@@ -3817,8 +3898,8 @@
   <script src="ui/js/94-poplayer.js?v=2026.12.20-8"></script>
   <script src="ui/js/95-syntax.js?v=2026.12.20-8"></script>
   <script src="ui/js/96-texbind.js?v=2026.12.20-8"></script>
-  <script src="ui/js/97-livelint.js?v=2026.12.20-8"></script>
-  <script src="ui/js/98-prompt-panel.js?v=2026.12.20-8"></script>
+  <script src="ui/js/97-livelint.js?v=2026.12.21-3"></script>
+  <script src="ui/js/98-prompt-panel.js?v=2026.12.21-3"></script>
 <script src="ui/js/99-error-center.js?v=2026.12.20-8"></script>
 <script src="ui/js/100-controls.js?v=2026.12.20-8"></script>
 <!-- (2026.12.16-7) THE CLIP HOVER MINI-PREVIEW. Hovering a clip row used
@@ -3892,9 +3973,9 @@
      full translation with cross-references (which event fires which
      effect, which bank a cue came from). Default closed. -->
 <script src="ui/js/101-source-annotations.js?v=2026.12.20-8"></script>
-<script src="ui/js/102-bank-tab.js?v=2026.12.20-8"></script>
+<script src="ui/js/102-bank-tab.js?v=2026.12.21-4"></script>
 <script src="ui/js/103-clip-hover.js?v=2026.12.20-8"></script>
-<script src="ui/js/104-scope-batch.js?v=2026.12.20-8"></script>
+<script src="ui/js/104-scope-batch.js?v=2026.12.21-3"></script>
 <script src="ui/js/105-history-calendar.js?v=2026.12.20-8"></script>
 <script src="ui/js/106-quality-strip.js?v=2026.12.20-8"></script>
 <script src="ui/js/107-action-ledger.js?v=2026.12.20-8"></script>
@@ -3902,13 +3983,14 @@
 <script src="ui/js/108-panel-mgr.js?v=2026.12.20-8"></script>
 <script src="ui/js/109-settings-providers.js?v=2026.12.20-8"></script>
 <script src="ui/js/110-descriptions.js?v=2026.12.20-8"></script>
-<script src="ui/js/111-anim-combos.js?v=2026.12.20-8"></script>
+<script src="ui/js/111-anim-combos.js?v=2026.12.21-3"></script>
 <script src="ui/js/112-display-modes.js?v=2026.12.20-8"></script>
 <script src="ui/js/113-fx2-engine.js?v=2026.12.20-8"></script>
 <script src="ui/js/114-fx-showcase.js?v=2026.12.20-8"></script>
 <script src="ui/js/115-selfcheck.js?v=2026.12.21-1"></script>
 <script src="ui/js/116-perf-rec.js?v=2026.12.21-1"></script>
 <script src="ui/js/117-recents.js?v=2026.12.21-1"></script>
-<script src="ui/js/45-boot.js?v=2026.12.21-1"></script>
+<script src="ui/js/118-fixpack.js?v=2026.12.21-3"></script>
+<script src="ui/js/45-boot.js?v=2026.12.21-3"></script>
 </body>
 </html>

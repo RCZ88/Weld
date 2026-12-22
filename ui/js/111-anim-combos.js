@@ -56,6 +56,10 @@
     }
     paintComboCard();
     comboPaintChip();
+    // (2026.12.21-3) the ANIMATE modal's sequences panel stays in
+    // breath with every combo door: an editor save, a pasted reply, a
+    // plan's sequence step - all of them land here.
+    if (window.__seqRowsPaint) { try { window.__seqRowsPaint(); } catch {} }
   }
 
   /** The clip inventory the editor offers: the mesh payload when the

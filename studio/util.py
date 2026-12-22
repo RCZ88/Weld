@@ -24,6 +24,65 @@ from pathlib import Path
 from urllib.parse import unquote, urlparse
 
 
+_REPORT_ROW_RE = re.compile(
+    r"^\s*\[(ERROR|SYNTAX|WARN(?:ING)?|GEOMETRY)\]\s*(?:line\s+(\d+)\s*:\s*)?(.+)$")
+_REPORT_FIX_RE = re.compile(r"^\s{6,}(?:FIX|fix|WHY|why)\s*:\s*(.+)$")
+
+
+def parse_report_errors(report_text, limit: int = 30) -> list:
+    """Structured error rows from a compiler report's own text.
+
+    (2026.12.21-3) Every report the compilers emit carries the same
+    shape -
+
+        [ERROR] line 3: box needs from= and to= corners
+                FIX: box from=(-4,0,-2) to=(4,12,2) color=#8a5a3a
+
+    - and every batch surface (the intake receipt, the scope compile)
+    needs the ROWS, not the wall of text, so the operator can copy all
+    the errors as one strata.fixpack.v1 without opening each asset.
+    Returns [{"sev", "line", "message", "fix"?}, ...]; WARN rows carry
+    sev "WARN", everything else "ERROR". The message and the fix are the
+    compiler's own words - nothing is invented here.
+
+    A report names the same problem twice on purpose (the ERRORS block
+    and the SYNTAX ERRORS block repeat each other), so (sev, line,
+    message) triples are DEDUPED: the row count matches the compiler's
+    own error count and a copied package never lists one problem as
+    two.
+    """
+    rows = []
+    seen = set()
+    cur = None
+
+    def _keep():
+        key = (cur.get("sev"), cur.get("line", 0), cur.get("message", ""))
+        if key not in seen:
+            seen.add(key)
+            rows.append(cur)
+
+    for raw in str(report_text or "").split("\n"):
+        m = _REPORT_ROW_RE.match(raw)
+        if m:
+            if cur:
+                _keep()
+            cur = {"sev": "WARN" if m.group(1).startswith("WARN") else "ERROR",
+                    "line": int(m.group(2)) if m.group(2) else 0,
+                    "message": m.group(3).strip()}
+            continue
+        f = _REPORT_FIX_RE.match(raw)
+        if f and cur and not cur.get("fix"):
+            cur["fix"] = f.group(1).strip()
+            continue
+        # a line that is neither a new row nor a hint closes the row
+        if cur and raw.strip() and not raw.startswith("      "):
+            _keep()
+            cur = None
+    if cur:
+        _keep()
+    return rows[:limit]
+
+
 def png_dims(data: bytes):
     """(width, height) from a PNG's IHDR, or None if it is not a PNG.
 
@@ -131,6 +190,91 @@ def png_decode_rgba(data: bytes):
 
 def now_iso() -> str:
     return datetime.datetime.now().isoformat(timespec="seconds")
+
+
+def safe_budget_json(value, budget: int) -> str:
+    """(2026.12.21-5) Serialize `value` into at most `budget` bytes of
+    VALID JSON - the storage writer for anything big that must come back.
+
+    `json.dumps(x)[:N]` was BUG 3's cause: a payload over the budget was
+    sliced mid-escape, the parse on read failed, and the whole record read
+    as empty while the work it described had really run. This serializer
+    trims instead of slicing: a steps-shaped object drops read-op `data`
+    payloads first (op/state/detail survive - what a relay needs to decide
+    the next round), then clips the longest detail strings, and only a
+    non-steps object falls back to a parseable {"trimmed": ...} stub. The
+    output always parses; nothing is cut mid-escape.
+    """
+    def _dumps(v):
+        return json.dumps(v, ensure_ascii=False, separators=(",", ":"))
+
+    try:
+        s = _dumps(value)
+        if len(s) <= budget:
+            return s
+    except Exception:
+        return "{}"
+    work = value if isinstance(value, dict) else {}
+    steps = work.get("steps")
+    if isinstance(steps, list):
+        trimmed = []
+        for st in steps:
+            if isinstance(st, dict) and "data" in st:
+                st = dict(st)
+                st["data"] = ("(trimmed for storage - re-fetch with a "
+                              "query/inspect step or the round_report door)")
+                st["dataTrimmed"] = True
+            trimmed.append(st)
+        probe = dict(work)
+        probe["steps"] = trimmed
+        try:
+            s = _dumps(probe)
+            if len(s) <= budget:
+                return s
+        except Exception:
+            pass
+        # pass 2: clip EVERY detail to the per-step share of the budget,
+        # in one shot - a worst-first hunt with a share bigger than the
+        # strings themselves would loop without ever shrinking
+        per_cap = max(160, (budget // max(1, len(trimmed))) - 600)
+        for st in trimmed:
+            if isinstance(st, dict) and isinstance(st.get("detail"), str) \
+                    and len(st["detail"]) > per_cap:
+                st["detail"] = st["detail"][:per_cap] + " …(trimmed for storage)"
+        try:
+            s = _dumps(probe)
+            if len(s) <= budget:
+                return s
+        except Exception:
+            pass
+        # still too big (a huge number of steps): a HONEST parseable stub
+        # - never a mid-escape slice that reads back as empty (BUG 3).
+        # Shrink the carried rows until the stub fits; the LAST resort is
+        # the bare note, which always parses.
+        note = (f"the full report carried {len(steps)} step(s) and "
+                "outgrew storage after trimming; the sidecar file under "
+                "session_reports/ holds every row")
+        for keep in range(len(trimmed), -1, -1):
+            try:
+                cand = json.dumps(
+                    {"format": (work.get("format") or ""), "partial": True,
+                     "trimmed": True, "note": note,
+                     "steps": trimmed[:keep]},
+                    ensure_ascii=False)
+            except Exception:
+                continue
+            if len(cand) <= budget:
+                return cand
+        return json.dumps({"partial": True, "trimmed": True, "note": note},
+                          ensure_ascii=False)[:budget]
+    try:
+        s = _dumps(work)
+        if len(s) <= budget:
+            return s
+        return json.dumps({"trimmed": True, "note": s[:budget - 80]},
+                          ensure_ascii=False)
+    except Exception:
+        return "{}"
 
 
 

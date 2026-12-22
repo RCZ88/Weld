@@ -1,6 +1,6 @@
 {
  "ledger_version": 1,
- "updated": "2026.12.21-1",
+ "updated": "2026.12.21-4",
  "root": "/home/z/my-project",
  "note": "The round-by-round claim ledger. Sources of truth: strata/CHANGELOG.md sections (what each round claimed), download/ (which zips and evidence dirs exist), and the repo tree itself (what actually shipped). Evidence is indexed, never copied: ledger/evidence/evidence_index.json. Validated by ledger/checker.py.",
  "rounds": [
@@ -306,7 +306,71 @@
     "THE PARSE-PAGE RESTYLE: the runner's step rows and rail in the version-control log's design language - state-toned row edges, the op pill on its own column, roomier rows, a per-page state accent bar; the offline stylesheet regenerated for every new utility and the patcher taught self-stretch/backdrop-blur/arbitrary spacing (the sheet gate is green again)",
     "verify_v50_flora_fx_formats_selfcheck.py: 93 checks, all green; verify_all 47/47 top-level with v35-v50 green; v47's chip gate updated for the block early-return; v49's elapsed-window probe pinned by label (flapped under battery load)"
    ],
-   "evidence": "download/round_2026_12_21_1_flora_fx_formats/evidence/"
+   "evidence": "download/round_2026_12_21_1_flora_fx_formats/evidence/",
+   "status": "shipped-zipped",
+   "audit": {
+    "flora": "the three shipped trees PASS through the real compile door with 1836/1516/2936 triangles and render 30-33% of the stage area; a no-parts flora doc still FAILs honestly (verify_v50 section A)",
+    "fx": "opacity=/thickness= land in the v2 grammar and the showcase TUNE panel scales live particles (59,270 px at defaults, 76,686 at tune 2.0/3.0); the sprite atlas ghosts raised (verify_v50 B)",
+    "formats": "PLY/DAE/USDZ on every geometry track, TGA/BMP on textures - the mangrove's live door files: PLY 60KB, DAE 80KB, USDZ 135KB (verify_v50 C)",
+    "selfcheck": "tools/build_selfcheck_bundle.py byte-copies the closure; --check caught this round's own drift and re-synced; dbcheck speaks the 45-op registry and the AI EYES (verify_v50 D)",
+    "battery": "verify_v50 93/0; full battery green on 2026.12.20-11's log; zip strata_designbridge_2026.12.21-1.zip delivered to download/ with the evidence folder"
+   },
+   "note": "Four asks, one round, because they were one architecture: the flora load was a compile-order bug hiding behind an honest refusal; the fx substance was grammar + atlas work; the formats were one writer set; the self-check folder is now GENERATED so it can never drift again. Delivered and green."
+  },
+  {
+   "stamp": "2026.12.21-2",
+   "claimed": [
+    "LOAD HONESTY - GEOMETRY GETS THE PARTIAL DOOR: a failing model/flora/structure/prop with real triangles now answers ok:true + partial:true with every compile error and every geometry-verdict reason riding the payload; the refusal (zero triangles) names the first three real rows or the verdict reasons instead of 'N compile error(s) - nothing to display'",
+    "THE STAGE SAYS IT: surfaceStageLoad is the one honesty door on every load (stage, hover, scene, banks share /api/mesh) - a chip on the stage names PARTIAL RENDER / NOT RENDERED / RENDERED NOTHING with the first row, and one deduped error-center row lands per asset+reason",
+    "THE CARD STOPS LYING: the thumbnail is evidence, not a reward - both thumbnail doors render whatever a failing document actually built; the list card shows 'N ERRORS' in red where 'READY' lied; the grid card gains an ERRORS chip; the error center classifies every report at insert (fresh rows were invisible in both tabs while the badge counted them)",
+    "THE COMPILER GATES THE EMPTY PROMISE: a bones-only model (no boxes, no prims) is a compile ERROR with the fix line; structure numeric keywords parse through a safe num() closure - seed=N is a document error naming the line, never a mislabeled studio crash",
+    "ONE PIPELINE FOR EVERY DOOR: the plan runner files through the same compile_and_save as a paste - same status, same partial payload, same thumbnail, asserted end to end; the reference docs stopped teaching broken syntax (ROADMAP/STUDIO_README/COMPILATION_SYSTEM_SPEC rewritten in real grammar, synopsis blocks marked); every fenced example in the reference docs compiles, enforced by verify_v51",
+    "verify_v51_load_honesty.py: 47 checks green (the operator's real strata_signature_fx: 34 effects render partial with the over-budget row named, bank thumbnail restored); verify_v50 93/0; bundle re-synced after both compiler changes; BUILD 2026.12.21-2"
+   ],
+   "status": "shipped-zipped",
+   "audit": {
+    "live": "boots on 8790 with the fixtures; broken_ref answers ok+partial+1 error+108 positions and the stage chip reads \"PARTIAL RENDER - 1 ERROR - event 'impact' references unknown fx 'no_such_spark' (line 6)\"; empty_one reads \"NOT RENDERED - the model has bones but nothing to draw\"; float_probe carries its GEOMETRY rows; strata_signature_fx shows 34 effects with the bank badge",
+    "cards": "broken_ref and strata_signature_fx carry real /api/thumb thumbnails and ERROR chips (empty_one stays faceless - nothing was built, which is the honest answer)",
+    "battery": "verify_v51 47/0, verify_v50 93/0, ledger checker green, offline stylesheet green, node/py_compile green, bundle drift gate green"
+   },
+   "note": "The operator's evidence file (seperated_unjustified_models) became the fixture: a 34-effect bank failing on one budget row now plays its effects and names the row. Five silent paths were found by reproduction and closed: the geometry refusal, the bare stage box, the lying READY card, the empty-model PASS, and the unclassified error-center row.",
+   "evidence": "download/round_2026_12_21_2_load_honesty/evidence"
+  },
+  {
+   "stamp": "2026.12.21-3",
+   "claimed": [
+    "COPYABLE ERRORS - strata.fixpack.v1 is ONE copy format for every compile-error surface: the rows, the REAL source lines, the FIX hints, and the same errors as a fenced JSON block. The live-lint panel gains COPY ERRORS and its rows paint the REPORT tab as a LIVE DRAFT block while the draft differs from the head (one painter, never disagreeing); the REPORT tab adds COPY AS A FIX PACKAGE for a failing head; the intake receipt lists failed docs' real rows with COPY ERRORS per document and COPY ALL FAILURES for the batch (server-side parse_report_errors -> errorRows on every intake row); the scope compile names each failure and copies them all. Both parsers (server + client) dedupe the ERRORS/SYNTAX duplication on (sev, line, message) - parity asserted row for row",
+    "THE NEUTRAL PACKER - the prompt selection is all NEUTRAL (asserted: an untouched packer carries no workspace state), with opt-in customization: ADDITIONAL INSTRUCTIONS verbatim, REFER TO (the picked assets' real heads/notes/folders, a miss named never dropped), the FOLDER-SCOPE CONTEXT (one folder's asset list), and SAVED SELECTIONS - the whole customized state under a name, one click to load, CLEAR ALL for the neutral start",
+    "THE STAGE-AND-STEP RUNNER - the runner consumes the server's per-step ts + changes: stage headers with title/details/step range/RAN date, numbered timestamped expandable step rows, change cards (thumbnail, head, status, clips, sequences, OPEN) under the step that made them, the ask pages' show resolution + BUILT SO FAR strip, and THE FINAL CHANGE REPORT (stages with dates, every asset with a face, animations/sequences/folders) on the done page AND the session composer, with COPY THE CHANGE LIST; strata.report.v2 carries steps[].ts, steps[].changed[], stages[] ranAt+touched",
+    "THE SEQUENCES DOOR + THE REFINED DOCK - the ANIMATE modal lists the rig's sequences (per-step speed/wait/hold/fx/sfx, PLAY, EDIT) with the authoring doors and stays in breath with every combo door; the tracks line draws the RUNNING sequence as duration-true segments with the live step lit; the dock's FX/SFX/MUTE/audio buttons group into one pill"
+   ],
+   "status": "shipped-zipped",
+   "audit": {
+    "live": "verify_v52 49/49 (the fix-package format node-evaluated against the real compiler's report; client/server parser parity; intake errorRows over the live /api/intake door; the packer's neutrality + refer/folder blocks with real library data; the plan rows' ts/changes/show/sequence applied end to end incl. the missing-clip refusal); v49 73/73, v50 93/93, v51 47/47, verify_all 48/48 on a live 8790, prompt ops green, self-check bundle gate IN SYNC, offline sheet gate OK (290 utilities regenerated), agent-browser boot with 0 console errors and the fix-package button + the packer's refer block DOM-probed in-page",
+    "static": "node --check on 11 touched client files; py_compile on every touched module; BUILD stamped 2026.12.21-3 in http_api + index.html"
+   },
+   "note": "The two asks the operator added mid-round: the errors every surface shows are now the errors the operator can copy (the fix JSON rides every package), and the prompt selection is neutral with real, opt-in customization. The runner's stage-and-step record and the change report draw the server half this round's server already stamped.",
+   "evidence": "download/round_2026_12_21_3_copy_neutral_packer/evidence"
+  },
+  {
+   "stamp": "2026.12.21-4",
+   "claimed": [
+    "THE BANK PLAYS ITSELF - PLAY runs the open bank's own cues, standalone by default; the showcase= directive no longer auto-seeds host+clip into the transport (the seed lines are gone) and the stage opens on the totem/anchor pad, not the directive's model",
+    "THE EFFECT PICKER - one bank holds many named cues; the transport's bank-tp-cue select and a clicked cue card are the switch between them, and PLAY plays exactly the selected cue",
+    "NO HOST IS HONEST - picking '(no host)' rebuilds the standalone stage display through __bankShowStandalone and the badge repaints; the showcase row carries the directive's host as a one-click ATTACH offer and the host picker leads with it badged 'showcase'",
+    "SYNC TO CLIP IS OPT-IN MODEL-SIDE - off by default, needs host + clip, auto-arms on a clip choice, and REFUSES a clip whose events wire none of the bank's cues instead of silently playing a model animation",
+    "THE MODEL-SIDE FX TOUCH THE MODEL - a sequence step's fx/sfx anchor on the rig's own centre (bonePos rides the fireEvent ctx), not the bare stage-centre fallback",
+    "THE PLAY TITLE IS THE CONTRACT - PLAY's tooltip states the exact intent before the click (what plays, where it lands, or why nothing can); the SFX dock toggle's title stops lying about 'blips'",
+    "THE BATTERY - verify_v53_bank_playback.py (41 checks, incl. the node harness that drives the real 102-bank-tab.js transport) wired into verify_all, and verify_v52 - shipped in 2026.12.21-3 but never actually wired - wired in too"
+   ],
+   "status": "shipped-zipped",
+   "audit": {
+    "THE": "implemented",
+    "NO": "implemented",
+    "SYNC": "implemented"
+   },
+   "note": "client-only round: no compiler or server data shape changed, so the self-check bundle gate stayed IN SYNC untouched; the playback law is asserted behaviorally by driving the real transport module in a node harness",
+   "evidence": "download/round_2026_12_21_4_bank_playback/evidence"
   }
  ]
 }

@@ -3059,6 +3059,20 @@ def parse_model(text, doc=None, library=None):
                 doc.warn(ev.line, f"footstep '{ev.name}' is on bone '{ev.bone}' - use "
                          "leg_l / leg_r (there are no foot bones)",
                          'event footstep "step" t=0.25 bone=leg_l', "REF")
+    # (2026.12.21-2) A MODEL WITH NOTHING TO DRAW IS AN ERROR, NOT A PASS.
+    # A bones-only document (no boxes, no shaped prims) used to compile
+    # "0 errors" and render as the stage's bare wireframe box - the exact
+    # "compiles without error but doesn't load" case. Nothing to draw is
+    # a broken promise: name it at the line where the document ended.
+    n_box = sum(len(b.boxes or []) for b in
+                (doc.bones.values() if isinstance(doc.bones, dict) else (doc.bones or [])))
+    n_prim = sum(len(getattr(b, "prim_tris", []) or []) for b in
+                 (doc.bones.values() if isinstance(doc.bones, dict) else (doc.bones or [])))
+    if doc.order and not n_box and not n_prim:
+        doc.err(len(text.splitlines()), "the model has bones but nothing to draw - "
+                "no box and no shaped primitive was ever placed",
+                "give at least one bone a box:  box from=(-4,0,-3) to=(4,12,3) "
+                "color=#8a5a3a", "EMPTY")
     return doc
 
 

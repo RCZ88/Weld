@@ -310,9 +310,10 @@ idx = (ROOT / "ui/index.html").read_text(encoding="utf-8")
 check("index.html carries the new doors",
       all(x in idx for x in ("dock-selfcheck-btn", "hw-perf-btn", "recents-shelf",
                              "115-selfcheck.js", "116-perf-rec.js", "117-recents.js")))
-check("BUILD stamped 2026.12.21-1 everywhere",
-      "window.DB_BUILD = '2026.12.21-1'" in idx
-      and (ROOT / "studio/http_api.py").read_text(encoding="utf-8").count('BUILD_ID = "2026.12.21-1"') == 1)
+# (2026.12.21-3) the stamp parity check follows the current build
+check("BUILD stamped 2026.12.21-5 everywhere",
+      "window.DB_BUILD = '2026.12.21-5'" in idx
+      and (ROOT / "studio/http_api.py").read_text(encoding="utf-8").count('BUILD_ID = "2026.12.21-5"') == 1)
 import studio.mcp as mcp_mod                                    # noqa: E402
 names = {t["name"] for t in mcp_mod.TOOLS}
 check("MCP speaks the new tools", {"selfcheck", "eyes", "coverage"} <= names,

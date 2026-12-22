@@ -775,6 +775,7 @@ class IntakeMixin:
                                 "index": i, "name": name, "projectId": "", "kind": kind,
                                 "route": "skipped", "tag": "", "status": "SKIP",
                                 "errors": 0, "error": "skipped by duplicate choice",
+                                "errorRows": [],
                                 "cleanedLines": doc_dropped,
                             })
                             continue
@@ -793,12 +794,15 @@ class IntakeMixin:
                             by_name.setdefault(name or pid, pid)
                             if ai_sig:
                                 signed_pids.append(pid)
+                            from studio.util import parse_report_errors as _pre2
                             results.append({
                                 "index": i, "name": name or pid, "projectId": pid,
                                 "kind": kind, "blockType": doc_type,
                                 "route": "replace",
                                 "tag": rep["tag"], "status": rep["status"],
                                 "errors": rep["errors"], "error": "",
+                                "errorRows": (_pre2(rep.get("report"))
+                                              if rep["status"] != "PASS" else []),
                                 "prevHead": _prev, "cleanedLines": doc_dropped,
                             })
                             continue
@@ -823,7 +827,7 @@ class IntakeMixin:
                         signed_pids.append(pid)
                     with self._connect() as conn:
                         c = conn.execute(
-                            "SELECT id, tag, status, errors FROM commits WHERE project_id=? ORDER BY seq DESC LIMIT 1",
+                            "SELECT id, tag, status, errors, report FROM commits WHERE project_id=? ORDER BY seq DESC LIMIT 1",
                             (pid,)).fetchone()
                 else:
                     self.compile_and_save({
@@ -837,8 +841,15 @@ class IntakeMixin:
                     })
                     with self._connect() as conn:
                         c = conn.execute(
-                            "SELECT id, tag, status, errors FROM commits WHERE project_id=? ORDER BY seq DESC LIMIT 1",
+                            "SELECT id, tag, status, errors, report FROM commits WHERE project_id=? ORDER BY seq DESC LIMIT 1",
                             (pid,)).fetchone()
+                # (2026.12.21-3) THE ERRORS RIDE THE RECEIPT. A failed doc
+                # used to show a truncated one-line "error" the operator
+                # could not copy; the rows themselves (message, line, FIX)
+                # come from the commit's own report so the receipt's COPY
+                # ERRORS hands the AI the whole strata.fixpack.v1.
+                from studio.util import parse_report_errors as _pre
+                _erows = _pre(c["report"]) if (c and c["status"] != "PASS") else []
                 results.append({
                     "index": i, "name": name or pid, "projectId": pid, "kind": kind,
                     "blockType": doc_type,
@@ -846,6 +857,7 @@ class IntakeMixin:
                     "status": c["status"] if c else "FAIL",
                     "errors": c["errors"] if c else 1, "error": "",
                     "commitId": c["id"] if c else "",
+                    "errorRows": _erows,
                     "cleanedLines": doc_dropped,
                 })
             except Exception as exc:
@@ -853,6 +865,7 @@ class IntakeMixin:
                     "index": i, "name": name or f"document {i}", "projectId": "", "kind": kind,
                     "blockType": doc_type,
                     "route": "skipped", "tag": "", "status": "FAIL", "errors": 1, "error": str(exc),
+                    "errorRows": [{"sev": "ERROR", "line": 0, "message": str(exc)}],
                     "cleanedLines": doc_dropped,
                 })
 

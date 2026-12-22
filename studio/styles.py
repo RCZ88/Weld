@@ -55,6 +55,15 @@ STYLE_DEFAULTS = {
 # the per-bone figure was unreachable and the total was the real cap. Totals
 # now scale with the bone count (see model_budget), and the ceiling is high
 # enough for a genuine boss.
+#
+# (2026.12.21-5) THE BUDGET REVISION STAMP. The operator caught the budget
+# itself drifting between prompts - "48 boxes / 7 per bone in one, 320 /
+# 20 in another, with no version marker" - and a document had no way to
+# know which rule it was authored under. The tables are now versioned:
+# every budget line a prompt carries says `shape budget revision <id>`,
+# the ops catalogue and the context package expose the same id, and a
+# future change to these numbers MUST bump it.
+BUDGET_REV = "2026.12.21-5"
 BUDGET = {
     "model":   {1: (8, 2),  2: (20, 4), 3: (48, 7), 4: (120, 12), 5: (320, 20)},
     "prop":    {1: (1, 1),  2: (2, 1),  3: (3, 2),  4: (5, 3),  5: (8, 4)},
@@ -305,7 +314,9 @@ def style_constraints_text(kind: str, style: dict, bones: int = 0, brief: str = 
         total, per = model_budget(style, bones)
     else:
         total, per = BUDGET.get(kind, BUDGET["model"])[lvl]
-    out = [f"SHAPE BUDGET - complexity {lvl} of 5. These are limits, not suggestions."]
+    out = [f"SHAPE BUDGET - complexity {lvl} of 5. These are limits, not suggestions.",
+           f"  (shape budget revision {BUDGET_REV} - keep this id when you "
+           "quote the rule a document was authored under.)"]
 
     if kind == "model":
         out.append(f"  At most {per} boxes per bone. Across the whole model, at most {total}.")

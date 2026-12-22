@@ -1,0 +1,118 @@
+=== A. BUG 1 - export resolves the HEAD, not revision 1 ===
+[PASS] A1 the repro setup ran (dead revision filed, PASSING head on top)
+      [["create", true, "created model asset 'probe_rig'"], ["compile", false, "filed v2 as FAIL - 3 error(s), see its REPORT tab"], ["compile", true, "filed v3 as PASS"]]
+[PASS] A2 the dead revision exists BELOW a PASSING head
+      tags=['v1', 'v2', 'v3'] head=v3
+[PASS] A3 export head writes the HEAD revision's glb (X_v3_*.glb)
+      files=['probe_rig_v3_probe_rig_v3.glb']; detail=exported /tmp/v57ship_rqr8n3sp/exports/probe_rig_v3_probe_rig_v3.glb
+[PASS] A4 no file for the dead revision and none for the stub v1
+      dir=['probe_rig_v3_probe_rig_v3.glb']
+[PASS] A5 a later head (v4) exports as v4, not v1 or v2
+      head=v4 files=['probe_rig_v4_probe_rig_v4.glb']
+[PASS] A6 scope=all skips the dead revision with ITS real error text
+      exported /tmp/v57ship_rqr8n3sp/exports/probe_rig_v1_probe_rig_v1.glb; /tmp/v57ship_rqr8n3sp/exports/probe_rig_v3_probe_rig_v3.glb; /tmp/v57ship_rqr8n3sp/exports/probe_rig_v4_probe_rig_v4.glb; skipped: probe_rig v2 (NOT the head): does not compile, 3 error(s): 
+[PASS] A7 the revisions op lists every revision and names the head
+      4 revision(s): head v4 PASS, 1 dead (v2)
+
+=== B. BUG 4b - validate and selfcheck agree on bound slots ===
+[PASS] B1 the rig was filed into the scoped folder
+      [["folder", true], ["move", true], ["scope", true]]
+[PASS] B2 validate sees the folder-scoped bindings (no 'none bound' lie)
+      []
+[PASS] B3 selfcheck still reports the bindings bound (the two agree)
+      {'name': 'slots-bound', 'state': 'PASS', 'detail': 'all 2 colour(s) bound to textures'}
+
+=== C. BUG 3 - the report always comes back ===
+[PASS] C1 a >200KB report persists (sidecar kept, ok:True)
+      {'ok': True, 'wallMs': 758, 'sidecar': '/tmp/v57ship_rqr8n3sp/session_reports/recov/round_1.json'}
+[PASS] C2 the DB copy parses (the bug fix itself): trimmed but valid
+      source=db steps=6 trimmed=True
+[PASS] C2b the SIDECAR holds the full payload, nothing trimmed
+      sidecar steps=6 data rows=250
+[PASS] C3 a lost report reconstructs from the ledger, partial:true
+      source=ledger steps=3
+[PASS] C4 the reconstructed rows carry state and detail
+      {"op": "compile", "title": "3. compile", "ok": false, "detail": "probe_rig v9 does not compile: unknown bone 'tail'", "state": "failed", "target": "probe_rig"}
+[PASS] C5 safe_budget_json output always parses
+      len=7497
+
+=== D. FEATURE 2 - pre-flight refuses to run what cannot run ===
+[PASS] D1 the source-less compile is refused BEFORE any step runs
+      the plan was refused before any step ran: step 2 (compile) - a compile step needs "source" with the full document
+[PASS] D2 nothing was written by the refused plan
+      projects=4 new=[]
+[PASS] D3 the issues name the step, the op and the fix
+      [{"step": 2, "op": "compile", "blocking": true, "msg": "a compile step needs \"source\" with the full document", "fix": "paste the whole design document into \"source\""}, {"step": 3, "op": "export", "blocking": true, "m
+[PASS] D4 the standalone validate_plan op returns the same issues
+      1 step(s) checked: 2 blocking issue(s), 0 warning(s) - first: step 1 (compile): a compile step needs "source" with the full document; step 1 (compile): compile targets 'x', which does not exist in the
+[PASS] D5 unknown ops and choiceless asks are caught (no library needed)
+      [{"step": 1, "op": "teleport", "blocking": true, "msg": "unknown op 'teleport'", "fix": "the valid ops: anim_lock, animate, ask_human, audit, blockshape, cleanup, compile, context, copy, coverage, create, customize, delete, errors, export, 
+
+=== E. FEATURE 1 - export path templates + the manifest ===
+[PASS] E1 the ladders were built and filed
+[PASS] E2 the layout export step ran
+      exported 3 file(s) of 3 asset(s) to /tmp/v57ship_rqr8n3sp/exports/engine_handoff as '{track}/{folder}/{asset}/{asset}_v{rev}.{ext}'
+[PASS] E3 the tree is the operator's shape (leading root stripped, v{rev})
+      files=['model/Weapons/Official/Ladders/wpn_cutter_mk1/wpn_cutter_mk1_v2.glb', 'model/Weapons/Official/Ladders/wpn_cutter_mk2/wpn_cutter_mk2_v2.glb', 'model/Weapons/Official/Ladders/wpn_cutter_mk3/wpn_cutter_mk3_v2.glb']
+[PASS] E4 the manifest exists at the layout root
+[PASS] E5 the manifest carries every asset with sizes, bounds, bindings
+      {"name": "wpn_cutter_mk1", "id": "wpn_cutter_mk1", "track": "model", "folder": "STRATA/Weapons/Official/Ladders", "revision": "v2", "commitId": "cd3952e", "verdict": "PASS", "bounds": {"vox": {"w": 8.0, "h": 26.0, "d": 4.0}, "unit": "px", "metres": {"w": 0.5, "h": 1.625, "d": 0.25}}, "colourBindings
+[PASS] E6 an unknown layout token refuses the export naming the token
+      the plan was refused before any step ran: step 1 (export) - unknown layout token(s): {Track}
+[PASS] E7 path traversal is refused
+      the resolved export path 'probe_rig/../../etc/probe_rig.glb' is refused - the segment '..' would escape the export root
+[PASS] E8 collision=suffix writes a second file, not an overwrite
+      [{"path": "probe_rig/x_4_2.glb", "bytes": 3976, "asset": "probe_rig", "rev": "v4", "format": "glb"}]
+[PASS] E9 collision=fail refuses instead of writing
+      [{"asset": "probe_rig", "rev": "v4", "msg": "x_4.glb already exists in the export root and collision is 'fail' - nothing was overwritten"}]
+
+=== F. BUG 2 - the ledger stamps + the live door ===
+[PASS] F1 every applied row carries its state chip
+      ['note', 'read', 'done', 'done']
+[PASS] F2 rows carry the target and the elapsed ms
+      targets=['', 'wpn_cutter_mk1', 'wpn_cutter_mk1', 'wpn_cutter_mk1'] ms=[0, 0, 28, 115]
+[PASS] F3 the compile row carries its change list
+      [{"id": "wpn_cutter_mk1", "name": "wpn_cutter_mk1", "track": "model", "folder": "STRATA/Weapons/Official/Ladders", "head": "v3", "status": "PASS", "clips": []}]
+[PASS] F4 the automation history carries state/target/changes per step
+      {"op": "compile", "title": "3. compile", "ok": true, "detail": "filed v3 as PASS", "state": "done", "target": "wpn_cutter_mk1", "ms": 28, "ts": "2026-12-22T07:50:42", "changes": [{"name": "wpn_cutter_
+[PASS] F5 history action=get returns one entry in full
+      id=9 steps=4
+
+=== G. smaller - inspect paging, animate merge, budget rev ===
+[PASS] G0 the long rig was built for the paging gates
+      [["create", true], ["compile", true]]
+[PASS] G1 inspect pages a long source (sourceOffset/Next present)
+      chars=6650 next=400
+[PASS] G2 the next page continues the document
+      off2=400 chars2=6650
+[PASS] G3 animate says merged/preserved (which of the two it is)
+      merged 1 clip(s) (nod), 0 existing preserved - animated revision v5 filed as PASS
+[PASS] G4 the budget carries a revision id
+      2026.12.21-5
+[PASS] G5 the budget line in prompts stamps the revision
+        (shape budget revision 2026.12.21-5 - keep this id when you quote the rule a document wa
+
+=== H. the live door, over real HTTP ===
+[PASS] H1 the server boots on build 2026.12.21-5
+[PASS] H2 the ops catalogue answers, categorized
+      groups=['BUILD', 'CHANGE', 'READ & CHECK', 'EXPORT & DOWNLOAD', 'STAGE & FLOW', 'MAINTAIN'] rev=2026.12.21-5
+[PASS] H3 live apply returns a job immediately
+      {'ok': True, 'job': 'rb5d482ad9', 'total': 0, 'from': 1, 'to': 4}
+[PASS] H4 the poll streamed rows while the page ran
+      streamed=3 ran=3
+[PASS] H5 the finished poll carries the full apply result
+      {'steps': 3, 'willDo': 3, 'problems': 0, 'done': 3, 'failed': 0}
+[PASS] H6 the streamed rows carry ms/state/target
+      ms=[0, 0, 1]
+[PASS] H7 round_report over HTTP recovers the lost round
+      status=200 source=ledger
+[PASS] H8 history get over HTTP returns one full entry
+      status=200
+[PASS] H9 the direct layout door writes the tree + manifest
+      [{'path': 'model/wpn_cutter_mk1.glb', 'bytes': 3976, 'asset': 'wpn_cutter_mk1', 'rev': 'v3', 'format': 'glb'}]
+[PASS] H10 recent exports lists the finished files
+      [{'path': 'http_door/manifest.json', 'bytes': 1000, 'at': '2026-12-22T07:50:44'}, {'path': 'http_door/model/wpn_cutter_mk1.glb', 'bytes': 3976, 'at': '2026-12-2
+
+verify_v57: 51 passed, 0 failed
+THE SHIP-IT ROUND VERIFIED
+(workspace kept at /tmp/v57ship_rqr8n3sp for inspection)

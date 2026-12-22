@@ -78,6 +78,13 @@ model stalker_mob
     key arm_r t=0.9   rot=(0,0,0)
 
   socket fist_r bone=arm_r offset=(0,-12,0)
+
+  # the event below fires fx=hit_spark and sfx=sfx_impact by name, so both
+  # must be defined in this document - a reference without a definition is
+  # a compile error, never a silent no-op (copy this pattern):
+  fx hit_spark spark count=22 speed=70 spread=25 color=#ffd34d color2=#ff7a1a
+  sfx sfx_impact thump dur=0.16 gain=0.8 noise=0.12
+
   animation "lunge_attack"        # re-opening a clip appends keys
     event hit "impact" t=0.25 socket=fist_r fx=hit_spark sfx="sfx_impact"
 ```

@@ -323,6 +323,13 @@ class ScopeBatchMixin:
                     # The full report rides the row AND the commit now;
                     # the report itself is compact enough to transport.
                     row["report"] = result.report
+                    # (2026.12.21-3) THE ROWS, NOT THE WALL: a failing row
+                    # carries its structured errors (line / message /
+                    # FIX) so the receipt can show the reason and COPY
+                    # FAILURES can hand the AI a fix package per asset.
+                    if result.status != "PASS":
+                        from studio.util import parse_report_errors as _pre
+                        row["errorRows"] = _pre(result.report)
                     if a["head"]:
                         conn.execute(
                             "UPDATE commits SET status=?, errors=?, report=?, "

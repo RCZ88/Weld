@@ -1006,6 +1006,26 @@ def parse(text):
                 return 0
             return FORM_ID[f]
 
+        # (2026.12.21-2) A NUMBER THAT IS NOT A NUMBER IS A DOCUMENT ERROR,
+        # never a studio crash. The reference docs carry template headers
+        # (`seed=N`) and an operator can paste one at any time; the raw
+        # int()/float() calls used to raise straight out of parse() and the
+        # compile reported "the compiler crashed - report it with the source",
+        # which was a mislabel: the document is wrong, the studio is fine.
+        # Every numeric keyword on the statement lines now reads through
+        # this closure - bad values say the line, the fix and the default
+        # that was used, and the document keeps compiling so every OTHER
+        # statement still reports.
+        def num(key, default, cast=int):
+            raw = kw.get(key, default)
+            try:
+                return cast(str(raw).strip())
+            except (TypeError, ValueError):
+                doc.err(ln, f"{key}={raw!r} is not a number",
+                        f"{key}={default}"
+                        + ("" if cast is int else ""))
+                return default
+
         def put(x, y, z, mat, form, ori=0, clad=0, cladmask=0, crack=0):
             sx, sy, sz = doc.size
             if not (0 <= x < sx and 0 <= y < sy and 0 <= z < sz):
@@ -1047,7 +1067,7 @@ def parse(text):
                     doc.size = t
                 else:
                     doc.err(ln, "size needs three numbers", "size=(24,12,24)")
-            doc.seed = int(kw.get("seed", 1))
+            doc.seed = num("seed", 1)
             # ground_extend=N - the placement contract the tree specs kept
             # demanding. Validated here so an invented value is caught at
             # parse time, echoed in the report so the world-gen side can
@@ -1088,10 +1108,9 @@ def parse(text):
                             "current=(1,0) strength=1.2 - a tide sweeping "
                             "towards +x")
                 else:
-                    try:
-                        st = float(kw.get("current_strength", kw.get("strength", 1)))
-                    except ValueError:
-                        st = -1.0
+                    if "current_strength" in kw and "strength" not in kw:
+                        kw["strength"] = kw["current_strength"]
+                    st = num("strength", 1, cast=float)
                     if 0 < st <= 3:
                         doc.current = ((ct[0], ct[1]), st)
                     else:
@@ -1136,7 +1155,7 @@ def parse(text):
                          "kind=interior")
                 kind = "interior"
             try:
-                lvl = int(float(kw.get("level", 0)))
+                lvl = num("level", 0, cast=float)
             except ValueError:
                 lvl = 0
             doc.zones.append({
@@ -1155,7 +1174,7 @@ def parse(text):
             alias = words[0]
             texture = words[1] if len(words) > 1 else ""
             try:
-                lvl = int(float(kw.get("light", 0)))
+                lvl = num("light", 0, cast=float)
             except ValueError:
                 doc.err(ln, "light must be a whole number 0-15",
                         "material lamp glowstone color=#FFD9A0 light=14")
@@ -1204,7 +1223,7 @@ def parse(text):
                 _resolve_ori(_fname if _fname in FORM_ID else "cube",
                              kw, doc, ln),
                 mat_id(kw.get("clad"), False) if kw.get("clad") else 0, mask,
-                int(kw.get("damage", 0)))
+                num("damage", 0))
             continue
 
         if head == "fill":
@@ -1266,14 +1285,14 @@ def parse(text):
             lo, hi = doc.last_room
             side = (words[0].lower() if words else "south")
             at = _tup(kw.get("at", "(0,0)")) or (0, 0)
-            w = int(kw.get("width", 2))
-            h = int(kw.get("height", 3 if head == "door" else 2))
+            w = num("width", 2)
+            h = num("height", 3 if head == "door" else 2)
             # A door leaves the floor slab standing: it starts one cell ABOVE
             # the room's floor, so an opening is a threshold and not a hole.
             # (It used to carve from the floor line itself, punching through
             # the slab into whatever was under the building.)
             base = lo[1] + (1 if head == "door" else 1 + at[1])
-            every = int(kw.get("every", 0))
+            every = num("every", 0)
             spans = []
             if side in ("north", "south"):
                 z = lo[2] if side == "north" else hi[2]
@@ -1306,8 +1325,8 @@ def parse(text):
                         "colonnade (4,1,4) to=(20,1,4) material=pillar every=4")
                 continue
             m, f = mat_id(kw.get("material")), form_id(kw.get("form", "column"))
-            every = max(1, int(kw.get("every", 4)))
-            height = int(kw.get("height", 1))
+            every = max(1, num("every", 4))
+            height = num("height", 1)
             steps = max(abs(b[0] - a[0]), abs(b[2] - a[2]))
             n = steps // every
             for i in range(n + 1):
@@ -1315,7 +1334,7 @@ def parse(text):
                 x = int(round(a[0] + (b[0] - a[0]) * t))
                 z = int(round(a[2] + (b[2] - a[2]) * t))
                 for dy in range(height):
-                    put(x, a[1] + dy, z, m, f, int(kw.get("ori", 0)))
+                    put(x, a[1] + dy, z, m, f, num("ori", 0))
             continue
 
         if head == "stairs":
@@ -1354,8 +1373,8 @@ def parse(text):
 
         if head == "collapse":
             what = (words[0].lower() if words else "all")
-            amount = float(kw.get("amount", 0.3))
-            seed = int(kw.get("seed", doc.seed))
+            amount = num("amount", 0.3, cast=float)
+            seed = num("seed", doc.seed)
             sx, sy, sz = doc.size
             doomed = []
             for (x, y, z), c in doc.cells.items():
@@ -1372,10 +1391,10 @@ def parse(text):
             continue
 
         if head == "rubble":
-            amount = float(kw.get("amount", 0.3))
-            seed = int(kw.get("seed", doc.seed + 1))
+            amount = num("amount", 0.3, cast=float)
+            seed = num("seed", doc.seed + 1)
             m = mat_id(kw.get("material")) if kw.get("material") else 0
-            floor_y = int(kw.get("y", 0))
+            floor_y = num("y", 0)
             sx, sy, sz = doc.size
             for x in range(sx):
                 for z in range(sz):
@@ -1388,8 +1407,8 @@ def parse(text):
             continue
 
         if head == "damage":
-            amount = float(kw.get("amount", 0.5))
-            seed = int(kw.get("seed", doc.seed + 2))
+            amount = num("amount", 0.5, cast=float)
+            seed = num("seed", doc.seed + 2)
             for (x, y, z), c in doc.cells.items():
                 if _rand(seed, x, y, z) < amount:
                     c.crack = min(3, c.crack + 1 + int(_rand(seed + 7, x, y, z) * 3))

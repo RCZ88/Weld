@@ -29,6 +29,10 @@ count, not volume).
 
 ## DOCUMENT SHAPE
 
+This block is a GRAMMAR SYNOPSIS, not a document - the placeholders
+(`<name>`, W, H, D, N) do not compile. Copy the full example at the bottom
+of this file instead and edit from there.
+
 ```
 flora <name> size=(W,H,D) seed=N
 material <alias> <texture> color="#hex"

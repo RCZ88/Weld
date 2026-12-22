@@ -15,6 +15,26 @@ which workspace is open. The texts come from the same single sources
 the round-trip prompts use (guides.py, designbridge's prompt_for, the
 world vocabulary, the plan op table), so there is exactly one copy of
 each grammar in the codebase and the packer only re-uses it.
+
+(2026.12.21-3) THE PACKER IS NEUTRAL, AND THE CUSTOMIZATION IS OPT-IN.
+The operator's ask: "make sure the prompt selection is all NEUTRAL, but
+there's the option to customize the prompt selection - the additional
+instruction, what to refer to, and the context prompt of a selected
+folder scope." The ticked manuals stay exactly the neutral reference
+they were; three optional blocks can ride after them:
+
+  note     the ADDITIONAL INSTRUCTIONS, verbatim, the operator's own
+           words - never a studio opinion;
+  refer    WHAT TO REFER TO - named assets from the library, each with
+  (names)  its track, folder, head revision, status and one-line note,
+           so the receiving AI knows which of the operator's things a
+           brief is about;
+  folder   THE FOLDER-SCOPE CONTEXT - every asset under one folder
+           (name, track, head status), a library page for the scope the
+           ask is about.
+
+None of the three is filled by default: an untouched packer copies the
+same neutral reference text it always did.
 """
 
 from studio.compile_bridge import HAS_DESIGNBRIDGE, db_core
@@ -271,6 +291,84 @@ _BY_ID = {m["id"]: m for m in MANUALS}
 _CACHE = {}
 
 
+def _asset_rows(storage, where: str, args: tuple) -> list:
+    """Project rows joined with their head commit, for the two
+    workspace-dependent blocks (refer + folder scope)."""
+    if storage is None:
+        return []
+    try:
+        with storage._connect() as conn:
+            return conn.execute(
+                "SELECT p.name AS name, p.track AS track, p.folder AS folder,"
+                "       p.updated_at AS updated_at, c.tag AS tag, c.status AS status,"
+                "       c.note AS note"
+                "  FROM projects p LEFT JOIN commits c ON c.id = p.head_commit_id"
+                f" WHERE {where} ORDER BY p.name COLLATE NOCASE",
+                args).fetchall()
+    except Exception:
+        return []
+
+
+def _refer_block(storage, names, limit: int = 12) -> tuple:
+    """(block_text, missing_names) - the WHAT TO REFER TO section.
+
+    Names match case-insensitively; anything that matches nothing is
+    named in the block so the operator hears about it, never a silent
+    drop (the same law the plan's find op follows).
+    """
+    wanted = [str(n or "").strip() for n in (names or []) if str(n or "").strip()]
+    if not wanted or storage is None:
+        return None, []
+    lowered = {w.lower() for w in wanted}
+    rows = _asset_rows(storage, "LOWER(p.name) IN (" + ",".join("?" * len(lowered)) + ")",
+                       tuple(lowered))
+    found = {r["name"].lower() for r in rows}
+    missing = [w for w in wanted if w.lower() not in found]
+    lines = ["WHAT TO REFER TO - the operator's own assets this ask is about",
+             "(read their briefs, match their names and their look; do not",
+             " invent assets that are not listed here)"]
+    for r in rows[:limit]:
+        bits = [f"  - {r['name']}   [{r['track']}]"]
+        if r["folder"]:
+            bits.append(f" in {r['folder']}")
+        bits.append(f"   head {r['tag'] or '-'} {r['status']}")
+        note = (r["note"] or "").strip()
+        if note:
+            bits.append(f"   “{note[:120]}”")
+        lines.append("".join(bits))
+    if len(rows) > limit:
+        lines.append(f"  (… {len(rows) - limit} more, truncated - ask with a")
+        lines.append("   query if you need the rest)")
+    if missing:
+        lines.append("NOT FOUND (no asset of this name - the operator should")
+        lines.append("  check the spelling): " + ", ".join(missing))
+    return "\n".join(lines), missing
+
+
+def _folder_block(storage, folder: str, limit: int = 120):
+    """The FOLDER-SCOPE CONTEXT section: the library page for one
+    folder - every asset under it with its track and head status, so
+    the receiving AI knows what already exists in the scope."""
+    folder = str(folder or "").strip().strip("/")
+    if not folder or storage is None:
+        return None
+    rows = _asset_rows(
+        storage, "(p.folder = ? OR p.folder LIKE ?)",
+        (folder, folder + "/%"))
+    lines = [f"FOLDER CONTEXT - the scope \"{folder}\": what already exists",
+             "(the operator's ask is about this folder; these are its real",
+             " assets - reuse them, do not duplicate them under new names)"]
+    for r in rows[:limit]:
+        status = r["status"] or "-"
+        lines.append(f"  - {r['name']}   [{r['track']}]   {r['tag'] or '-'} {status}"
+                     + (f"   ({r['folder']})" if r["folder"] != folder else ""))
+    if len(rows) > limit:
+        lines.append(f"  (… {len(rows) - limit} more in this folder)")
+    if not rows:
+        lines.append("  (the folder is empty or does not exist yet)")
+    return "\n".join(lines)
+
+
 def manual_text(manual_id: str) -> str:
     if manual_id not in _CACHE:
         _CACHE[manual_id] = str(_BY_ID[manual_id]["text"]())
@@ -288,12 +386,15 @@ def manuals_list() -> dict:
                         for m in MANUALS]}
 
 
-def build_manual_prompt(ids: list, note: str = "") -> dict:
+def build_manual_prompt(ids: list, note: str = "", refer=None,
+                        folder: str = "", storage=None) -> dict:
     """Combine the ticked manuals into ONE prompt, in registry order.
 
-    The operator's note (if any) rides at the very end, after every
-    section, because it is the one part that is about THIS ask rather
-    than standing law.
+    The NEUTRAL base is the manuals themselves - context-free
+    reference text. The operator's customization rides AFTER them,
+    in the order the ask reads: the folder scope, then the referents,
+    then the note (the one part that is about THIS ask rather than
+    standing law - it stays last, closest to the operator's hand).
     """
     wanted = []
     for mid in (ids or []):
@@ -314,9 +415,21 @@ def build_manual_prompt(ids: list, note: str = "") -> dict:
         parts.append("\n".join([bar, f"SECTION {i} OF {n} - {m['title']}", bar]))
         parts.append(txt)
         sections.append({"id": m["id"], "title": m["title"], "chars": len(txt)})
+    fb = _folder_block(storage, folder)
+    if fb:
+        parts.append(fb)
+        sections.append({"id": "folder:" + folder, "title": "FOLDER CONTEXT "
+                        + folder, "chars": len(fb)})
+    rb, _missing = _refer_block(storage, refer)
+    if rb:
+        parts.append(rb)
+        sections.append({"id": "refer", "title": "WHAT TO REFER TO",
+                        "chars": len(rb)})
     note = str(note or "").strip()
     if note:
         parts.append("YOUR NOTE, FROM THE OPERATOR\n" + note)
+        sections.append({"id": "note", "title": "THE OPERATOR'S NOTE",
+                         "chars": len(note)})
     prompt = "\n\n".join(parts)
     return {"ok": True, "prompt": prompt, "sections": sections,
             "chars": len(prompt), "tokens": round(len(prompt) / 4)}

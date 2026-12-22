@@ -602,19 +602,21 @@
    * show the 3D thing" - a compiling sound bank used to fall through to
    * buildFailureMarker, so a PERFECT bank read as a broken asset: a dark
    * wireframe box where its geometry should be. A bank has no geometry
-   * on purpose. Its stage display is now one of:
+   * on purpose. (2026.12.21-4) THE BANK IS ITS OWN DISPLAY:
    *
-   *   1. THE EXAMPLE MODEL - `vfxbank x example=press` / `soundbank x
-   *      example=press` names an existing asset; the stage loads THAT
-   *      model and the bank plays against it (effects fire at it, cues
-   *      pulse it), because "the syntax is able to allow the AI to select
-   *      which model from the existing models to use as the example".
-   *   2. THE STAND-IN - a small honest sculpture that SAYS what the
-   *      asset is: a waveform totem for sound (bars that idle-bob and
-   *      JUMP when a cue plays), an emitter ring for effects (spins,
-   *      flares when an effect fires). Decorative on purpose - "just a
-   *      decorative purpose to be able to understand the asset a bit
-   *      more".
+   *   THE STAND-IN is the DEFAULT for every bank now - "IT SHOULD ONLY
+   *   SHOW THE VFX WITHOUT ANY MODEL": a waveform totem for sound (bars
+   *   that idle-bob and JUMP when a cue plays), an anchor pad for
+   *   effects (spins, flares when an effect fires). Decorative on
+   *   purpose - "just a decorative purpose to be able to understand the
+   *   asset a bit more".
+   *
+   *   THE SHOWCASE HOST is no longer auto-loaded onto the stage. The
+   *   bank's `showcase <model>` directive rides the payload; the
+   *   transport's host picker leads with it (badged · showcase) and the
+   *   tab's showcase row carries an ATTACH button - one click puts the
+   *   model on stage as the ANCHOR the cues land on, and "no host"
+   *   rebuilds the stand-alone display (102-bank-tab.js).
    * ------------------------------------------------------------------- */
   window.__bankDisplayTick = null;    // the animate loop calls this when set
   window.__bankPulse = null;          // 52-vfx.js playSfxDef bumps it
@@ -665,12 +667,12 @@
 
   function buildVfxEmitter(payload) {
     /* (2026.12.19-6) THE SCULPTURE IS RETIRED - "why is it still showing
-     * that stupid circle pyramid". A vfx bank with no showcase host no
-     * longer gets a decorative torus + icosahedron pretending to be an
-     * emitter: it gets a small honest ANCHOR PAD - a flat disc with a ring
-     * that flares when an effect actually fires (__fxPulse) - and the
-     * effects themselves are the display: the stage showcase fires every
-     * effect of the bank on and around this pad, continuously. */
+     * that stupid circle pyramid". A vfx bank gets a small honest ANCHOR
+     * PAD - a flat disc with a ring that flares when an effect actually
+     * fires (__fxPulse) - and the effects themselves are the display.
+     * (2026.12.21-4) this pad is the DEFAULT stage display for every
+     * bank: effects land on it when the transport's PLAY, a cue card or
+     * the one-shot open preview fires them. */
     const grp = new THREE.Group();
     const pad = new THREE.Mesh(
       new THREE.CylinderGeometry(4.2, 4.8, 0.5, 28),
@@ -708,39 +710,21 @@
     return grp;
   }
 
-  /** The bank's stage display: the example model when one resolves, the
-   * stand-in sculpture when not. Async because the example's mesh is a
-   * second fetch; a failure anywhere falls through to the stand-in.
-   * (2026.12.16-7) The showcase host's payload is REMEMBERED on window -
-   * the bank transport bar (102-bank-tab.js) poses that rig through the
-   * showcase clip and fires the bank's cues on its events. */
+  /** The bank's stage display. (2026.12.21-4) THE BANK IS THE DISPLAY: the
+   * stand-in (totem / anchor pad) is what every bank opens to, STANDALONE.
+   * The showcase host used to take the stage the moment the directive
+   * resolved - so the asset the operator opened was never the thing on
+   * screen, and PLAY inherited a model's clip. The directive's host is
+   * carried in the payload for the transport's host picker (it leads,
+   * badged · showcase) and the tab's ATTACH button; attaching swaps the
+   * stage to the model and the fired cues land on it (102-bank-tab.js). */
   async function buildBankDisplay(payload) {
-    if (payload.exampleProjectId && payload.exampleCommitId) {
-      try {
-        const ex = await apiCall('/api/mesh/' + encodeURIComponent(payload.exampleProjectId)
-          + '/' + encodeURIComponent(payload.exampleCommitId));
-        if (ex && ex.ok && ex.positions && ex.positions.length) {
-          window.__bankHost = {payload: ex, projectId: payload.exampleProjectId};
-          assetRoot.add(buildRealMesh(ex));
-          // the example's own fx/sfx ride with it, so events on it work
-          if (ex.fx && !state.mesh.fx) state.mesh.fx = ex.fx;
-          if (ex.sfx && !state.mesh.sfx) state.mesh.sfx = ex.sfx;
-          // (2026.12.18-2) THE STAGE SAYS WHAT IT IS SHOWING. A bank that
-          // names a showcase host renders THAT MODEL on the stage - by
-          // design - but nothing on the stage said so, which read as "it
-          // somehow renders as a model and I have no idea how". The chip
-          // names the bank and its host; cues anchor on the host.
-          paintBankStageBadge(payload, ex);
-          return;
-        }
-      } catch (err) { /* fall through to the stand-in */ }
-    }
     window.__bankHost = null;
     paintBankStageBadge(payload, null);
-    // (2026.12.20-7) THE NAMED MISSING-HOST WARNING: the pad is an honest
-    // fallback, and now it SAYS SO - the error center gets one row naming
-    // the showcase model the batch did not ship, so "the bank plays on the
-    // anchor pad" is a stated decision, never a silent substitute.
+    // (2026.12.20-7) THE NAMED MISSING-HOST WARNING stays honest: an
+    // authored showcase host that is not in the workspace is named - the
+    // bank PLAYS STANDALONE until the model exists or another host is
+    // attached; a stated state, never a silent substitute.
     if (payload.example && window.errorCenter && window.errorCenter.report) {
       try {
         window.errorCenter.report({
@@ -749,8 +733,8 @@
           detail: 'The bank was authored to fire on "' + payload.example + '" '
                   + '(showcase socket ' + (payload.socket || '(none)') + ', anim '
                   + (payload.anim || '(none)') + '), but no asset by that name '
-                  + 'compiles. The effects play on the anchor pad instead. File '
-                  + 'the showcase model, or drop the showcase= line.',
+                  + 'compiles. The bank plays standalone - file the showcase '
+                  + 'model, or drop the showcase= line.',
           tone: 'warn',
         });
       } catch {}
@@ -759,10 +743,30 @@
       ? buildSfxTotem(payload) : buildVfxEmitter(payload));
   }
 
+  /** (2026.12.21-4) "NO HOST" AND EVERY DETACH REBUILD THE STANDALONE
+   * display - selecting no host used to null the anchor and leave the
+   * last model standing on the stage. Called by the transport's host
+   * picker (102-bank-tab.js) with the OPEN bank still in state.mesh; the
+   * badge repaints to say the bank plays standalone. */
+  window.__bankShowStandalone = function () {
+    const payload = state.mesh;
+    if (!payload || !(payload.kind === 'sfx' || payload.kind === 'vfx')) return;
+    try { clearStage(); } catch {}
+    window.__bankDisplayTick = null;
+    window.__bankPulse = null;
+    window.__fxPulse = null;
+    window.__bankHost = null;
+    assetRoot.add(payload.kind === 'sfx'
+      ? buildSfxTotem(payload) : buildVfxEmitter(payload));
+    paintBankStageBadge(payload, null);
+  };
+
   /** (2026.12.18-2) The stage chip for a bank display: names the bank and,
-   * when a showcase host is loaded, WHY a model is on the stage. Lives at
-   * the stage's top edge, dies with the next stage build. */
-  function paintBankStageBadge(payload, host) {
+   * when a host is ATTACHED, WHY a model is on the stage (and which). Lives
+   * at the stage's top edge, dies with the next stage build. Exported as
+   * __paintBankStageBadge for the transport (102-bank-tab.js), which
+   * attaches/detaches hosts outside a stage rebuild. */
+  function paintBankStageBadge(payload, host, hostNameOverride) {
     const old = document.getElementById('bank-stage-badge');
     if (old) old.remove();
     const wrap = document.getElementById('stage-loading');
@@ -775,10 +779,11 @@
     chip.innerHTML = `<span class="material-symbols-outlined text-[11px]">${payload.kind === 'sfx' ? 'graphic_eq' : 'flare'}</span>`
       + `${escapeHtml(nm.toUpperCase())} · ${payload.kind === 'sfx' ? 'SOUND' : 'VFX'} BANK`
       + (host
-          ? ` · on the showcase host <span class="text-zinc-300">${escapeHtml(payload.example || '')}</span> — cues land on it`
-          : ` · plays standalone`);
+          ? ` · on <span class="text-zinc-300">${escapeHtml(hostNameOverride || payload.example || 'the host')}</span> — cues land on it`
+          : ` · plays standalone — the bank IS the display`);
     hostEl.appendChild(chip);
   }
+  window.__paintBankStageBadge = paintBankStageBadge;
 
   function fitGrid() {
     if (!HAS3D) return;
@@ -875,6 +880,79 @@
   window.__meshCacheForget = meshCacheForget;
   window.__meshCacheInfo = () => ({ entries: _meshPayloadCache.size });
 
+  /* (2026.12.21-2) THE STAGE NEVER GOES SILENT. The operator's words:
+   * "a lot of models compile without error but don't load... it just
+   * has the error box lines as usual... show error if something isn't
+   * right and not just display empty thing without showing anything."
+   * The old stage painted the bare wireframe box for EVERY failing
+   * asset and the reason lived only in a report tab nobody was told to
+   * open. This one function is the single honesty door for geometry
+   * loads - stage + banks + hover + scene all fetch through
+   * fetchMeshPayload, so they all inherit it:
+   *    partial:true  -> "PARTIAL RENDER - N error(s)" + the first row
+   *    ok:false       -> "NOT RENDERED" + the payload's real reason
+   *    ok, no tris    -> "RENDERED NOTHING" - named as the studio bug
+   *                     it would be (a clean compile always has geometry)
+   * Every case lands a chip ON the stage and one row in the error
+   * center, deduped per asset+reason so re-opening never spams. */
+  let _stageLoadWarned = null;
+  function surfaceStageLoad(payload, proj) {
+    const prev = document.getElementById('stage-fail-note');
+    if (prev) prev.remove();
+    if (!payload) return;
+    const kind = payload.kind || '';
+    if (kind === 'texture') return;               // flat art: no triangles by design
+    if (kind === 'sfx' || kind === 'vfx') return; // banks: 114-fx-showcase owns their honesty
+    const name = (proj && proj.name) || 'asset';
+    let title = '', detail = '';
+    if (payload.partial) {
+      const rows = payload.compileErrors || [];
+      title = `PARTIAL RENDER - ${payload.errorCount || rows.length} ERROR${(payload.errorCount || rows.length) === 1 ? '' : 'S'}`;
+      const first = rows[0];
+      detail = first
+        ? `${first.message || ''}${first.line ? ` (line ${first.line})` : ''}`
+        : '';
+    } else if (!payload.ok) {
+      title = 'NOT RENDERED';
+      detail = String(payload.error || 'the mesh request failed');
+    } else if (!payload.positions || !payload.positions.length) {
+      title = 'RENDERED NOTHING';
+      detail = 'this revision compiled clean but built zero triangles - that is a studio bug; report this asset';
+    } else {
+      return;                                     // a clean, full render says nothing
+    }
+    const wrap = document.getElementById('stage-loading');
+    const hostEl = wrap && wrap.parentElement;
+    if (hostEl) {
+      const chip = document.createElement('div');
+      chip.id = 'stage-fail-note';
+      chip.className = 'absolute top-2 left-1/2 -translate-x-1/2 z-10 max-w-[86%] px-2.5 py-1 rounded-full glass-pod-panel font-mono text-[9px] font-bold text-red-200 pointer-events-none flex items-center gap-1.5';
+      chip.innerHTML = `<span class="material-symbols-outlined text-[11px] shrink-0">error</span>`
+        + `<span class="truncate">${escapeHtml(title)} · ${escapeHtml(name)}`
+        + (detail ? ` — <span class="text-red-300/90 font-normal">${escapeHtml(detail)}</span>` : '')
+        + `</span>`;
+      hostEl.appendChild(chip);
+    }
+    const key = name + '|' + title + '|' + (detail || '').slice(0, 80);
+    if (_stageLoadWarned !== key && window.errorCenter && window.errorCenter.report) {
+      _stageLoadWarned = key;
+      const centerDetail = payload.partial
+        ? (payload.compileErrors || []).slice(0, 4)
+            .map(r => `${r.message || ''}${r.line ? ` (line ${r.line})` : ''}`
+                      + (r.fix ? `\n  fix: ${r.fix}` : ''))
+            .join('\n')
+        : detail;
+      try {
+        window.errorCenter.report({
+          title: `ASSET "${name}" - ${title}`,
+          detail: centerDetail,
+          kind: 'model',   // the project's own content - never plumbing
+          tone: 'err',
+        });
+      } catch {}
+    }
+  }
+
   async function rebuildStage() {
     // (2026.12.16-5) RE-ENTRANCY GUARD. The bank display awaits a second
     // mesh fetch (the example model), so two overlapping rebuilds - an
@@ -915,6 +993,13 @@
     const payload = await fetchMeshPayload(p.id, c.id);
     if (stale()) { stageBusy(false); return; }   // a newer rebuild owns the stage
     state.mesh = payload;
+    // (2026.12.21-2) THE STAGE SAYS WHY - the one door every load goes
+    // through, whatever shape the payload came in: a PARTIAL render, a
+    // refusal with the real reasons, or the should-be-impossible
+    // clean-but-empty case. Banks and textures are excluded - banks have
+    // their own display + their own warnings door (114-fx-showcase.js),
+    // a texture is flat art with no triangles by design.
+    surfaceStageLoad(payload, p);
     // The texture display remembers the payload so the shape picker can
     // re-render instantly, with no refetch (65-texture-shapes.js).
     if (window._rememberTexturePayload) window._rememberTexturePayload(payload);
@@ -955,11 +1040,9 @@
           // example model or its own stand-in display.
           await buildBankDisplay(payload);
           if (stale()) { stageBusy(false); return; }
-          // (2026.12.18-2) The transport's host/attach/clip pickers read
-          // window.__bankHost, which the line above only just set - the
-          // first __renderBankUI ran BEFORE the host landed and hid the
-          // pickers empty, so the transport looked dead with a perfectly
-          // good showcase loaded. Re-render now that the host exists.
+          // (2026.12.21-4) The transport re-renders once the bank display
+          // is up, so the EFFECT picker, the badge and the PLAY intent
+          // settle with the stage instead of racing it.
           if (window.__renderBankUI) { try { window.__renderBankUI(); } catch {} }
         } else if (payload && payload.ok && payload.positions && payload.positions.length) {
           assetRoot.add(buildRealMesh(payload));
@@ -1608,7 +1691,10 @@
    * Nothing about single-clip playback changes when no combo runs.
    * ===================================================================== */
   let comboPlay = null;          // {name, label, combo, step, holdLeft}
-  let comboStepSpeed = 1;
+  let comboStepSpeed = 1;        // the live step's own speed multiplier
+  let comboGlobalSpeed = 1;      // (2026.12.21-3) the live WHOLE-SEQUENCE speed
+                                // - the chip menu's slider, 0.25x..2x, rides
+                                // on top of every step's own speed
 
   /** The one setter for "put this clip on the clock now" - the combo
    *  player and the picker both land here, so the scrubber, the label,
@@ -1629,10 +1715,18 @@
   }
 
   /** A step's VFX + SFX fire the same door the clip events use, so the
-   *  log chips, the particles and the audio behave exactly alike. */
+   *  log chips, the particles and the audio behave exactly alike.
+   *  (2026.12.21-4) THE STEP'S FX LAND ON THE MODEL. A sequence step's
+   *  effect used to spawn at the bare stage-centre fallback, so "the vfx
+   *  for the animation of the model" never touched the model; the step
+   *  now carries the rig's own centre as its anchor, exactly like a clip
+   *  event does through eventWorldPos. */
   function comboFireStepEffects(step) {
     if (!step || !window.VFX) return;
-    const ctx = { radius: modelRadius || 20, speed: animSpeed * comboStepSpeed };
+    const anchor = HAS3D
+      ? new THREE.Vector3(0, Math.max(1, modelCentreY || 0), 0) : null;
+    const ctx = { radius: modelRadius || 20, speed: animSpeed * comboStepSpeed,
+                  bonePos: anchor, getPos: () => anchor };
     if (step.vfx) {
       try { VFX.fireEvent({ type: 'fx', name: String(step.vfx), params: {} }, ctx); } catch {}
     }
@@ -1648,6 +1742,8 @@
     if (!step) { comboStop(); return; }
     cp.step = i;
     cp.holdLeft = 0;
+    cp.waitLeft = 0;
+    cp.waitNext = null;
     comboStepSpeed = Math.max(0.25, Math.min(2, +step.speed || 1));
     if (!stagePlayClip(step.clip)) {
       // The clip vanished under us (asset switch mid-combo): stop honestly.
@@ -1659,7 +1755,10 @@
   }
 
   /** The next step, the loop wrap, or the stop - the one place that
-   *  decides what follows a finished step. */
+   *  decides what follows a finished step. (2026.12.21-3) A step's
+   *  WAIT (delay) is honored BEFORE it starts: the pose holds where the
+   *  previous step ended, the rack freezes, and the beat counts down -
+   *  the "WHEN" knob of the sequence, authored per step. */
   function comboAdvance() {
     const cp = comboPlay;
     if (!cp) return false;
@@ -1673,7 +1772,18 @@
     cp.held = false;
     cp.holdLeft = 0;
     const next = cp.step + 1;
-    if (next < cp.combo.steps.length) { comboStartStep(next); return true; }
+    if (next < cp.combo.steps.length) {
+      const wait = Math.max(0, Math.min(3, +(cp.combo.steps[next].delay
+                                            || cp.combo.steps[next].wait || 0)));
+      if (wait > 0 && cp.waitNext !== next) {
+        cp.waitLeft = wait;               // hold the beat BEFORE the step
+        cp.waitNext = next;
+        comboPaintChip();
+        return true;
+      }
+      comboStartStep(next);
+      return true;
+    }
     if (cp.combo.loop) { comboStartStep(0); return true; }
     comboStop();
     return true;
@@ -1683,7 +1793,8 @@
   function comboStart(name) {
     const c = (state.animCombos || []).find(x => x.name === name);
     if (!c || !(c.steps || []).length) return false;
-    comboPlay = { name: c.name, label: c.label || c.name, combo: c, step: 0, holdLeft: 0, held: false };
+    comboPlay = { name: c.name, label: c.label || c.name, combo: c, step: 0,
+                  holdLeft: 0, held: false, waitLeft: 0, waitNext: null };
     comboStartStep(0);
     return true;
   }
@@ -1696,9 +1807,21 @@
   }
 
   /** True while a hold is freezing the clock (the tick skips advancing).
-   *  The pose stays where the clip ended; particles keep breathing. */
+   *  The pose stays where the clip ended; particles keep breathing.
+   *  (2026.12.21-3) The WAIT counts down the same way - it is the beat
+   *  BEFORE the next step starts, so the WHEN knob reads as a frozen
+   *  pose, exactly like the hold after a step. */
   function comboHoldTick(dt) {
     const cp = comboPlay;
+    if (cp && cp.waitLeft > 0) {
+      cp.waitLeft = Math.max(0, cp.waitLeft - dt);
+      if (cp.waitLeft <= 0) {
+        const go = cp.waitNext;
+        cp.waitNext = null;
+        if (go !== null && go !== undefined) comboStartStep(go);
+      }
+      return true;
+    }
     if (!cp || !(cp.holdLeft > 0)) return false;
     cp.holdLeft = Math.max(0, cp.holdLeft - dt);
     if (cp.holdLeft <= 0) { cp.held = false; comboAdvance(); }
@@ -1715,26 +1838,54 @@
     return true;          // the wrap was ours even if the combo stopped
   }
 
-  function comboSpeedMult() { return comboPlay ? comboStepSpeed : 1; }
+  function comboSpeedMult() {
+    return comboPlay ? (comboStepSpeed * comboGlobalSpeed) : 1;
+  }
 
-  /** The stage-bar chip: which combo plays, which step is live. */
+  /** (2026.12.21-3) THE LIVE WHOLE-SEQUENCE SPEED - the chip menu's
+   *  slider (0.25x..2x) rides on top of every step's own authored
+   *  speed, so "1x / 0.55x and stuff" is a playback knob too, not
+   *  only an authoring one. The stage keeps running; nothing rewrites
+   *  the preset. */
+  function comboSetGlobalSpeed(x) {
+    comboGlobalSpeed = Math.max(0.25, Math.min(2, +x || 1));
+    comboPaintChip();
+    return comboGlobalSpeed;
+  }
+  window.__comboGlobalSpeed = () => comboGlobalSpeed;
+  window.__comboSetGlobalSpeed = comboSetGlobalSpeed;
+
+  /** The stage-bar chip: which combo plays, which step is live.
+   *  (2026.12.21-3) "WHERE'S THAT FEATURE?" - the chip is the door now:
+   *  it says SEQUENCES, it is on the transport whenever the asset has
+   *  clips (even with no presets yet it reads NEW and opens the picker
+   *  that composes one), and it names the live step and wait while a
+   *  sequence runs. */
   function comboPaintChip() {
     const chip = document.getElementById('combo-chip');
     if (!chip) return;
     const names = (state.animCombos || []);
     const live = !!comboPlay;
-    chip.classList.toggle('hidden', !names.length && !live);
+    const hasClips = Object.keys(clipsOf() || {}).length > 0;
+    // Visible whenever there is something to sequence (clips),
+    // something sequenced (combos), or one running - the door never
+    // hides just because the presets are empty.
+    chip.classList.toggle('hidden', !names.length && !live && !hasClips);
     const lab = document.getElementById('combo-chip-label');
     if (lab) {
       lab.textContent = live
         ? `${comboPlay.name} · ${comboPlay.step + 1}/${comboPlay.combo.steps.length}`
-        : `combo${names.length ? ' (' + names.length + ')' : ''}`;
+          + (comboPlay.waitLeft > 0 ? ' · wait' : '')
+        : (names.length
+            ? `sequences (${names.length})`
+            : 'sequences · new');
       lab.title = live
-        ? 'A sequence is playing - click to pick another, or stop it'
-        : 'Play a sequence of this asset\'s clips (a combo preset)';
+        ? 'A sequence is playing - click to pick another, tune its live speed, or stop it'
+        : 'ANIMATION SEQUENCES - named chains of this asset\'s clips (jump -> fall -> land), each step with its own speed, wait, hold, effect and sound. Click to play or compose one';
     }
     chip.classList.toggle('border-emerald-400/50', live);
     chip.classList.toggle('text-emerald-200', live);
+    chip.classList.toggle('border-violet-400/40', !live && !names.length && hasClips);
   }
   window.comboPaintChip = comboPaintChip;
 

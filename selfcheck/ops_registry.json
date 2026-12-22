@@ -88,8 +88,8 @@
       "read": true
     },
     "export": {
-      "does": "export the named assets as a set to the export mirror (workspace exports/ when no mirror is set) - the same bytes the export menu writes, as a plan step. The report names the file and every skipped revision. PLY/DAE/USDZ are real since 2026.12.21-1: every geometry track (model/prop/structure/flora) exports them from the same triangle list the viewport renders; the texture track also takes tga/bmp",
-      "fields": "assets (or folder), formats? (one or more of glb/obj/stl/ply/dae/usdz/dsl/report/zip - default zip), scope? (head|all)",
+      "does": "export the named assets to the export mirror (workspace exports/ when no mirror is set) - the same bytes the export menu writes, as a plan step. scope=head resolves THE HEAD POINTER (the same revision selfcheck reads), scope=all writes every revision, and a failing revision is skipped with ITS tag and ITS real errors, never a generic 'does not compile'. layout= writes the tree you choose ({track}/{folder}/{asset}/{asset}_v{rev}.{ext}) with a manifest.json per asset: name, id, revision, every file with its size, the compile verdict, bounds in voxels AND metres, and the colour->texture binding table - what an engine imports from. PLY/DAE/USDZ are real: every geometry track exports them from the same triangle list the viewport renders",
+      "fields": "assets (or folder), formats? (one or more of glb/obj/stl/ply/dae/usdz/dsl/json/report/zip - default zip), scope? (head|all), layout? (path template - {track} {folder} {asset} {id} {rev} {ext} {kind} {date} {seed}), root? (where - workspace-relative, default exports/), manifest? (default manifest.json), collision? (suffix|overwrite|fail)",
       "flow": false,
       "read": false
     },
@@ -112,8 +112,8 @@
       "read": false
     },
     "inspect": {
-      "does": "read asset definitions: track, folder, colour slots, animation clips, bounds, compile status, and the ACTUAL error messages (never just a count - a FAIL says why). Source is opt-in so a wide inspect no longer dumps 7k characters of DSL per asset into the context. Read-only",
-      "fields": "assets (names or ids), source? (default false since 2026.12.15-4 - pass true to include the full DSL)",
+      "does": "read asset definitions: track, folder, colour slots, animation clips, bounds, compile status, and the ACTUAL error messages (never just a count - a FAIL says why). Source is opt-in and PAGED (source_offset/source_limit ride each row with sourceNext, so a 70k-character rig is read completely without blowing the report). Read-only",
+      "fields": "assets (names or ids), source? (default false since 2026.12.15-4 - pass true to include the DSL), source_offset?, source_limit? (default 12000 chars - a long document is read completely by paging)",
       "flow": false,
       "read": true
     },
@@ -171,6 +171,12 @@
       "flow": false,
       "read": false
     },
+    "report": {
+      "does": "re-fetch a round's strata.report.v2 by round number without re-running anything - the recovery door for a lost report: steps[] is reconstructed from the automation ledger with state and detail and carries partial:true when the stored payload was lost. Read-only",
+      "fields": "round? (empty = the latest round of the plan's own session)",
+      "flow": false,
+      "read": true
+    },
     "resize": {
       "does": "scale every named asset's GEOMETRY by one factor (or fit each to a target height), filed as each asset's next revision - the batch resize. Colours, clips, timings and angles are untouched; the compiler judges the result",
       "fields": "assets, factor (e.g. 1.25) or targetHeight (voxels), note?",
@@ -182,6 +188,12 @@
       "fields": "folder? or assets, styleLock?, direction?",
       "flow": true,
       "read": false
+    },
+    "revisions": {
+      "does": "every revision of one asset with its compile verdict, error count and date - so an exporter stuck on a dead v1 is diagnosable in one read: the head is named, dead revisions are named, nothing is guessed. Read-only",
+      "fields": "asset",
+      "flow": false,
+      "read": true
     },
     "role": {
       "does": "the studio builds a role BRIEFING (the first message of a fresh chat for that reader) and stops so the operator copies it",
@@ -206,6 +218,12 @@
       "fields": "asset (or assets, or folder, or source), eyes? (default true for a named asset), limit? (folder sweeps, default 24)",
       "flow": false,
       "read": true
+    },
+    "sequence": {
+      "does": "give rigs named animation SEQUENCES - the display presets that chain clips the rig already has (jump -> fall -> land). Each step names a clip, its own speed (any value 0.25-2, e.g. 0.55), an optional wait before it, a hold at its end, and the vfx/sfx that fire when it starts; loop=true repeats the whole chain. The rig is judged against its OWN clips - a sequence it cannot fully play is refused with the missing names. The presets show on the asset's SEQUENCES chip and in its SETUP card",
+      "fields": "assets (or asset), combos (or text: a strata.animcombo.v1 reply), replace?",
+      "flow": false,
+      "read": false
     },
     "settings": {
       "does": "change studio settings: styleLock, targetSize, palette, lightCfg (sunPower, exposure, floor, gamma), and the UI defaults. Everything a human sets by hand.",
@@ -258,6 +276,12 @@
     "validate": {
       "does": "automated diagnostics, no eyes needed: compile status, error counts, failing assets per folder, unbound colour slots, track mismatches. Returns issues[] in the report. Read-only",
       "fields": "assets? or folder? (blank = the whole studio), limit?",
+      "flow": false,
+      "read": true
+    },
+    "validate_plan": {
+      "does": "PRE-FLIGHT (2026.12.21-5): shape errors knowable BEFORE execution - a compile without source, an export without assets, a move into a folder no step made, animate keys naming bones the target does not have, a slotmap naming a colour the asset lacks or a texture that does not exist, unknown ops and eases, ask_human without message/choices. Returns issues[] with the step index and the fix; every apply runs it implicitly and REFUSES the plan (naming the step) before any step executes. Read-only",
+      "fields": "plan (the strata.plan.v2 object) - or nothing, to validate the plan this step runs inside",
       "flow": false,
       "read": true
     },

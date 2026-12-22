@@ -77,6 +77,10 @@ MARKERS = {
     # buttons carry their full utility set inline, db-scroll and
     # db-ann-line are querySelector hooks only.
     "scope-tab-btn", "db-scroll", "db-ann-line",
+    # (2026.12.21-3) query hooks from the copyable-errors + runner
+    # showcase rounds: intake-copy-err (25-intake) and plan-cc (the
+    # runner's change-card) are querySelector hooks only.
+    "intake-copy-err", "plan-cc",
     # (2026.12.17-2) getElementById / querySelector hooks surfaced by the
     # ternary-aware collector, plus CSS-value words that ride in quoted
     # style strings. None of these need utility CSS.
@@ -115,6 +119,12 @@ MARKERS = {
     # not a class); self-check / self-review ride inside comment prose
     # beside the real self-* utilities and are not classes either.
     "fp", "self-check", "self-review",
+    # (2026.12.21-5) three more prose stragglers, this time from the
+    # AUTOMATE panel's LOCAL action catalogue (58-automate-extras.js
+    # carries studio/runbook.py's op descriptions verbatim, and these
+    # registry sentences collide with the fill-/top-/self- families).
+    # They are documentation words, never classes.
+    "fill-up-the-animations", "top-down", "self-verifies",
 }
 
 

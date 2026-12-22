@@ -586,6 +586,17 @@
         tone: o.tone === 'warn' ? 'warn' : 'err',
         at: new Date().toISOString(),
         atTs: Date.now(),
+        // (2026.12.21-2) CLASSIFY AT INSERT. The kind was only set on
+        // LOAD (ecLoad) for rows restored from storage, so a fresh
+        // in-session row had NO kind: the badge counted it ("5
+        // ERRORS") but both drawer tabs showed "0" and the row was
+        // invisible in each view - the center looked empty while it
+        // held the answer. Every report now carries its kind, with the
+        // explicit o.kind winning (the known sites) and the word
+        // classifier deciding the rest.
+        kind: (o.kind === 'model' || o.kind === 'system')
+          ? o.kind
+          : ecClassify(o.title, o.detail),
       };
       // One entry per identical title+detail burst: a failing loop can
       // fire the same error twenty times a second - keep ONE and bump it.

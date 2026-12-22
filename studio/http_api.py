@@ -56,7 +56,7 @@ SCRIPT_DIR = Path(__file__).resolve().parent.parent
 # shows it in the header (#build-stamp) and /api/health reports it, so
 # "which build is running?" always has a one-glance answer. Keep it in
 # sync with the stamp in ui/index.html when you bump it.
-BUILD_ID = "2026.12.21-1"
+BUILD_ID = "2026.12.21-5"
 
 
 
@@ -473,6 +473,13 @@ def make_handler(storage: StudioStorage, html_path: Path):
     _export_lock = threading.Lock()
     _EXPORT_TTL = 600          # a finished job's bytes live 10 minutes
 
+    # (2026.12.21-5) THE LIVE RUN JOBS - one per apply that asked for
+    # live:true. The runner polls /api/runbook/live and paints the step
+    # rows as each finishes; the full apply result waits on the job until
+    # the final poll absorbs it.
+    _RUNBOOK_JOBS = {}
+    _runbook_lock = threading.Lock()
+
     def _prune_export_jobs():
         now = _time.time()
         with _export_lock:
@@ -778,6 +785,61 @@ def make_handler(storage: StudioStorage, html_path: Path):
                         "engine": "DESIGNBRIDGE_CORE" if HAS_DESIGNBRIDGE else "SQLITE_DISK_ENGINE",
                         "build": BUILD_ID,
                         "dbPath": str(storage.db_path),
+                    })
+
+
+                if path == "/api/runbook/ops":
+                    # (2026.12.21-5) THE CATEGORISED ACTION CATALOGUE -
+                    # "the features like download, editing stuff, creating
+                    # new stuff... should be visually shown, clearly
+                    # categorized." Every plan op, grouped by what it IS,
+                    # straight from the one registry the prompts teach
+                    # from, so the AUTOMATE panel and the AI can never
+                    # disagree about what exists.
+                    from studio.runbook import RUNBOOK_OPS
+                    from studio.styles import BUDGET_REV
+                    cats = [
+                        ("BUILD", ("create", "folder", "compile")),
+                        ("CHANGE", ("animate", "sequence", "slotmap",
+                                    "texture_intent", "resize", "rename",
+                                    "move", "move_folder", "copy", "track",
+                                    "blockshape", "customize", "scope",
+                                    "anim_lock", "style_lock", "settings",
+                                    "scene", "world")),
+                        ("READ & CHECK", ("find", "query", "inspect",
+                                          "validate", "errors", "lint",
+                                          "selfcheck", "coverage", "audit",
+                                          "snapshot", "size", "context",
+                                          "world.validate", "revisions",
+                                          "report", "validate_plan")),
+                        ("EXPORT & DOWNLOAD", ("export",)),
+                        ("STAGE & FLOW", ("stage", "note", "open",
+                                          "ask_human", "relay", "prompt",
+                                          "role", "restyle", "fixbatch")),
+                        ("MAINTAIN", ("cleanup", "delete")),
+                    ]
+                    known = set()
+                    groups = []
+                    for label, ops in cats:
+                        rows = []
+                        for o in ops:
+                            if o not in RUNBOOK_OPS or o in known:
+                                continue
+                            known.add(o)
+                            rows.append({"op": o,
+                                         "fields": RUNBOOK_OPS[o].get("fields", ""),
+                                         "does": RUNBOOK_OPS[o].get("does", "")})
+                        groups.append({"name": label, "ops": rows})
+                    # anything the registry grows later still shows
+                    extra = [{"op": o,
+                              "fields": RUNBOOK_OPS[o].get("fields", ""),
+                              "does": RUNBOOK_OPS[o].get("does", "")}
+                             for o in sorted(RUNBOOK_OPS) if o not in known]
+                    if extra:
+                        groups.append({"name": "OTHER", "ops": extra})
+                    return self._send_json({
+                        "ok": True, "budgetRevision": BUDGET_REV,
+                        "build": BUILD_ID, "categories": groups,
                     })
 
 
@@ -1290,6 +1352,44 @@ def make_handler(storage: StudioStorage, html_path: Path):
             try:
                 body = self._read_json()
 
+                if path == "/api/export/recent":
+                    # (2026.12.21-5) the newest files in the export folder -
+                    # the EXPORTS & DOWNLOADS card's recent list.
+                    return self._send_json(storage.recent_exports(
+                        int(body.get("limit") or 12)))
+
+                if path == "/api/export/layout":
+                    # (2026.12.21-5) FEATURE 1 - the direct layout door:
+                    # write a selection as the folder structure the caller
+                    # chose, with the manifest. The plan step and this door
+                    # share storage.export_layout_files, so both resolve
+                    # the head the same way.
+                    ids = [x for x in (body.get("ids") or []) if x]
+                    if not ids:
+                        return self._send_json({"ok": False,
+                                                "error": "no assets selected"}, 400)
+                    fmts = body.get("formats") or ["glb"]
+                    if isinstance(fmts, str):
+                        fmts = [f.strip() for f in fmts.split(",") if f.strip()]
+                    # the launcher's 'json' chip is the export menu's Engine
+                    # JSON - the layout door accepts both spellings
+                    fmts = ["dsl" if f == "json" and f != "dsl" else f
+                            for f in fmts]
+                    try:
+                        res = storage.export_layout_files(
+                            ids, fmts,
+                            scope=str(body.get("scope") or "head").lower(),
+                            layout=str(body.get("layout") or ""),
+                            root=str(body.get("root") or "exports"),
+                            manifest=(body.get("manifest")
+                                      if body.get("manifest") is not None
+                                      else "manifest.json"),
+                            collision=str(body.get("collision") or "suffix"))
+                    except ValueError as exc:
+                        return self._send_json({"ok": False,
+                                                "error": str(exc)}, 400)
+                    return self._send_json(res)
+
                 # ---- EXPORT JOBS: the START half (2026.12.5-1).
                 # A big selection builds on a worker thread and reports
                 # its own progress; see the registry above make_handler.
@@ -1312,8 +1412,17 @@ def make_handler(storage: StudioStorage, html_path: Path):
                 # What has been done and how much of it: every executed
                 # plan page, newest first. POST {"action":"clear"} wipes it.
                 if path == "/api/automation/history":
-                    if str(body.get("action") or "").strip() == "clear":
+                    # (2026.12.21-5) action 'get' reads ONE entry in full
+                    # (every step row, uncut by the list cap) - the VIEW
+                    # STEPS door in the AUTOMATE panel and the sidebar's
+                    # older rounds read it. The list stays the default.
+                    act = str(body.get("action") or "").strip()
+                    if act == "clear":
                         return self._send_json(storage.clear_automation())
+                    if act == "get":
+                        res = storage.get_automation(body.get("id"))
+                        return self._send_json(
+                            res, 200 if res.get("ok") else 404)
                     return self._send_json(storage.list_automation(
                         limit=int(body.get("limit") or 60)))
 
@@ -2183,10 +2292,20 @@ def make_handler(storage: StudioStorage, html_path: Path):
                     # manuals + an optional operator note -> ONE prompt.
                     # One-way by contract: no door anywhere accepts a reply
                     # to it.
+                    # (2026.12.21-3) NEUTRAL BY DEFAULT, CUSTOMIZABLE ON
+                    # REQUEST: refer (names of the operator's assets to
+                    # name in the prompt) and folder (a folder-scope
+                    # context block) are opt-in blocks; without them the
+                    # prompt is the same context-free reference it always
+                    # was.
                     from studio.prompt_manuals import build_manual_prompt
                     try:
-                        res = build_manual_prompt(body.get("ids") or [],
-                                                  str(body.get("note") or ""))
+                        res = build_manual_prompt(
+                            body.get("ids") or [],
+                            str(body.get("note") or ""),
+                            refer=body.get("refer") or [],
+                            folder=str(body.get("folder") or ""),
+                            storage=storage)
                     except ValueError as exc:
                         return self._send_json({"ok": False, "error": str(exc)}, 400)
                     return self._send_json(res)
@@ -2228,11 +2347,98 @@ def make_handler(storage: StudioStorage, html_path: Path):
                     # from/to execute a slice of the plan - the plan runner's
                     # page-at-a-time drive. ask_human steps are never executed
                     # here; they come back flagged for the runner to stop on.
+                    #
+                    # (2026.12.21-5) BUG 2 - THE LIVE RUN. `live: true` runs
+                    # the same apply on a worker thread and streams each
+                    # finished step row (state/target/ms stamped by the
+                    # runner) into a job the sidebar polls, so the ledger
+                    # paints WHILE the server works instead of only when
+                    # the page finishes. The synchronous path is unchanged
+                    # for every other caller.
+                    if body.get("live"):
+                        # plan_runbook is already module-imported; do NOT
+                        # re-import it here - an inner import would make the
+                        # name local to this whole handler and the
+                        # synchronous branch below would die with
+                        # UnboundLocalError (caught by v34 within minutes)
+                        jid = "rb" + uuid.uuid4().hex[:8]
+                        job = {"rows": [], "done": False, "failed": False,
+                               "error": "", "result": None, "t0": _time_mod.time()}
+                        with _runbook_lock:
+                            # a bounded registry: an abandoned poll never
+                            # leaks jobs - finished ones older than half an
+                            # hour go
+                            for k in [k for k, v in _RUNBOOK_JOBS.items()
+                                      if v["done"]
+                                      and _time_mod.time() - v["t0"] > 1800]:
+                                del _RUNBOOK_JOBS[k]
+                            _RUNBOOK_JOBS[jid] = job
+
+                        def _push(r):
+                            job["rows"].append(r)
+
+                        def _run():
+                            try:
+                                res = plan_runbook(
+                                    storage, body, body.get("text") or "",
+                                    apply=True,
+                                    from_step=body.get("from"),
+                                    to_step=body.get("to"),
+                                    progress=_push)
+                                job["result"] = res
+                                if not res.get("ok"):
+                                    job["error"] = str(res.get("error") or "")
+                            except Exception as exc:
+                                job["failed"] = True
+                                job["error"] = f"{type(exc).__name__}: {exc}"
+                            finally:
+                                job["done"] = True
+
+                        threading.Thread(target=_run, name=f"run-{jid}",
+                                         daemon=True).start()
+                        try:
+                            total = len((extract_json_block(
+                                body.get("text") or "", "strata.runbook")
+                                or {}).get("steps") or [])
+                        except Exception:
+                            total = 0
+                        return self._send_json({
+                            "ok": True, "job": jid,
+                            "total": total,
+                            "from": body.get("from") or 1,
+                            "to": body.get("to") or (total + 1)})
                     res = plan_runbook(storage, body, body.get("text") or "", apply=True,
                                        from_step=body.get("from"), to_step=body.get("to"))
                     if not res.get("ok"):
                         return self._send_json(res, 400)
                     return self._send_json(res)
+
+                if path == "/api/runbook/live":
+                    # (2026.12.21-5) the live run's poll door. The runner
+                    # calls this every ~800ms while a page runs; each answer
+                    # carries the step rows finished so far and, once done,
+                    # the full apply result (exactly what the synchronous
+                    # apply would have returned).
+                    jid = str(body.get("job") or "").strip()
+                    job = _RUNBOOK_JOBS.get(jid)
+                    if not job:
+                        return self._send_json(
+                            {"ok": False, "error": f"no live run {jid!r}"}, 404)
+                    ran = sum(1 for r in job["rows"] if r.get("ok") is True)
+                    bad = sum(1 for r in job["rows"] if r.get("ok") is False)
+                    out = {
+                        "ok": True,
+                        "running": not job["done"],
+                        "failed": bool(job["failed"]),
+                        "error": job["error"],
+                        "ran": ran, "failedCount": bad,
+                        "rows": job["rows"],
+                        "ms": int((_time_mod.time() - job["t0"]) * 1000),
+                        "result": job["result"] if job["done"] else None,
+                    }
+                    if job["done"] and not job.get("polled_done"):
+                        job["polled_done"] = True
+                    return self._send_json(out)
 
                 if path == "/api/sessions":
                     # CONTINUOUS AUTOMATION SESSIONS (2026.12.15-1).
@@ -2271,6 +2477,25 @@ def make_handler(storage: StudioStorage, html_path: Path):
                         return self._send_json(storage.session_round_start(
                             sid, str(body.get("planText") or ""),
                             str(body.get("planSummary") or "")))
+                    if action == "round_report":
+                        # (2026.12.21-5) BUG 3's recovery door: one round's
+                        # report by number, reconstructed from the ledger
+                        # when the stored payload was lost. The plan op
+                        # {"op":"report","round":N} and the runner's
+                        # RECOVERED chip read this.
+                        n = body.get("round")
+                        if n is not None and str(n).strip() != "":
+                            try:
+                                n = int(n)
+                            except (TypeError, ValueError):
+                                return self._send_json(
+                                    {"ok": False,
+                                     "error": "round must be a number"}, 400)
+                        else:
+                            n = None
+                        res = storage.session_round_report(sid, n)
+                        return self._send_json(
+                            res, 200 if res.get("ok") else 404)
                     if action == "round_finish":
                         return self._send_json(storage.session_round_finish(
                             sid, int(body.get("number") or 0),

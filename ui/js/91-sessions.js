@@ -174,6 +174,10 @@
       sessStatusSent = 'running';
       await sessionsLoadActive(sid);
       sessionsRenderRail();
+      // (2026.12.21-5) the session resolves AFTER the runner's first
+      // paint, so the rail ledger's ROUND header re-renders with the
+      // round number the moment round_start answers.
+      if (typeof planLedgerRender === 'function') planLedgerRender();
       sessionsRefreshCard();
     } catch (err) {
       toast('SESSION LAYER OFFLINE', String(err.message || err), 'warn');
@@ -223,7 +227,13 @@
         status: bad ? 'complete' : 'complete',
         directive: ps.sessionDirective || 'continue',
       }).then(() => sessionsLoadActive(ps.sessionId))
-        .then(() => { sessionsRefreshCard(); sessionsRenderRoundScreen(); })
+        .then(() => {
+          sessionsRefreshCard(); sessionsRenderRoundScreen();
+          // (2026.12.21-5) the rail ledger re-renders with the recorded
+          // round's wall time and the earlier rounds as one-liners.
+          if (typeof planLedgerRender === 'function') planLedgerRender();
+          if (typeof sessionsRenderRail === 'function') sessionsRenderRail();
+        })
         .catch(() => {});
       // waiting_for_ai unless the AI signed completion - and even then
       // the operator confirms before the session completes.
@@ -287,8 +297,28 @@
 
     const roundsHtml = sessionsTimelineHtml(s, n);
 
+    // (2026.12.21-3) THE ROUND'S CHANGE REPORT rides the composer too:
+    // the session layer owns the done screen, so the final report -
+    // stages with dates, every written asset with a face, the
+    // animations/sequences/folders - paints above the composer instead
+    // of only on the session-less dead end. View-only sessions (nothing
+    // ran) paint nothing.
+    const _roundReport = (!awaitingFirst && typeof planFinalReportHtml === 'function')
+      ? planFinalReportHtml() : '';
+    const _roundReportWire = () => {
+      planWireChangeCards(body);
+      const chCopy = body.querySelector('#plan-copy-changes');
+      if (chCopy) chCopy.addEventListener('click', async () => {
+        try {
+          await copyTextRobust(planFinalReportText());
+          toast('CHANGE LIST COPIED',
+            'Every asset, animation, sequence and folder this round touched, with the stages and their dates.', 'ok');
+        } catch (err) { toast('COPY FAILED', err.message, 'err'); }
+      });
+    };
     body.innerHTML = `
       <div class="max-w-3xl flex flex-col gap-3">
+        ${_roundReport}
         ${completed ? `
         <div class="px-4 py-3 rounded-2xl bg-emerald-400/[0.08] border border-emerald-400/30 sess-complete flex items-center gap-3">
           <span class="material-symbols-outlined text-[22px] text-emerald-300">verified</span>
@@ -355,6 +385,7 @@
 
     // --- wiring -------------------------------------------------
     const wire = (id, fn) => { const el = footer.querySelector('#' + id) || body.querySelector('#' + id); if (el) el.addEventListener('click', fn); };
+    _roundReportWire();   // (2026.12.21-3) the change report's own buttons
     wire('sess-copy-context', () => sessionsCopyContext());
     wire('sess-copy-report', () => copyPlanStatus());
     wire('sess-complete-btn', () => sessionsCompleteFlow(ps.sessionId, 'operator'));
@@ -822,14 +853,16 @@
       _sessionViewOnly: true,
     };
     sessionsRenderRoundScreen();
+    // (2026.12.21-5) THE RAIL IS A LEDGER HERE TOO - the bug was that a
+    // session opened from the AUTOMATE panel stripped the rail to almost
+    // nothing ("the left panel of the automation popup is empty across
+    // every round"). Now the LATEST round's ledger renders from its
+    // report (recovered via {action:'round_report'} when it was lost),
+    // with the earlier rounds as collapsed one-liners that expand on
+    // click; the session chip rides above it as always.
+    if (typeof planLedgerReset === 'function') planLedgerReset();
+    if (typeof planLedgerRender === 'function') planLedgerRender();
     sessionsRenderRail();
-    // planState stays as the shell so the composer and copies work; the
-    // pages rail shows only the session header (no pages to walk).
-    const railPages = document.getElementById('plan-rail');
-    if (railPages && !planState.pages.length) {
-      // leave just the session header
-      railPages.querySelectorAll('[data-plan-page]').forEach(el => el.remove());
-    }
     void prev;
     sessionsRefreshCard();
   }

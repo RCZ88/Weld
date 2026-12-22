@@ -134,7 +134,7 @@ python3 dbcheck.py plan.json --runbook --palette "#3A3F45,#22252A,#C79A4B"
 ```
 
 It validates against `ops_registry.json` — the studio's OWN op registry
-for this build, generated from its `studio/runbook.py`: **45 ops** (the
+for this build, generated from its `studio/runbook.py`: **49 ops** (the
 old check knew 15). Every embedded source compiles for real - models
 through designbridge, structures through structurebridge, flora through
 florabridge, banks through the v2 parser - and it flags unknown ops,

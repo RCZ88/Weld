@@ -424,8 +424,14 @@ class ExportMixin:
                          "sfx": {n: v["def"] for n, v in (_libs.get("sfx") or {}).items()}}
                 result = compile_source(commit["dsl"] or "", library=_flat,
                                          report=False)
-                if not result.ok:
-                    return None
+                # (2026.12.21-2) THE THUMBNAIL IS EVIDENCE, NOT A REWARD.
+                # The old door returned None for ANY failing revision, so
+                # a model whose only sin was one unresolved reference -
+                # or a flora with one floating part - had NO face in the
+                # tree, which read as "it compiled but doesn't load".
+                # preview_any renders whatever the document actually
+                # built and returns None when there is genuinely nothing
+                # to draw - that honesty stays, the blanket refusal goes.
                 cdir = self.projects_dir / project_id / "commits" / commit_id
                 cdir.mkdir(parents=True, exist_ok=True)
                 tmp = cdir / "thumb.render.png"
@@ -480,12 +486,41 @@ class ExportMixin:
         Compiled fresh from the stored source every time, so the download can
         never drift from what the report says. Which formats exist depends on
         the kind: a texture has no .glb, a prop has no .boxmodel.json.
+
+        (2026.12.21-5) BUG 1's honest skip: when the revision does not
+        compile, the error names THE REVISION (its tag) and its real error
+        list - never the generic "This revision does not compile" that hid
+        an exporter stuck on a dead v1 for seven rounds.
         """
         result = compile_source(commit["dsl"], report=False)
         if not result.ok:
+            from studio.util import parse_report_errors
+            errs = [e.get("message") or "" for e in
+                    parse_report_errors(commit.get("report") or "", limit=4)]
+            head_note = ""
+            try:
+                boot = self.get_bootstrap_state()
+                p = (boot.get("projects") or {}).get(project_id) or {}
+                if p.get("headCommitId") and p["headCommitId"] != commit.get("id"):
+                    try:
+                        hc = self._commit_row(project_id, p["headCommitId"])
+                        head_note = (f" - this is NOT the head (the head is "
+                                    f"{hc.get('tag')}, {hc.get('status')})")
+                    except Exception:
+                        pass
+            except Exception:
+                pass
+            try:
+                nm = (self.get_bootstrap_state()["projects"]
+                      .get(project_id) or {}).get("name") or project_id
+            except Exception:
+                nm = project_id
             raise ValueError(
-                "This revision does not compile, so there is no asset to export. "
-                "Open the REPORT tab, fix the errors, and compile again."
+                f"revision {commit.get('tag') or '?'} of "
+                f"{nm} does not compile"
+                f" ({result.errors or '?'} error(s)){head_note}"
+                + (": " + " | ".join(e for e in errs if e)
+                   if errs else " - open the REPORT tab for the full list")
             )
         slug = self._slug_for(project_id, commit)
         cdir = self.projects_dir / project_id / "commits" / commit["id"] / "exports"
@@ -507,6 +542,310 @@ class ExportMixin:
             # is intentionally no longer called here.
             out[p.name] = blob
         return out
+
+
+    # ------------------------------------------------------------------
+    # (2026.12.21-5) BUG 1 + FEATURE 1 - THE EXPORT RESOLVER AND THE
+    # LAYOUT ENGINE
+    #
+    # Seven rounds of logs prove it: `export vanguard_base_rig scope=head`
+    # kept writing `vanguard_base_rig_v1_report.txt` while the head was
+    # v11, then v14, then v15 - because the runner took `commits[0]` of a
+    # list ordered OLDEST-FIRST, which on a single-revision asset is
+    # accidentally the head and on this asset was a dead v1. Every
+    # revision decision goes through resolve_export_commits now: the
+    # head POINTER for scope=head, every revision for scope=all, the
+    # named ids for picked. One function, both callers (the plan step and
+    # the export door), so a preview can never promise what an apply
+    # refuses.
+    # ------------------------------------------------------------------
+    def resolve_export_commits(self, project_ids, scope: str = "head",
+                               commit_ids=None) -> list:
+        """[(pid, project_row, [commit_row, ...]), ...] for an export.
+
+        scope: head (the default) resolves the project's head_commit_id -
+        the same pointer selfcheck reads; all returns every revision
+        oldest-first; picked returns the commits named in commit_ids.
+        Assets with no revisions at all come back with an empty list so
+        the caller can say 'no revisions', not 'does not compile'.
+        """
+        scope = (scope or "head").lower()
+        if scope not in ("head", "all", "picked"):
+            scope = "head"
+        picked = {str(x) for x in (commit_ids or [])}
+        out = []
+        with self._connect() as conn:
+            for pid in project_ids:
+                p = conn.execute("SELECT * FROM projects WHERE id=?",
+                                 (pid,)).fetchone()
+                if not p:
+                    continue
+                pd = dict(p)
+                if scope == "all":
+                    rows = conn.execute(
+                        "SELECT * FROM commits WHERE project_id=?"
+                        " ORDER BY seq ASC", (pid,)).fetchall()
+                elif scope == "picked" and picked:
+                    rows = conn.execute(
+                        "SELECT * FROM commits WHERE project_id=?"
+                        " ORDER BY seq ASC", (pid,)).fetchall()
+                    rows = [r for r in rows if r["id"] in picked]
+                else:
+                    # THE HEAD POINTER - never `commits[0]` (BUG 1).
+                    rows = [r for r in [conn.execute(
+                        "SELECT * FROM commits WHERE id=?",
+                        (pd.get("head_commit_id") or "",)).fetchone()] if r]
+                out.append((pid, pd, [dict(c) for c in rows]))
+        return out
+
+
+    _LAYOUT_TOKENS = ("track", "folder", "asset", "id", "rev", "ext",
+                      "kind", "date", "seed")
+
+    def _layout_relpath(self, layout: str, ctx: dict) -> str:
+        """Render one {token} layout into a relative path.
+
+        Unknown tokens are a hard error naming the token; '..' or an
+        absolute-looking segment is refused. Tokens are case-sensitive
+        ({Rev} is a typo and is reported, never silently literal)."""
+        if not isinstance(layout, str) or not layout.strip():
+            raise ValueError('a "layout" must be a non-empty path template')
+        rel = layout.strip().strip("/")
+        out = []
+        i = 0
+        pat = re.compile(r"\{([a-zA-Z_]+)\}")
+        for m in pat.finditer(rel):
+            tok = m.group(1)
+            if tok not in self._LAYOUT_TOKENS:
+                raise ValueError(
+                    f'unknown layout token "{{{tok}}}" in {layout!r} - the '
+                    "tokens are: " + ", ".join("{" + t + "}"
+                                               for t in self._LAYOUT_TOKENS))
+        out = pat.sub(lambda m: str(ctx.get(m.group(1), "")), rel)
+        # empty-folder safety: 'a//b' or a leading empty folder must not
+        # create hidden path segments
+        segs = [s for s in out.split("/") if s != ""]
+        for s in segs:
+            if s in ("..", ".") or ":" in s or s.startswith("\\"):
+                raise ValueError(
+                    f'the resolved export path {out!r} is refused - the '
+                    "segment " + repr(s) + " would escape the export root")
+        if not segs:
+            raise ValueError(f"the layout {layout!r} resolved to an empty path")
+        return "/".join(segs)
+
+    @staticmethod
+    def _bounds_vox_metres(bounds) -> dict:
+        """'19x42x11 px' -> {'vox': {...}, 'metres': {...}} best effort."""
+        import re as _re
+        m = _re.match(r"\s*([0-9.]+)x([0-9.]+)x([0-9.]+)\s*(cells|px|mm|m)?",
+                      str(bounds or ""))
+        if not m:
+            return {}
+        nums = [float(m.group(i)) for i in (1, 2, 3)]
+        unit = (m.group(4) or "px").lower()
+        f = {"cells": 1.0, "px": 1.0 / 16.0, "mm": 0.001, "m": 1.0}.get(unit)
+        out = {"vox": dict(zip(("w", "h", "d"), nums)), "unit": unit}
+        if f is not None:
+            out["metres"] = {k: round(v * f, 3)
+                             for k, v in zip(("w", "h", "d"), nums)}
+        return out
+
+    def export_layout_files(self, project_ids, fmts, scope: str = "head",
+                            layout: str = "", root: str = "",
+                            manifest: str = "manifest.json",
+                            collision: str = "suffix") -> dict:
+        """FEATURE 1 - write the export as the folder structure the
+        operator chose, plus the manifest the engine imports from.
+
+        layout:  '{track}/{folder}/{asset}/{asset}_v{rev}.{ext}' - any of
+                 the _LAYOUT_TOKENS; empty = today's flat names.
+        root:    where the tree lands - relative to the workspace when not
+                 absolute, default 'exports/' (the mirror still wins for
+                 the plain steps; this door writes where it is told).
+        manifest: the manifest file's name inside the root; '' disables.
+        collision: suffix (default: name_2.ext) | overwrite | fail.
+
+        Returns {ok, root, manifestPath, manifest, files, skipped} - the
+        plan step's row and the EXPORTS panel both render from this.
+        """
+        if collision not in ("suffix", "overwrite", "fail"):
+            raise ValueError('collision must be "suffix", "overwrite" or "fail"')
+        fmts = [str(f).strip().lower() for f in (fmts or []) if str(f).strip()]
+        if not fmts:
+            fmts = ["zip"]
+        # the root: absolute as-is, else under the workspace
+        r = Path(str(root or "") or "exports").expanduser()
+        if not r.is_absolute():
+            r = (self.root / r).resolve()
+        r.mkdir(parents=True, exist_ok=True)
+        resolved = self.resolve_export_commits(project_ids, scope=scope)
+        want_ext = {"glb": ".glb", "obj": ".obj", "stl": ".stl", "ply": ".ply",
+                    "dae": ".dae", "usdz": ".usdz", "dsl": ".dsl",
+                    "json": ".json", "report": "_report.txt",
+                    "boxmodel": ".boxmodel.json", "all": None}
+        wrote, skipped, entries = [], [], []
+        stamp_date = datetime.datetime.now().strftime("%Y%m%d")
+        for pid, proj, commits in resolved:
+            name = proj.get("name") or pid
+            for c in commits:
+                if c.get("status") != "PASS":
+                    skipped.append({"asset": name, "rev": c.get("tag") or "?",
+                                    "msg": (f"revision {c.get('tag') or '?'} of "
+                                            f"{name} does not compile "
+                                            f"({c.get('errors') or 0} "
+                                            "error(s))")})
+                    continue
+                try:
+                    got = self.real_exports(pid, c)
+                except Exception as exc:
+                    skipped.append({"asset": name, "rev": c.get("tag") or "?",
+                                    "msg": str(exc)})
+                    continue
+                files_for_entry = []
+                for fmt in fmts:
+                    if fmt == "zip":
+                        data, _ct, nm = self.build_bulk_zip(
+                            [pid], "zip", scope if scope != "picked" else "head")
+                        rel = (layout and self._layout_relpath(layout, {
+                            "track": (proj.get("track") or "auto"),
+                            "folder": (proj.get("folder") or "unfiled")
+                                .split("/", 1)[-1] or "unfiled",
+                            "asset": name, "id": pid,
+                            "rev": c.get("tag") or "v?",
+                            "ext": "zip",
+                            "kind": c.get("kind") or proj.get("track") or "auto",
+                            "date": stamp_date,
+                            "seed": __import__("hashlib").sha256(
+                                (pid + str(c.get("id"))).encode()).hexdigest()[:6],
+                        })) or f"{name}_{c.get('tag') or 'head'}.zip"
+                        target = r / rel
+                        target.parent.mkdir(parents=True, exist_ok=True)
+                        target, note = self._collision_path(target, collision,
+                                                            fmt)
+                        if target is None:
+                            skipped.append({"asset": name,
+                                            "rev": c.get("tag") or "?",
+                                            "msg": note})
+                            continue
+                        target.write_bytes(data)
+                        wrote.append({"path": str(target.relative_to(r)),
+                                      "bytes": len(data), "asset": name,
+                                      "rev": c.get("tag") or "",
+                                      "format": "zip"})
+                        files_for_entry.append(wrote[-1])
+                        continue
+                    want = want_ext.get(fmt, "")
+                    for fname, blob in (got or {}).items():
+                        if want and not fname.endswith(want):
+                            continue
+                        if not layout:
+                            rel = f"{name}_{c.get('tag') or 'head'}_{fname}"
+                        else:
+                            ext = ("." + fname.rsplit(".", 1)[-1]
+                                   if "." in fname else "")
+                            rel = self._layout_relpath(layout, {
+                                "track": (proj.get("track") or "auto"),
+                                "folder": ((proj.get("folder") or "unfiled")
+                                           .split("/", 1)[-1] or "unfiled"),
+                                "asset": name, "id": pid,
+                                "rev": (c.get("tag") or "v?").lstrip("v") or "?",
+                                "ext": ext.lstrip("."),
+                                "kind": proj.get("track") or "auto",
+                                "date": stamp_date,
+                                "seed": __import__("hashlib").sha256(
+                                    (pid + str(c.get("id"))).encode()
+                                ).hexdigest()[:6],
+                            })
+                        target = r / rel
+                        target.parent.mkdir(parents=True, exist_ok=True)
+                        target, note = self._collision_path(target, collision,
+                                                            fmt)
+                        if target is None:
+                            skipped.append({"asset": name,
+                                            "rev": c.get("tag") or "?",
+                                            "msg": note})
+                            continue
+                        target.write_bytes(blob)
+                        wrote.append({"path": str(target.relative_to(r)),
+                                      "bytes": len(blob), "asset": name,
+                                      "rev": c.get("tag") or "",
+                                      "format": fmt})
+                        files_for_entry.append(wrote[-1])
+                entries.append({
+                    "name": name, "id": pid,
+                    "track": proj.get("track") or "auto",
+                    "folder": proj.get("folder") or "",
+                    "revision": c.get("tag") or "",
+                    "commitId": c.get("id") or "",
+                    "verdict": c.get("status") or "",
+                    "bounds": self._bounds_vox_metres(c.get("bounds")),
+                    "colourBindings": self.resolved_slot_bindings(pid),
+                    "files": files_for_entry,
+                })
+        out = {"ok": True, "root": str(r), "files": wrote, "skipped": skipped,
+               "entries": entries, "manifestPath": None, "manifest": None}
+        if manifest:
+            mobj = {
+                "format": "strata.export.manifest.v1",
+                "generatedAt": datetime.datetime.now().isoformat(timespec="seconds"),
+                "root": str(r),
+                "scope": scope,
+                "assets": entries,
+                "totals": {"assets": len(entries), "files": len(wrote),
+                           "skipped": len(skipped)},
+            }
+            mpath = r / (manifest if str(manifest).strip() else "manifest.json")
+            mpath.write_text(json.dumps(mobj, indent=2, ensure_ascii=False),
+                             encoding="utf-8")
+            out["manifestPath"] = str(mpath)
+            out["manifest"] = mobj
+        return out
+
+    def _collision_path(self, target: Path, policy: str, fmt: str):
+        """Resolve a target that may already exist. Returns (path, note):
+        path is None when the policy refuses the write."""
+        if not target.exists():
+            return target, ""
+        if policy == "overwrite":
+            return target, ""
+        if policy == "fail":
+            return None, (f"{target.name} already exists in the export root "
+                          "and collision is 'fail' - nothing was overwritten")
+        stem, dot, ext = target.name.rpartition(".")
+        if not dot:
+            stem, ext = target.name, ""
+        for n in range(2, 10000):
+            cand = target.parent / (f"{stem}_{n}" + (f".{ext}" if ext else ""))
+            if not cand.exists():
+                return cand, ""
+        return None, "too many collisions (10000) - refused"
+
+    def recent_exports(self, limit: int = 12) -> dict:
+        """(2026.12.21-5) The newest files in the export folder - the
+        EXPORTS & DOWNLOADS card in the AUTOMATE panel reads this so a
+        finished export is one glance away, not a folder hunt."""
+        try:
+            st = self.get_settings()
+            d = Path(str(st.get("exportMirrorDir") or "") or "").expanduser() \
+                if st.get("exportMirrorDir") else (self.root / "exports")
+            if not d.is_absolute():
+                d = (self.root / d).resolve()
+            if not d.exists():
+                return {"ok": True, "files": [], "dir": str(d)}
+            rows = []
+            for f in sorted(d.rglob("*"), key=lambda p: p.stat().st_mtime,
+                            reverse=True):
+                if not f.is_file():
+                    continue
+                rows.append({"path": str(f.relative_to(d)), "bytes": f.stat().st_size,
+                             "at": datetime.datetime.fromtimestamp(
+                                 f.stat().st_mtime).isoformat(timespec="seconds")})
+                if len(rows) >= max(1, min(int(limit or 12), 100)):
+                    break
+            return {"ok": True, "files": rows, "dir": str(d)}
+        except Exception as exc:
+            return {"ok": False, "files": [], "error": str(exc)}
 
 
 
@@ -891,13 +1230,71 @@ class ExportMixin:
                     partial = self._bank_partial_payload(result, _libs, project_id)
                     if partial:
                         return partial
+            # (2026.12.21-2) A FAILING GEOMETRY ASSET STILL SHOWS ITS
+            # SHAPES. "a lot of models compile without error but don't
+            # load... it just has the error box lines... show error if
+            # something isn't right and not just display empty thing" -
+            # the hard refusal sent every failing model, flora and
+            # structure to the bare wireframe box with no message on the
+            # stage, even when the document had built real triangles and
+            # only a reference or a verdict row was wrong. Banks got the
+            # partial door in 2026.12.20-7; geometry gets the SAME door
+            # now: the triangles ride WITH the compile errors named
+            # (ok:true + partial:true), the stage renders what exists and
+            # the badge + the error center say exactly what is wrong.
+            # Zero triangles keeps the honest refusal - there is nothing
+            # to show but the reason.
+            if result.kind in ("model", "prop", "structure", "flora"):
+                try:
+                    geo = mesh_payload(result)
+                except Exception:
+                    geo = None
+                if geo and geo.get("positions"):
+                    out = dict(geo)
+                    out["partial"] = True
+                    out["errorCount"] = int(result.errors or 0)
+                    # (2026.12.21-2) geometry-verdict fails (a floating part,
+                    # a disconnected wing) carry their reasons in
+                    # verdicts.geometry_reasons, not in the syntax channel -
+                    # a partial payload with ZERO rows would read as
+                    # "rendered, nothing wrong", the silent box again. The
+                    # reasons ride as GEOMETRY rows beside the syntax ones.
+                    rows = self._result_error_rows(result)
+                    for reason in (getattr(result, "verdicts", {})
+                                   .get("geometry_reasons") or [])[:8]:
+                        rows.append({"severity": "error", "channel": "geometry",
+                                     "line": 0, "code": "GEOMETRY",
+                                     "message": str(reason)[:400], "fix": ""})
+                    out["compileErrors"] = rows
+                    out.update(_slot_payload(self, project_id, result.kind))
+                    if result.kind == "structure":
+                        self._resolve_structure_textures(out)
+                    return out
             # A FAIL with zero syntax errors is a GEOMETRY fail (a floating
             # flora part, a disconnected structure): saying "0 compile
             # errors" would read as a contradiction instead of the verdict.
-            why = (f"{result.errors} compile error(s) - nothing to display."
-                   if result.errors else
-                   f"geometry verdict {getattr(result, 'verdicts', {}).get('geometry', 'FAIL')}"
-                   " - the shapes do not connect; the report says where.")
+            # (2026.12.21-2) THE REFUSAL NAMES THE ACTUAL REASONS - "1
+            # compile error(s) - nothing to display" made the operator
+            # re-read a report to learn what the one error WAS; the first
+            # three real rows ride the refusal now, so the stage chip can
+            # say them without opening anything.
+            named = self._result_error_rows(result, limit=3)
+            if named:
+                why = ("nothing was built - " + "; ".join(
+                    f"{r.get('message', '')}"
+                    + (f" (line {r['line']})" if r.get("line") else "")
+                    for r in named))
+            elif result.errors:
+                why = f"{result.errors} compile error(s) - nothing to display."
+            else:
+                geo = [str(g) for g in
+                       (getattr(result, "verdicts", {})
+                        .get("geometry_reasons") or [])[:3]]
+                why = (("geometry verdict FAIL - " + "; ".join(geo))
+                       if geo else
+                       "geometry verdict "
+                       f"{getattr(result, 'verdicts', {}).get('geometry', 'FAIL')}"
+                       " - the shapes do not connect; the report says where.")
             return {
                 "ok": False,
                 "kind": result.kind,
@@ -1044,7 +1441,20 @@ class ExportMixin:
         # A structure declares its textures in the document itself, so resolve
         # each one to a real asset: the UI must be able to say "this material
         # names a texture that does not exist" rather than quietly painting it.
+        # (2026.12.21-2) ONE resolver, both doors: the PASS path and the
+        # partial path call the same helper, so a partially-compiled
+        # building shows the same texState truth as a passing one.
         if result.kind == "structure":
+            self._resolve_structure_textures(out)
+        return out
+
+    def _resolve_structure_textures(self, out: dict) -> dict:
+        """texState per structure group: none / missing / ok (+url, tile).
+
+        Shared by the passing mesh payload and the partial one, so there
+        is exactly one copy of the truth about which declared texture
+        resolves and which does not."""
+        try:
             known = {t["name"]: t for t in self.list_textures()}
             for g in out.get("groups", []):
                 nm = g.get("texture") or ""
@@ -1060,6 +1470,8 @@ class ExportMixin:
                 g["texAsset"] = t["id"]
                 g["texTarget"] = t.get("target") or "block"
                 g["texSource"] = t.get("source") or "authored"
+        except Exception:
+            pass
         return out
 
 
@@ -1246,8 +1658,6 @@ class ExportMixin:
             if f.exists():
                 return f.read_bytes()
             result = compile_source(commit["dsl"], report=False)
-            if not result.ok:
-                return None
             if face:
                 declared = getattr(getattr(result, "doc", None), "faces", None) or {}
                 if face not in declared:
@@ -1256,6 +1666,12 @@ class ExportMixin:
                 cdir.mkdir(parents=True, exist_ok=True)
                 img.scale_nn(12).save_png(str(f))
             else:
+                # (2026.12.21-2) same evidence-not-reward door as
+                # thumbnail_bytes: a failing revision still shows what
+                # its document actually built (preview_any returns None
+                # when there is nothing to draw), so the texture HUD and
+                # the texture picker never go faceless for an error the
+                # report can name.
                 cdir.mkdir(parents=True, exist_ok=True)
                 db_core.preview_any(result.kind, result.doc, str(f))
             return f.read_bytes() if f.exists() else None

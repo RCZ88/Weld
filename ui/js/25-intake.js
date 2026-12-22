@@ -786,11 +786,30 @@
    *  names grouped inline by type with PASS/FAIL dots, clickable to
    *  inspect - capped at 112px so a 20-document batch never grows the
    *  modal past the screen. The full per-document receipt stays below
-   *  it, as auditable as ever. */
+   *  it, as auditable as ever.
+   *
+   *  (2026.12.21-3) A FAILED DOC SHOWS ITS ERRORS AND THEY COPY. The
+   *  truncated one-line "error" is gone: a failed row lists its real
+   *  rows (line · message · FIX, straight off the commit's report), a
+   *  per-row COPY button hands the AI that one document's fix package,
+   *  and COPY ALL FAILURES puts every failed document in the batch on
+   *  the clipboard as one paste - "basically be able to copy all the
+   *  errors" without opening a single asset. */
+  function intakeFailedPkg(r) {
+    const errs = (r.errorRows && r.errorRows.length)
+      ? r.errorRows.filter(e => e.sev !== 'WARN').map(e => ({
+          line: e.line || 0, message: e.message, ...(e.fix ? { fix: e.fix } : {}),
+        }))
+      : (r.error ? [{ line: 0, message: r.error }] : []);
+    return { name: r.name, kind: r.kind, status: r.status || 'FAIL',
+             errors: errs, warnings: [], source: '' };
+  }
+
   function renderIntakeResults(rows, typeCounts) {
     const box = document.getElementById('intake-results');
     if (!rows.length) { box.classList.add('hidden'); return; }
     box.classList.remove('hidden'); box.classList.add('flex');
+    const failures = rows.filter(r => r.status !== 'PASS' && r.status !== 'SKIP');
     // --- the type-breakdown ribbon ---
     const tc = typeCounts || {};
     const order = ['texture', 'sfx', 'vfx', 'model', 'prop', 'structure', 'flora', 'slotmap'];
@@ -820,24 +839,42 @@
         <div class="flex items-center gap-1 flex-wrap">
           ${pill('ALL', total, true)}
           ${kinds.map(k => pill(LABEL[k] || k.toUpperCase(), tc[k], false)).join('')}
+          ${failures.length ? `<div class="flex-1"></div>
+            <button id="intake-copy-failures" class="px-2.5 py-1 rounded-full bg-red-400/15 hover:bg-red-400/30 border border-red-400/35 font-mono text-[9px] font-bold text-red-100 tactile-btn shrink-0" title="Every failed document's errors - the rows, the FIX hints and the fix JSON - as one paste for your AI">COPY ALL FAILURES (${failures.length})</button>` : ''}
         </div>
         <div class="flex items-center gap-2 flex-wrap overflow-x-auto db-scroll pb-0.5">${chips}</div>
       </div>`;
     // --- the full receipt ---
+    // (2026.12.21-3) a failed doc lists its real rows and they copy:
+    // the per-doc COPY ERRORS and the batch COPY ALL FAILURES above.
+    const errRowsHtml = r => {
+      const list = (r.errorRows || []).filter(e => e.sev !== 'WARN').slice(0, 3);
+      if (!list.length && !r.error) return '';
+      const shown = list.length ? list : [{ line: 0, message: r.error }];
+      return `<div class="flex flex-col gap-0.5 mt-1 border-t border-red-400/15 pt-1">
+        ${shown.map(e => `<div class="font-mono text-[9px] leading-snug break-words">
+          <span class="text-red-300 font-bold">${e.line ? 'E' + e.line : 'ERR'}</span>
+          <span class="text-red-200">${escapeHtml(String(e.message || ''))}</span>
+          ${e.fix ? `<span class="text-zinc-500"> — FIX: ${escapeHtml(String(e.fix))}</span>` : ''}
+        </div>`).join('')}
+        <button class="intake-copy-err self-start px-1.5 py-0.5 rounded-full bg-red-400/10 hover:bg-red-400/25 border border-red-400/25 font-mono text-[8.5px] font-bold text-red-200 tactile-btn" data-ice="${escapeHtml(r.name)}" title="Copy this document's errors as a fix package - the rows, the FIX hints, the fix JSON">COPY ERRORS</button>
+      </div>`;
+    };
     box.innerHTML = ribbon + rows.map(r => {
       const ok = r.status === 'PASS';
       const routeLabel = r.route === 'replace' ? `REPLACED ${r.tag} of ${r.projectId}`
         : r.route === 'version' ? `${r.tag} of ${r.projectId}`
         : r.route === 'asset' ? `new asset · ${r.tag}` : 'skipped';
       return `
-        <div class="px-2.5 py-1.5 rounded-xl bg-black/40 border ${ok ? 'border-white/[0.09]' : 'border-red-500/25'} flex items-center gap-2">
-          <span class="font-mono text-[9.5px] text-zinc-600 w-3 shrink-0">${r.index}</span>
-          <span class="material-symbols-outlined text-[12px] ${ok ? 'text-zinc-300' : 'text-red-300'} shrink-0">${escapeHtml(TRACK_ICONS[r.kind] || 'data_object')}</span>
+        <div class="px-2.5 py-1.5 rounded-xl bg-black/40 border ${ok ? 'border-white/[0.09]' : 'border-red-500/25'} flex items-start gap-2">
+          <span class="font-mono text-[9.5px] text-zinc-600 w-3 shrink-0 mt-0.5">${r.index}</span>
+          <span class="material-symbols-outlined text-[12px] ${ok ? 'text-zinc-300' : 'text-red-300'} shrink-0 mt-0.5">${escapeHtml(TRACK_ICONS[r.kind] || 'data_object')}</span>
           <div class="flex flex-col min-w-0 flex-1">
             <span class="font-mono text-[10.5px] font-semibold text-zinc-100 truncate">${escapeHtml(r.name)}</span>
-            <span class="font-mono text-[9px] text-zinc-500 truncate">${escapeHtml(r.kind)} · ${escapeHtml(routeLabel)}${r.error ? ` · ${escapeHtml(r.error)}` : ''}${r.cleanedLines ? ` · ${r.cleanedLines} chatter line${r.cleanedLines === 1 ? '' : 's'} dropped` : ''}</span>
+            <span class="font-mono text-[9px] text-zinc-500 truncate">${escapeHtml(r.kind)} · ${escapeHtml(routeLabel)}${r.cleanedLines ? ` · ${r.cleanedLines} chatter line${r.cleanedLines === 1 ? '' : 's'} dropped` : ''}</span>
+            ${ok ? '' : errRowsHtml(r)}
           </div>
-          <span class="font-mono text-[9.5px] font-semibold shrink-0 ${ok ? 'text-emerald-300' : 'text-red-300'}">${ok ? 'PASS' : `${r.errors} ERR`}</span>
+          <span class="font-mono text-[9.5px] font-semibold shrink-0 mt-0.5 ${ok ? 'text-emerald-300' : 'text-red-300'}">${ok ? 'PASS' : `${r.errors} ERR`}</span>
         </div>`;
     }).join('');
     // a chip is a door to the asset it filed
@@ -852,6 +889,23 @@
       b.addEventListener('click', () => {
         toast('THE RECEIPT BELOW', 'Every document, where it went, and whether it compiled - the pills summarise it.', 'ok');
       }));
+    // (2026.12.21-3) the copy doors: one document's errors, or the whole
+    // batch's failures as one fix package.
+    box.querySelectorAll('.intake-copy-err').forEach(b =>
+      b.addEventListener('click', e => {
+        e.stopPropagation();
+        const row = rows.find(x => x.name === b.dataset.ice);
+        if (row) copyFixPackage(row.name, intakeFailedPkg(row));
+      }));
+    const copyAll = box.querySelector('#intake-copy-failures');
+    if (copyAll) copyAll.addEventListener('click', async () => {
+      const text = dbFixPackagesText(failures.map(intakeFailedPkg));
+      try {
+        await copyTextRobust(text);
+        toast('ALL FAILURES COPIED',
+          `${failures.length} document(s) - every error row, every FIX hint, the fix JSON. Paste it to your AI.`, 'ok');
+      } catch (err) { toast('COPY FAILED', err.message, 'err'); }
+    });
   }
 
 

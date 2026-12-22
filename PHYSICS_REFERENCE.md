@@ -121,6 +121,10 @@ the fix (put a column or corbel under it, or restate it as girders).
 
 All optional; a structure without them is analysed in air only.
 
+This block is a GRAMMAR SYNOPSIS - the placeholders (`<name>`, N) do not
+compile; paste a real document like the STUDIO_README ruin and add these
+lines to it.
+
 ```
 structure <name> size=(x,y,z) seed=N ground_extend=N
            waterline=N current=(dx,dz) strength=0-3

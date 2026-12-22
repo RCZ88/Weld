@@ -16,6 +16,14 @@
  *     compiling... / offline), a diagnostics panel (every error and its
  *     FIX line; click a row to jump to the line), and red rails on the
  *     bad lines inside the editor itself (dbCodeSetErrors, 95-syntax.js).
+ *
+ * (2026.12.21-3) THE ERRORS ARE COPYABLE AND THEY RIDE THE REPORT.
+ * The panel header carries a COPY ERRORS button (strata.fixpack.v1:
+ * every row, its source line, its FIX hint, plus the fix JSON - the
+ * operator pastes it straight to the AI), and the same rows paint the
+ * REPORT tab as a LIVE DRAFT block while the draft differs from the
+ * committed head, so "what is wrong" is one tab away, not buried in
+ * a chip. The last lint result rides window.DB_LINT_LAST.
  *   - The BOTANY editor gets the same red rails (no chip of its own - it
  *     lives inside the NATURE tab, and errors tint the editor directly).
  *   - The HEAD preview toggle: the committed source folds away so the
@@ -53,12 +61,42 @@
     el.textContent = parts.join(' · ');
   }
 
+  /* The last live verdict - the REPORT tab reads it (paintCompilerReport,
+   * 15-render.js) so the draft's errors are shown there too, and the fix
+   * package builder reads the editor's source for the real lines. */
+  window.DB_LINT_LAST = null;
+
+  function dbLintPackageName() {
+    const p = (typeof getActiveProject === 'function') ? getActiveProject() : null;
+    return (p && p.name) || 'the draft in the SOURCE editor';
+  }
+
+  function dbLintFixPackage() {
+    const last = window.DB_LINT_LAST;
+    const editor = document.getElementById('direct-dsl-editor');
+    return {
+      name: dbLintPackageName(),
+      kind: (last && last.kind) || '',
+      status: 'FAIL',
+      errors: (last && last.errors) || [],
+      warnings: (last && last.warnings) || [],
+      source: editor ? editor.value : '',
+    };
+  }
+
   function dbLintRender(data) {
     const panel = document.getElementById('live-lint-panel');
     dbLintKindText(data);
-    if (!panel) return;
     const errs = (data && data.errors) || [];
     const warns = (data && data.warnings) || [];
+    const editor = document.getElementById('direct-dsl-editor');
+    const dirty = !!(editor && editor.value.trim()
+      && data && (data.errors || []).length);
+    window.DB_LINT_LAST = dirty
+      ? { errors: errs, warnings: warns, kind: (data && data.kind) || '', ts: Date.now() }
+      : null;
+    if (typeof paintCompilerReport === 'function') { try { paintCompilerReport(); } catch {} }
+    if (!panel) return;
     if (!errs.length && !warns.length) {
       panel.classList.add('hidden');
       panel.innerHTML = '';
@@ -67,7 +105,10 @@
     panel.classList.remove('hidden');
     const rows = [];
     if (errs.length) {
-      rows.push(`<div class="db-lint-head">${errs.length} error${errs.length > 1 ? 's' : ''} — click a row to jump to its line</div>`);
+      rows.push(`<div class="db-lint-head flex items-center gap-2">
+        <span class="flex-1 min-w-0">${errs.length} error${errs.length > 1 ? 's' : ''} — click a row to jump to its line</span>
+        <button id="db-lint-copy" class="px-2 py-0.5 rounded-full bg-red-400/15 hover:bg-red-400/30 border border-red-400/35 font-mono text-[9px] font-bold text-red-100 tactile-btn shrink-0" title="Copy every error as a strata.fixpack.v1 - the rows, the source lines, the FIX hints and the fix JSON - to paste to your AI">COPY ERRORS</button>
+      </div>`);
     }
     const item = (d, isWarn) => `
       <div class="db-lint-item${isWarn ? ' db-lint-warn' : ''}" data-line="${d.line || 0}">
@@ -171,13 +212,20 @@
       });
     }
 
-    // Clicking a diagnostic row jumps to its line in the editor.
+    // Clicking a diagnostic row jumps to its line in the editor; the
+    // COPY ERRORS button in the header copies the fix package instead.
     const panel = document.getElementById('live-lint-panel');
     if (panel && editor) {
       panel.addEventListener('click', e => {
+        if (e.target.closest('#db-lint-copy')) {
+          e.stopPropagation();
+          copyFixPackage('the live draft', dbLintFixPackage());
+          return;
+        }
         const row = e.target.closest('.db-lint-item');
         if (!row) return;
         dbLintJump(editor, parseInt(row.dataset.line || '0', 10) || 0);
       });
     }
   })();
+  window.dbLintFixPackage = dbLintFixPackage;

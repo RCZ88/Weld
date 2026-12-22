@@ -1,0 +1,28 @@
+THE BUG 1 ACCEPTANCE, THROUGH THE SHIPPED ZIP (build 2026.12.21-5)
+=================================================================
+
+The zip was extracted to a clean directory, booted blind
+(python3 studio_server.py --port 8799 --workspace /tmp/zipws), and the
+operator's repro was run through /api/runbook/apply:
+
+  {"format":"strata.plan.v2","steps":[
+    {"op":"create","name":"zip_rig","track":"model"},
+    {"op":"compile","asset":"zip_rig","source":"model \"zip_rig\" ..."},
+    {"op":"export","assets":["zip_rig"],"formats":["glb"],"scope":"head"}]}
+
+  /api/health -> {"ok":true, "engine":"DESIGNBRIDGE_CORE",
+                  "build":"2026.12.21-5"}
+
+  apply -> 200
+    create  ok    created model asset 'zip_rig'
+    compile ok    filed v2 as PASS
+    export  ok    exported /tmp/zipws/exports/zip_rig_v2_zip_rig_v2.glb
+
+THE HEAD (v2) IS THE FILE THAT LANDED. The v1 stub was never written -
+the exact seven-round failure (export resolving revision 1 instead of
+the head) cannot reproduce on this build. The full evidence, with the
+dead-revision-below-a-passing-head variant, the scope=all honest skips
+(the dead revision's real error list, named), the layout tree + the
+manifest, and the report-recovery round-trip, is in
+checks/verify_v57_ship_it.py - 51 gates, all green
+(verify_v57_output.txt beside this file).

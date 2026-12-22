@@ -122,12 +122,32 @@ def session_context_prompt(storage, session_id: str, build: str = "") -> dict:
             L.append(f"  · {tag}")
         L.append("")
     L.append(f"THE ROUND {n} REPORT (complete, verbatim)")
-    if latest.get("report"):
+    if latest.get("report") and isinstance(latest.get("report"), dict) \
+            and latest["report"]:
+        if latest["report"].get("partial"):
+            L.append("(this round's stored report was lost - what follows is")
+            L.append(" reconstructed from the automation ledger: the steps,")
+            L.append(" their states and their details are real; re-fetch any")
+            L.append(" read data with a query/inspect step)")
         L.append("```json")
         L.append(json.dumps(latest["report"], indent=1))
         L.append("```")
     else:
-        L.append("(no report recorded for this round)")
+        # (2026.12.21-5) BUG 3: this branch is only reachable when the
+        # round truly recorded NOTHING (no report, no ledger rows, no
+        # counts). A round that ran steps answers above, recovered from
+        # the sidecar or reconstructed from the ledger - the relay never
+        # hears silence about work that landed. The recovery door is
+        # named either way: {"op":"report","round":N} re-fetches it.
+        c = latest.get("counts") or {}
+        if c.get("done") or c.get("failed"):
+            L.append(f'(round {n} recorded {c.get("done", 0)} step(s) but its')
+            L.append(' report payload is missing - fetch it with a')
+            L.append(f' {{"op":"report","round":{n}}} step; do not re-run')
+            L.append(" the round's work on a guess)")
+        else:
+            L.append(f"(no report recorded for round {n} - it recorded no")
+            L.append(f" steps; re-check with {{\"op\":\"report\",\"round\":{n}}})")
     if latest.get("answers"):
         L.append("")
         L.append("OPERATOR ANSWERS during the round (ask_human / relay):")

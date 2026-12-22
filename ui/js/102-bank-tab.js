@@ -18,12 +18,18 @@
  *
  *   THE TRANSPORT BAR - when a bank is on stage, the model console
  *   (VIEW / DISPLAY / LIGHT) yields the dock's left end to a playback
- *   transport: play / pause / loop, 0.25x slow motion, the SHOWCASE
- *   HOST picker (which model, which socket or bone, which clip - from
- *   the bank's own `showcase` directive, overridable live), trigger-on-
- *   anim-event, and the ACTIVE STAGE STACK of pinned cues. The showcase
- *   demo poses the host rig through the clip and fires the bank's cues
- *   at the event frames.
+ *   transport. (2026.12.21-4) THE BANK PLAYS ITSELF: PLAY runs the OPEN
+ *   bank's own cues - standalone by default, a host model is an optional
+ *   ANCHOR the cues land on, never a hijack of the button; the EFFECT
+ *   picker switches between the many cues one bank can hold (pick one
+ *   and PLAY plays exactly it - "the thing that is selected"); SYNC TO
+ *   CLIP (opt-in, off by default, host + clip picked) is the model-side
+ *   demonstration - the host's clip plays and the cues fire at its event
+ *   frames - and it REFUSES a clip whose events wire none of the cues
+ *   instead of silently playing a model animation. The host picker leads
+ *   with the bank's own `showcase` directive host; "no host" rebuilds
+ *   the stage to the standalone display. The ACTIVE STAGE STACK of
+ *   pinned cues rides beside them.
  *
  * (2026.12.19-2) THE KIND-WIDE AGGREGATION. The cue list no longer shows
  *   only the open bank's cues: it unions EVERY bank of the same kind in
@@ -50,10 +56,17 @@
     playing: false,
     loop: false,
     speed: 1,
-    triggerOnEvent: true,
-    hostPid: '',           // '' = the origin gizmo
-    attach: '',            // socket or bone name, '' = centre
-    anim: '',              // clip name, '' = none
+    // (2026.12.21-4) THE EFFECT PICKER: one bank holds MANY named cues;
+    // selected is the cueKey of the ONE cue PLAY plays ('' = the pass).
+    selected: '',
+    // (2026.12.21-4) SYNC TO CLIP is OPT-IN (the old triggerOnEvent
+    // defaulted ON with an auto-seeded host, so PLAY silently became the
+    // model's animation). OFF: PLAY plays the bank's own cues. ON: the
+    // model-side demo - the host clip plays, cues fire at its events.
+    syncToClip: false,
+    hostPid: '',           // '' = standalone - the bank is its own display
+    attach: '',            // socket or bone name, '' = the host's centre
+    anim: '',              // clip name, '' = none (the SYNC source)
     demoT: 0, demoRaf: 0, demoLastTs: 0, firedEvents: {},
     subpage: '',            // (2026.12.18-2) 'sound' | 'visual' - the tab's own sub-page
     lastBankPid: null,
@@ -303,9 +316,17 @@
   }
 
   function cueAnchor() {
-    // WHERE a transport-fired cue lands: the picked socket/bone on the
-    // showcase host when one is loaded, else the camera's look point.
+    // WHERE a transport-fired cue lands: the picked socket/bone on an
+    // ATTACHED host, else the host's own centre, else the camera's look
+    // point. No host is not an error - the bank plays standalone around
+    // the anchor pad (the stage default since 2026.12.21-4).
     const host = window.__bankHost;
+    if (host && !BANK_STATE.attach) {
+      // (2026.12.21-4) host attached, no socket/bone picked: land on the
+      // rig's own centre (buildRealMesh set modelCentreY) so attaching a
+      // model VISIBLY relocates the cues onto it.
+      try { return new THREE.Vector3(0, Math.max(2, modelCentreY || 6), 0); } catch {}
+    }
     if (host && BANK_STATE.attach) {
       try {
         const sockets = (host.payload && host.payload.sockets) || {};
@@ -396,6 +417,23 @@
       + bankAggNoticeHtml(notice)
       + (cards || '<div class="font-mono text-[10px] text-zinc-600 px-2 py-4">No cues under this filter.</div>');
     wireCueCards(list, visible);
+    // (2026.12.21-4) THE SHOWCASE ROW'S ATTACH BUTTON - the bank author's
+    // designated host as ONE CLICK, without leaving the tab. Detach by
+    // picking "(no host)" in the transport's host picker.
+    list.querySelectorAll('[data-bk-attach]').forEach(btn => {
+      btn.addEventListener('click', async () => {
+        const pid = btn.getAttribute('data-bk-attach');
+        if (!pid) return;
+        BANK_STATE.hostPid = pid;
+        BANK_STATE.attach = ''; BANK_STATE.anim = '';
+        BANK_STATE.syncToClip = false;
+        await loadHostManually();
+        populateHostPicker(); populateCuePicker();
+        paintSyncChip(); paintPlayTitle();
+        renderBankTab();
+      });
+    });
+    syncCardSelection();
 
     // auto-select the tab when the OPEN ASSET becomes a bank - once per
     // asset switch, so a operator who moved away is not dragged back.
@@ -463,9 +501,10 @@
   /* ---- the showcase row ------------------------------------------------ */
   function bankShowcaseRow(m) {
     // The bank's own directive: showcase <model> [socket=] [bone=] [anim=]
-    // [loop=]. Says WHICH rig the bank plays on; the transport bar drives
-    // the demo, this row says what the DOCUMENT asked for - and what did
-    // not fit, in amber, with the fix.
+    // [loop=]. (2026.12.21-4) it is an OFFER, not a hijack: the bank plays
+    // itself standalone, and this row carries the directive's host as an
+    // ATTACH button - the one-click model-side partake. The warnings say
+    // what did not fit, in amber, with the fix.
     if (!m) return '';
     const bits = [];
     if (m.example) bits.push(`<span class="font-mono text-[9.5px] font-bold text-sky-200">${escapeHtml(m.example)}</span>`);
@@ -474,6 +513,12 @@
     if (m.anim) bits.push(`clip <span class="text-zinc-300">${escapeHtml(m.anim)}</span>`);
     if (m.loop) bits.push(`loop`);
     if (!bits.length) return '';
+    const attached = !!(window.__bankHost && m.exampleProjectId
+                      && BANK_STATE.hostPid === m.exampleProjectId);
+    const attachBtn = m.exampleProjectId
+      ? `<button data-bk-attach="${escapeHtml(m.exampleProjectId)}" class="px-2 h-6 rounded-full ${attached ? 'bg-amber-400/85 text-zinc-950' : 'bg-amber-400/15 hover:bg-amber-400/30 border border-amber-400/30 text-amber-200'} font-mono text-[9px] font-bold tactile-btn shrink-0" title="Attach ${escapeHtml(m.example || 'the showcase host')} — the bank's cues land on it; detach from the transport's host picker">
+           ${attached ? 'ATTACHED' : 'ATTACH'}</button>`
+      : '';
     const warns = [];
     if (m.exampleMissing) warns.push(m.exampleHint || `no asset named '${m.example}' exists`);
     if (m.showcaseSocketMissing) warns.push(m.showcaseSocketHint || '');
@@ -485,7 +530,8 @@
           <span class="material-symbols-outlined text-[13px] text-sky-300">theater_comedy</span>
           <span class="font-mono text-[9px] text-zinc-400">SHOWCASE:</span>
           ${bits.join('<span class="text-zinc-600">·</span>')}
-          <span class="font-mono text-[8.5px] text-zinc-500">the transport bar plays this rig</span>
+          ${attachBtn}
+          <span class="font-mono text-[8.5px] text-zinc-500">the bank plays itself${m.example ? ' — attach to land the cues on the rig' : ''}</span>
         </div>
         ${warns.filter(Boolean).map(w => `
           <div class="flex items-center gap-1.5">
@@ -501,8 +547,9 @@
     const pinned = BANK_STATE.pinned.some(x => cueKey(x) === key);
     const accent = c.kind === 'sfx' ? 'sky' : (isGroup ? 'fuchsia' : 'amber');
     const edits = BANK_STATE.sliderEdits[key] || {};
+    const sel = cueKey(c) === BANK_STATE.selected;
     return `
-    <div class="rounded-xl bg-black/40 border border-white/[0.07] flex flex-col" data-bank-cue="${escapeHtml(key)}">
+    <div class="rounded-xl border ${sel ? 'border-amber-400/60 bg-amber-400/[0.07]' : 'bg-black/40 border-white/[0.07]'} flex flex-col cursor-pointer" data-bank-cue="${escapeHtml(key)}" title="${sel ? 'SELECTED — PLAY plays exactly this cue. Click again to hand the pass back.' : 'Click to SELECT this cue — PLAY then plays exactly it.'}">
       <div class="flex items-center gap-2 px-2 py-1.5">
         ${c.kind === 'fx' ? `<canvas data-bk-prev="${escapeHtml(key)}" width="108" height="44" class="rounded-lg bg-black/50 border border-white/[0.06] cursor-pointer shrink-0" title="Click to fire '${escapeHtml(c.name)}' on the stage"></canvas>` : ''}
         <button data-bk-play="${escapeHtml(key)}" class="w-6 h-6 rounded-full bg-${accent}-400/15 hover:bg-${accent}-400/30 border border-${accent}-400/30 text-${accent}-200 flex items-center justify-center tactile-btn shrink-0" title="Play this cue">
@@ -619,6 +666,18 @@
     // first bank's card to the second bank's cue. The same key drives the
     // slider edits map inside bankCuesFromPayload.
     const byKey = Object.fromEntries(cues.map(c => [cueKey(c), c]));
+    // (2026.12.21-4) THE ROW IS THE PICKER. Click a cue card to SELECT
+    // it - PLAY then plays exactly that cue ("the thing that is
+    // selected"); click it again to hand the pass back. The buttons, the
+    // sliders and the fx canvas keep their own clicks.
+    list.querySelectorAll('[data-bank-cue]').forEach(el => {
+      el.addEventListener('click', ev => {
+        if (ev.target.closest('button, input, canvas, select')) return;
+        const key = el.getAttribute('data-bank-cue');
+        BANK_STATE.selected = BANK_STATE.selected === key ? '' : key;
+        populateCuePicker(); paintPlayTitle(); syncCardSelection();
+      });
+    });
     list.querySelectorAll('[data-bk-play]').forEach(b =>
       b.addEventListener('click', () => {
         const c = byKey[b.dataset.bkPlay];
@@ -684,7 +743,13 @@
                     def, parts: [], t: 0 };
       try { _vpEmit(sim, sim.def, 0.016); } catch {}
       _vpPreviews.push(sim);
-      cv.addEventListener('click', () => fireCue(cue, cueAnchor()));
+      cv.addEventListener('click', () => {
+        // (2026.12.21-4) firing a card's canvas ALSO selects it - what
+        // you just saw is what PLAY will play.
+        BANK_STATE.selected = cueKey(cue);
+        populateCuePicker(); paintPlayTitle(); syncCardSelection();
+        fireCue(cue, cueAnchor());
+      });
     });
     if (typeof _vpKick === 'function') { try { _vpKick(); } catch {} }
   }
@@ -753,6 +818,88 @@
     }
   }
 
+  /* ---- (2026.12.21-4) THE EFFECT PICKER + THE HONEST PLAY TITLE -------- */
+  function populateCuePicker() {
+    // One bank holds MANY named cues; this is how the operator (and the
+    // AI) SWITCH BETWEEN THEM - "the ability to switch between the
+    // multiple vfx that is part of a group". "(all N)" = PLAY runs the
+    // bank in order; picking one cue makes PLAY play exactly it.
+    const sel = document.getElementById('bank-tp-cue');
+    if (!sel) return;
+    const cues = bankCues();
+    const opts = [`<option value="">(all ${cues.length} cue${cues.length === 1 ? '' : 's'})</option>`]
+      .concat(cues.map(c =>
+        `<option value="${escapeHtml(cueKey(c))}"${cueKey(c) === BANK_STATE.selected ? ' selected' : ''}>${escapeHtml(c.name)}</option>`));
+    sel.innerHTML = opts.join('');
+    sel.classList.toggle('hidden', !cues.length);
+    if (!sel._wired) {
+      sel._wired = true;
+      sel.addEventListener('change', () => {
+        BANK_STATE.selected = sel.value;
+        paintPlayTitle(); syncCardSelection();
+      });
+    }
+  }
+
+  function hostName() {
+    const p = BANK_STATE.hostPid && state.projects && state.projects[BANK_STATE.hostPid];
+    return (window.__bankHost && p) ? p.name : '';
+  }
+
+  function playIntentText() {
+    // The PLAY button's title is the contract, written before the click.
+    const cues = transportCues();
+    const at = hostName() ? `landing on ${hostName()}` : 'standalone - no model';
+    if (BANK_STATE.selected) {
+      const c = bankCues().find(x => cueKey(x) === BANK_STATE.selected);
+      if (c) return `Play the SELECTED cue '${c.name}' (${(c.seconds || 0).toFixed(2)}s) — ${at}. Click again on the card to hand the pass back.`;
+    }
+    if (BANK_STATE.syncToClip && hostName() && BANK_STATE.anim) {
+      return `SYNC: play clip '${BANK_STATE.anim}' on ${hostName()} and fire this bank's cues at its event frames`;
+    }
+    return `Play THIS BANK — ${cues.length} cue(s) in order, ${at}. Pick one effect in the EFFECT picker to play just it.`;
+  }
+
+  /** (2026.12.21-4) PLAY tells the truth BEFORE the click: what will
+   *  play, where it lands, or why nothing can. */
+  function paintPlayTitle() {
+    const playBtn = document.getElementById('bank-tp-play');
+    if (!playBtn) return;
+    const cues = transportCues();
+    const emptyReason = !bankCues().length
+      ? 'this bank has no cues/effects yet - compile one first'
+      : !cues.length ? 'no cues match the filter pill - pick ALL or this bank' : '';
+    playBtn.disabled = !!emptyReason;
+    playBtn.title = emptyReason || playIntentText();
+    playBtn.classList.toggle('opacity-40', !!emptyReason);
+    playBtn.classList.toggle('pointer-events-none', !!emptyReason);
+  }
+
+  /** (2026.12.21-4) the SYNC TO CLIP chip: it only exists when a host AND
+   *  a clip are picked, and its lit state is the toggle itself. */
+  function paintSyncChip() {
+    const trig = document.getElementById('bank-tp-trigger');
+    if (!trig) return;
+    const usable = !!(window.__bankHost && BANK_STATE.hostPid && BANK_STATE.anim);
+    trig.classList.toggle('hidden', !usable);
+    trig.classList.toggle('text-amber-300', usable && BANK_STATE.syncToClip);
+    trig.classList.toggle('bg-amber-400/15', usable && BANK_STATE.syncToClip);
+    trig.title = 'SYNC TO CLIP — the model-side demonstration: play the host clip and fire this bank\'s cues at its fx=/sfx= event frames. '
+      + (BANK_STATE.syncToClip ? 'ON — PLAY runs the synced demo.' : 'OFF (default) — PLAY plays the bank itself.');
+  }
+
+  /** (2026.12.21-4) the cards wear the selection: the row you clicked is
+   *  the cue PLAY will play, one look across tab + transport. */
+  function syncCardSelection() {
+    const list = document.getElementById('bank-list');
+    if (!list) return;
+    list.querySelectorAll('[data-bank-cue]').forEach(el => {
+      const on = el.getAttribute('data-bank-cue') === BANK_STATE.selected;
+      el.classList.toggle('border-amber-400/60', on);
+      el.classList.toggle('bg-amber-400/[0.07]', on);
+    });
+  }
+
   /* ---- THE TRANSPORT BAR ---------------------------------------------- */
   function renderBankTransport() {
     const cluster = document.getElementById('bank-transport-cluster');
@@ -765,33 +912,38 @@
     wireBankHeader();
     if (!on) { stopDemo(); renderStageStack(); return; }
 
-    // the showcase defaults come from the bank's own directive
-    const m = state.mesh;
-    if (BANK_STATE.hostPid === undefined || BANK_STATE._initedFor !== state.activeProjectId) {
+    // (2026.12.21-4) THE TRANSPORT STARTS STANDALONE. The showcase
+    // directive used to auto-seed host + socket + clip, so PLAY inherited
+    // the host's animation with the cues silently gated to its event
+    // frames - "why is playing just plays the animation of the model and
+    // not the thing that is selected?" Nothing is seeded anymore: the
+    // bank plays ITSELF, the directive's host only LEADS the picker
+    // (badged "· showcase", one click to attach), and SYNC is opt-in.
+    if (BANK_STATE._initedFor !== state.activeProjectId) {
       BANK_STATE._initedFor = state.activeProjectId;
-      BANK_STATE.hostPid = m.exampleProjectId || '';
-      BANK_STATE.attach = m.socket || m.bone || '';
-      BANK_STATE.anim = m.anim || '';
-      BANK_STATE.loop = !!m.loop;
+      BANK_STATE.hostPid = '';
+      BANK_STATE.attach = '';
+      BANK_STATE.anim = '';
+      BANK_STATE.syncToClip = false;
+      BANK_STATE.selected = '';
+      BANK_STATE.loop = false;
+      window.__bankHost = null;
+    }
+    // a selected cue that left with a filter or asset switch must not
+    // survive as a dead selection
+    if (BANK_STATE.selected
+        && !bankCues().some(c => cueKey(c) === BANK_STATE.selected)) {
+      BANK_STATE.selected = '';
     }
     populateHostPicker();
+    populateCuePicker();
+    paintSyncChip();
     renderStageStack();
     applyBankStageLook(true);
-    // (2026.12.20-8) THE PLAY BUTTON TELLS THE TRUTH BEFORE the click:
-    // NOTHING TO PLAY used to be a toast AFTER a dead click on an empty
-    // or filtered-out bank. An empty bank now DISABLES the button and
-    // says so on it - the same honesty the card list always had.
-    const playBtn = document.getElementById('bank-tp-play');
-    if (playBtn) {
-      const cues = transportCues();
-      const emptyReason = !bankCues().length
-        ? 'this bank has no cues/effects yet - compile one first'
-        : !cues.length ? 'no cues match the filter pill - pick ALL or this bank' : '';
-      playBtn.disabled = !!emptyReason;
-      playBtn.title = emptyReason || 'Play the open bank (its own cues, on its host when one is loaded)';
-      playBtn.classList.toggle('opacity-40', !!emptyReason);
-      playBtn.classList.toggle('pointer-events-none', !!emptyReason);
-    }
+    // (2026.12.20-8) THE PLAY BUTTON TELLS THE TRUTH BEFORE the click -
+    // and since 2026.12.21-4 it says the exact INTENT: what plays, where
+    // it lands, or why nothing can.
+    paintPlayTitle();
   }
 
   function populateHostPicker() {
@@ -818,8 +970,10 @@
       hostSel.addEventListener('change', async () => {
         BANK_STATE.hostPid = hostSel.value;
         BANK_STATE.attach = ''; BANK_STATE.anim = '';
+        BANK_STATE.syncToClip = false;
         await loadHostManually();
         populateAttachPicker(); populateAnimPicker();
+        paintSyncChip(); paintPlayTitle();
       });
     }
     populateAttachPicker();
@@ -827,13 +981,28 @@
   }
 
   async function loadHostManually() {
-    // A host picked by hand (not the bank's own showcase) is loaded as the
-    // stage display for this bank, exactly like the directive would.
+    // A host picked by hand is an ANCHOR for the bank's cues, never the
+    // thing that plays: the bank still plays its own cues, they just
+    // land on the picked rig. (2026.12.21-4) "NO HOST" NOW UPDATES -
+    // selecting it used to null the anchor and leave the previous model
+    // standing on the stage; the stage now rebuilds to the bank's own
+    // stand-in and the badge says so.
     const pid = BANK_STATE.hostPid;
     const p = pid && state.projects[pid];
-    if (!p) { window.__bankHost = null; return; }
+    if (!p) {
+      window.__bankHost = null;
+      BANK_STATE.attach = ''; BANK_STATE.anim = ''; BANK_STATE.syncToClip = false;
+      if (typeof window.__bankShowStandalone === 'function') {
+        try { window.__bankShowStandalone(); } catch {}
+      }
+      return;
+    }
     const c = headCommitOf(p);
-    if (!c) { window.__bankHost = null; return; }
+    if (!c) {
+      window.__bankHost = null;
+      toast('NO HOST LOADED', `${p.name} has no compiled head — the bank stays standalone.`, 'warn');
+      return;
+    }
     try {
       busyOn('LOADING THE HOST…', p.name);
       const ex = await apiCall(`/api/mesh/${encodeURIComponent(pid)}/${encodeURIComponent(c.id)}`);
@@ -849,6 +1018,14 @@
           if (ex.fx && !state.mesh.fx) state.mesh.fx = ex.fx;
           if (ex.sfx && !state.mesh.sfx) state.mesh.sfx = ex.sfx;
         }
+        // (2026.12.21-4) the badge follows the ATTACHED state - which
+        // model is on the stage and why - the same chip the stage build
+        // paints for its own displays.
+        if (typeof window.__paintBankStageBadge === 'function') {
+          try { window.__paintBankStageBadge(state.mesh, ex, p.name); } catch {}
+        }
+      } else {
+        toast('HOST DID NOT LOAD', `${p.name} has no renderable mesh — the bank stays standalone.`, 'warn');
       }
     } catch {} finally { busyOff(); }
   }
@@ -867,7 +1044,7 @@
     sel.classList.toggle('hidden', !(host && (Object.keys(sockets).length || bones.length)));
     if (!sel._wired) {
       sel._wired = true;
-      sel.addEventListener('change', () => { BANK_STATE.attach = sel.value; });
+      sel.addEventListener('change', () => { BANK_STATE.attach = sel.value; paintPlayTitle(); });
     }
   }
 
@@ -881,7 +1058,14 @@
     sel.classList.toggle('hidden', !(host && clips.length));
     if (!sel._wired) {
       sel._wired = true;
-      sel.addEventListener('change', () => { BANK_STATE.anim = sel.value; });
+      // (2026.12.21-4) picking a clip MEANS the synced demo: it is the
+      // clip's event frames that fire the cues, so the choice itself
+      // switches SYNC on (and "(no clip)" switches it back off).
+      sel.addEventListener('change', () => {
+        BANK_STATE.anim = sel.value;
+        BANK_STATE.syncToClip = !!sel.value && !!window.__bankHost;
+        paintSyncChip(); paintPlayTitle();
+      });
     }
   }
 
@@ -928,23 +1112,26 @@
     if (trig && !trig._wired) {
       trig._wired = true;
       trig.addEventListener('click', () => {
-        BANK_STATE.triggerOnEvent = !BANK_STATE.triggerOnEvent;
-        trig.classList.toggle('text-amber-300', BANK_STATE.triggerOnEvent);
-        trig.classList.toggle('bg-amber-400/15', BANK_STATE.triggerOnEvent);
+        if (!window.__bankHost || !BANK_STATE.hostPid || !BANK_STATE.anim) {
+          toast('SYNC NEEDS A HOST + CLIP',
+            'Pick a host model and a clip in the transport first — SYNC fires the cues at that clip\'s event frames.', 'warn');
+          return;
+        }
+        BANK_STATE.syncToClip = !BANK_STATE.syncToClip;
+        paintSyncChip(); paintPlayTitle();
       });
-      trig.classList.add('text-amber-300', 'bg-amber-400/15');
     }
   }
 
-  /* ---- the modelless demo (2026.12.18-2) ------------------------------ */
-  function startModellessDemo() {
-    // PLAY without a host rig: the cue list runs on the transport's own
-    // clock - each cue at its scheduled beat, LOOP repeats the schedule,
-    // the speed slider paces it - through the same fireCue/cueAnchor
-    // door the cards use. This is the SFX/VFX "runs individually" floor.
-    // (2026.12.19-2) transportCues(): the OPEN bank under the current
-    // pill, exactly the old rule - never the sibling banks' cues.
-    const cues = transportCues();
+  /* ---- (2026.12.21-4) THE BANK PASS (was: the "modelless demo") ---------
+   * PLAY's default. The OPEN bank's cues run on the transport's own clock
+   * - each cue at its scheduled beat, LOOP repeats the schedule, the
+   * speed slider paces it - through the same fireCue/cueAnchor door the
+   * cards use. No model required, none auto-attached; a picked host is
+   * just where the cues land. (2026.12.19-2) transportCues(): the OPEN
+   * bank under the current pill - never the sibling banks' cues. */
+  function startModellessDemo(only) {
+    const cues = (only && only.length) ? only : transportCues();
     if (!cues.length) {
       toast('NOTHING TO PLAY', 'This bank has no cues yet.', 'warn');
       return;
@@ -980,24 +1167,58 @@
     };
     BANK_STATE.demoRaf = requestAnimationFrame(tick);
     toast('BANK PLAYING',
-      `${cues.length} cue(s) · ${total.toFixed(1)}s · no host needed${BANK_STATE.loop ? ' · looping' : ''}`, 'ok');
+      `${cues.length} cue(s) · ${total.toFixed(1)}s · ${hostName() ? 'landing on ' + hostName() : 'standalone - no model'}${BANK_STATE.loop ? ' · looping' : ''}`, 'ok');
   }
 
   function startDemo() {
+    // (2026.12.21-4) PLAY PLAYS THE BANK - "it should play the thing that
+    // is SELECTED". Three honest routes, in precedence order:
+    //   1. a SELECTED cue (the EFFECT picker / a clicked card) plays
+    //      exactly that cue - loop and speed honoured;
+    //   2. SYNC TO CLIP (explicit, off by default, host + clip picked)
+    //      runs the MODEL-side demonstration - the clip poses the host
+    //      and the cues fire at its event frames;
+    //   3. otherwise the BANK PLAYS ITSELF: every open-bank cue in order.
+    // A host is an ANCHOR the cues land on, never a hijack of PLAY.
     const host = window.__bankHost;
-    if (!host || !BANK_STATE.anim) {
-      // (2026.12.18-2) A BANK RUNS BY ITSELF. This guard used to refuse
-      // playback outright - "it requires a model to do the sound effect,
-      // it is intolerable" - so an un-hosted bank could not be played
-      // from the transport at all. The fallback plays the cue list on
-      // the transport's own clock (loop and speed honoured), through the
-      // same fireCue/cueAnchor path the cards use. A showcase host stays
-      // the richer demo; it is no longer the entry fee.
-      startModellessDemo();
+    if (BANK_STATE.selected) {
+      const c = bankCues().find(x => cueKey(x) === BANK_STATE.selected);
+      if (c) { startModellessDemo([c]); return; }
+      BANK_STATE.selected = '';        // it left with a filter/asset switch
+      populateCuePicker(); syncCardSelection();
+    }
+    if (BANK_STATE.syncToClip && host && BANK_STATE.anim) {
+      startSyncedDemo();
       return;
     }
+    startModellessDemo();
+  }
+
+  /* ---- (2026.12.21-4) THE SYNCED DEMO -----------------------------------
+   * The MODEL-side demonstration: the host's clip plays on the transport
+   * clock and the bank's cues fire at the clip's fx=/sfx= event frames.
+   * OPT-IN (SYNC TO CLIP) and HONEST: a clip whose events wire NONE of
+   * this bank's cues is refused up front - it used to play the model's
+   * animation to the end with nothing firing, the exact "it just plays
+   * the animation of the model and not the thing that is selected". */
+  function startSyncedDemo() {
+    const host = window.__bankHost;
     const clip = (host.payload.animations || {})[BANK_STATE.anim];
     if (!clip) { startModellessDemo(); return; }
+    const cues = bankCues();
+    const cueByName = Object.fromEntries(cues.map(c => [c.name, c]));
+    const wired = new Set();
+    for (const ev of (clip.events || [])) {
+      const fxName = (ev.params && ev.params.fx) || (ev.type === 'fx' ? ev.name : '');
+      const sfxName = (ev.params && ev.params.sfx) || (ev.type === 'sfx' ? ev.name : '');
+      if (fxName && cueByName[fxName]) wired.add(fxName);
+      if (sfxName && cueByName[sfxName]) wired.add(sfxName);
+    }
+    if (!wired.size) {
+      toast('SYNC HAS NOTHING TO FIRE',
+        `clip '${BANK_STATE.anim}' has no fx=/sfx= event naming any of this bank's ${cues.length} cue(s) — pick a clip that fires them, or turn SYNC off and PLAY plays the cues.`, 'warn');
+      return;
+    }
     BANK_STATE.playing = true;
     BANK_STATE.demoT = 0;
     BANK_STATE.firedEvents = {};
@@ -1007,8 +1228,6 @@
     (clip.keys || []).forEach(k => { (byBone[k.bone] = byBone[k.bone] || []).push(k); });
     Object.values(byBone).forEach(ks => ks.sort((a, b) => a.t - b.t));
     const D2R = Math.PI / 180;
-    const cues = bankCues();
-    const cueByName = Object.fromEntries(cues.map(c => [c.name, c]));
 
     const tick = (ts) => {
       if (!BANK_STATE.playing) return;
@@ -1023,7 +1242,7 @@
           // at the clip's duration never fired - the demo looped forever
           // eating its own finale. Fire what the pass is still owed,
           // THEN wrap.
-          if (BANK_STATE.triggerOnEvent) fireDemoEvents(dur);
+          fireDemoEvents(dur);
           BANK_STATE.demoT = 0; BANK_STATE.firedEvents = {};
         }
         else { stopDemo(); poseClip(); return; }
@@ -1047,8 +1266,9 @@
                            sub.userData.basePos.y + pos[1],
                            sub.userData.basePos.z + pos[2]);
       });
-      // fire the events this bank owns as the clip crosses them
-      if (BANK_STATE.triggerOnEvent) fireDemoEvents(at);
+      // fire the events this bank owns as the clip crosses them - the
+      // whole point of SYNC, no second toggle inside the mode
+      fireDemoEvents(at);
       BANK_STATE.demoRaf = requestAnimationFrame(tick);
     };
     // (2026.12.18-2) the crossing test, factored out so the loop wrap can
@@ -1069,8 +1289,8 @@
     const poseClip = () => {};    // rest pose restore is the next asset's job
     BANK_STATE.demoLastTs = 0;
     BANK_STATE.demoRaf = requestAnimationFrame(tick);
-    toast('SHOWCASE PLAYING',
-      `${BANK_STATE.anim} on the host rig · ${BANK_STATE.speed}x${BANK_STATE.loop ? ' · looping' : ''}`, 'ok');
+    toast('SYNC PLAYING',
+      `${BANK_STATE.anim} on the host rig · ${wired.size}/${cues.length} cue(s) wired to its events · ${BANK_STATE.speed}x${BANK_STATE.loop ? ' · looping' : ''}`, 'ok');
   }
 
   /* ---- the dark stage look for VFX ------------------------------------ */

@@ -154,6 +154,23 @@
           <p class="font-mono text-[9.5px] text-zinc-500 mt-1" id="animate-paste-hint"></p>
         </div>
 
+        <!-- (2026.12.21-3) THE SEQUENCES PANEL — “WHERE'S THAT FEATURE?”
+             The AI-authored named chains live HERE TOO, not only on the
+             stage-bar chip and the SETUP card: this is the animation
+             panel, so the sequences this rig owns are listed with their
+             steps (clip · speed · wait · hold · fx · sfx), PLAY and
+             EDIT per row, and the ask/paste doors that author more. -->
+        <div class="rounded-xl border border-violet-400/25 bg-violet-400/[0.04] overflow-hidden">
+          <div class="flex items-center gap-2 px-3 py-2 flex-wrap">
+            <span class="material-symbols-outlined text-[14px] text-violet-300">queue_play_next</span>
+            <span class="font-mono text-[10px] font-bold text-violet-200 uppercase tracking-wide">Animation sequences — the display presets</span>
+            <span class="font-mono text-[9px] text-zinc-500 flex-1 truncate">named chains of this rig's clips — each step has its own speed, wait, hold, effect and sound</span>
+            <button class="px-2 py-0.5 rounded-lg bg-violet-400/15 hover:bg-violet-400/30 border border-violet-400/30 font-mono text-[9.5px] font-bold text-violet-100 tactile-btn" id="an-seq-ask" title="Copy the strata.animcombo.v1 ask over this rig's REAL clips — your AI authors whole sequences with speeds, waits, holds, fx and sfx; paste its reply back">COPY THE ASK</button>
+            <button class="px-2 py-0.5 rounded-lg bg-white/[0.06] hover:bg-white/[0.14] border border-white/10 font-mono text-[9.5px] font-semibold text-zinc-200 tactile-btn" id="an-seq-paste" title="Paste the AI's strata.animcombo.v1 reply — validated against this rig's real clips first, a missing clip is refused and named">PASTE THE REPLY</button>
+          </div>
+          <div class="px-3 pb-3 flex flex-col gap-1.5" id="an-seq-rows"></div>
+        </div>
+
         <!-- Coverage: who is missing what, judged against the lock -->
         <div class="hidden rounded-xl border border-white/[0.09] bg-black/40 p-3 flex flex-col gap-2" id="an-coverage">
           <div class="flex items-center gap-2">
@@ -181,6 +198,57 @@
       body.querySelector('#an-lock-save').addEventListener('click', saveLock);
       body.querySelector('#an-lock-clear').addEventListener('click', clearLock);
       body.querySelector('#an-coverage-refresh').addEventListener('click', refreshCoverage);
+
+      /* (2026.12.21-3) THE SEQUENCES PANEL's rows + doors. The data and
+       * the real players live in 111-anim-combos.js; this paints them
+       * into the animation panel so the sequences are viewable from the
+       * model panel itself. */
+      window.__seqRowsPaint = function seqRowsPaint() {
+        const host = body.querySelector('#an-seq-rows');
+        if (!host) return;
+        const p = getActiveProject();
+        const combos = state.animCombos || [];
+        const clipCount = comboClipNames().length;
+        const sub = body.querySelector('#an-seq-sub');
+        if (sub) sub.textContent = combos.length
+          ? `${combos.length} sequence(s) · ${clipCount} clip(s) on ${p ? p.name : 'this rig'}`
+          : clipCount
+            ? `${clipCount} clip(s) to chain — none composed yet; COPY THE ASK and your AI authors whole sets`
+            : 'animate the rig first — sequences chain clips it already has';
+        if (!combos.length) {
+          host.innerHTML = `<div class="px-2.5 py-2 rounded-xl border border-dashed border-violet-400/20 font-mono text-[9.5px] text-zinc-500 leading-relaxed">No sequences yet. Ask the AI: COPY THE ASK above teaches the strata.animcombo.v1 grammar over this rig's real clips — it authors named chains (jump → fall → land) with per-step speed (1x, 0.55x…), waits, holds, fx and sfx. They also play from the stage-bar SEQUENCES chip, edit from the SETUP card, and the plan op {"op":"sequence"} authors them inside an automation round.</div>`;
+          return;
+        }
+        host.innerHTML = combos.map(c => `
+          <div class="px-2.5 py-2 rounded-xl border border-white/[0.08] bg-black/30 flex items-start gap-2 min-w-0">
+            <span class="material-symbols-outlined text-[13px] text-violet-300/90 shrink-0 mt-0.5">queue_play_next</span>
+            <div class="flex flex-col gap-0.5 min-w-0 flex-1">
+              <div class="font-mono text-[10.5px] text-zinc-100 font-semibold truncate">${escapeHtml(c.label || c.name)}${c.loop ? ' <span class="text-violet-300/80 text-[9px]">↻ loops</span>' : ''}</div>
+              <div class="font-mono text-[9px] text-zinc-500 leading-snug">${escapeHtml((c.steps || []).map(s => `${s.clip}${+s.speed !== 1 ? ` @${s.speed}x` : ''}${s.wait ? ` wait${s.wait}s` : ''}${s.hold ? ` hold${s.hold}s` : ''}`).join(' → '))}</div>
+              ${((c.steps || []).filter(s => s.vfx || s.sfx).length) ? `<div class="font-mono text-[8.5px] text-amber-300/70 truncate">fx/sfx on: ${escapeHtml((c.steps || []).filter(s => s.vfx || s.sfx).map(s => s.clip).join(', '))}</div>` : ''}
+            </div>
+            <button class="px-2 py-0.5 rounded-full bg-violet-400/15 hover:bg-violet-400/30 border border-violet-400/35 font-mono text-[9px] font-bold text-violet-200 tactile-btn shrink-0" data-seq-play="${escapeHtml(c.name)}">PLAY</button>
+            <button class="w-6 h-6 rounded-md bg-white/[0.06] hover:bg-white/[0.15] border border-white/[0.1] flex items-center justify-center text-zinc-300 tactile-btn shrink-0" data-seq-edit="${escapeHtml(c.name)}" title="Edit this sequence — steps, speeds, waits, holds, fx, sfx"><span class="material-symbols-outlined text-[12px]">edit</span></button>
+          </div>`).join('')
+          + `<div class="font-mono text-[8.5px] text-zinc-600 leading-snug">They also play from the stage-bar SEQUENCES chip · edit from the SETUP card · author inside an automation round with {"op":"sequence"} · the live whole-sequence speed tunes from the chip menu.</div>`;
+        host.querySelectorAll('[data-seq-play]').forEach(b =>
+          b.addEventListener('click', () => {
+            if (typeof comboStart === 'function' && comboStart(b.dataset.seqPlay)) {
+              toast('SEQUENCE RUNNING', `${b.dataset.seqPlay} — the stage plays the steps in order.`, 'ok');
+            }
+          }));
+        host.querySelectorAll('[data-seq-edit]').forEach(b =>
+          b.addEventListener('click', () => {
+            if (typeof openComboEditor === 'function') openComboEditor(b.dataset.seqEdit);
+          }));
+      };
+      body.querySelector('#an-seq-ask').addEventListener('click', () => {
+        if (typeof copyComboAsk === 'function') copyComboAsk();
+      });
+      body.querySelector('#an-seq-paste').addEventListener('click', () => {
+        if (typeof pasteComboReply === 'function') pasteComboReply();
+      });
+
       renderChips();
       return body;
     }
@@ -487,6 +555,10 @@
       await loadLock(batchPick.folder ? `dir:${batchPick.folder}` : '');
       setMode(p ? 'single' : 'batch');
       modal.classList.remove('hidden'); modal.classList.add('flex');
+      // (2026.12.21-3) the sequences panel reads the rig's live presets
+      if (typeof loadCombos === 'function') {
+        loadCombos().catch(() => {});
+      } else if (window.__seqRowsPaint) { try { window.__seqRowsPaint(); } catch {} }
     }
 
     document.getElementById('open-animate-btn').addEventListener('click', open);

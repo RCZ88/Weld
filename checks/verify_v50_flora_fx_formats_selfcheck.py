@@ -20,7 +20,7 @@ The operator's four asks, verbatim in intent:
      TGA/BMP on textures, wired through every door.
   4. "WHY HAVE YOU NOT UPDATED THE SELF CHECK FOLDER" - the bundle is
      byte-copied from the live tree by a build tool with a drift gate,
-     dbcheck speaks the 45-op registry and the AI-EYES self-check.
+     dbcheck speaks the 49-op registry and the AI-EYES self-check.
 
 Offline suite: compilers + storage against a scratch seeded workspace,
 the bundle exercised from a scratch COPY of selfcheck/, node --check on
@@ -343,8 +343,8 @@ check("the drift gate passes on THIS build",
       gate.returncode == 0 and "IN SYNC" in gate.stdout, gate.stdout[-200:] + gate.stderr[-200:])
 
 reg = json.loads((ROOT / "selfcheck/ops_registry.json").read_text(encoding="utf-8"))
-check("ops_registry.json carries the live 45-op registry",
-      len(reg["ops"]) == 45 and reg["format"] == "strata.plan.v2",
+check("ops_registry.json carries the live 49-op registry",
+      len(reg["ops"]) == 49 and reg["format"] == "strata.plan.v2",
       f"{len(reg['ops'])} ops")
 check("the registry's export op lists the new formats",
       "ply" in reg["ops"]["export"]["fields"])
@@ -389,8 +389,8 @@ check("dbcheck --selfcheck --json answers the v1 format for tool-call readers",
       and (jrep.get("targets") or [{}])[0].get("kind") == "vfx",
       r1j.stdout[-160:])
 r2 = run_dbcheck(["plan.json", "--runbook"], SC / "selfcheck")
-check("the plan check rejects the unknown op and names the 45-op registry",
-      r2.returncode == 1 and "45 ops" in r2.stdout and "frobnicate" in r2.stdout,
+check("the plan check rejects the unknown op and names the 49-op registry",
+      r2.returncode == 1 and "49 ops" in r2.stdout and "frobnicate" in r2.stdout,
       r2.stdout[-200:])
 check("the plan check accepts the new ops (selfcheck, vfx_policy scope, ply/usdz export)",
       "vfx_policy default at folder level" in r2.stdout
@@ -402,8 +402,8 @@ check("dbcheck still ends READY on the operator's own tree (exit 0, real sheet)"
       and (SC / "selfcheck/sheet.png").exists(),
       r3.stdout[-200:])
 readme = (ROOT / "selfcheck/README-FOR-THE-AI.md").read_text(encoding="utf-8")
-check("the README teaches the current truth (45 ops, 12 scope keys, AI EYES)",
-      "45 ops" in readme and "twelve real" in readme
+check("the README teaches the current truth (49 ops, 12 scope keys, AI EYES)",
+      "49 ops" in readme and "twelve real" in readme
       and "--selfcheck" in readme and "opacity" in readme
       and "ply/dae/usdz" in readme)
 
@@ -427,8 +427,11 @@ check("the step rows carry state tones (emerald ran / red failed edges)",
       "stepRowTone" in runner and "border-red-400/30" in runner)
 check("the rail rows gained the state accent bar + log-sized type",
       "self-stretch" in runner and "text-[10.5px] font-semibold" in runner)
+# (2026.12.21-3) the row anatomy moved the py-2.5 onto the clickable
+# header (the row gained an expandable body); the padding still breathes.
 check("the rows breathe (roomier padding, column gap)",
-      "px-3.5 py-2.5 rounded-xl border flex flex-col gap-1.5" in runner)
+      "px-3.5 rounded-xl border flex flex-col gap-1.5" in runner
+      and "cursor-pointer py-2.5" in runner)
 
 sheet = subprocess.run([sys.executable, "tools/patch_tailwind_fallback.py", "--check"],
                        cwd=str(ROOT), capture_output=True, text=True)
@@ -450,10 +453,11 @@ py = subprocess.run([sys.executable, "-m", "py_compile"] +
 check("py_compile on every touched module", py.returncode == 0, py.stderr[:200])
 
 idx = (ROOT / "ui/index.html").read_text(encoding="utf-8")
-check("BUILD stamped 2026.12.21-1 everywhere",
-      "window.DB_BUILD = '2026.12.21-1'" in idx
+# (2026.12.21-3) the stamp parity check follows the current build
+check("BUILD stamped 2026.12.21-5 everywhere",
+      "window.DB_BUILD = '2026.12.21-5'" in idx
       and (ROOT / "studio/http_api.py").read_text(encoding="utf-8")
-      .count('BUILD_ID = "2026.12.21-1"') == 1)
+      .count('BUILD_ID = "2026.12.21-5"') == 1)
 
 # ------------------------------------------------------- the verdict
 print(f"\n{'=' * 64}\nVERIFY V50: {PASS} passed, {FAIL} failed")

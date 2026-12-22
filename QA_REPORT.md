@@ -3,6 +3,169 @@
 Date: 2026-12-4 · Everything below was produced by running the code in this
 bundle; no claim is based on a compile alone.
 
+## 0z3. QA log — 2026.12.21-4 (the playback round)
+
+| suite | command | result |
+|---|---|---|
+| this build's verifier | `python3 checks/verify_v53_bank_playback.py` | **41 passed, 0 failed** |
+| previous rounds' verifiers | `python3 checks/verify_v50_flora_fx_formats_selfcheck.py` | **93 passed, 0 failed** |
+| | `python3 checks/verify_v51_load_honesty.py` | **47 passed, 0 failed** |
+| | `python3 checks/verify_v52_copy_neutral_packer.py` | **49 passed, 0 failed** |
+| | `python3 checks/verify_v49_ai_eyes_perf.py 8790` (live server) | **73 passed, 0 failed** |
+| full regression battery | `python3 checks/verify_all.py 8790` (live server) | **50 passed, 0 failed** |
+| prompt ops | `python3 checks/verify_prompt_ops.py` | **ALL OPS TESTS PASSED** |
+| the shared ledger gate | `python3 checks/verify_v43_shared_ledger.py` | **PASS** (the -3 evidence folder, shipped without its index entry, is indexed with this round) |
+| the self-check bundle gate | `python3 tools/build_selfcheck_bundle.py --check` | **IN SYNC** (client-only round — no compiler changed) |
+| offline stylesheet gate | `python3 tools/patch_tailwind_fallback.py --check` | **OK (291 utilities regenerated)** |
+| js syntax sweep | `node --check` on the 2 touched client files (102, 05) | OK |
+| the live door | the probe banks through `/api/intake` + `/api/mesh` | **filed PASS; cues/effects served; the showcase directive rides the payload while the stage stays standalone** |
+
+The five operator complaints, verified by DRIVING THE REAL MODULE (the
+harness loads the actual 102-bank-tab.js into a DOM-stubbed context and
+clicks its own buttons):
+
+- **"WHY IS IT NOT PLAYING / IT JUST PLAYS THE MODEL'S ANIMATION"** —
+  a bank whose showcase directive names a host AND a clip opens with
+  `__bankHost === null` (the auto-seed is gone, asserted); PLAY then
+  fires BOTH of the bank's own cues with no model involved, ends itself
+  back at the play icon, and the toast says "BANK PLAYING ·
+  standalone - no model". Over the live door: `example=press` with no
+  such model answers `exampleMissing: true` with the hint "the stage
+  shows the bank's own display instead" — and nothing hijacks PLAY.
+- **"THE THING THAT IS SELECTED"** — select `cue_2` in the EFFECT
+  picker, click PLAY, and exactly one fire happens (cue_2, nothing
+  else); the PLAY tooltip states the contract before the click
+  ("Play the SELECTED cue 'cue_2'").
+- **"SWITCH BETWEEN THE MULTIPLE VFX / DEFAULT SEPARATED"** — the
+  picker lists "(all 2 cues)" plus every cue by name; the cue cards
+  wear the selection ring; one bank carrying many named cues stays a
+  library (the export already ships one file per effect) and now has
+  the switch.
+- **"WHEN I SELECT NO MODEL IT SHOULD UPDATE"** — after attaching a
+  host, picking "(no host)" runs the standalone rebuild door and the
+  host is gone (`__bankHost === null`, calls ≥ 1, asserted).
+- **"THE VFX FOR THE ANIMATION, NOT PART OF THE VFX INFRASTRUCTURE"** —
+  SYNC with a clip whose events name NONE of the cues is REFUSED
+  (toast "SYNC HAS NOTHING TO FIRE", the icon never moves); a wired
+  clip plays the cue at its event frame ("SYNC PLAYING · 1/2 cue(s)
+  wired"); and the model side keeps its binding — a sequence step's
+  fx/sfx now anchor on the rig's own centre instead of the bare
+  stage-centre fallback.
+
+## 0z2. QA log — 2026.12.21-3 (the copyable-errors / neutral-packer / stage-and-step round)
+
+| suite | command | result |
+|---|---|---|
+| this build's verifier | `python3 checks/verify_v52_copy_neutral_packer.py` | **49 passed, 0 failed** |
+| previous rounds' verifiers | `python3 checks/verify_v50_flora_fx_formats_selfcheck.py` | **93 passed, 0 failed** |
+| | `python3 checks/verify_v51_load_honesty.py` | **47 passed, 0 failed** |
+| | `python3 checks/verify_v49_ai_eyes_perf.py 8790` (live server) | **73 passed, 0 failed** |
+| full regression battery | `python3 checks/verify_all.py 8790` (live server) | **48 passed, 0 failed** |
+| prompt ops | `python3 checks/verify_prompt_ops.py` | **ALL OPS TESTS PASSED** |
+| the self-check bundle gate | `python3 tools/build_selfcheck_bundle.py --check` | **IN SYNC** |
+| offline stylesheet gate | `python3 tools/patch_tailwind_fallback.py --check` | **OK (290 utilities regenerated)** |
+| js syntax sweep | `node --check` on all 11 touched client files | OK |
+| py compile sweep | `py_compile` on every touched module | OK |
+| live browser boot | agent-browser on a fresh 8790 workspace | **0 console errors** |
+
+The four operator asks, verified by MEASUREMENT:
+
+- **COPYABLE ERRORS** ("im unable to copy those errors"): the
+  strata.fixpack.v1 format is real and parseable - node-evaluated
+  against the live compiler's own report, the package carries the row,
+  the REAL source line, the FIX hint and a fenced JSON block that
+  parses back. Client and server parsers agree ROW FOR ROW on the real
+  report (4 errors -> 4 rows on both sides, deduped past the ERRORS +
+  SYNTAX duplication). Over the live `/api/intake` door, a failing
+  document answers `errorRows: [{sev: ERROR, line: 3, message: 'box
+  needs from= and to= corners', fix: 'box from=...'}]` - and the
+  receipt's COPY ERRORS / COPY ALL FAILURES buttons copy them as one
+  paste. In a real browser: the REPORT tab on the failing
+  `probe_bad_l` reads "v1 — FAIL · 2 errors" with the COPY AS A FIX
+  PACKAGE button present (DOM-probed, screenshot in evidence).
+- **THE NEUTRAL PACKER**: an untouched packer builds a prompt with NO
+  workspace state (asserted); with refer + folder picked, the live
+  `/api/manuals/build` answers sections `[briefing, model, refer,
+  note]` with the real asset named in the WHAT TO REFER TO block
+  (DOM-probed in-page: `hasReferBlock: true, referNamesAsset: true`);
+  a referent that matches nothing is named in the block; the
+  folder-scope block lists the folder's real assets; saved selections
+  keep the whole customized state.
+- **STAGES AND STEPS WITH DATES + SHOW IT DIRECTLY**: applied end to
+  end on a real storage - every executed row carries `ts`, the
+  compile row carries its change list (`changes[0].name == the
+  compiled rig`), the SEQUENCE step lands the preset on the rig with
+  its authored `speed 0.55` + `hold 0.1` intact and its change card
+  carries the clips + the `burst` sequence; the ask's `show` names
+  ride the row; a sequence naming a clip the rig lacks is refused WITH
+  the missing name. The runner draws the stage header (title /
+  details / steps / RAN date), the numbered expandable step rows, the
+  change cards, the ask pages' BUILT SO FAR strip and the final
+  change report (gated statically + node; the server half measured).
+- **THE SEQUENCES DOOR + THE REFINED DOCK**: the ANIMATE modal's
+  sequences panel paints the rig's presets (all door functions
+  present in-page, `__seqRowsPaint` live), the tracks line carries
+  the running sequence's plan as segments, and the FX / SFX / MUTE /
+  audio buttons ride one pill.
+
+Screenshots and door-measured numbers:
+`download/round_2026_12_21_3_copy_neutral_packer/evidence/`.
+
+## 0y. QA log — 2026.12.21-2 (the load-honesty round)
+
+| suite | command | result |
+|---|---|---|
+| this build's verifier | `python3 checks/verify_v51_load_honesty.py` | **47 passed, 0 failed** |
+| previous round's verifier | `python3 checks/verify_v50_flora_fx_formats_selfcheck.py` | **93 passed, 0 failed** |
+| full regression battery | `python3 checks/verify_all.py 8790` (live server) | **46 passed, 0 failed** |
+| the self-check bundle gate | `python3 tools/build_selfcheck_bundle.py --check` | **IN SYNC** (both compilers changed, re-copied) |
+| offline stylesheet gate | `python3 tools/patch_tailwind_fallback.py --check` | **OK (282 utilities appended)** |
+| js syntax sweep | `node --check` on 05-stage-core / 15-render / 99-error-center | OK |
+| py compile sweep | `py_compile` on exports.py / designbridge.py / structurebridge.py / http_api.py | OK |
+| ledger checker (post-zip) | `python3 ledger/checker.py` | **PASS** (zip-always holds 2026.12.21-2) |
+
+The operator's ask, verified by MEASUREMENT on a live 8790 server with the
+pasted evidence assets filed through the real `/api/intake`:
+
+- **FAILING ASSETS LOAD**: the operator's real `strata_signature_fx` (34
+  authored effects, one over-budget row) answers `/api/mesh` as
+  `ok:true, partial:true` with all 34 effects and the exact error
+  (`lp_gloom_strip` peak 37 > budget 36) in `compileErrors`; its bank-icon
+  thumbnail renders (3,102 B PNG) where it was 0 bytes before.
+- **A ONE-REFERENCE MODEL RENDERS + SAYS WHY**: `broken_ref` (one unknown
+  `fx=` in an event) answers `ok:true, partial:true, positions:108` and
+  the live stage chip reads **"PARTIAL RENDER - 1 ERROR · broken_ref —
+  event 'impact' references unknown fx 'no_such_spark' (line 6)"** (DOM-
+  probed, screenshot in evidence).
+- **NOTHING-BUILT IS NAMED, NOT BLANK**: `empty_one` (a bone, zero boxes)
+  is now a compile ERROR; the live chip reads **"NOT RENDERED · empty_one
+  — nothing was built - the model has bones but nothing to draw - no box
+  and no shaped primitive was ever placed (line 2)"** — the compiler gate
+  from this round, word for word. Its card stays honestly faceless.
+- **GEOMETRY VERDICTS RIDE THE PAYLOAD**: `float_probe` (a floating block
+  wall) shows its 306 cells AND the chip names **"floating component 1 of
+  1: 18 cell(s) ... from line 4"** — the `GEOMETRY` channel rows.
+- **THE CARD STOPS LYING**: the failing cards carry real
+  `/api/thumb/...` images (DOM-verified on all four fixtures) and the
+  `1 ERROR` red chip replaces the old "READY"; the grid card shows the
+  ERRORS chip beside its version count (static gate).
+- **AUTOMATION PARITY**: the same two models filed by a `strata.plan.v2`
+  (create + compile) through `plan_runbook` answer byte-identical status,
+  the same partial mesh payload and the same thumbnail treatment as the
+  pasted ones (asserted in verify_v51 section C on the same workspace).
+- **THE ERROR CENTER SHOWS FRESH ROWS**: `report()` now classifies
+  `kind` at insert - the drawer's MODEL tab held 9 rows live where it
+  showed 0 for the same reports before (the badge counted 15, the drawer
+  counted none).
+- **THE REFERENCE DOCS COMPILE**: ROADMAP's ruin (8 syntax errors for an
+  AI following it), STUDIO_README's ruin (23 errors, undeclared
+  materials, floating walls) and COMPILATION_SYSTEM_SPEC's stalker
+  (unresolved fx) rewritten in real grammar; all re-verified PASS and the
+  gate now runs on every fenced example in six reference docs.
+- **TEMPLATE HEADERS DON'T CRASH THE COMPILER**: `seed=N` /
+  `size=(x,y,z)` answers three clean document errors naming the line and
+  the fix, never the mislabeled STUDIO-CRASH row.
+
 ## 0z. QA log — 2026.12.21-1 (the flora-loads / fx-substance / formats / self-check-folder round)
 
 | suite | command | result |

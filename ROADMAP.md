@@ -558,27 +558,26 @@ write that and should never try. The grammar composes volumes:
 ```
 structure foundry_ruin size=(24,18,24) seed=7
 
-palette
-  wall    rusted_plate
-  floor   foundry_floor
-  pillar  brass_column
+material wall    rusted_plate    color=#5A5F66 strength=24
+material floor   foundry_floor   color=#4E422F strength=24
+material pillar  brass_column    color=#C79A4B strength=30
 
-room (0,0,0) (24,10,24) walls=wall floor=floor ceiling=none
-  door  south at=(12,0)  width=4 height=6
-  window east  at=(6,4)  width=3 height=3 every=6
+room (0,0,0) (23,10,23) walls=wall floor=floor ceiling=none
+door south at=(12,0) width=4 height=6
+window east at=(6,4) width=3 height=3 every=6
 
-colonnade along=north from=(2,0,2) to=(22,0,2) block=pillar shape=post every=4
-stairs from=(4,0,20) to=(10,6,20) facing=east block=wall
+colonnade (2,1,2) to=(18,1,2) material=pillar form=column every=4 height=4
+stairs (4,0,22) to=(10,6,22) material=wall facing=east
 
-collapse  roof  amount=0.6   seed=7
-collapse  wall  north amount=0.3
-rubble    floor amount=0.4 from=wall
+collapse roof amount=0.4 seed=7
+rubble amount=0.3 material=wall y=0
 ```
 
-Ten lines, a building. `collapse` and `rubble` are what make this a ruin
+Fifteen lines, a building. `collapse` and `rubble` are what make this a ruin
 generator rather than a block editor: they take an intact structure and erode
 it deterministically, so the same seed gives the same ruin and a different seed
-gives a sibling.
+gives a sibling. Every example in this file is REAL grammar — copy it, compile
+it, it passes.
 
 ## Verified standing, the way props are verified watertight
 

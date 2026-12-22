@@ -207,12 +207,15 @@
       const open = treeOpen(`asset:${item.id}`);
       const head = item.commits.find(x => x.id === item.headCommitId) || item.commits[item.commits.length - 1] || {};
       const eff = resolvedTrack(item);
-      // The face of the asset: the thumbnail captured on its last good
-      // revision, so a folder of twelve props reads as twelve things rather
-      // than twelve identical icons. Any PASS head can be asked for - the
-      // server renders and caches the shot on first request, so assets made
-      // by a runbook (no browser to draw one) still get a real face.
-      const shot = head.status === 'PASS' && head.id
+      // The face of the asset: the thumbnail of its HEAD revision, passing
+      // OR failing - (2026.12.21-2) the thumbnail is evidence, not a
+      // reward: a failing revision still shows the geometry it did build
+      // (one unresolved reference should not make a whole model
+      // faceless), the status dot and the card's status word carry the
+      // verdict. Any head can be asked for - the server renders and
+      // caches the shot on first request, so assets made by a runbook
+      // (no browser to draw one) still get a real face.
+      const shot = head.id
         ? `${API.BASE}/api/thumb/${encodeURIComponent(item.id)}/${encodeURIComponent(head.id)}`
         : '';
       const face = shot
@@ -262,7 +265,9 @@
             </div>
             ${active
               ? `<span class="group-hover:hidden font-mono text-[9.5px] font-semibold px-2 py-0.5 rounded-full bg-emerald-950/80 text-emerald-300 border border-emerald-500/40 shadow-glow-emerald">ACTIVE</span>`
-              : `<span class="group-hover:hidden font-mono text-[10.5px] text-zinc-500">READY</span>`}
+              : head.status === 'FAIL'
+                ? `<span class="group-hover:hidden font-mono text-[9.5px] font-semibold px-2 py-0.5 rounded-full bg-red-950/80 text-red-300 border border-red-500/40" title="The head revision failed to compile - open it to see the reasons on the stage">${head.errors || 1} ERROR${(head.errors || 1) === 1 ? '' : 'S'}</span>`
+                : `<span class="group-hover:hidden font-mono text-[10.5px] text-zinc-500">READY</span>`}
           </div>
         </div>`;
     };
@@ -358,7 +363,10 @@
       const active = item.id === p.id;
       const head = item.commits.find(x => x.id === item.headCommitId) || item.commits[item.commits.length - 1] || {};
       const eff = resolvedTrack(item);
-      const shot = head.status === 'PASS' && head.id
+      // (2026.12.21-2) same evidence-not-reward door as the list: a FAIL
+      // head still shows the geometry it built; the red dot + the ERROR
+      // chip carry the verdict so a pretty thumbnail can never lie.
+      const shot = head.id
         ? `${API.BASE}/api/thumb/${encodeURIComponent(item.id)}/${encodeURIComponent(head.id)}`
         : '';
       const face = shot
@@ -372,7 +380,10 @@
           <div class="relative aspect-square rounded-lg overflow-hidden bg-black/45 border ${active ? 'border-white/25' : 'border-white/[0.08]'} flex items-center justify-center">
             ${face}
             <span class="absolute top-1.5 left-1.5 w-2 h-2 rounded-full ${head.status === 'PASS' ? 'bg-emerald-400 shadow-glow-emerald' : 'bg-red-400/80'}"></span>
-            <span class="absolute top-1 right-1 font-mono text-[9.5px] px-1.5 py-0.5 rounded-full bg-black/70 text-zinc-300 border border-white/10">v${commitCountOf(item)}</span>
+            <span class="absolute top-1 right-1 flex items-center gap-1">
+              ${head.status === 'FAIL' ? `<span class="font-mono text-[9px] font-bold px-1.5 py-0.5 rounded-full bg-red-950/85 text-red-200 border border-red-500/40" title="The head revision failed to compile - open it to see the reasons on the stage">${head.errors || 1} ERROR${(head.errors || 1) === 1 ? '' : 'S'}</span>` : ''}
+              <span class="font-mono text-[9.5px] px-1.5 py-0.5 rounded-full bg-black/70 text-zinc-300 border border-white/10">v${commitCountOf(item)}</span>
+            </span>
             ${state.selectMode
               ? `<input type="checkbox" class="sel-box rounded focus:ring-0 w-4 h-4 absolute bottom-1.5 left-1.5 bg-black/70" data-pid="${escapeHtml(item.id)}" ${state.selection.includes(item.id) ? 'checked' : ''}/>`
               : ''}
@@ -841,8 +852,7 @@
     // --- Source / report tabs
     document.getElementById('dsl-tab-header').textContent = `SOURCE // ${c.tag} · ${c.branch}`;
     document.getElementById('direct-dsl-editor').value = c.dsl || '';
-    const rep = document.getElementById('compiler-report-slot');
-    rep.innerHTML = `<pre class="whitespace-pre-wrap text-[11px] ${c.errors ? 'text-red-200/90' : 'text-zinc-300'}">${escapeHtml(c.report || '(no report)')}</pre>`;
+    paintCompilerReport();
 
     populateDiffSelectors();
     renderChatHistory();
@@ -861,6 +871,73 @@
     // is rebuilt - same pattern as the date chip hooks above.
     if (typeof libSearchAfterRender === 'function') { try { libSearchAfterRender(); } catch {} }
   }
+
+  /** (2026.12.21-3) THE REPORT TAB'S ONE PAINTER. The operator's ask:
+   * "the errors on the compile source section is not shown on the
+   * report and im unable to copy those errors." Two blocks now:
+   *
+   *   1. THE LIVE DRAFT - the errors sitting in the SOURCE editor right
+   *      now (97-livelint's verdict, window.DB_LINT_LAST), shown while
+   *      the draft differs from the committed head so a failing draft
+   *      is visible on the REPORT tab - with its own COPY button.
+   *   2. THE COMMIT'S OWN REPORT - as before, plus a COPY AS A FIX
+   *      PACKAGE button beside the tab's COPY PROBLEMS: the rows, the
+   *      real source lines, the FIX hints and the fix JSON - the
+   *      strata.fixpack.v1 every other error surface copies.
+   * Called by renderAll AND by the live lint (dbLintRender), so the
+   * tab never disagrees with the editor. */
+  function paintCompilerReport() {
+    const rep = document.getElementById('compiler-report-slot');
+    if (!rep) return;
+    const p = getActiveProject(); const c = getActiveCommit();
+    if (!p || !c) {
+      rep.innerHTML = `<pre class="whitespace-pre-wrap text-[11px] text-zinc-500">(no report - open an asset)</pre>`;
+      return;
+    }
+    const editor = document.getElementById('direct-dsl-editor');
+    const draft = (editor && editor.value.trim() && editor.value !== (c.dsl || ''))
+      ? (window.DB_LINT_LAST || null) : null;
+    let html = '';
+    if (draft && (draft.errors || []).length) {
+      const shown = (draft.errors || []).slice(0, 8);
+      const rest = (draft.errors || []).length - shown.length;
+      html += `<div class="mb-2 p-3 rounded-xl bg-red-400/[0.07] border border-red-400/30 flex flex-col gap-1.5">
+        <div class="flex items-center gap-2">
+          <span class="material-symbols-outlined text-[14px] text-red-300">error</span>
+          <span class="font-mono text-[10px] font-bold text-red-200 uppercase tracking-wide">LIVE DRAFT — ${(draft.errors || []).length} error${(draft.errors || []).length > 1 ? 's' : ''} in the SOURCE editor</span>
+          <span class="font-mono text-[9px] text-zinc-500">not committed yet — the panel under the editor lists the same rows</span>
+          <div class="flex-1"></div>
+          <button id="report-draft-copy" class="px-2.5 py-1 rounded-full bg-red-400/15 hover:bg-red-400/30 border border-red-400/35 font-mono text-[9.5px] font-bold text-red-100 tactile-btn shrink-0">COPY THE DRAFT ERRORS</button>
+        </div>
+        ${shown.map(d => `
+          <div class="font-mono text-[10px] leading-snug break-words">
+            <span class="text-red-300 font-bold">E${d.line || 0}</span>
+            <span class="text-red-100">${escapeHtml(d.message || '')}</span>
+            ${d.fix ? `<span class="text-zinc-400"> — FIX: ${escapeHtml(d.fix)}</span>` : ''}
+          </div>`).join('')}
+        ${rest > 0 ? `<div class="font-mono text-[9.5px] text-red-300/70">… ${rest} more error${rest > 1 ? 's' : ''} — all of them ride the copy</div>` : ''}
+      </div>`;
+    }
+    html += `<div class="flex items-center gap-2 mb-1.5">
+      <span class="font-mono text-[9.5px] uppercase tracking-widest ${c.errors ? 'text-red-300' : 'text-emerald-300'}">${c.tag} — ${c.status}${c.errors ? ` · ${c.errors} error${c.errors === 1 ? '' : 's'}` : ''}</span>
+      <div class="flex-1"></div>
+      ${c.errors ? `<button id="report-fixpack-copy" class="px-2.5 py-1 rounded-full bg-white/[0.07] hover:bg-white/[0.16] border border-white/15 font-mono text-[9.5px] font-semibold text-zinc-200 tactile-btn shrink-0" title="Copy the fix package - every error row, its real source line, its FIX hint, and the fix JSON">COPY AS A FIX PACKAGE</button>` : ''}
+    </div>`;
+    html += `<pre class="whitespace-pre-wrap text-[11px] ${c.errors ? 'text-red-200/90' : 'text-zinc-300'}">${escapeHtml(c.report || '(no report)')}</pre>`;
+    rep.innerHTML = html;
+    const dCopy = rep.querySelector('#report-draft-copy');
+    if (dCopy) dCopy.addEventListener('click', () => {
+      if (window.dbLintFixPackage) copyFixPackage('the live draft', dbLintFixPackage());
+    });
+    const fCopy = rep.querySelector('#report-fixpack-copy');
+    if (fCopy) fCopy.addEventListener('click', () => {
+      copyFixPackage(`${p.name} ${c.tag}`, {
+        name: p.name, kind: resolvedTrack(p), status: c.status,
+        errors: null, report: c.report, source: c.dsl || '',
+      });
+    });
+  }
+  window.paintCompilerReport = paintCompilerReport;
 
   /** (2026.12.17-4) One painter for the dock's anim awareness: clips on
    *  the open asset → the full playback rack; none → the STATIC chip.

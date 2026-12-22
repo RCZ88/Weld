@@ -4,6 +4,526 @@ Versions are `YYYY.MM.DD-N` (N = subversion within the day). The same
 stamp shows in the UI header, `/api/health`, and `/api/changelog`, so
 "which build is running?" always has one answer.
 
+## 2026.12.21-5 — THE SHIP-IT ROUND: EXPORT THE HEAD, SHOW THE LEDGER, NEVER LOSE A REPORT
+
+### The problem this version is about
+
+Four defects proven from 21 rounds of session logs, two features, four
+smaller fixes - the round that makes the automation loop trustworthy
+enough to ship a file at the end of it.
+
+### BUG 1 (BLOCKER) — export resolved revision v1, not the head
+
+Seven logged rounds prove it: `export vanguard_base_rig scope=head`
+kept writing `vanguard_base_rig_v1_report.txt` while the head was v11,
+then v14, then v15, because the export step took `commits[0]` of a list
+the bootstrap orders OLDEST-FIRST - on single-revision assets that is
+accidentally the head (the 12 weapons that "worked"), on this asset it
+was a dead v1 created with no compiled source. And the skip message
+lied: "This revision does not compile" about a revision that was never
+the head, while selfcheck on the same commit said PASS.
+
+- every export decision now goes through `storage.resolve_export_commits`
+  - the head POINTER for scope=head (the same pointer selfcheck reads),
+  every revision for scope=all, the named ids for picked - one function,
+  the plan step and the export door both call it;
+- scope is honored for real: head writes one file, all writes the tree;
+- every skip names the revision it tried (its tag), whether it was the
+  head, and that revision's REAL error list - never a generic lie;
+- the same class of bug was found and fixed in `_changes_of` (change
+  cards) which took `commits[0]` of a full payload;
+- the new `revisions` read op diagnoses a stuck exporter in one read:
+  every revision with its verdict, the head named, dead ones named.
+
+### BUG 2 (BLOCKER) — the automation sidebar rendered nothing
+
+"The left panel of the automation popup is empty across every round,
+while the runner clearly executed" - and steps only showed when
+something finished. The rail now draws a real LEDGER (new
+`ui/js/48b-plan-ledger.js`): one row per step with its plan number, op,
+target, state chip (done / failed / read / not-run) and elapsed ms;
+stage sections with their date and touched-asset count; failed rows
+expand to the exact error with COPY; read rows expand to a data-derived
+summary and a full-JSON modal; ask rows show the question and the
+operator's answer inline; a per-round header (ROUND N, pages, ran,
+failed, wall time); older rounds expand from the session's recorded
+reports - and a view-only session open is no longer a hollow rail.
+
+- LIVE: the server streams. `/api/runbook/apply` with `live:true` runs
+  the same apply on a worker thread and `/api/runbook/live` hands the
+  finished rows to the runner's poll every step (each stamped with
+  state/target/ms by the runner itself), so the sidebar paints WHILE
+  the page runs and absorbs the full result on the final poll;
+- the old synchronous path is the fallback, feature-detected, so an
+  older server still works;
+- the AUTOMATE panel got its own round: every plan op, categorized
+  (BUILD / CHANGE / READ & CHECK / EXPORT & DOWNLOAD / STAGE & FLOW /
+  MAINTAIN) from the new `GET /api/runbook/ops`, each with fields, what
+  it does, and a copyable example step; a totals strip (sessions,
+  rounds, steps ran/failed, ASSETS TOUCHED); an EXPORTS & DOWNLOADS
+  card (mirror path, recent files via `/api/export/recent`, an
+  export-the-selection launcher through the layout door); VIEW STEPS on
+  every history entry via the new history `get`.
+
+### BUG 3 (BLOCKER) — the report payload came back empty
+
+Rounds 0/2/9/11/15 answered the relay with "(no report recorded for
+this round)" while the same rounds' summaries said "17 step(s) ran" -
+`json.dumps(report)[:200000]` sliced the payload mid-escape, the parse
+on read failed, and silence swallowed work that had really landed.
+
+- what goes INTO the database is now always valid JSON
+  (`util.safe_budget_json`: read-op data trims first, detail strings
+  second, an honest stub last - never a mid-escape slice);
+- NOTHING is lost: the FULL report lands as a sidecar file
+  (`workspace/session_reports/<session>/round_<n>.json`) before the
+  row is written;
+- a lost report is RECONSTRUCTED from the automation ledger rows the
+  runner wrote per page (they survive a kill mid-page) and marked
+  `partial:true` - the acceptance case (kill the process, restart, ask
+  for the round) answers with the steps and their states, not silence;
+- `{"op":"report","round":N}` re-fetches by round number without
+  re-running anything; the sessions layer gained `round_report`; the
+  session context prompt never says "no report recorded" about a round
+  that ran;
+- a ledger write that fails is SAID (`historyError`), never swallowed.
+
+### BUG 4 (CORRECTNESS) — two tools, two answers
+
+- selfcheck read every clip as "0 key(s), 0.00s" while the source held
+  hundreds of keys: `doc.anims` values are Anim OBJECTS with a `.keys`
+  list, and two readers treated them as the list itself. Both
+  (`_clips`, `_lint_rig`) read the real keys now - the operator's 36
+  re-authored clips were never missing - and the boxmodel lint finally
+  sees key data (R6 on out-of-order times fires again);
+- validate said "N colour slot(s), none bound to a texture" for assets
+  whose folder carried slot_bindings, because it checked a
+  `slot.texture` field that never exists. Both tools now resolve
+  `resolved_slot_bindings` - the same scope ladder - and validate says
+  how many are bound and which are not.
+
+### FEATURE 1 — export path templates + the manifest
+
+`{"op":"export", ..., "layout":"{track}/{folder}/{asset}/{asset}_v{rev}.{ext}",
+"root":"exports/engine_handoff", "manifest":"manifest.json",
+"collision":"suffix"}` writes the tree the operator chose - tokens
+{track} {folder} {asset} {id} {rev} {ext} {kind} {date} {seed}, the
+leading root folder stripped from {folder}, unknown tokens a hard
+error, traversal refused, collisions suffixed/overwritten/refused by
+policy - plus a manifest.json per asset: name, id, revision, every file
+with its byte size, the compile verdict, bounds in voxels AND metres,
+and the colour->texture binding table. The direct door
+`/api/export/layout` serves the UI the same way. No layout = today's
+flat names, so existing plans keep their meaning.
+
+### FEATURE 2 — pre-flight validation
+
+"a compile step needs \"source\" with the full document" is a shape
+error knowable BEFORE execution - and it burned rounds 4 and 12.
+`validate_plan_issues` walks the whole plan in order against a shadow
+of its own future: compile without source, export without assets,
+unknown ops, create-after-compile ordering, moves into folders no step
+made, animate keys naming bones the target does not have (checked
+against the source an earlier step compiles, or the live head), unknown
+eases, ask_human without message/choices, slotmaps naming colours the
+asset lacks or textures that do not exist. Every apply runs it
+implicitly and REFUSES the plan before any step executes, naming the
+step; `{"op":"validate_plan"}` is the standalone read; the issues ride
+preview and apply responses as `preflight`/`issues`.
+
+### Smaller, still from the logs
+
+- inspect pages a long source: `source_offset`/`source_limit` (default
+  12000 chars) with `sourceNext` on every row, so a 70k-character rig
+  is read completely without two overlapping uploads;
+- animate now SAYS what it is: "merged 1 clip(s) (nod), 0 existing
+  preserved - animated revision v5 filed as PASS";
+- the shape budget is versioned: `BUDGET_REV = 2026.12.21-5`, stamped
+  into every budget line the prompts carry and exposed by the ops
+  catalogue, so a document knows which rule it was authored under;
+- automation history entries carry the full step row (state, target,
+  ms, changed asset names) and `{"action":"get","id":N}` reads one
+  entry uncut.
+
+### Verified
+
+`checks/verify_v57_ship_it.py` - 51 gates over a real workspace and a
+live server: the exact export repro (dead revision below a passing
+head, head file written, honest skips), the layout tree + manifest,
+traversal and collision policy, the pre-flight refusal, the report
+round-trip (DB trimmed-but-valid, sidecar full, ledger reconstruction
+with partial:true), the validate/selfcheck agreement, the live run
+streaming rows with ms, and the new doors over HTTP. Plus the full
+older battery re-run green (v33-v56) and the self-check bundle rebuilt
+in sync (49 ops).
+
+## 2026.12.21-4 — THE PLAYBACK ROUND: THE BANK PLAYS ITSELF
+
+### The problem this version is about
+
+The operator's words, one message, five failures:
+
+1. "we add it to the thing, and then what? WHY IS IT NOT PLAYING?";
+2. "WHY IS PLAYING JUST PLAYS THE ANIMATION OF THE MODEL AND NOT
+   PLAYING THE THING THAT IS SELECTED?";
+3. "why is it that ONE VFX can hold MULTIPLE VFX? ... WE THE AI SHOULD
+   HAVE THE ABILITY TO SWITCH BETWEEN THE MULTIPLE VFX THAT IS PART OF A
+   GROUP ... DEFAULT SHOULD BE SEPARATED ... IT SHOULD ONLY SHOW THE VFX
+   WITHOUT ANY MODEL";
+4. "when I select NO MODEL, it SHOULD UPDATE" - and it didn't: the
+   no-host pick left the previous model standing on the stage;
+5. "IT SHOULD PLAY THE VFX FOR THE ANIMATION OF THE MODEL ... unless the
+   run specifies so which should be more towards the partake of the
+   model and NOT PART OF THE VFX TYPE INFRASTRUCTURE."
+
+The root cause was one arrangement: the bank's showcase= directive
+auto-seeded host + socket + clip into the transport AND auto-loaded the
+host model onto the stage, so PLAY ran the HOST'S CLIP with the bank's
+cues silently gated to its event frames - and nothing on screen said
+any of that. Both halves of that arrangement are gone.
+
+### 1. THE TRANSPORT STARTS STANDALONE (ui/js/102-bank-tab.js, 05)
+
+- **NO AUTO-SEED.** The seed lines (`hostPid = m.exampleProjectId`,
+  `attach = m.socket`, `anim = m.anim`, `loop = m.loop`) are deleted:
+  opening a bank resets the transport to standalone - host '', clip
+  '', SYNC off. The bank's own showcase directive is now an OFFER, not a
+  hijack: the host picker LEADS with its host (badged "· showcase",
+  one click to attach) and the tab's showcase row carries an ATTACH /
+  ATTACHED button. The transport was the last thing that inherited a
+  model without being asked.
+- **THE STAGE SHOWS THE BANK.** buildBankDisplay's example-model branch
+  is gone (the totem / anchor pad is what every bank opens to - "IT
+  SHOULD ONLY SHOW THE VFX WITHOUT ANY MODEL"), and the missing-host
+  warning says the new truth: the bank plays standalone - file the
+  model or drop the showcase= line. The stage badge is bilingual:
+  "on <model> — cues land on it" when attached, "plays standalone — the
+  bank IS the display" when not, and it repaints on attach/detach.
+- **NO HOST UPDATES.** Selecting "(no host — the bank plays
+  standalone)" used to null the anchor and return, leaving the previous
+  model standing; it now rebuilds the standalone display through the
+  new __bankShowStandalone door and repaints the badge. A picked host
+  with no compiled head or no renderable mesh is refused with a toast,
+  never a silent nothing.
+
+### 2. PLAY PLAYS THE BANK - AND THE THING THAT IS SELECTED
+
+- **THE PASS IS THE DEFAULT.** PLAY runs the open bank's own cues on
+  the transport's own clock (the old startModellessDemo, renamed THE
+  BANK PASS in the code's own words) - loop, speed and the filter pill
+  honoured, and a picked host is only WHERE the cues land (its centre,
+  or the picked socket/bone - cueAnchor learned the host-centre
+  fallback). No model required, none attached, and the toast says so:
+  "BANK PLAYING · N cue(s) · standalone - no model".
+- **THE EFFECT PICKER.** One bank holding MANY named cues is on
+  purpose - a bank is a cue library, exactly like the export that
+  ships one file per effect - and this round gives it the switch the
+  operator asked for: a bank-tp-cue select in the transport
+  ("(all N)" or one cue) and the cue cards themselves - click a row to
+  SELECT it (amber ring, "the thing that is selected"), click again to
+  hand the pass back, and the fx canvas click selects too. The
+  precedence is the law: a selected cue beats SYNC and beats the pass -
+  PLAY plays exactly it, loop and speed honoured.
+- **THE PLAY TITLE IS THE CONTRACT.** PLAY's tooltip states the exact
+  intent BEFORE the click - which cue, how many, landing where, or why
+  nothing can ("no cues match the filter pill"); the empty-bank
+  disable from 2026.12.20-8 rides inside it.
+
+### 3. SYNC TO CLIP - THE MODEL-SIDE DEMONSTRATION, OPT-IN AND HONEST
+
+"the vfx FOR the animation of the model" is real and kept: a model's
+own events have always fired its fx/sfx during playback, and that is
+where the binding belongs - "NOT PART OF THE VFX TYPE INFRASTRUCTURE".
+What changed is the bank-side door:
+
+- The old trigger-on-event toggle (default ON, auto-seeded) is gone.
+  SYNC TO CLIP is a labelled chip that only EXISTS once a host AND a
+  clip are picked, is OFF by default, and picking a clip arms it (and
+  "(no clip)" disarms it) - the choice means the demo.
+- **THE SILENT SHOWCASE IS REFUSED.** A clip whose events wire NONE of
+  the bank's cues used to play the model's animation to the end with
+  nothing firing - the exact complaint. startSyncedDemo counts the
+  wired cues up front and REFUSES with the fix ("pick a clip that
+  fires them, or turn SYNC off and PLAY plays the cues"); a wired clip
+  plays and the toast says the count ("SYNC PLAYING · hit on the host
+  rig · 1/2 cue(s) wired to its events").
+
+### 4. THE MODEL-SIDE FX TOUCH THE MODEL (05-stage-core.js)
+
+A SEQUENCE step's vfx/sfx used to spawn at the bare stage-centre
+fallback (comboFireStepEffects passed no anchor), so a step's effect
+never touched the rig it belonged to. The step now carries the rig's
+own centre as bonePos/getPos in the fireEvent ctx - the same anchor a
+clip event gets through eventWorldPos.
+
+### 5. THE SFX DOOR STOPS LYING
+
+The #vfx-sfx-btn title claimed "timing preview, not the real sound"
+while it gated EVERY synthesized cue - bank cues included. It now says
+what it does: "SFX — every synthesized cue on/off: bank cues,
+clip-event sounds, sequence steps".
+
+### Verified
+
+verify_v53_bank_playback.py (41 checks) wired into verify_all - static
+gates (the seed lines GONE, the example-model branch GONE, the picker,
+the refusal, the badges, the stamps) plus a node harness that loads the
+REAL 102-bank-tab.js into a DOM-stubbed context and drives the
+transport through its captured listeners: a showcase-directive payload
+does NOT take the transport; PLAY plays both cues standalone; the
+selected cue plays exactly itself; ATTACH loads the host; SYNC with an
+unwired clip is refused with the icon still at play; SYNC with a wired
+clip fires the cue at its event frame; NO HOST rebuilds the standalone
+stage. verify_v52 - shipped in 2026.12.21-3 but never actually wired
+into the battery - is wired in now (the round's changelog claimed it;
+the ledger audit caught the lie). v50's stamp parity follows the
+build. The offline stylesheet regenerated (the patcher also learned
+nothing new this round - the selection ring reuses shipped utilities);
+the self-check bundle gate IN SYNC untouched (client-only round: no
+compiler, no server data shape changed - proven by the live door: the
+mesh payload still carries the directive fields, and the stage stays
+standalone regardless). verify_all 50/50 live.
+
+## 2026.12.21-3 — THE COPYABLE ERRORS, THE NEUTRAL PACKER, THE STAGE-AND-STEP RUNNER, THE SEQUENCES DOOR
+
+### The problem this version is about
+
+Four operator asks in one round:
+
+1. "the errors on the compile source section of the page is NOT SHOWN
+   ON THE REPORT and im UNABLE TO COPY those errors - make sure im able
+   to copy it and paste the fix JSON or something. basically be able to
+   copy ALL THE ERRORS";
+2. "make sure the prompt selection is ALL NEUTRAL, but there's the
+   option to CUSTOMIZE the prompt selection - adding the details like
+   the additional instruction, or like what to refer to and stuff, and
+   the context prompt of like a selected folder scope";
+3. "im able to SWITCH AND SEE between steps and stages... it should show
+   the TITLE of that stage and the DATE and the DETAILS... the upmost
+   clearest for the user to understand what's going on whilst the AI is
+   working" and, on the same breath, "when the AI tells us to check
+   things, it should SHOW IT DIRECTLY - a report of what each step of a
+   stage is, and the FINAL REPORT of what changed";
+4. the animation-sequence feature had to be CLEAR where to access it -
+   viewable from the normal model panel, with the tracks line and the
+   other buttons grouped properly and refined.
+
+### 1. THE FIX PACKAGE - one copy format for every error surface
+###    (ui/js/118-fixpack.js, 97-livelint, 15-render, 25-intake, 104,
+###     studio/util.py, intake.py, scopebatch.py)
+
+An error the operator cannot copy is an error their AI never sees.
+`strata.fixpack.v1` is ONE format every compile-error surface hands
+through: the readable half (one row per error, its line number, the
+REAL source line when the source is at hand, the compiler's FIX hint
+verbatim) and the machine half (the same errors as a fenced JSON
+block - "the fix JSON" the operator asked to paste). The rows come
+from the compiler's own words, whatever door they arrived by:
+
+- **THE LIVE-LINT PANEL (the compile-source section)** gains COPY
+  ERRORS in its header, and its rows are selectable text. The panel
+  painted the same rows as a LIVE DRAFT block on the REPORT tab while
+  the draft differs from the committed head, so "what is wrong" is one
+  tab away with its own copy button - the two tabs can never disagree,
+  they are painted by the same verdict (dbLintRender calls the same
+  painter as renderAll).
+- **THE REPORT TAB** adds COPY AS A FIX PACKAGE beside the standing
+  COPY PROBLEMS for a failing head - rows, real source lines, FIX
+  hints, the JSON.
+- **THE INTAKE RECEIPT** stops truncating: a failed document lists its
+  real rows (line / message / FIX, straight off the commit's own
+  report, parsed once server-side by studio.util.parse_report_errors
+  and carried as errorRows), a COPY ERRORS button per failed document,
+  and COPY ALL FAILURES for the whole batch as one paste.
+- **THE SCOPE COMPILE** names each failing asset's first error in its
+  row and offers COPY FAILURES for every failing asset at once.
+- A report names the same problem twice on purpose (the ERRORS block
+  and the SYNTAX ERRORS block repeat each other), so both parsers -
+  the server's and the client's - DEDUPE on (sev, line, message): the
+  row count matches the compiler's own error count, and a copied
+  package never lists one problem as two. Verified row-for-row parity
+  between the two parsers.
+
+### 2. THE MANUAL PACKER - neutral by default, customized on request
+###    (studio/prompt_manuals.py, http_api, 98-prompt-panel, index.html)
+
+The ticked manuals stay exactly the context-free reference they always
+were - asserted: an untouched packer builds a prompt with no workspace
+state in it. The customization is opt-in, and it is the operator's:
+
+- **ADDITIONAL INSTRUCTIONS** - the note, verbatim, at the very end;
+- **REFER TO** - "what to refer to": picked assets from the library
+  ride a WHAT TO REFER TO block (name, track, folder, head revision,
+  status, the revision's own one-line note); a name that matches
+  nothing is named in the block, never a silent drop;
+- **FOLDER-SCOPE CONTEXT** - one picked folder's asset list rides the
+  prompt (the "context prompt of a selected folder scope"), so the
+  receiving AI knows what already exists in that scope;
+- **SAVED SELECTIONS** - the "multiple prompt selection thing": the
+  whole customized state (ticks + note + referents + folder) saves
+  under a name, loads in one click, forgets with an x; CLEAR ALL
+  unticks everything and empties every block - the neutral start, one
+  button away.
+
+### 3. THE STAGE-AND-STEP RUNNER + THE CHANGE REPORT
+###    (studio/runbook.py - shipped with this round's server half;
+###     ui/js/48-plan-runner.js, 91-sessions.js - the client half)
+
+The server already stamped every executed step with `ts` and `changes`
+(the assets it wrote, with head, status, clips and sequences - the
+per-step change list), validated the ask's `show` names against the
+real library, and executed the SEQUENCES step. This round the runner
+DRAWS all of it:
+
+- **THE STAGE HEADER** - title, the stage note (the details), the step
+  range, the count of assets touched, and WHEN it ran (the rail names
+  the date too) - "the upmost clearest... while the AI is working";
+- **THE STEPS** - numbered chips (`3 · compile`), per-step timestamps,
+  and every step row expands in place to its FULL report and data -
+  the rail switches the stages, the rows open the steps inside them;
+- **CHANGE CARDS** - under the step that made them: a real thumbnail,
+  the head revision and status, the clips and sequences the asset now
+  carries, and an OPEN door. Click a card, the asset opens;
+- **THE ASK PAGES SHOW THE WORK** - the AI's `show` names resolve
+  against the live library (a folder lists everything in it) and
+  everything the plan has BUILT SO FAR sits above the question, faces
+  first - "when the AI tells us to check things, it should SHOW IT
+  DIRECTLY";
+- **THE FINAL CHANGE REPORT** - the done page (and the session
+  composer, which owns the done screen for session plans) collects
+  every stage with its date, every touched asset with a face, the
+  animations / sequences / folders the round added, and a COPY THE
+  CHANGE LIST button. The report JSON (strata.report.v2) carries it
+  all for the planning AI: steps[].ts, steps[].changed[], stages[]
+  with ranAt and touched.
+
+### 4. THE SEQUENCES DOOR + THE REFINED DOCK
+###    (35-animate.js, 89-anim-rack.js, 111, index.html, studio.css)
+
+- **THE ANIMATE MODAL IS THE MODEL PANEL FOR SEQUENCES** - "where's
+  that feature?" answered: the ANIMATION panel lists every sequence
+  the rig owns (steps with per-step speed / wait / hold / fx / sfx),
+  PLAY and EDIT per row, and the authoring doors (COPY THE ASK over
+  the rig's real clips, PASTE THE REPLY validated against them). The
+  stage-bar SEQUENCES chip (a door since this round's server half),
+  the SETUP card and the plan op remain the other doors;
+- **THE TRACKS LINE DRAWS THE SEQUENCE** - while a combo runs, the
+  key-tick row becomes the sequence's plan: one segment per step,
+  sized by its real duration (clip length over its own speed, plus its
+  wait and hold), the live step lit, every segment's tooltip naming
+  clip, speed, wait, hold, fx, sfx;
+- **THE DOCK'S FX BUTTONS GROUP INTO ONE PILL** - FX / SFX / MUTE and
+  the honest audio chip ride one recessed pill, the same design
+  language as the console doors, instead of four floating buttons.
+
+### Verified
+
+verify_v52_copy_neutral_packer.py (49 checks: the report parser incl.
+the dedupe law, the fix-package format node-evaluated with the real
+compiler's report, client/server parser parity, the intake errorRows
+over the real door, the scope-compile rows, the packer's neutrality +
+refer/folder/note blocks with real library data, the plan rows' ts /
+changes / show / sequence applied end to end incl. the missing-clip
+refusal, static + node gates on all 11 touched client files, the
+build stamp) wired into verify_all; v49 73/73, v50 93/93, v51 47/47,
+verify_all 48/48 live (8790), prompt ops green, the self-check bundle
+gate IN SYNC, the offline stylesheet gate OK (290 utilities
+regenerated, two new hook classes registered), zero console errors on
+a live browser boot, the packer / the report tab / the fix-package
+buttons exercised in a real browser with screenshots in the round's
+evidence folder.
+
+## 2026.12.21-2 — LOAD HONESTY: FAILING ASSETS SHOW THEIR SHAPES AND SAY WHY
+
+### The problem this version is about
+
+The operator's words: "there's a lot of models and other types of
+models that compile without error BUT DON'T LOAD the model properly. it
+just has the error box lines as usual. MAKE SURE TO EITHER FIX THE ERROR
+THING or fix the compiler of those models in general - make sure that
+they render things properly and show error if something isn't right and
+not just display empty thing without showing anything. also when the
+automation feature handles the import of new assets, make sure it has
+the same proper loading... the app should be consistent, no redundant
+stuff, clear design, clear message." The pasted evidence
+(seperated_unjustified_models) carried the operator's real
+strata_signature_fx bank: 34 authored effects failing on ONE budget row
+(peak 37 > 36), invisible on the stage and faceless in the tree.
+
+Reproduction found five distinct silent paths, all now closed:
+
+### 1. THE PARTIAL DOOR FOR GEOMETRY (studio/storage/exports.py)
+
+A FAILING geometry asset used to return ok:false for ANY compile error,
+so a model whose only sin was one unresolved fx reference (or a flora
+with one floating part) painted the bare wireframe box with no message
+anywhere on the stage. Banks got the partial door in 2026.12.20-7;
+geometry gets the SAME door now: when the document built real triangles
+they ride WITH the compile errors named (ok:true + partial:true), the
+stage renders what exists, and the badge + the error center say exactly
+what is wrong. Zero triangles keeps the honest refusal - and the refusal
+now NAMES the first three real rows (or the geometry verdict reasons)
+instead of "1 compile error(s) - nothing to display". Geometry-verdict
+fails (floating parts, disconnected wings) ride as GEOMETRY rows in
+compileErrors so a partial render never reads as "nothing wrong".
+
+### 2. THE STAGE SAYS IT (ui/js/05-stage-core.js)
+
+One honesty door - surfaceStageLoad - runs on EVERY stage load (stage,
+hover, scene and banks all fetch through the same /api/mesh JSON):
+PARTIAL RENDER - N ERRORS + the first row on a chip at the stage's top
+edge; NOT RENDERED + the payload's real reason; RENDERED NOTHING named
+as the studio bug it would be. Every case lands one deduped row in the
+error center. The bare wireframe box is gone as a silent answer.
+
+### 3. THE CARD STOPS LYING (ui/js/15-render.js)
+
+The library card said "READY" for a failing asset and showed no face:
+the thumbnail gate was status === PASS, and both thumbnail renderers
+refused to draw any failing revision. Three fixes: the thumbnail is
+EVIDENCE, not a reward - preview_any renders whatever the document
+actually built (thumbnail_bytes and preview_png both); the list card
+shows "N ERRORS" in red where "READY" used to lie; the grid card shows
+an ERRORS chip beside the version count. strata_signature_fx gets its
+bank-icon thumbnail back; a one-bad-reference model shows its own body.
+
+### 4. THE COMPILER GATES THE EMPTY PROMISE (designbridge.py)
+
+A bones-only model (no boxes, no prims) used to compile "0 errors" and
+render the empty stage - the literal "compiles without error but
+doesn't load". A model with nothing to draw is now a compile ERROR with
+the fix line, so the refusal names it. Template headers
+(`seed=N`) stopped crashing the structure parse as a mislabeled studio
+bug: every numeric keyword on the statement lines reads through a safe
+num() closure that reports the line + the default instead of raising.
+
+### 5. ONE PIPELINE FOR EVERY DOOR (automation parity + docs)
+
+The plan runner files through the same compile_and_save as a paste, so
+a runbook-imported asset answers the same status, the same partial mesh
+payload and the same thumbnail treatment - asserted end to end in
+verify_v51. The reference docs stopped teaching broken syntax: the
+ROADMAP ruin used palette/wall/floor/palette words that do not exist
+(8 syntax errors for an AI following it); STUDIO_README's ruin named
+undeclared materials and floated; COMPILATION_SYSTEM_SPEC's stalker
+fired an fx it never defined. All three rewritten in real grammar and
+re-verified to PASS; grammar-synopsis blocks are marked as such in
+FLORA_SYNTAX_REFERENCE and PHYSICS_REFERENCE. Every fenced example in
+the reference docs now compiles - the verify gate enforces it.
+
+### Evidence and verification
+
+`ledger/evidence/round_2026_12_21_2_load_honesty/` (mirrored to the
+delivery folder): stage screenshots of the failing model rendering with
+its PARTIAL chip, the ERRORS card, the error-center row, verify_v50 +
+verify_v51 outputs, and the full battery log. Offline suite:
+checks/verify_v51_load_honesty.py (47 checks - partial payloads for
+every failing kind, thumbnail bytes, refusal text, plan-runner parity,
+doc corpus, client static gates, node/py_compile, the bundle drift
+gate), wired into verify_all. BUILD stamped 2026.12.21-2 in
+studio/http_api.py and ui/index.html; the self-check bundle re-synced
+(both compilers changed).
+
 ## 2026.12.21-1 — FLORA LOADS, FX GET SUBSTANCE, MORE FORMATS, THE SELF-CHECK FOLDER LIVES
 
 ### The problem this version is about

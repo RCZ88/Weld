@@ -61,6 +61,65 @@
   window.__paintRackKeys = paintRackKeys;
 
   /* ------------------------------------------------------------------ *
+   * (2026.12.21-3) THE SEQUENCE ON THE TRACK LINE. While a combo runs,
+   * the key-tick row becomes the sequence's PLAN - one segment per
+   * step, sized by its real duration (the clip's length over the
+   * step's own speed, plus its wait and hold), the LIVE step lit
+   * emerald, every segment's tooltip naming the clip, speed, wait,
+   * hold and its fx/sfx. The "animation tracks line" reads as the
+   * sequence the AI wrote, not as anonymous ticks. Repaints only when
+   * the running step changes (updateScrubberUI drives the check every
+   * frame; the innerHTML happens once per step).
+   * ------------------------------------------------------------------ */
+  let rackComboPainted = null;
+  function comboStepDurations(c) {
+    const clips = (typeof clipsOf === 'function') ? clipsOf() : {};
+    let g = 1;
+    try { g = window.__comboGlobalSpeed ? window.__comboGlobalSpeed() : 1; } catch {}
+    return (c.steps || []).map(s => {
+      const clip = clips[s.clip] || null;
+      const speed = Math.max(0.05, (+s.speed || 1) * (g || 1));
+      const dur = clip ? ((clip.duration || 0.5) / speed) : 0.5;
+      const wait = Math.max(0, +s.wait || 0);
+      const hold = Math.max(0, +s.hold || 0);
+      return { s, dur: dur + wait + hold, wait, hold };
+    });
+  }
+  function paintRackCombo() {
+    const row = document.getElementById('rack-keys-row');
+    if (!row) return;
+    const combo = (window.__studio && window.__studio.combo)
+      ? window.__studio.combo : null;
+    if (!combo || !combo.steps) {
+      if (rackComboPainted) { rackComboPainted = null; paintRackKeys(); }
+      return;
+    }
+    const key = `${combo.name}:${combo.step}:${combo.steps}`;
+    if (rackComboPainted === key) return;
+    const c = (state.animCombos || []).find(x => x.name === combo.name);
+    if (!c) return;
+    rackComboPainted = key;
+    const parts = comboStepDurations(c);
+    const total = parts.reduce((a, p) => a + p.dur, 0) || 1;
+    let acc = 0;
+    row.innerHTML = parts.map((p, i) => {
+      const w = (p.dur / total) * 100;
+      const left = (acc / total) * 100;
+      acc += p.dur;
+      const live = i === combo.step;
+      const done = i < combo.step;
+      const title = `step ${i + 1} of ${parts.length}: ${p.s.clip} @${+p.s.speed || 1}x`
+        + (p.wait ? ` · wait ${p.wait}s before it` : '')
+        + (p.hold ? ` · hold ${p.hold}s after it` : '')
+        + (p.s.vfx ? ` · fx ${p.s.vfx}` : '')
+        + (p.s.sfx ? ` · sfx ${p.s.sfx}` : '');
+      return `<div class="rack-combo-seg${live ? ' rack-combo-live' : done ? ' rack-combo-done' : ''}"
+        style="left:${left.toFixed(2)}%; width:calc(${w.toFixed(2)}% - 2px)" title="${title}"></div>`;
+    }).join('');
+  }
+  window.__paintRackCombo = paintRackCombo;
+
+  /* ------------------------------------------------------------------ *
    * The hover readout: the exact time under the pointer + the nearest
    * event, in a chip that follows the sweep.
    * ------------------------------------------------------------------ */
@@ -135,14 +194,28 @@
   })();
 
   /* The tick row repaints whenever the clip changes or the mesh lands
-   * (renderEventMarkers is the existing hook for exactly that). */
+   * (renderEventMarkers is the existing hook for exactly that). The
+   * combo plan rides the same roads: the per-frame scrubber paint checks
+   * whether the running step changed and repaints only then. */
   (function wrapEventMarkers() {
     if (typeof renderEventMarkers !== 'function') return;
     const orig = renderEventMarkers;
     renderEventMarkers = function (...args) {
       const r = orig.apply(this, args);
       paintRackKeys();
+      rackComboPainted = null;      // a fresh clip means a fresh plan
+      paintRackCombo();
+      return r;
+    };
+  })();
+  (function wrapScrubberUI() {
+    if (typeof updateScrubberUI !== 'function') return;
+    const orig = updateScrubberUI;
+    updateScrubberUI = function (...args) {
+      const r = orig.apply(this, args);
+      paintRackCombo();
       return r;
     };
   })();
   paintRackKeys();
+  paintRackCombo();

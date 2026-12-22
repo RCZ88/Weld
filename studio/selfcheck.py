@@ -169,8 +169,14 @@ def _clips(doc, kind) -> list:
     if kind == "model":
         anims = getattr(doc, "anims", None) or {}
         if isinstance(anims, dict):
-            for nm, keys in anims.items():
-                keys = keys if isinstance(keys, list) else []
+            # doc.anims is {clip_name: Anim}; the Anim OBJECT carries the
+            # clip's .keys (Keyframe rows), .events, .loop, .dur. Reading the
+            # dict value as the key LIST itself yields an empty clip every
+            # time, which is how a rig with hundreds of keys read as
+            # "idle (0 key(s), 0.00s)" and sent the author re-animating
+            # clips that were never missing.
+            for nm, anim in anims.items():
+                keys = list(getattr(anim, "keys", None) or [])
                 bones = sorted({str(getattr(k, "bone", "")) for k in keys
                                  if getattr(k, "bone", None)})
                 tmax = 0.0
@@ -179,8 +185,17 @@ def _clips(doc, kind) -> list:
                         tmax = max(tmax, float(getattr(k, "t", 0) or 0))
                     except (TypeError, ValueError):
                         pass
-                nfx = len(getattr(doc, "fx", None) or {})
+                if not keys:
+                    # a keyless clip may still declare its length: dur=2 with
+                    # loop=true is real grammar, and 0.00s was a lie for it
+                    try:
+                        tmax = float(getattr(anim, "dur", None) or 0)
+                    except (TypeError, ValueError):
+                        tmax = 0.0
+                nev = len(getattr(anim, "events", None) or [])
                 out.append(f"{nm} ({len(keys)} key(s), {tmax:.2f}s"
+                           + (f", {nev} event(s)" if nev else "")
+                           + (", loop" if getattr(anim, "loop", None) else "")
                            + (f", bones: {', '.join(bones[:6])}" if bones else "") + ")")
         sfx = getattr(doc, "sfx", None) or {}
         if isinstance(sfx, dict) and sfx:
@@ -222,11 +237,15 @@ def _lint_rig(doc, kind) -> list:
     for snm, s in (getattr(doc, "sockets", None) or {}).items():
         sockets.append({"name": snm, "bone": getattr(s, "bone", "")})
     animations = {}
-    for nm, keys in (getattr(doc, "anims", None) or {}).items():
+    for nm, anim in (getattr(doc, "anims", None) or {}).items():
+        # the same fix as _clips: the dict value is the Anim OBJECT, so the
+        # keyframes come from anim.keys. And the lint reads a clip as
+        # {"keys": [...]} - a bare key list is silently skipped by its
+        # R1/R6/R7 rules - so hand it the shape it actually consumes.
         clip = []
-        for k in (keys if isinstance(keys, list) else []):
+        for k in (getattr(anim, "keys", None) or []):
             clip.append({"bone": getattr(k, "bone", ""), "t": getattr(k, "t", 0)})
-        animations[nm] = clip
+        animations[nm] = {"keys": clip}
     payload = {"units": "vox", "bones": bm_bones,
                "sockets": sockets, "animations": animations}
     try:

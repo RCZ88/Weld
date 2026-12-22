@@ -14,9 +14,19 @@ import datetime
 import json
 import sqlite3
 
+from studio.util import safe_budget_json
+
 
 def _now() -> str:
     return datetime.datetime.now().isoformat(timespec="seconds")
+
+
+def _j(value, fallback):
+    """Parse stored JSON without ever raising on a corrupt row."""
+    try:
+        return json.loads(value) if value else fallback
+    except Exception:
+        return fallback
 
 
 class AutoLogMixin:
@@ -68,22 +78,38 @@ class AutoLogMixin:
         task_group_id / task_title tie the rounds of ONE relay loop together
         (Plan -> Report -> Plan 2 -> ...), so the history reads as threads,
         not confetti.
+
+        (2026.12.21-5) BUG 3: steps used to be stored as
+        `json.dumps(steps)[:120000]` - a big round (a query with 783
+        error rows riding step data) sliced the JSON mid-escape, the
+        parse on read failed, and a round that RAN answered "(no report
+        recorded)". The payload is now trimmed to budget by
+        util.safe_budget_json - read-op data first, details second - and
+        what lands in the column ALWAYS parses. Returns ok:False (and
+        says why) when the row could not be persisted, so the caller can
+        fail the round loudly instead of recording silence.
         """
         self._ensure_autolog_table()
         steps = steps if isinstance(steps, list) else []
         counts = counts if isinstance(counts, dict) else {}
         signature = signature if isinstance(signature, dict) else {}
-        with self._connect() as conn:
-            conn.execute(
-                "INSERT INTO automation_log (at, kind, summary, steps_json,"
-                " counts_json, signature_json, ok, plan_text,"
-                " task_group_id, task_title) VALUES (?,?,?,?,?,?,?,?,?,?)",
-                (_now(), str(kind or "plan")[:40], str(summary or "")[:500],
-                 json.dumps(steps)[:120000], json.dumps(counts)[:4000],
-                 json.dumps(signature)[:4000], 1 if ok else 0,
-                 str(plan_text or "")[:200000],
-                 str(task_group_id or "")[:64], str(task_title or "")[:200]))
-        return {"ok": True}
+        steps_json = safe_budget_json(steps, 120000)
+        try:
+            with self._connect() as conn:
+                conn.execute(
+                    "INSERT INTO automation_log (at, kind, summary, steps_json,"
+                    " counts_json, signature_json, ok, plan_text,"
+                    " task_group_id, task_title) VALUES (?,?,?,?,?,?,?,?,?,?)",
+                    (_now(), str(kind or "plan")[:40], str(summary or "")[:500],
+                     steps_json,
+                     json.dumps(counts, ensure_ascii=False)[:4000],
+                     json.dumps(signature, ensure_ascii=False)[:4000],
+                     1 if ok else 0,
+                     str(plan_text or "")[:200000],
+                     str(task_group_id or "")[:64], str(task_title or "")[:200]))
+        except Exception as exc:
+            return {"ok": False, "error": f"the automation ledger write failed: {exc}"}
+        return {"ok": True, "steps": len(steps)}
 
     def clear_automation(self) -> dict:
         self._ensure_autolog_table()
@@ -203,6 +229,39 @@ class AutoLogMixin:
     # ------------------------------------------------------------------
     # Reading
     # ------------------------------------------------------------------
+    def get_automation(self, entry_id) -> dict:
+        """(2026.12.21-5) ONE history entry in full - every step row the
+        entry recorded, uncut by the list view's 80-row cap, with its
+        counts, signature, plan text and task group. The VIEW STEPS door
+        in the AUTOMATE panel and the ledger sidebar read this; a lost
+        round report is reconstructed from rows this table already had."""
+        self._ensure_autolog_table()
+        try:
+            eid = int(entry_id)
+        except (TypeError, ValueError):
+            return {"ok": False, "error": "id must be the history entry number"}
+        with self._connect() as conn:
+            r = conn.execute(
+                "SELECT id, at, kind, summary, steps_json, counts_json,"
+                " signature_json, ok, plan_text, task_group_id, task_title"
+                " FROM automation_log WHERE id=?", (eid,)).fetchone()
+        if not r:
+            return {"ok": False, "error": f"no automation entry {eid}"}
+        entry = {
+            "id": r["id"], "at": r["at"], "kind": r["kind"],
+            "summary": r["summary"], "ok": bool(r["ok"]),
+            "steps": _j(r["steps_json"], []),
+            "counts": _j(r["counts_json"], {}),
+            "signature": _j(r["signature_json"], {}),
+            "planText": r["plan_text"] or "",
+            "taskGroupId": r["task_group_id"] or "",
+            "taskTitle": r["task_title"] or "",
+        }
+        done = sum(1 for s in entry["steps"] if isinstance(s, dict) and s.get("ok"))
+        entry["stepCount"] = len(entry["steps"])
+        entry["stepDone"] = done
+        return {"ok": True, "entry": entry}
+
     def list_automation(self, limit: int = 120) -> dict:
         """The history, newest first, with the progress numbers per entry."""
         self._ensure_autolog_table()

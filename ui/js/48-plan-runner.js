@@ -62,7 +62,10 @@
     return pages;
   }
 
-  const PLAN_READ_OPS = new Set(['find', 'query', 'inspect', 'validate', 'snapshot', 'context', 'errors', 'size', 'lint', 'world.validate', 'selfcheck', 'coverage', 'audit']);
+  const PLAN_READ_OPS = new Set(['find', 'query', 'inspect', 'validate', 'snapshot', 'context', 'errors', 'size', 'lint', 'world.validate', 'selfcheck', 'coverage', 'audit',
+    // (2026.12.21-5) contract §7: the two new plan reads join the set -
+    // their rows report as READ (cyan) in the rail ledger and the status.
+    'revisions', 'report']);
 
   function planHasFlowOps(rows) {
     return rows.some(r => ['ask_human', 'relay', 'prompt', 'role', 'restyle', 'stage', 'note', 'open'].includes(r.op));
@@ -318,9 +321,22 @@
         message: s.message, expect: s.expect, relay: s.relay,
         placeholder: s.placeholder, checklist: s.checklist, choices: s.choices,
         needsHuman: s.needsHuman,
+        // (2026.12.21-3) the per-step timestamp, the change list (what
+        // assets the step wrote, with head/clips/sequences), and the
+        // ask's "show" names - the server stamps all three.
+        ts: s.ts, changes: s.changes, show: s.show,
+        // (2026.12.21-5) the live run's per-step fields (contract §1):
+        // elapsed ms, the stamped state, the target asset/folder. They
+        // ride the preview rows empty and are filled by the run.
+        ms: s.ms, state: s.state, target: s.target,
       })),
       answers: [],
+      // (2026.12.21-5) the round's own clock - the rail ledger's ROUND
+      // header shows the live wall time from here until the session
+      // layer records the round's own wallMs.
+      _roundStart: Date.now(),
     };
+    if (typeof planLedgerReset === 'function') planLedgerReset();
     document.getElementById('plan-title').textContent =
       `${pages.length} page(s) · ${(r.counts || {}).willDo || 0} machine step(s)`
       + ` · ${pages.filter(p => p.kind === 'ask').length} stop(s) for you`;
@@ -336,46 +352,334 @@
     if (typeof sessionsPlanOpened === 'function') sessionsPlanOpened(planState, opts);
   }
 
+
+  /* ------------------------------------------------------------------ *
+   * (2026.12.21-3) THE STAGE-AND-STEP RECORD, drawn. The operator's
+   * ask: "im able to switch and see between steps and stages... it
+   * should be able to show the TITLE of that stage and the DATE and
+   * the DETAILS... the utmost clearest for the user to understand
+   * what's going on WHILE THE AI IS WORKING", and "when the AI tells
+   * us to check things, it should SHOW IT DIRECTLY."
+   *
+   * The server stamps every executed step with ts + changes (the
+   * assets it wrote, with head/clips/sequences) and every ask with
+   * its show names. These painters draw all of it:
+   *   planStampTime   an ISO stamp as "Dec 21, 14:32";
+   *   planChangeCards the showcase - a card per written asset, real
+   *                   thumbnail, head+status, clips/sequences, OPEN;
+   *   planShowCards   the ask's own "show" names, resolved against the
+   *                   live library (a folder lists everything in it);
+   *   planTouchedSoFar / planCollectChanges - what the whole plan
+   *                   wrote so far, for the ask stops and the final
+   *                   change report.
+   * ------------------------------------------------------------------ */
+  function planStampTime(iso) {
+    try {
+      const d = new Date(iso);
+      if (isNaN(d.getTime())) return '';
+      const date = d.toLocaleDateString([], { month: 'short', day: 'numeric' });
+      const time = d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+      return `${date}, ${time}`;
+    } catch { return ''; }
+  }
+
+  function planThumbUrl(id) {
+    const p = (state.projects || {})[id];
+    if (!p || !p.headCommitId) return '';
+    return `${API.BASE}/api/thumb/${encodeURIComponent(id)}/${encodeURIComponent(p.headCommitId)}`;
+  }
+
+  function planChangeCardHtml(ch) {
+    const url = planThumbUrl(ch.id);
+    const clips = (ch.clips || []).length;
+    const seqs = (ch.sequences || []).length;
+    return `<button class="plan-cc rounded-xl border border-violet-400/25 bg-violet-400/[0.05] overflow-hidden flex flex-col text-left tactile-btn hover:border-violet-300/60 transition-colors" data-plan-change="${escapeHtml(ch.id || '')}" title="${escapeHtml(ch.name || '')} · ${escapeHtml(ch.track || '')} · head ${escapeHtml(ch.head || '-')} ${escapeHtml(ch.status || '')} — click to open the asset">
+      <span class="aspect-square bg-[#0a0c11] flex items-center justify-center overflow-hidden shrink-0">
+        ${url ? `<img src="${escapeHtml(url)}" alt="${escapeHtml(ch.name || '')}" class="w-full h-full object-contain" onerror="this.style.display='none'"/>` : `<span class="material-symbols-outlined text-[18px] text-zinc-700">view_in_ar</span>`}
+      </span>
+      <span class="px-2 py-1.5 flex flex-col gap-0.5 min-w-0 flex-1">
+        <span class="font-mono text-[9.5px] text-zinc-100 font-bold truncate">${escapeHtml(ch.name || ch.id || '?')}</span>
+        <span class="font-mono text-[8px] text-zinc-500 truncate">${escapeHtml(ch.track || '')}${ch.folder ? ' · ' + escapeHtml(ch.folder) : ''}</span>
+        <span class="font-mono text-[8px] ${ch.status === 'PASS' ? 'text-emerald-300/80' : 'text-red-300/80'} truncate">${escapeHtml(ch.head || '-')} ${escapeHtml(ch.status || '')}</span>
+        ${clips || seqs ? `<span class="font-mono text-[8px] text-zinc-500 truncate">${clips ? clips + ' clip(s)' : ''}${seqs ? (clips ? ' · ' : '') + seqs + ' seq(s)' : ''}</span>` : ''}
+      </span>
+      <span class="px-2 pb-1.5"><span class="font-mono text-[8px] font-bold text-violet-200 bg-violet-400/15 border border-violet-400/25 rounded-full px-2 py-0.5">OPEN</span></span>
+    </button>`;
+  }
+
+  function planChangeCards(list, opts = {}) {
+    const items = (list || []).filter(Boolean);
+    if (!items.length) return '';
+    const head = opts.title === null ? '' : `
+      <div class="flex items-center gap-1.5 flex-wrap">
+        <span class="material-symbols-outlined text-[13px] text-violet-300">theater_comedy</span>
+        <span class="font-mono text-[9.5px] font-bold text-violet-200 uppercase tracking-wide">${escapeHtml(opts.title || 'WHAT THIS BUILT')}</span>
+        ${opts.note ? `<span class="font-mono text-[9px] text-zinc-500">${escapeHtml(opts.note)}</span>` : ''}
+      </div>`;
+    return `<div class="${opts.compact ? 'mt-1 ' : 'mb-3 '}px-3 py-2.5 rounded-2xl bg-black/30 border border-violet-400/20 flex flex-col gap-2">
+      ${head}
+      <div class="grid gap-2" style="grid-template-columns: repeat(auto-fill, minmax(${opts.compact ? 84 : 108}px, 1fr));">${items.slice(0, opts.compact ? 8 : 12).map(planChangeCardHtml).join('')}</div>
+    </div>`;
+  }
+
+  function planWireChangeCards(scope) {
+    (scope || document).querySelectorAll('[data-plan-change]').forEach(b => {
+      if (b.dataset.planChangeWired) return;
+      b.dataset.planChangeWired = '1';
+      b.addEventListener('click', e => {
+        e.stopPropagation();
+        const pid = b.dataset.planChange;
+        if (pid && typeof openAsset === 'function') openAsset(pid);
+      });
+    });
+  }
+
+  /** The ask's "show" - names or folders, resolved against the live
+   *  library so the cards carry real thumbnails and heads. */
+  function planShowCards(names) {
+    const want = (names || []).map(x => String(x || '').trim()).filter(Boolean);
+    if (!want.length) return '';
+    const projects = Object.values((state && state.projects) || {});
+    const picked = [];
+    const seen = new Set();
+    const push = p => {
+      if (!p || seen.has(p.id)) return;
+      seen.add(p.id);
+      const head = (p.commits || []).find(c => c.id === p.headCommitId) || {};
+      picked.push({ id: p.id, name: p.name, track: resolvedTrack(p),
+                    folder: p.folder || '', head: head.tag || '', status: head.status || '',
+                    clips: [], sequences: [] });
+    };
+    want.forEach(w => {
+      const norm = w.replace(/^\/+|\/+$/g, '').toLowerCase();
+      const hit = projects.find(p => p && (p.name || '').toLowerCase() === norm);
+      if (hit) { push(hit); return; }
+      projects.forEach(p => {
+        const f = (p && (p.folder || '')).toLowerCase();
+        if (p && (f === norm || (f && f.startsWith(norm + '/')))) push(p);
+      });
+    });
+    if (!picked.length) {
+      return `<div class="mb-3 px-3.5 py-2 rounded-xl bg-white/[0.03] border border-white/[0.08] font-mono text-[9.5px] text-zinc-500">the plan asked to show: ${escapeHtml(want.join(', '))} — nothing of that name is in the library</div>`;
+    }
+    return planChangeCards(picked, {
+      title: 'LOOK AT THIS — the AI put it on the table',
+      note: 'click a card to open the asset',
+    });
+  }
+
+  /** Everything any RAN page wrote - the ask stops and the final
+   *  report show the work, not just the words. */
+  function planTouchedSoFar() {
+    const seen = new Map();
+    (planState.pages || []).forEach(pg => {
+      if (!pg.ranAt) return;
+      (pg.touched || []).forEach(ch => { if (ch && ch.id && !seen.has(ch.id)) seen.set(ch.id, ch); });
+    });
+    return [...seen.values()];
+  }
+
+  /** (2026.12.21-5) A change card's asset id, resolved from the library by
+   *  NAME - the per-step change lists the live run stamps (contract §1)
+   *  and the automation history's rows (§4) carry {name, track, head,
+   *  status} and may leave the id out. */
+  function planResolveAssetId(name) {
+    const n = String(name || '').trim().toLowerCase();
+    if (!n) return '';
+    const p = Object.values((state && state.projects) || {})
+      .find(x => String((x && x.name) || '').toLowerCase() === n);
+    return (p && p.id) || '';
+  }
+
+  /** (2026.12.21-5) THE WHOLE ROUND'S TOUCHED ASSETS - the pages' own
+   *  record UNION the per-step change lists the results carry. A page's
+   *  touched[] is capped at 24 and only fills when the page is absorbed
+   *  through the runner; a round's rows (a reloaded session report, a
+   *  single-step run, a live-merged step) still name everything they
+   *  wrote in results[].changes. The final change report's totals line
+   *  and its card strip read THIS, so "assets touched" can never
+   *  undercount what the round actually wrote. */
+  function planAssetsTouchedAll() {
+    const seen = new Map();
+    const keyOf = ch => {
+      const id = String((ch && ch.id) || '').trim()
+        || String(planResolveAssetId(ch && ch.name) || '').trim();
+      const name = String((ch && ch.name) || '').trim();
+      return String(id || name).toLowerCase();
+    };
+    const add = ch => {
+      if (!ch) return;
+      const k = keyOf(ch);
+      if (!k || seen.has(k)) return;
+      // a name-only change card still wants its id, so the card opens
+      const id = String(ch.id || '').trim() || planResolveAssetId(ch.name);
+      seen.set(k, (id && !ch.id) ? Object.assign({}, ch, { id }) : ch);
+    };
+    planTouchedSoFar().forEach(add);
+    ((planState && planState.results) || []).forEach(r => (r.changes || []).forEach(add));
+    return [...seen.values()];
+  }
+
+  function planCollectChanges() { return planAssetsTouchedAll(); }
+
+  /** (2026.12.21-5) VFX/SFX BANKS COMPILED - the steps that compiled an
+   *  asset whose track is vfx or sfx (a change on that track, or a
+   *  compile whose target resolves to one), so the sound-and-sparkle
+   *  work is named in the change report next to the animations. */
+  function planTrackOfName(name) {
+    const n = String(name || '').trim().toLowerCase();
+    if (!n) return '';
+    const p = Object.values((state && state.projects) || {})
+      .find(x => String((x && x.name) || '').toLowerCase() === n);
+    if (!p) return '';
+    return (typeof resolvedTrack === 'function') ? resolvedTrack(p) : (p.track || '');
+  }
+
+  function planIsVfxSfxTrack(t) {
+    return ['vfx', 'sfx'].includes(String(t || '').trim().toLowerCase());
+  }
+
+  function planVfxSfxRows(ps) {
+    return ((ps && ps.results) || []).filter(r => {
+      if (!r || r.ok !== true) return false;
+      if ((r.changes || []).some(ch => planIsVfxSfxTrack(ch && ch.track))) return true;
+      if (r.op === 'compile') {
+        const tgt = r.target || ((r.changes || [])[0] || {}).name || '';
+        if (planIsVfxSfxTrack(planTrackOfName(tgt))) return true;
+      }
+      return false;
+    });
+  }
+
+  /** THE FINAL CHANGE REPORT - every stage with its date, every asset
+   *  with a face, the animations/sequences/folders the plan added.
+   *  Empty (nothing ran) paints nothing, so the composer stays clean
+   *  for a session opened view-only. */
+  function planFinalReportHtml() {
+    if (!planState) return '';
+    const ps = planState;
+    const ranPages = (ps.pages || []).filter(pg => pg.ranAt);
+    const changes = planCollectChanges();
+    const animRows = (ps.results || []).filter(r => r.ok && r.op === 'animate');
+    const seqRows = (ps.results || []).filter(r => r.ok && r.op === 'sequence');
+    const folderRows = (ps.results || []).filter(r => r.ok && r.op === 'folder');
+    const vfxsfxRows = planVfxSfxRows(ps);
+    if (!ranPages.length && !changes.length && !animRows.length && !seqRows.length) return '';
+    // (2026.12.21-5) the header's totals line states the whole round in
+    // one sentence - stages, steps done, failures, assets, answers.
+    const doneSteps = (ps.results || []).filter(r => r.ok === true).length;
+    const bad = (ps.results || []).filter(r => r.ok === false).length;
+    const nAnswers = (ps.answers || []).length;
+    const bits = [];
+    bits.push(`<div class="px-3.5 py-2.5 rounded-2xl bg-emerald-400/[0.07] border border-emerald-400/25 flex flex-col gap-1">
+      <div class="flex items-center gap-2 flex-wrap">
+        <span class="material-symbols-outlined text-[15px] text-emerald-300">summarize</span>
+        <span class="font-mono text-[11px] font-bold text-emerald-200 uppercase tracking-wide">The round's change report</span>
+        <div class="flex-1"></div>
+        <button id="plan-copy-changes" class="px-2.5 py-1 rounded-full bg-white/[0.08] hover:bg-white/[0.16] border border-white/15 font-mono text-[9px] font-semibold text-zinc-100 tactile-btn" title="The whole change list as text - every asset, animation, sequence and folder, with the stages and their dates">COPY THE CHANGE LIST</button>
+      </div>
+      <div class="font-mono text-[10px] text-zinc-300">${ranPages.length} stage(s) ran, ${doneSteps} step(s) done, ${bad} failed, ${changes.length} asset(s) touched, ${nAnswers} answer(s)</div>
+    </div>`);
+    const strip = planChangeCards(changes, { title: 'EVERYTHING THIS ROUND BUILT OR CHANGED',
+      note: 'the plan\u2019s own change list — click a card to open it' });
+    if (strip) bits.push(strip);
+    const group = (label, rows, icon) => rows.length ? `
+      <div class="px-3.5 py-2.5 rounded-2xl bg-black/30 border border-white/[0.07] flex flex-col gap-1">
+        <div class="font-mono text-[10px] font-bold text-zinc-200 uppercase tracking-wide">${label}</div>
+        ${rows.map(r => `<div class="font-mono text-[10px] text-zinc-300 leading-snug break-words"><span class="text-emerald-300">✓</span> ${escapeHtml(r.detail || r.title)}${r.ts ? ` <span class="text-zinc-600">· ${planStampTime(r.ts)}</span>` : ''}</div>`).join('')}
+      </div>` : '';
+    bits.push(group('ANIMATIONS ADDED', animRows));
+    bits.push(group('SEQUENCES SET', seqRows));
+    bits.push(group('VFX/SFX BANKS COMPILED', vfxsfxRows));
+    bits.push(group('FOLDERS MADE', folderRows));
+    if (ranPages.length) {
+      bits.push(`<div class="px-3.5 py-2.5 rounded-2xl bg-black/30 border border-white/[0.07] flex flex-col gap-1">
+        <div class="font-mono text-[10px] font-bold text-zinc-200 uppercase tracking-wide">THE STAGES, WITH THEIR DATES</div>
+        ${ranPages.map(pg => `<div class="font-mono text-[10px] text-zinc-400 leading-snug"><span class="text-emerald-300">${planStampTime(pg.ranAt)}</span> — ${escapeHtml(pg.title)} <span class="text-zinc-600">(steps ${pg.from}\u2013${pg.to - 1}${(pg.touched || []).length ? `, ${(pg.touched || []).length} asset(s)` : ''})</span></div>`).join('')}
+      </div>`);
+    }
+    return bits.filter(Boolean).join('');
+  }
+
+  /** The same report as text, for the clipboard. */
+  function planFinalReportText() {
+    if (!planState) return '';
+    const ps = planState;
+    const changes = planCollectChanges();
+    const ranPages = (ps.pages || []).filter(pg => pg.ranAt);
+    const doneSteps = (ps.results || []).filter(r => r.ok === true).length;
+    const badSteps = (ps.results || []).filter(r => r.ok === false).length;
+    const lines = ['THE CHANGE REPORT OF THIS ROUND',
+      `${ranPages.length} stage(s) ran, ${doneSteps} step(s) done, ${badSteps} failed, ${changes.length} asset(s) touched, ${(ps.answers || []).length} answer(s)`];
+    changes.forEach(ch => lines.push(`  - ${ch.name} [${ch.track}] ${ch.head || '-'} ${ch.status || ''}`
+      + ((ch.clips || []).length ? ` · ${(ch.clips || []).length} clip(s)` : '')
+      + ((ch.sequences || []).length ? ` · ${(ch.sequences || []).length} sequence(s)` : '')));
+    (ps.results || []).filter(r => r.ok && (r.op === 'animate' || r.op === 'sequence' || r.op === 'folder'))
+      .forEach(r => lines.push(`  - [${r.op}] ${r.detail || r.title}`));
+    planVfxSfxRows(ps)
+      .forEach(r => lines.push(`  - [${r.op}] ${r.detail || r.title} (vfx/sfx bank)`));
+    ranPages
+      .forEach(pg => lines.push(`  stage "${pg.title}" ran ${planStampTime(pg.ranAt)} (steps ${pg.from}-${pg.to - 1})`));
+    return lines.join('\n');
+  }
+
+  window.planFinalReportHtml = planFinalReportHtml;
+  window.planFinalReportText = planFinalReportText;
+
   /* ------------------------------------------------------------------ *
    * Rendering: the rail, then the current page.
+   *
+   * (2026.12.21-5) THE RAIL IS A LEDGER NOW (48b-plan-ledger.js): one
+   * row per step - chip with the plan number + op, clipped detail,
+   * ms at the right edge, state tones - stage pages as section
+   * dividers with the date they ran, ask stops with the question and
+   * the answer, a ROUND/PLAN header with the counts, and the earlier
+   * session rounds as one-liners. The page buttons keep their
+   * click-to-jump; a row that belongs to the current plan jumps too.
+   * The legacy page-button paint survives as the fallback so the
+   * runner never renders an empty rail, whatever loads.
    * ------------------------------------------------------------------ */
   function renderPlanRunner() {
     if (!planState) return;
     const { pages, cursor, results } = planState;
 
     const rail = document.getElementById('plan-rail');
-    rail.innerHTML = pages.map((p, i) => {
-      const done = i < cursor;
-      const active = i === cursor;
-      const ran = results.slice(p.from - 1, p.to - 1).some(r => r.ok !== null);
-      const isRelay = p.kind === 'ask' && (p.row || {}).relay;
-      const icon = p.kind === 'ask'
-        ? ((p.row || {}).op === 'prompt' ? 'auto_awesome'
-          : (p.row || {}).op === 'role' ? 'badge'
-          : (p.row || {}).op === 'restyle' ? 'palette'
-          : isRelay ? 'forward_to_inbox' : 'front_hand') : 'bolt';
-      const tone = p.kind === 'ask'
-        ? (isRelay ? 'text-amber-300' : 'text-amber-300') : (ran ? 'text-emerald-300' : done ? 'text-emerald-300' : 'text-zinc-400');
-      // Every page is clickable, including the ones ahead of the cursor:
-      // the runner is a walker, not a prison. A page that has not run yet
-      // just says so - being unable to look ahead kept operators stuck on
-      // a failed page with no way to see what was coming.
-      return `<button class="w-full text-left px-3 py-2.5 rounded-xl flex items-center gap-2.5 tactile-btn ${
-        active ? 'bg-white/[0.12] ring-1 ring-white/25' : 'hover:bg-white/[0.06]'}" data-plan-page="${i}">
-        <span class="w-[3px] self-stretch rounded-full ${
-          active ? 'bg-amber-300/90' : ran ? 'bg-emerald-400/50' : done ? 'bg-emerald-400/25' : 'bg-white/[0.08]'}"></span>
-        <span class="material-symbols-outlined text-[15px] ${tone} shrink-0">${ran || done ? 'check_circle' : icon}</span>
-        <span class="flex flex-col min-w-0 flex-1 gap-0.5">
-          <span class="font-mono text-[10.5px] font-semibold ${active ? 'text-white' : 'text-zinc-200'} truncate">${escapeHtml(p.title || 'Run')}</span>
-          <span class="font-mono text-[9px] text-zinc-500 uppercase tracking-wide">${isRelay ? 'ask your AI' : p.kind === 'ask' ? 'you do' : ran ? 'ran' : i < cursor ? 'done' : 'not run yet'}</span>
-        </span>
-      </button>`;
-    }).join('');
-    rail.querySelectorAll('[data-plan-page]').forEach(b =>
-      b.addEventListener('click', () => {
-        const i = Number(b.dataset.planPage);
-        planState.cursor = i; planSave(); renderPlanRunner();
-      }));
+    if (typeof planLedgerRender === 'function') {
+      planLedgerRender();
+    } else {
+      rail.innerHTML = pages.map((p, i) => {
+        const done = i < cursor;
+        const active = i === cursor;
+        const ran = results.slice(p.from - 1, p.to - 1).some(r => r.ok !== null);
+        const isRelay = p.kind === 'ask' && (p.row || {}).relay;
+        const icon = p.kind === 'ask'
+          ? ((p.row || {}).op === 'prompt' ? 'auto_awesome'
+            : (p.row || {}).op === 'role' ? 'badge'
+            : (p.row || {}).op === 'restyle' ? 'palette'
+            : isRelay ? 'forward_to_inbox' : 'front_hand') : 'bolt';
+        const tone = p.kind === 'ask'
+          ? (isRelay ? 'text-amber-300' : 'text-amber-300') : (ran ? 'text-emerald-300' : done ? 'text-emerald-300' : 'text-zinc-400');
+        // Every page is clickable, including the ones ahead of the cursor:
+        // the runner is a walker, not a prison. A page that has not run yet
+        // just says so - being unable to look ahead kept operators stuck on
+        // a failed page with no way to see what was coming.
+        return `<button class="w-full text-left px-3 py-2.5 rounded-xl flex items-center gap-2.5 tactile-btn ${
+          active ? 'bg-white/[0.12] ring-1 ring-white/25' : 'hover:bg-white/[0.06]'}" data-plan-page="${i}">
+          <span class="w-[3px] self-stretch rounded-full ${
+            active ? 'bg-amber-300/90' : ran ? 'bg-emerald-400/50' : done ? 'bg-emerald-400/25' : 'bg-white/[0.08]'}"></span>
+          <span class="material-symbols-outlined text-[15px] ${tone} shrink-0">${ran || done ? 'check_circle' : icon}</span>
+          <span class="flex flex-col min-w-0 flex-1 gap-0.5">
+            <span class="font-mono text-[10.5px] font-semibold ${active ? 'text-white' : 'text-zinc-200'} truncate">${escapeHtml(p.title || 'Run')}</span>
+            <span class="font-mono text-[9px] text-zinc-500 uppercase tracking-wide">${isRelay ? 'ask your AI' : p.kind === 'ask' ? 'you do' : ran ? 'ran' : i < cursor ? 'done' : 'not run yet'}${p.ranAt ? ' · ' + planStampTime(p.ranAt) : ''}</span>
+          </span>
+        </button>`;
+      }).join('');
+      rail.querySelectorAll('[data-plan-page]').forEach(b =>
+        b.addEventListener('click', () => {
+          const i = Number(b.dataset.planPage);
+          planState.cursor = i; planSave(); renderPlanRunner();
+        }));
+    }
     // (2026.12.15-1) the session header rides above the pages, and the
     // session's live status follows the page kind (a stop is a stop).
     if (typeof sessionsRenderRail === 'function') sessionsRenderRail();
@@ -425,12 +729,20 @@
    * sentence on flex-1 with room, roomier rows, a state TINT on the
    * row edge (emerald for ran, red for failed) like the log's HEAD
    * ring, and the rail at the log's own sizes. */
-  function stepChip(r) {
+  function stepChip(r, n) {
+    // (2026.12.21-5) READ rows got their own tone (cyan) so a read and a
+    // write are distinguishable at a glance - the rail ledger's contract.
+    const read = r.ok === true && PLAN_READ_OPS.has(r.op);
     const tone = r.ok === null ? 'bg-white/[0.06] text-zinc-300 border-white/[0.1]'
-      : r.ok ? 'bg-emerald-400/10 text-emerald-300 border-emerald-400/25'
-             : 'bg-red-400/10 text-red-300 border-red-400/25';
+      : r.ok === false ? 'bg-red-400/10 text-red-300 border-red-400/25'
+      : read ? 'bg-teal-400/10 text-teal-300 border-teal-400/25'
+      : 'bg-emerald-400/10 text-emerald-300 border-emerald-400/25';
     const mark = r.ok === null ? '·' : r.ok ? '✓' : '✗';
-    return `<span class="font-mono text-[9.5px] leading-none px-2 py-[3px] rounded-full border shrink-0 ${tone}">${mark} ${escapeHtml(r.op)}</span>`;
+    // (2026.12.21-3) the step's PLAN NUMBER rides the chip - steps and
+    // stages are two levels now, and a step that cannot say which one
+    // of the plan's steps it is cannot be talked about.
+    const num = n != null ? `${n} · ` : '';
+    return `<span class="font-mono text-[9.5px] leading-none px-2 py-[3px] rounded-full border shrink-0 ${tone}">${mark} ${num}${escapeHtml(r.op)}</span>`;
   }
   function stepRowTone(r) {
     if (r.ok === false) return 'border-red-400/30 bg-red-400/[0.05]';
@@ -478,14 +790,28 @@
   }
 
   /* A failed apply is shown INSIDE the runner with a copy button, not
-   * only as a toast that vanishes and cannot be quoted. */
-  function showPlanError(p, message) {
+   * only as a toast that vanishes and cannot be quoted.
+   * (2026.12.21-5, contract §6) PRE-FLIGHT REFUSALS render their issues
+   * inline - which step would have failed, the exact fix - so the
+   * operator (and the AI they paste it to) sees the repair, not just a
+   * wall of "no". */
+  function showPlanError(p, message, issues) {
     planState._lastError = { page: planState.cursor, message: String(message || '') };
+    const il = (Array.isArray(issues) && issues.length) ? `
+      <div class="flex flex-col gap-1">
+        ${issues.map(x => `
+        <div class="px-2.5 py-1.5 rounded-lg bg-black/30 border border-white/[0.08] font-mono text-[10px] leading-snug">
+          <span class="${x.blocking ? 'text-red-300' : 'text-amber-300'} font-bold">step ${escapeHtml(String((x && x.step) ?? '?'))} (${escapeHtml(String((x && x.op) || '?'))})${x.blocking ? ' — BLOCKING' : ' — warning'}</span>
+          <div class="text-zinc-300 leading-relaxed">${escapeHtml(String((x && x.msg) || ''))}</div>
+          ${(x && x.fix) ? `<div class="text-emerald-300/90">fix: ${escapeHtml(String(x.fix))}</div>` : ''}
+        </div>`).join('')}
+      </div>` : '';
     const body = document.getElementById('plan-page-body');
     body.insertAdjacentHTML('beforeend', `
       <div class="mt-3 p-3 rounded-xl bg-red-400/[0.08] border border-red-400/30 flex flex-col gap-2">
         <div class="font-mono text-[10px] font-bold text-red-300 uppercase tracking-wide">The page could not run</div>
         <div class="font-mono text-[10.5px] text-red-200 leading-relaxed break-words">${escapeHtml(String(message || ''))}</div>
+        ${il}
         <div class="flex gap-1.5 flex-wrap">
           <button id="plan-copy-err" class="px-3 py-1.5 rounded-full bg-red-400/20 hover:bg-red-400/30 border border-red-400/35 font-mono text-[10px] font-bold text-red-100 tactile-btn">COPY THE ERROR FOR YOUR AI</button>
           <button id="plan-retry-err" class="px-3 py-1.5 rounded-full bg-white/[0.08] hover:bg-white/[0.16] border border-white/15 font-mono text-[10px] font-semibold text-zinc-100 tactile-btn">RETRY THE PAGE</button>
@@ -628,22 +954,70 @@
     const ran = rows.some(r => r.ok !== null);
     const bad = rows.filter(r => r.ok === false).length;
     const one = p.to - p.from === 1;
+    // (2026.12.21-3) THE STAGE HEADER: title, DETAILS, and the DATE it
+    // ran - "it should be able to show the title of that thing stage
+    // and the date and the details... the upmost clearest for the user
+    // to understand what's going on" while the AI works. A page of
+    // anonymous rows was not trackable; a named, dated stage is.
+    const stageHead = `
+      <div class="px-3.5 py-2.5 mb-3 rounded-2xl bg-white/[0.03] border border-white/[0.09] flex flex-col gap-1">
+        <div class="flex items-center gap-2 flex-wrap">
+          <span class="material-symbols-outlined text-[15px] text-amber-300/90">flag</span>
+          <span class="font-mono text-[11.5px] font-bold text-white uppercase tracking-wide">STAGE — ${escapeHtml(p.title)}</span>
+          <span class="font-mono text-[9px] px-1.5 py-0.5 rounded-full bg-white/[0.06] border border-white/10 text-zinc-400">steps ${p.from}–${p.to - 1}</span>
+          <div class="flex-1"></div>
+          ${(p.touched || []).length ? `<span class="font-mono text-[9.5px] text-violet-300" title="Every asset this stage wrote - from the plan's own change list">${(p.touched || []).length} asset(s) touched</span>` : ''}
+          <span class="font-mono text-[9.5px] ${p.ranAt ? 'text-emerald-300' : 'text-zinc-500'}">${p.ranAt ? 'RAN · ' + planStampTime(p.ranAt) : 'not run yet'}</span>
+        </div>
+        ${p.stageNote ? `<div class="font-mono text-[10.5px] text-zinc-400 leading-relaxed">${escapeHtml(p.stageNote)}</div>` : ''}
+      </div>`;
+    const stageShow = planChangeCards(p.touched, { title: 'THIS STAGE BUILT', note: 'click a card to open the asset' });
     body.innerHTML =
-      (p.stageNote ? `<div class="font-mono text-[10.5px] text-zinc-400 mb-3 leading-relaxed">${escapeHtml(p.stageNote)}</div>` : '')
+      stageHead
+      + stageShow
       + `<div class="flex flex-col gap-1.5">`
       + rows.map((r, i) => {
         if (r.op === 'note') {
           return `<div class="px-3.5 py-2.5 rounded-xl bg-white/[0.04] border border-white/[0.07] font-mono text-[10.5px] text-zinc-300 leading-relaxed">${escapeHtml(r.detail)}</div>`;
         }
         const dataRows = (r.ok !== null && r.ok && PLAN_READ_OPS.has(r.op)) ? planDataRow(i, r) : '';
-        return `<div class="px-3.5 py-2.5 rounded-xl border flex flex-col gap-1.5 ${stepRowTone(r)}">
-          <div class="flex items-center gap-2.5 min-w-0">
-            ${stepChip(r)}
+        // (2026.12.21-3) the step's own change cards, then its hidden
+        // full report: click the row to read the whole detail + data.
+        const n = p.from + i;
+        const stepChanges = (r.changes && r.changes.length)
+          ? planChangeCards(r.changes, { title: null, compact: true }) : '';
+        return `<div class="px-3.5 rounded-xl border flex flex-col gap-1.5 ${stepRowTone(r)}">
+          <div class="flex items-center gap-2.5 min-w-0 cursor-pointer py-2.5" data-plan-step-head="${i}" title="Click to open this step's full report and data">
+            ${stepChip(r, n)}
             <span class="font-mono text-[10.5px] ${r.ok === false ? 'text-red-300' : r.ok === true ? 'text-zinc-100' : 'text-zinc-300'} min-w-0 flex-1 leading-relaxed break-words">${escapeHtml(r.detail || r.title)}</span>
+            ${r.ts ? `<span class="font-mono text-[8.5px] text-zinc-500 shrink-0" title="when this step ran">${planStampTime(r.ts)}</span>` : ''}
+            <span class="material-symbols-outlined text-[13px] text-zinc-600 shrink-0">expand_more</span>
+          </div>
+          ${stepChanges}
+          <div class="hidden flex-col gap-1.5 pb-2.5 border-t border-white/[0.05] pt-2" data-plan-step-body="${i}">
+            <div class="font-mono text-[10px] text-zinc-300 leading-relaxed break-words whitespace-pre-wrap">${escapeHtml(r.detail || '')}</div>
+            ${r.data ? `<pre class="max-h-48 overflow-y-auto px-2.5 py-2 rounded-lg bg-black/40 border border-white/[0.06] font-mono text-[9px] text-zinc-400 whitespace-pre-wrap">${escapeHtml(JSON.stringify(r.data, null, 2).slice(0, 4000))}</pre>` : ''}
+            <button class="plan-copy-data self-start px-2 py-1 rounded-full bg-white/[0.06] hover:bg-white/[0.15] border border-white/10 font-mono text-[9px] font-semibold text-zinc-300 tactile-btn" data-plan-di="${i}">COPY THIS STEP'S ANSWER</button>
           </div>
           <div id="plan-data-${i}">${dataRows}</div>
         </div>`;
       }).join('') + `</div>`;
+    // the step rows expand - "switch and see between steps and stages":
+    // the rail switches the stages, the rows open the steps inside them.
+    body.querySelectorAll('[data-plan-step-head]').forEach(h =>
+      h.addEventListener('click', () => {
+        const b = body.querySelector(`[data-plan-step-body="${h.dataset.planStepHead}"]`);
+        if (!b) return;
+        const open = b.classList.contains('hidden');
+        body.querySelectorAll('[data-plan-body-open]').forEach(x => {
+          x.classList.add('hidden'); x.classList.remove('flex');
+          x.removeAttribute('data-plan-body-open');
+        });
+        if (open) {
+          b.classList.remove('hidden'); b.classList.add('flex');
+          b.setAttribute('data-plan-body-open', '1');
+        }
+      }));
     // snapshot steps paint their sheet after the html lands
     const snapRow = rows.findIndex(r => r.op === 'snapshot' && r.ok);
     if (snapRow >= 0) {
@@ -661,10 +1035,12 @@
         const i = Number(b.dataset.planDi);
         const r = planState.results[p.from - 1 + i];
         try {
-          await copyTextRobust(JSON.stringify({ op: r.op, detail: r.detail, data: r.data }, null, 2));
+          await copyTextRobust(JSON.stringify({ op: r.op, detail: r.detail, data: r.data,
+            ...(r.changes ? { changed: r.changes.map(c => c.name) } : {}) }, null, 2));
           toast('DATA COPIED', 'The full answer of that step, for your AI.', 'ok');
         } catch (err) { toast('COPY FAILED', err.message, 'err'); }
       }));
+    planWireChangeCards(body);
     footer.innerHTML = `
       <button id="plan-prev-page" class="px-3 py-2 rounded-full bg-white/[0.07] hover:bg-white/[0.15] border border-white/[0.12] font-mono text-[10.5px] font-semibold text-zinc-200 tactile-btn ${planState.cursor === 0 ? 'opacity-40' : ''}" ${planState.cursor === 0 ? 'disabled' : ''}>
         <span class="material-symbols-outlined text-[13px] align-middle">chevron_left</span> BACK
@@ -711,7 +1087,13 @@
     const a = p.row || {};
     const prompt = a.message || a.detail || '';
     const prev = (planState.answers || []).find(x => x.page === planState.cursor);
+    // (2026.12.21-3) the same SHOW IT DIRECTLY door on the relay turn:
+    // what the plan built so far sits above the prompt the operator is
+    // about to carry to their AI.
+    const relayBuilt = planChangeCards(planTouchedSoFar(),
+      { title: 'BUILT SO FAR', note: 'every asset this plan has written' });
     body.innerHTML = `
+      ${relayBuilt}
       <div class="max-w-3xl flex flex-col gap-3">
         <div class="px-3.5 py-2.5 rounded-xl bg-amber-400/[0.07] border border-amber-400/25 flex flex-col gap-2">
           <div class="flex items-center gap-1.5">
@@ -734,6 +1116,7 @@
           <div class="font-mono text-[9px] text-zinc-500 leading-snug">The pasted reply is handed back to the AI that wrote this plan, with the status of every step. Its next plan can compile what your AI made.</div>
         </div>
       </div>`;
+    planWireChangeCards(body);
     body.querySelector('#plan-relay-copy').addEventListener('click', async () => {
       try {
         const res = await copyBigTextForAi('relay-prompt', prompt, {
@@ -783,7 +1166,17 @@
     const choices = (a.choices || []).map((c, i) => `
       <button class="plan-choice px-4 py-2.5 rounded-xl bg-white/[0.07] hover:bg-white/[0.16] border border-white/[0.12] font-mono text-[11px] font-semibold text-zinc-100 tactile-btn text-left" data-ch="${escapeHtml(c)}">${escapeHtml(c)}</button>`).join('');
     const meta = (a.title && a.title !== a.message) ? `<div class="font-mono text-[10px] uppercase tracking-widest text-amber-300 mb-2">${escapeHtml(a.title)}</div>` : '';
+    // (2026.12.21-3) "when the AI tells us to check things, it should
+    // SHOW IT DIRECTLY": the ask's own "show" names, then everything
+    // the plan has built so far - on the table, with faces, before the
+    // operator answers a thing.
+    const showCards = planShowCards(a.show);
+    const builtSoFar = planChangeCards(planTouchedSoFar(),
+      { title: 'BUILT SO FAR — look, then answer', note: 'every asset this plan has written' });
+    planWireChangeCards(body);
     body.innerHTML = `
+      ${builtSoFar}
+      ${showCards}
       <div class="max-w-2xl">
         ${meta}
         <div class="font-mono text-[13px] text-zinc-100 leading-relaxed">${escapeHtml(a.message)}</div>
@@ -810,6 +1203,7 @@
     if (askNext && planState.cursor < planState.pages.length - 1) askNext.addEventListener('click', () => {
       planState.cursor += 1; planSave(); renderPlanRunner();
     });
+    planWireChangeCards(body);
     footer.querySelector('#plan-answer-continue').addEventListener('click', () => {
       let answer = true;
       if (expect === 'checklist') {
@@ -853,11 +1247,21 @@
     const okSteps = planState.results.filter(r => r.ok === true).length;
     const badSteps = planState.results.filter(r => r.ok === false).length;
     document.getElementById('plan-page-body').innerHTML = `
+      ${planFinalReportHtml()}
       <div class="max-w-2xl flex flex-col gap-3">
         <div class="font-mono text-[13px] text-zinc-100">${okSteps} step(s) ran${badSteps ? `, ${badSteps} could not` : ''}, ${planState.answers.length} answer(s) given.</div>
         <div class="font-mono text-[10.5px] text-zinc-400 leading-relaxed">Copy the status back to the AI and it can write the next plan knowing exactly what happened - which steps ran, which failed and why, and every answer you gave at the stops.</div>
         <div class="font-mono text-[10.5px] text-zinc-400 leading-relaxed">Closing the runner keeps the plan; reopen it from the command palette to run it again.</div>
       </div>`;
+    planWireChangeCards(document.getElementById('plan-page-body'));
+    const chCopy = document.getElementById('plan-copy-changes');
+    if (chCopy) chCopy.addEventListener('click', async () => {
+      try {
+        await copyTextRobust(planFinalReportText());
+        toast('CHANGE LIST COPIED',
+          'Every asset, animation, sequence and folder this round touched, with the stages and their dates.', 'ok');
+      } catch (err) { toast('COPY FAILED', err.message, 'err'); }
+    });
     document.getElementById('plan-footer').innerHTML = `
       <button id="plan-copy-status-2" class="px-5 py-2 rounded-full bg-emerald-400/20 hover:bg-emerald-400/30 border border-emerald-400/35 font-mono text-xs font-bold text-emerald-200 tactile-btn">COPY STATUS FOR THE AI</button>
       <div class="flex-1"></div>
@@ -871,35 +1275,55 @@
   /* ------------------------------------------------------------------ *
    * Execution: a page at a time, a STEP at a time, or to the next stop -
    * all through the same server parse, so what ran is what was checked.
+   *
+   * (2026.12.21-5) THE LIVE RUN (contract §1): every run goes through
+   * 48b's planRunRange - live apply + poll when the server speaks the
+   * new endpoints (the sidebar paints rows WHILE the server works),
+   * the exact synchronous path below when it does not. The sync path is
+   * kept verbatim as planRunSyncApply: withBusy + the one apiCall +
+   * absorbPlanResult, now with the §6 pre-flight refusal rendered
+   * inline (which step would have failed, the fix) instead of dying as
+   * an unhandled rejection.
    * ------------------------------------------------------------------ */
-  async function runPlanRange(from, to, page) {
-    const r = await withBusy(`RUNNING STEP ${from}…`, () => apiCall('/api/runbook/apply', {
-      method: 'POST', body: JSON.stringify({ text: planState.text, from, to,
-        taskGroupId: planState.taskGroupId || '', taskTitle: planState.taskTitle || '', scopeFolder: planState.scopeFolder || '' }),
-    }));
+  async function planRunSyncApply(from, to, page, opts = {}) {
+    let r = null;
+    try {
+      r = await apiCall('/api/runbook/apply', {
+        method: 'POST', body: JSON.stringify({ text: planState.text, from, to,
+          taskGroupId: planState.taskGroupId || '', taskTitle: planState.taskTitle || '', scopeFolder: planState.scopeFolder || '' }),
+      });
+    } catch (err) {
+      showPlanError(page, err.message);
+      return;
+    }
     if (!r.ok) { showPlanError(page, r.error || 'the plan could not be run'); return; }
-    absorbPlanResult(r, { range: [from, to] });
+    absorbPlanResult(r, { range: [from, to], advanceTo: opts.advanceTo });
+  }
+
+  async function runPlanRange(from, to, page) {
+    if (typeof planRunRange === 'function') {
+      await withBusy(`RUNNING STEP ${from}…`, () => planRunRange(from, to, page));
+      return;
+    }
+    await withBusy(`RUNNING STEP ${from}…`, () => planRunSyncApply(from, to, page));
   }
 
   async function runPlanPage(p) {
-    const r = await withBusy('RUNNING THE PAGE…', () => apiCall('/api/runbook/apply', {
-      method: 'POST', body: JSON.stringify({ text: planState.text, from: p.from, to: p.to,
-        taskGroupId: planState.taskGroupId || '', taskTitle: planState.taskTitle || '', scopeFolder: planState.scopeFolder || '' }),
-    }));
-    if (!r.ok) { showPlanError(p, r.error || 'the plan could not be run'); return; }
-    absorbPlanResult(r);
+    if (typeof planRunRange === 'function') {
+      await withBusy('RUNNING THE PAGE…', () => planRunRange(p.from, p.to, p));
+      return;
+    }
+    await withBusy('RUNNING THE PAGE…', () => planRunSyncApply(p.from, p.to, p));
   }
 
   async function runPlanPagesUntilAsk(first) {
     const { pages, cursor } = planState;
     let i = pages.indexOf(first);
     while (i < pages.length && pages[i].kind !== 'ask') {
-      const r = await withBusy(`RUNNING PAGE ${i + 1}…`, () => apiCall('/api/runbook/apply', {
-        method: 'POST', body: JSON.stringify({ text: planState.text, from: pages[i].from, to: pages[i].to,
-          taskGroupId: planState.taskGroupId || '', taskTitle: planState.taskTitle || '', scopeFolder: planState.scopeFolder || '' }),
-      }));
-      if (!r.ok) { showPlanError(pages[i], r.error || 'the plan could not be run'); return; }
-      absorbPlanResult(r, { advanceTo: i + 1 });
+      const runOne = (typeof planRunRange === 'function')
+        ? () => planRunRange(pages[i].from, pages[i].to, pages[i], { advanceTo: i + 1 })
+        : () => planRunSyncApply(pages[i].from, pages[i].to, pages[i], { advanceTo: i + 1 });
+      await withBusy(`RUNNING PAGE ${i + 1}…`, runOne);
       if (pages[i + 1] && pages[i + 1].kind === 'ask') break;
       i += 1;
     }
@@ -925,7 +1349,14 @@
           if (row.data !== undefined) planState.results[idx].data = row.data;
           else if (row.findings !== undefined) planState.results[idx].data = row.findings;
           else if (row.issues !== undefined) planState.results[idx].data = row.issues;
-          for (const k of ('assets', 'angles', 'snapshot'))
+          // (2026.12.21-5) AN ARRAY, NOT A TUPLE-STRING: the old
+          // `for (const k of ('assets', ..., 'ts'))` iterated the STRING
+          // 'ts' (the comma expression's value) character by character,
+          // so changes/ts/assets never actually rode into the results -
+          // the 12.21-3 change cards only worked off the preview rows.
+          // ms/state/target (§1) join the now-real list.
+          for (const k of ['assets', 'angles', 'snapshot', 'changes', 'show', 'ts',
+                           'ms', 'state', 'target'])
             if (row[k] !== undefined) planState.results[idx][k] = row[k];
         }
       }
@@ -948,6 +1379,30 @@
     renderAll();
     loadPalettes(); loadAssetMeta();
     rebuildStage();
+    // (2026.12.21-3) THE PAGE'S OWN RECORD: every page this run covered
+    // is stamped with WHEN it ran (the server's own ts off the last
+    // executed row, else now) and WHAT it touched (the per-step change
+    // lists the apply response carries). The stage header, the ask
+    // pages and the final change report all read these - "show exactly
+    // with a visual on what are the changes made."
+    try {
+      const [f, t] = opts.range || [1, (planState.results.length + 1) || 2];
+      const rowsNow = planState.results || [];
+      (planState.pages || []).forEach(pg => {
+        if (!(pg.from < t && pg.to > f)) return;
+        const pageRows = rowsNow.slice(pg.from - 1, pg.to - 1);
+        const lastTs = [...pageRows].reverse().find(x => x.ts);
+        pg.ranAt = (lastTs && lastTs.ts) || new Date().toISOString();
+        const seen = new Set((pg.touched || []).map(x => x.id));
+        pageRows.forEach(x => (x.changes || []).forEach(ch => {
+          if (ch && ch.id && !seen.has(ch.id)) {
+            seen.add(ch.id);
+            (pg.touched = pg.touched || []).push(ch);
+          }
+        }));
+        if ((pg.touched || []).length > 24) pg.touched = pg.touched.slice(0, 24);
+      });
+    } catch { /* the record is a display nicety - never break the run */ }
     // Direct the tree to the first asset this page created.
     if (typeof afterMutationReveal === 'function') { try { afterMutationReveal(beforeIds); } catch {} }
     // open steps put their assets on the stage for the operator to look at
@@ -991,12 +1446,30 @@
       state: r.ok === null ? 'not run'
         : r.ok ? (PLAN_READ_OPS.has(r.op) ? 'read' : 'done') : 'failed',
       detail: r.detail,
+      ...(r.ts ? { ts: r.ts } : {}),
+      // (2026.12.21-5) contract §1 per-step fields ride the recorded
+      // report too, so a round re-opened view-only (its ledger drawn from
+      // round.report.steps) keeps its ms and its target asset/folder.
+      ...(r.ms !== undefined && r.ms !== null ? { ms: r.ms } : {}),
+      ...(r.target ? { target: r.target } : {}),
+      ...(r.changes && r.changes.length ? { changed: r.changes.map(c => ({
+        asset: c.name, track: c.track, head: c.head, status: c.status,
+        ...(c.clips ? { clips: c.clips } : {}),
+        ...(c.sequences ? { sequences: c.sequences } : {}),
+      })) } : {}),
       ...(r.data ? { data: r.data } : {}),
     }));
     return JSON.stringify({
       format: 'strata.report.v2',
-      note: 'The report of the plan you wrote, as reported by the studio. steps[].state is done / failed / read / not-run; read ops carry their full data in steps[].data. answers[] is what the operator said at your ask_human stops, relay[].answer is the reply their AI gave at your relay turns.',
+      note: 'The report of the plan you wrote, as reported by the studio. steps[].state is done / failed / read / not-run; executed steps carry ts (when they ran), ms (how long the step took) and target (the asset or folder it worked on) when the run stamped them, and changed[] (every asset they wrote - asset/track/head/status/clips/sequences); read ops carry their full data in steps[].data. stages[] says which stage pages ran, when (ranAt), and what they touched. answers[] is what the operator said at your ask_human stops, relay[].answer is the reply their AI gave at your relay turns.',
       steps: rows,
+      stages: (planState.pages || []).map((pg, i) => ({
+        stage: i + 1, title: pg.title,
+        steps: `${pg.from}-${pg.to - 1}`,
+        state: pg.ranAt ? 'ran' : 'not run',
+        ...(pg.ranAt ? { ranAt: pg.ranAt } : {}),
+        ...(pg.touched && pg.touched.length ? { touched: pg.touched.map(t => t.name) } : {}),
+      })),
       answers: (answers || []).map(a => ({ question: a.title, answer: a.answer, relay: !!a.relay })),
       nextPage: (planState.pages[planState.cursor] || {}).title || null,
     }, null, 2);

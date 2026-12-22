@@ -27,6 +27,8 @@ import re as _re      # (2026.12.18-1) module-level: _check_size's struct
                        # scan used _re while the import lived inside
                        # _parse_bounds_metres - a NameError killed the
                        # whole size op (v28 caught it).
+import datetime as _dt   # (2026.12.21-3) the per-step timestamp on report rows
+import time as _time       # (2026.12.21-5) the per-step elapsed (ms) for the live ledger
 
 from pathlib import Path
 
@@ -131,6 +133,10 @@ RUNBOOK_OPS = {
         "fields": "asset (or assets), clips",
         "does": "merge animation clips (with events and fx) into the asset's current revision - geometry untouched. Several assets in one step: put @asset <name> lines between the clip groups",
     },
+    "sequence": {
+        "fields": "assets (or asset), combos (or text: a strata.animcombo.v1 reply), replace?",
+        "does": "give rigs named animation SEQUENCES - the display presets that chain clips the rig already has (jump -> fall -> land). Each step names a clip, its own speed (any value 0.25-2, e.g. 0.55), an optional wait before it, a hold at its end, and the vfx/sfx that fire when it starts; loop=true repeats the whole chain. The rig is judged against its OWN clips - a sequence it cannot fully play is refused with the missing names. The presets show on the asset's SEQUENCES chip and in its SETUP card",
+    },
     "move_folder": {
         "fields": "from, to",
         "does": "rename or move a folder - every asset under it moves with it, keeping its sub-path",
@@ -152,8 +158,8 @@ RUNBOOK_OPS = {
         "does": "duplicate assets: every copy is a new asset with its own history, named <name>_2, <name>_3... unless 'suffix' is given",
     },
     "export": {
-        "fields": "assets (or folder), formats? (one or more of glb/obj/stl/ply/dae/usdz/dsl/report/zip - default zip), scope? (head|all)",
-        "does": "export the named assets as a set to the export mirror (workspace exports/ when no mirror is set) - the same bytes the export menu writes, as a plan step. The report names the file and every skipped revision. PLY/DAE/USDZ are real since 2026.12.21-1: every geometry track (model/prop/structure/flora) exports them from the same triangle list the viewport renders; the texture track also takes tga/bmp",
+        "fields": "assets (or folder), formats? (one or more of glb/obj/stl/ply/dae/usdz/dsl/json/report/zip - default zip), scope? (head|all), layout? (path template - {track} {folder} {asset} {id} {rev} {ext} {kind} {date} {seed}), root? (where - workspace-relative, default exports/), manifest? (default manifest.json), collision? (suffix|overwrite|fail)",
+        "does": "export the named assets to the export mirror (workspace exports/ when no mirror is set) - the same bytes the export menu writes, as a plan step. scope=head resolves THE HEAD POINTER (the same revision selfcheck reads), scope=all writes every revision, and a failing revision is skipped with ITS tag and ITS real errors, never a generic 'does not compile'. layout= writes the tree you choose ({track}/{folder}/{asset}/{asset}_v{rev}.{ext}) with a manifest.json per asset: name, id, revision, every file with its size, the compile verdict, bounds in voxels AND metres, and the colour->texture binding table - what an engine imports from. PLY/DAE/USDZ are real: every geometry track exports them from the same triangle list the viewport renders",
     },
     "track": {
         "fields": "asset, track",
@@ -193,8 +199,23 @@ RUNBOOK_OPS = {
         "read": True,
     },
     "inspect": {
-        "fields": "assets (names or ids), source? (default false since 2026.12.15-4 - pass true to include the full DSL)",
-        "does": "read asset definitions: track, folder, colour slots, animation clips, bounds, compile status, and the ACTUAL error messages (never just a count - a FAIL says why). Source is opt-in so a wide inspect no longer dumps 7k characters of DSL per asset into the context. Read-only",
+        "fields": "assets (names or ids), source? (default false since 2026.12.15-4 - pass true to include the DSL), source_offset?, source_limit? (default 12000 chars - a long document is read completely by paging)",
+        "does": "read asset definitions: track, folder, colour slots, animation clips, bounds, compile status, and the ACTUAL error messages (never just a count - a FAIL says why). Source is opt-in and PAGED (source_offset/source_limit ride each row with sourceNext, so a 70k-character rig is read completely without blowing the report). Read-only",
+        "read": True,
+    },
+    "revisions": {
+        "fields": "asset",
+        "does": "every revision of one asset with its compile verdict, error count and date - so an exporter stuck on a dead v1 is diagnosable in one read: the head is named, dead revisions are named, nothing is guessed. Read-only",
+        "read": True,
+    },
+    "report": {
+        "fields": "round? (empty = the latest round of the plan's own session)",
+        "does": "re-fetch a round's strata.report.v2 by round number without re-running anything - the recovery door for a lost report: steps[] is reconstructed from the automation ledger with state and detail and carries partial:true when the stored payload was lost. Read-only",
+        "read": True,
+    },
+    "validate_plan": {
+        "fields": "plan (the strata.plan.v2 object) - or nothing, to validate the plan this step runs inside",
+        "does": "PRE-FLIGHT (2026.12.21-5): shape errors knowable BEFORE execution - a compile without source, an export without assets, a move into a folder no step made, animate keys naming bones the target does not have, a slotmap naming a colour the asset lacks or a texture that does not exist, unknown ops and eases, ask_human without message/choices. Returns issues[] with the step index and the fix; every apply runs it implicitly and REFUSES the plan (naming the step) before any step executes. Read-only",
         "read": True,
     },
     "validate": {
@@ -369,6 +390,112 @@ def _mkrow(op, title, ok, detail="", **extra):
     return r
 
 
+# (2026.12.21-5) THE LEDGER STAMPS - the runner's sidebar (BUG 2) draws
+# one row per step straight from these, and the live apply door streams
+# them as each step finishes.
+_FLOW_NOTE_OPS = frozenset(("stage", "note", "open"))
+_FLOW_ASK_OPS = frozenset(("ask_human", "relay", "prompt", "role",
+                           "restyle", "fixbatch"))
+
+
+def _row_state(r: dict) -> str:
+    """done / failed / read / ask / note - the state chip of a step row."""
+    op = str(r.get("op") or "")
+    if op in _FLOW_ASK_OPS:
+        return "ask"
+    if op in _FLOW_NOTE_OPS:
+        return "note"
+    if r.get("ok") is False:
+        return "failed"
+    if r.get("ok") is True:
+        return "read" if op in _SCOPE_READ_OPS else "done"
+    return "notrun"
+
+
+def _step_target(step, r: dict) -> str:
+    """The step's target, for the ledger row: the asset(s) it names, or
+    the folder it works on - so the sidebar says WHAT the op touched
+    without reading the whole detail."""
+    try:
+        if not isinstance(step, dict):
+            return ""
+        for key in ("asset", "assets", "folder", "world", "from", "texture"):
+            v = step.get(key)
+            if v is None:
+                continue
+            if isinstance(v, list):
+                v = [str(x) for x in v if x]
+                if v:
+                    return ", ".join(v[:3]) + (" …" if len(v) > 3 else "")
+            elif isinstance(v, str) and v.strip():
+                return v.strip()
+        for key in ("target",):
+            v = step.get(key)
+            if isinstance(v, dict):
+                f = v.get("folder") or v.get("assets")
+                if isinstance(f, str) and f.strip():
+                    return f.strip()
+                if isinstance(f, list) and f:
+                    return ", ".join(str(x) for x in f[:3])
+        return ""
+    except Exception:
+        return ""
+
+
+def _changes_of(storage, ids):
+    """(2026.12.21-3) THE PER-STEP CHANGE LIST - "show exactly with a
+    visual on what are the changes made." Every asset a step wrote to,
+    with what the operator needs to SEE it: name, track, folder, the
+    head revision's tag and status, the clips it carries and the
+    sequences it owns. The plan runner turns these into cards with
+    thumbnails and OPEN buttons under the step that made them, and the
+    final report collects them into the showcase. Read-only, resilient
+    by design: a change card that cannot be drawn is skipped, never a
+    broken row."""
+    out = []
+    try:
+        boot = storage.get_bootstrap_state()
+    except Exception:
+        return out
+    for pid in sorted(set(ids)):
+        try:
+            if not pid or str(pid).startswith("(new)"):
+                continue
+            p = (boot.get("projects") or {}).get(pid)
+            if not p:
+                continue
+            # (2026.12.21-5) THE HEAD POINTER, not commits[0]. The slim
+            # bootstrap carries only the head row (so [0] worked by
+            # accident); a FULL project payload carries every revision
+            # oldest-first, where [0] is the FIRST revision - the exact
+            # export bug (BUG 1) in a second costume. Resolve the pointer.
+            head = ((p.get("commits") or [])
+                    and next((c for c in p["commits"]
+                              if c.get("id") == p.get("headCommitId")),
+                             (p.get("commits") or [{}])[-1])) or {}
+            ch = {"id": pid, "name": p.get("name") or pid,
+                  "track": p.get("track") or "auto",
+                  "folder": p.get("folder") or "",
+                  "head": head.get("tag") or "", "status": head.get("status") or ""}
+            try:
+                inv = storage._combo_clips_of(pid, boot)
+                if inv:
+                    ch["clips"] = [c.get("name") for c in (inv.get("clips") or [])][:24]
+            except Exception:
+                pass
+            try:
+                seqs = storage.get_meta(pid, "anim_combos", []) or []
+                if seqs:
+                    ch["sequences"] = [s.get("name") for s in seqs
+                                       if isinstance(s, dict) and s.get("name")][:12]
+            except Exception:
+                pass
+            out.append(ch)
+        except Exception:
+            continue
+    return out
+
+
 # ----------------------------------------------------------------------
 # (2026.12.19-4) THE FOLDER SCOPE - the automation session's fence.
 #
@@ -397,7 +524,7 @@ def _mkrow(op, title, ok, detail="", **extra):
 
 _SCOPE_READ_OPS = ("find", "query", "validate", "errors", "snapshot", "size",
                    "context", "world.validate", "lint", "selfcheck", "coverage",
-                   "audit")
+                   "audit", "revisions", "report", "validate_plan")
 _SCOPE_WRITE_REF_KEYS = ("assets", "asset", "from", "to", "folder", "target",
                          "projectId", "into", "destination")
 
@@ -483,7 +610,8 @@ def _step_scope_refusal(step: dict, op: str, sim: "_Sim", scope: str) -> str:
 
 
 def plan_runbook(storage, payload: dict, text: str, apply: bool = False,
-                 from_step: int = None, to_step: int = None) -> dict:
+                 from_step: int = None, to_step: int = None,
+                 progress=None) -> dict:
     """Validate (and optionally execute) a plan or runbook, step by step.
 
     With apply=False nothing is written; the same walk returns one row per
@@ -551,6 +679,30 @@ def plan_runbook(storage, payload: dict, text: str, apply: bool = False,
                      f"read below reports only those, and every write outside "
                      f"the folder is REFUSED")
 
+    # (2026.12.21-5) FEATURE 2 - THE PRE-FLIGHT. Every apply validates the
+    # whole plan BEFORE a step runs; blocking issues refuse it, naming the
+    # step that would have failed and the fix. A preview carries the same
+    # issues as `preflight` so the runner can show them before the
+    # operator ever clicks RUN. The walk is read-only and best-effort: a
+    # pre-flight that cannot decide something says nothing, it never
+    # blocks a plan over a guess.
+    preflight = []
+    try:
+        preflight = validate_plan_issues(storage, sim, steps, payload)
+    except Exception:
+        preflight = []
+    blockers = [x for x in preflight if x.get("blocking")]
+    if blockers and apply:
+        first = blockers[0]
+        return {
+            "ok": False,
+            "error": ("the plan was refused before any step ran: "
+                      f"step {first.get('step')} ({first.get('op')}) - "
+                      + str(first.get("msg") or "")),
+            "issues": preflight,
+            "refused": True,
+        }
+
     def row(op, title, ok, detail="", **extra):
         nonlocal done, failed
         if ok:
@@ -558,6 +710,9 @@ def plan_runbook(storage, payload: dict, text: str, apply: bool = False,
         else:
             failed += 1
         r = {"op": op, "title": title, "ok": bool(ok), "detail": str(detail or "")}
+        # (2026.12.21-3) WHEN it ran - the stage pages, the per-step rows
+        # and the final report all date from these stamps.
+        r["ts"] = _dt.datetime.now().isoformat(timespec="seconds")
         r.update(extra)
         rows.append(r)
         return r
@@ -567,128 +722,170 @@ def plan_runbook(storage, payload: dict, text: str, apply: bool = False,
             continue
         if i >= hi:
             break
-        if not isinstance(step, dict):
-            row("?", f"step {i}", False, "not a JSON object")
-            continue
-        op = str(step.get("op") or "").strip().lower()
-        title = f"{i}. {op}" if op else f"step {i}"
-
-        if op not in RUNBOOK_OPS:
-            known = ", ".join(sorted(RUNBOOK_OPS))
-            row(op, title, False, f"unknown op - the valid ones are: {known}")
-            continue
-
-        # (2026.12.19-4) THE SCOPE FENCE, before any handler runs.
-        if scope:
-            refusal = _step_scope_refusal(step, op, sim, scope)
-            if refusal:
-                row(op, title, False, refusal)
+        # (2026.12.21-5) THE STEP TIMER + THE STAMPS: every row a
+        # step adds - whatever path it takes, including the
+        # read-op rows that bypass row() - leaves this block with
+        # its state (done/failed/read/ask/note), its target and, on
+        # a real run, its elapsed ms. `continue` inside a try still
+        # runs the finally, so no path can skip the stamping.
+        _t0 = _time.monotonic()
+        _n0 = len(rows)
+        try:
+            if not isinstance(step, dict):
+                row("?", f"step {i}", False, "not a JSON object")
                 continue
-            if op in _SCOPE_READ_OPS and not str(step.get("folder") or "").strip():
-                # telemetry inheritance: a read with no folder of its own
-                # sees the session's folder, not the whole workspace
-                step = dict(step)
-                step["folder"] = scope
+            op = str(step.get("op") or "").strip().lower()
+            title = f"{i}. {op}" if op else f"step {i}"
 
-        # The flow ops carry what the runner page needs and execute nothing.
-        if op == "ask_human":
-            r = _check_ask_human(step, title)
-            rows.append(r)          # never counted as done or failed
-            continue
-        if op == "relay":
-            # The external AI turn: the operator copies the prompt, sends it
-            # to their own AI, pastes the reply back. The reply rides the
-            # report; the plan waits.
-            r = _check_relay(step, title)
-            rows.append(r)
-            continue
-        if op in ("prompt", "role", "restyle", "fixbatch"):
-            # The studio's OWN prompt features as plan stops: the plan names
-            # the feature, the studio builds the real prompt (locks, folders,
-            # textures and all) and the runner shows it with a COPY button -
-            # the operator copies, sends, pastes the reply back. Nothing is
-            # executed, so preview and apply behave identically.
-            try:
-                r = _check_prompt_round(storage, sim, step, op, title)
-            except Exception as exc:
-                r = _mkrow(op, title, False, f"{type(exc).__name__}: {exc}")
-            rows.append(r)          # a stop: never counted done or failed
-            continue
-        # The READ ops answer questions about the library (does this exist,
-        # what is in that folder, what does its source say, what is broken)
-        # in preview AND apply identically, because reading changes nothing.
-        # Their FULL data rides the report rows - a count with the names
-        # dropped is the bug this whole round exists to kill.
-        if op in ("find", "query", "inspect", "validate", "snapshot", "errors",
-                  "size", "lint", "world.validate", "context",
-                  "selfcheck", "coverage", "audit"):
-            try:
-                if op == "find":
-                    chk = _check_find(storage, sim, step, title)
-                elif op == "query":
-                    chk = _check_query(storage, sim, step, title)
-                elif op == "inspect":
-                    chk = _check_inspect(storage, sim, step, title)
-                elif op == "size":
-                    chk = _check_size(storage, sim, step, title)
-                elif op == "validate":
-                    chk = _check_validate(storage, sim, step, title)
-                elif op == "errors":
-                    chk = _check_errors(storage, sim, step, title)
-                elif op == "lint":
-                    chk = _check_lint(step, title)
-                elif op == "world.validate":
-                    chk = _check_world_validate(storage, step, title)
-                elif op == "context":
-                    chk = _check_context(storage, sim, step, title)
-                elif op == "selfcheck":
-                    chk = _check_selfcheck(storage, sim, step, title)
-                elif op == "coverage":
-                    chk = _check_coverage(storage, sim, step, title)
-                elif op == "audit":
-                    chk = _check_audit(storage, sim, step, title)
-                else:
-                    chk = _check_snapshot(storage, sim, step, title)
-                rows.append(chk)
-                done += 1 if chk["ok"] else 0
-                failed += 0 if chk["ok"] else 1
-            except Exception as exc:
-                row(op, title, False, f"{type(exc).__name__}: {exc}")
-            continue
-        if op in ("stage", "note", "open"):
+            if op not in RUNBOOK_OPS:
+                known = ", ".join(sorted(RUNBOOK_OPS))
+                row(op, title, False, f"unknown op - the valid ones are: {known}")
+                continue
+
+            # (2026.12.19-4) THE SCOPE FENCE, before any handler runs.
+            if scope:
+                refusal = _step_scope_refusal(step, op, sim, scope)
+                if refusal:
+                    row(op, title, False, refusal)
+                    continue
+                if op in _SCOPE_READ_OPS and not str(step.get("folder") or "").strip():
+                    # telemetry inheritance: a read with no folder of its own
+                    # sees the session's folder, not the whole workspace
+                    step = dict(step)
+                    step["folder"] = scope
+
+            # The flow ops carry what the runner page needs and execute nothing.
+            if op == "ask_human":
+                r = _check_ask_human(step, title, sim)
+                rows.append(r)          # never counted as done or failed
+                continue
+            if op == "relay":
+                # The external AI turn: the operator copies the prompt, sends it
+                # to their own AI, pastes the reply back. The reply rides the
+                # report; the plan waits.
+                r = _check_relay(step, title)
+                rows.append(r)
+                continue
+            if op in ("prompt", "role", "restyle", "fixbatch"):
+                # The studio's OWN prompt features as plan stops: the plan names
+                # the feature, the studio builds the real prompt (locks, folders,
+                # textures and all) and the runner shows it with a COPY button -
+                # the operator copies, sends, pastes the reply back. Nothing is
+                # executed, so preview and apply behave identically.
+                try:
+                    r = _check_prompt_round(storage, sim, step, op, title)
+                except Exception as exc:
+                    r = _mkrow(op, title, False, f"{type(exc).__name__}: {exc}")
+                rows.append(r)          # a stop: never counted done or failed
+                continue
+            # The READ ops answer questions about the library (does this exist,
+            # what is in that folder, what does its source say, what is broken)
+            # in preview AND apply identically, because reading changes nothing.
+            # Their FULL data rides the report rows - a count with the names
+            # dropped is the bug this whole round exists to kill.
+            if op in ("find", "query", "inspect", "validate", "snapshot", "errors",
+                      "size", "lint", "world.validate", "context",
+                      "selfcheck", "coverage", "audit",
+                      "revisions", "report", "validate_plan"):
+                try:
+                    if op == "find":
+                        chk = _check_find(storage, sim, step, title)
+                    elif op == "query":
+                        chk = _check_query(storage, sim, step, title)
+                    elif op == "inspect":
+                        chk = _check_inspect(storage, sim, step, title)
+                    elif op == "size":
+                        chk = _check_size(storage, sim, step, title)
+                    elif op == "validate":
+                        chk = _check_validate(storage, sim, step, title)
+                    elif op == "errors":
+                        chk = _check_errors(storage, sim, step, title)
+                    elif op == "lint":
+                        chk = _check_lint(step, title)
+                    elif op == "world.validate":
+                        chk = _check_world_validate(storage, step, title)
+                    elif op == "context":
+                        chk = _check_context(storage, sim, step, title)
+                    elif op == "selfcheck":
+                        chk = _check_selfcheck(storage, sim, step, title)
+                    elif op == "coverage":
+                        chk = _check_coverage(storage, sim, step, title)
+                    elif op == "audit":
+                        chk = _check_audit(storage, sim, step, title)
+                    elif op == "revisions":
+                        chk = _check_revisions(storage, sim, step, title)
+                    elif op == "report":
+                        chk = _check_report(storage, sim, step, title, payload)
+                    elif op == "validate_plan":
+                        chk = _check_validate_plan(storage, sim, step, title,
+                                                   steps, payload, text)
+                    else:
+                        chk = _check_snapshot(storage, sim, step, title)
+                    rows.append(chk)
+                    done += 1 if chk["ok"] else 0
+                    failed += 0 if chk["ok"] else 1
+                except Exception as exc:
+                    row(op, title, False, f"{type(exc).__name__}: {exc}")
+                continue
+            if op in ("stage", "note", "open"):
+                try:
+                    chk = _check_step(storage, sim, step, op, title, notes)
+                    rows.append(chk)
+                    done += 1 if chk["ok"] else 0
+                    failed += 0 if chk["ok"] else 1
+                    if apply and chk.get("ok") and op == "open":
+                        for nm in (chk.get("assets") or []):
+                            e = sim.resolve(nm)
+                            if e and not e["id"].startswith("(new)"):
+                                touched.add(e["id"])
+                except Exception as exc:
+                    row(op, title, False, f"{type(exc).__name__}: {exc}")
+                continue
+
             try:
                 chk = _check_step(storage, sim, step, op, title, notes)
-                rows.append(chk)
-                done += 1 if chk["ok"] else 0
-                failed += 0 if chk["ok"] else 1
-                if apply and chk.get("ok") and op == "open":
-                    for nm in (chk.get("assets") or []):
-                        e = sim.resolve(nm)
-                        if e and not e["id"].startswith("(new)"):
-                            touched.add(e["id"])
+                if not apply:
+                    rows.append(chk)
+                    done += 1 if chk["ok"] else 0
+                    failed += 0 if chk["ok"] else 1
+                elif not chk.get("ok"):
+                    # A step that cannot run is reported and skipped; the rest of
+                    # the plan still executes.
+                    rows.append(chk)
+                    failed += 1
+                else:
+                    # (2026.12.21-3) THE CHANGE LIST: snapshot what had been
+                    # written, run the step, and the delta rides the step's row
+                    # as `changes` - the runner draws a card per changed asset
+                    # right under the step that changed it.
+                    _pre_touched = set(getattr(sim, "touched", set()))
+                    _exec_step(storage, sim, step, op, row, title, notes)
+                    _delta = set(getattr(sim, "touched", set())) - _pre_touched
+                    if _delta and rows and isinstance(rows[-1], dict) and rows[-1].get("ok"):
+                        _ch = _changes_of(storage, _delta)
+                        if _ch:
+                            rows[-1]["changes"] = _ch
+                    # The exec paths stamp sim.touched with every asset they
+                    # wrote to, so the apply response can carry those assets'
+                    # full histories back to the runner.
             except Exception as exc:
                 row(op, title, False, f"{type(exc).__name__}: {exc}")
-            continue
 
-        try:
-            chk = _check_step(storage, sim, step, op, title, notes)
-            if not apply:
-                rows.append(chk)
-                done += 1 if chk["ok"] else 0
-                failed += 0 if chk["ok"] else 1
-            elif not chk.get("ok"):
-                # A step that cannot run is reported and skipped; the rest of
-                # the plan still executes.
-                rows.append(chk)
-                failed += 1
-            else:
-                _exec_step(storage, sim, step, op, row, title, notes)
-                # The exec paths stamp sim.touched with every asset they
-                # wrote to, so the apply response can carry those assets'
-                # full histories back to the runner.
-        except Exception as exc:
-            row(op, title, False, f"{type(exc).__name__}: {exc}")
 
+        finally:
+            _ms = int((_time.monotonic() - _t0) * 1000)
+            for _r in rows[_n0:]:
+                if not isinstance(_r, dict):
+                    continue
+                _r.setdefault("state", _row_state(_r))
+                _r.setdefault("target", _step_target(step, _r))
+                if apply:
+                    _r.setdefault("ms", _ms)
+                if progress:
+                    try:
+                        progress(_r)
+                    except Exception:
+                        pass
     out = {
         "ok": True, "dryRun": not apply, "steps": rows, "notes": notes,
         "range": {"from": lo, "to": hi, "total": len(steps)},
@@ -726,22 +923,47 @@ def plan_runbook(storage, payload: dict, text: str, apply: bool = False,
         task_title = str(got.get("taskTitle") or payload.get("taskTitle")
                          or "").strip()[:200]
         try:
-            storage.log_automation(
+            # (2026.12.21-5) BUG 3: the LEDGER carries the whole step row -
+            # state, target, elapsed, and the changed asset NAMES (bounded)
+            # - so a lost round report reconstructs to more than a bare
+            # op list, and the history totals can count assets touched.
+            # A failed write is no longer swallowed silently: the response
+            # carries historyError so the round fails LOUDLY instead of
+            # pretending a report exists.
+            _ledger_rows = []
+            for r in rows:
+                if not isinstance(r, dict):
+                    continue
+                _lr = {k: r.get(k) for k in ("op", "title", "ok", "detail",
+                                             "state", "target", "ms", "ts")}
+                if r.get("changes"):
+                    _lr["changes"] = [{"name": c.get("name"),
+                                       "track": c.get("track"),
+                                       "head": c.get("head"),
+                                       "status": c.get("status")}
+                                      for c in r["changes"][:24]
+                                      if isinstance(c, dict)]
+                _ledger_rows.append(_lr)
+            _log = storage.log_automation(
                 kind="plan" if any(s.get("op") in ("stage", "ask_human", "relay",
                                                    "prompt", "role", "restyle")
                                    for s in steps if isinstance(s, dict)) else "runbook",
                 summary=(sig.get("note") or
                          f"{done} step(s) ran, {failed} could not"),
-                steps=[{k: r.get(k) for k in ("op", "title", "ok", "detail")}
-                       for r in rows],
+                steps=_ledger_rows,
                 counts=out["counts"],
                 signature=sig,
                 ok=failed == 0,
                 plan_text=text[:30000],
                 task_group_id=task_group_id,
                 task_title=task_title)
-        except Exception:
-            pass                       # history must never break an apply
+            if not (_log or {}).get("ok"):
+                out["historyError"] = str((_log or {}).get("error")
+                                          or "the automation ledger write failed")
+        except Exception as exc:
+            # history must never break an apply - but it may never vanish
+            # either: the round SAYS the ledger write failed
+            out["historyError"] = f"{type(exc).__name__}: {exc}"
         out["taskGroupId"] = task_group_id
         out["taskTitle"] = task_title
         if sig and touched:
@@ -752,12 +974,18 @@ def plan_runbook(storage, payload: dict, text: str, apply: bool = False,
                 pass
         if sig:
             out["signature"] = sig
+    if preflight:
+        # (2026.12.21-5) the pre-flight's issues ride both the preview and
+        # the apply response - the runner shows them before the operator
+        # ever has to hit a wall
+        out["preflight"] = {"issues": preflight,
+                            "blocking": len(blockers)}
     return out
 
 
 # ------------------------------------------------------------------ checks
 
-def _check_ask_human(step, title):
+def _check_ask_human(step, title, sim=None):
     """Validate a human-in-the-loop stop. It executes nothing, ever.
 
     The four expects map to the four cards the runner can draw:
@@ -765,6 +993,13 @@ def _check_ask_human(step, title):
       checklist - tick every box, then continue
       choice    - pick one of the offered options
       text      - type an answer (it is sent back to the AI)
+
+    (2026.12.21-3) "show" NAMES WHAT TO LOOK AT: when the AI asks the
+    operator to check something, it can name the assets (or a whole
+    folder, "folder/sub") to put on the table beside the question - the
+    runner draws their cards (thumbnail, head, status, OPEN) so "go
+    look at X" never means "go find X" again. Names that do not exist
+    are a FAIL row the AI can fix, never a silently empty display.
     """
     msg = str(step.get("message") or step.get("text") or "").strip()
     if not msg:
@@ -775,6 +1010,32 @@ def _check_ask_human(step, title):
         expect = "confirm"
     out = _mkrow("ask_human", title, True, msg[:200], expect=expect,
                  message=msg, needsHuman=True)
+    if step.get("show") is not None:
+        raw = step.get("show")
+        show = [str(x).strip() for x in raw] if isinstance(raw, list) \
+            else [str(x).strip() for x in str(raw).split(",")]
+        show = [s for s in show if s]
+        if not show:
+            return _mkrow("ask_human", title, False,
+                          '"show" is empty - name the assets (or folders) to display, or drop the field')
+        if sim is not None:
+            missing = []
+            for s in show:
+                e = sim.resolve(s)
+                if e:
+                    continue
+                # a folder show: anything under it satisfies the name
+                s_norm = str(s).strip("/").lower()
+                under = any(_under_scope(a.get("folder") or "",
+                                         s_norm) for a in sim.projects.values())
+                if under:
+                    continue
+                missing.append(s)
+            if missing:
+                return _mkrow("ask_human", title, False,
+                              '"show" names nothing in the library: '
+                              + ", ".join(repr(m) for m in missing))
+        out["show"] = show[:12]
     for k in ("checklist", "choices", "placeholder", "title"):
         if step.get(k) is not None:
             out[k] = step[k]
@@ -1138,6 +1399,370 @@ def _check_audit(storage, sim, step, title):
     return _mkrow("audit", title, True, det, data=audit)
 
 
+def _check_revisions(storage, sim, step, title):
+    """(2026.12.21-5) Every revision of one asset with its verdict - the
+    one read that diagnoses an exporter stuck on a dead v1: the head is
+    named, dead revisions are named, nothing is guessed."""
+    who = str(step.get("asset") or "").strip()
+    names = step.get("assets")
+    if isinstance(names, str):
+        names = [n.strip() for n in names.split(",") if n.strip()]
+    who = who or (names[0] if names else "")
+    if not who:
+        return _mkrow("revisions", title, False,
+                      'a revisions step needs "asset": which asset to list')
+    e = sim.resolve(who)
+    if not e or str(e["id"]).startswith("(new)"):
+        return _mkrow("revisions", title, False, f"no asset called {who!r}")
+    pid = e["id"]
+    with storage._connect() as conn:
+        rows = conn.execute(
+            "SELECT tag, status, errors, note, created_at, id FROM commits"
+            " WHERE project_id=? ORDER BY seq ASC", (pid,)).fetchall()
+        head_id = conn.execute("SELECT head_commit_id FROM projects"
+                               " WHERE id=?", (pid,)).fetchone()
+    head_id = (head_id or {"head_commit_id": ""})["head_commit_id"]
+    revs = [{"rev": r["tag"], "status": r["status"] or "",
+             "errors": r["errors"] or 0, "note": (r["note"] or "")[:80],
+             "createdAt": r["created_at"] or "", "head": r["id"] == head_id}
+            for r in rows]
+    heads = [r for r in revs if r["head"]]
+    dead = [r for r in revs if (r["status"] or "") != "PASS"]
+    det = (f"{len(revs)} revision(s): head "
+           + (f"{heads[0]['rev']} {heads[0]['status']}" if heads else "NONE")
+           + (f", {len(dead)} dead ({', '.join(r['rev'] for r in dead[:4])})"
+              if dead else ""))
+    return _mkrow("revisions", title, True, det, data={"asset": e["name"],
+                                                       "revisions": revs})
+
+
+def _check_report(storage, sim, step, title, payload):
+    """(2026.12.21-5) Re-fetch a round's report by number - the recovery
+    door for BUG 3. Reads the plan's own taskGroupId session (or the
+    operator's session) so the AI can ask 'what actually landed in round
+    9' without re-running anything."""
+    sid = str(step.get("sessionId") or payload.get("taskGroupId")
+              or payload.get("sessionId") or "").strip()
+    if not sid:
+        # the plan text may declare its own taskGroupId
+        try:
+            got = extract_json_block(payload.get("text") or "", "strata.plan")
+            sid = str((got or {}).get("taskGroupId") or "").strip()
+        except Exception:
+            sid = ""
+    if not sid:
+        return _mkrow("report", title, False,
+                      'a report step needs the session: pass "round" and run '
+                      "it inside a plan that carries taskGroupId, or pass "
+                      '"sessionId"')
+    n = step.get("round")
+    got = storage.session_round_report(sid, n)
+    if not got.get("ok"):
+        return _mkrow("report", title, False, str(got.get("error") or "?"))
+    r = got["round"]
+    rep = r.get("report") or {}
+    steps = rep.get("steps") or []
+    det = (f"round {r['number']} ({r.get('status') or '?'}): "
+           f"{len(steps)} step(s) recovered"
+           + (f", wall {(r.get('wallMs') or 0) / 1000:.1f}s"
+              if r.get("wallMs") else "")
+           + (" - PARTIAL: reconstructed from the ledger, the stored report "
+              "was lost" if r.get("partial") else "")
+           + f" - source: {r.get('reportSource') or 'db'}")
+    return _mkrow("report", title, True, det, data=rep, round=r["number"])
+
+
+# ------------------------------------------------------------------
+# (2026.12.21-5) FEATURE 2 - PRE-FLIGHT VALIDATION
+#
+# "Round 12 step 3 failed with 'a compile step needs \"source\" with the
+#  full document'. That is a shape error knowable before execution."
+#
+# validate_plan_issues walks the WHOLE plan once, in order, before any
+# step runs: what the plan creates, what it compiles, which folders it
+# makes, which sources introduce which bones and colours. Everything a
+# step will need from an EARLIER step or from the live library is checked
+# against that shadow - so the runner refuses the plan naming the step,
+# instead of running half of it and dying on step 7.
+# ------------------------------------------------------------------
+def _bones_of_source(source: str) -> set:
+    """Best-effort bone names of a model document, from the source text."""
+    out = set()
+    for m in _re.finditer(r"^\s*bone\s+([A-Za-z0-9_]+)", str(source or ""),
+                          _re.MULTILINE):
+        out.add(m.group(1))
+    return out
+
+
+def _key_bones_of_clips(clips_text: str) -> set:
+    """The bone names an animate step's keys target, best effort."""
+    out = set()
+    for m in _re.finditer(r"^\s*key\s+(?:bone\s*=\s*)?([A-Za-z0-9_]+)",
+                          str(clips_text or ""), _re.MULTILINE):
+        out.add(m.group(1))
+    # also `arm t=0.2 rot=...` - the bone as the statement head
+    for ln in str(clips_text or "").splitlines():
+        w = ln.strip().split()
+        if len(w) >= 2 and w[0] not in ("key", "keyframe", "animation", "anim",
+                                        "event", "fx", "sfx", "socket", "note",
+                                        "mirror", "close", "") \
+                and _re.match(r"^[A-Za-z0-9_]+$", w[0]) \
+                and any(k in ln for k in ("t=", "rot=", "pos=", "scale=")):
+            out.add(w[0])
+    return out
+
+
+def _eases_of_clips(clips_text: str) -> set:
+    out = set()
+    for m in _re.finditer(r"\bease\s*=\s*([A-Za-z0-9_]+)",
+                          str(clips_text or "")):
+        out.add(m.group(1))
+    return out
+
+
+def validate_plan_issues(storage, sim, steps, payload=None) -> list:
+    """issues[] for a whole plan: {step, op, blocking, msg, fix}.
+
+    blocking=True means the step WILL fail - apply refuses the plan and
+    names it. blocking=False is a warning: the step runs, but the issue
+    is said. Read-only; runs against a shadow of the plan's own future.
+    """
+    issues = []
+    try:
+        # sim may be None when a caller validates a plan object with no
+        # live library in hand (the standalone door) - the shadow still
+        # walks, only library lookups answer nothing
+        _resolve = (lambda n: sim.resolve(n)) if sim is not None \
+            else (lambda n: None)
+        _folders = set(getattr(sim, "folders", ()) or ())
+        _textures = set(getattr(sim, "textures", {}) or {})
+        ease_names = set()
+        try:
+            from designbridge import EASES
+            ease_names = set(EASES)
+        except Exception:
+            ease_names = set()
+        made_folders = set(_folders)
+        made_assets = {}          # lower name -> source of its last compile
+        for i, st in enumerate(steps or [], 1):
+            if not isinstance(st, dict):
+                issues.append({"step": i, "op": "?", "blocking": True,
+                               "msg": "not a JSON object",
+                               "fix": "steps[] entries must be objects"})
+                continue
+            op = str(st.get("op") or "").strip().lower()
+            if op not in RUNBOOK_OPS:
+                issues.append({"step": i, "op": op or "?", "blocking": True,
+                               "msg": f"unknown op {op!r}",
+                               "fix": "the valid ops: "
+                                      + ", ".join(sorted(RUNBOOK_OPS))})
+                continue
+            if op == "compile":
+                who = str(st.get("asset") or "").strip()
+                src = str(st.get("source") or "").strip()
+                if not who:
+                    issues.append({"step": i, "op": "compile", "blocking": True,
+                                   "msg": 'a compile step needs "asset"',
+                                   "fix": '"asset": "the_name"'})
+                if not src:
+                    issues.append({"step": i, "op": "compile", "blocking": True,
+                                   "msg": 'a compile step needs "source" with '
+                                          "the full document",
+                                   "fix": "paste the whole design document "
+                                          'into "source"'})
+                elif who:
+                    made_assets[who.lower()] = src
+            elif op == "create":
+                nm = str(st.get("name") or "").strip()
+                if nm:
+                    made_assets.setdefault(nm.lower(), "")
+            elif op == "animate" or op == "sequence":
+                who = st.get("asset") or (st.get("assets") or [""])[0]
+                if isinstance(who, list):
+                    who = who[0] if who else ""
+                who = str(who or "").strip()
+                clips = str(st.get("clips") or st.get("text") or "")
+                if op == "animate" and not clips.strip():
+                    issues.append({"step": i, "op": op, "blocking": True,
+                                   "msg": 'an animate step needs "clips"',
+                                   "fix": 'each block starts with animation "name"'})
+                if who and clips:
+                    src = made_assets.get(who.lower())
+                    if src is None:
+                        e = _resolve(who)
+                        if e and not str(e["id"]).startswith("(new)"):
+                            h = _head_revisions(storage, sim, [e]).get(e["id"]) or {}
+                            src = h.get("dsl") or ""
+                    if src:
+                        have = _bones_of_source(src)
+                        if have:
+                            bad = _key_bones_of_clips(clips) - have
+                            if bad:
+                                issues.append({
+                                    "step": i, "op": op, "blocking": False,
+                                    "msg": f"keys target bone(s) "
+                                           f"{', '.join(sorted(bad)[:6])} but "
+                                           f"{who}'s source declares none of "
+                                           "them",
+                                    "fix": "fix the bone names, or compile "
+                                           "new geometry first - bones: "
+                                           + ", ".join(sorted(have)[:10])})
+                    if ease_names:
+                        for bad_e in sorted(_eases_of_clips(clips) - ease_names):
+                            issues.append({"step": i, "op": op, "blocking": False,
+                                           "msg": f"unknown ease {bad_e!r}",
+                                           "fix": "the eases: "
+                                                  + ", ".join(sorted(ease_names))})
+            elif op == "export":
+                if not (st.get("assets") or st.get("folder")):
+                    issues.append({"step": i, "op": "export", "blocking": True,
+                                   "msg": 'export needs "assets" or "folder"',
+                                   "fix": 'name them: {"assets": ["name", ...]}'})
+                layout = str(st.get("layout") or "").strip()
+                if layout:
+                    toks = set(_re.findall(r"\{([a-zA-Z_]+)\}", layout))
+                    bad_toks = sorted(toks - set(storage._LAYOUT_TOKENS))
+                    if bad_toks:
+                        issues.append({"step": i, "op": "export", "blocking": True,
+                                       "msg": "unknown layout token(s): "
+                                              + ", ".join("{" + t + "}" for t in bad_toks),
+                                       "fix": "the tokens are: "
+                                              + ", ".join(storage._LAYOUT_TOKENS)})
+            elif op == "move":
+                who = st.get("assets") or [st.get("asset")]
+                into = str(st.get("folder") or "").strip()
+                if into and normalize_folder(into) not in made_folders:
+                    issues.append({"step": i, "op": "move", "blocking": False,
+                                   "msg": f"move files into {into!r}, which no "
+                                          "earlier step made",
+                                   "fix": 'add {"op":"folder","path":'
+                                          + repr(into) + "} before this step"
+                                          if into else ""})
+            elif op == "slotmap":
+                binds = st.get("bind") or {}
+                if isinstance(st.get("map"), dict):
+                    pass
+                elif not isinstance(binds, dict):
+                    issues.append({"step": i, "op": "slotmap", "blocking": False,
+                                   "msg": 'slotmap needs "bind": {"#hex": "texture"}'
+                                          ' (or "map" per asset)',
+                                   "fix": 'bind colour hexes to texture names'})
+                else:
+                    tex_names = set(_textures)
+                    for hx, tex in binds.items():
+                        if str(tex) not in tex_names:
+                            issues.append({"step": i, "op": "slotmap",
+                                           "blocking": False,
+                                           "msg": f"bind names texture {tex!r},"
+                                                  " which does not exist",
+                                           "fix": "the textures: "
+                                                  + ", ".join(sorted(tex_names)[:8])})
+                    whos = st.get("assets") or ([st.get("asset")] if st.get("asset") else [])
+                    if isinstance(whos, str):
+                        whos = [whos]
+                    for w in (whos or [])[:40]:
+                        e = _resolve(str(w))
+                        if not e:
+                            continue
+                        src = made_assets.get(str(w).lower())
+                        if src is None:
+                            src = (_head_revisions(storage, sim, [e])
+                                   .get(e["id"]) or {}).get("dsl") or ""
+                        if not src:
+                            continue
+                        hexes = set(_re.findall(r"#([0-9A-Fa-f]{6})", src))
+                        if not hexes:
+                            continue
+                        for hx in (binds or {}):
+                            if _re.match(r"^#?[0-9A-Fa-f]{6}$", str(hx)) \
+                                    and str(hx).lstrip("#").upper() not in \
+                                    {h.upper() for h in hexes}:
+                                issues.append({"step": i, "op": "slotmap",
+                                               "blocking": False,
+                                               "msg": f"bind names colour {hx} "
+                                                      f"but {w}'s source does "
+                                                      "not use it",
+                                               "fix": "its colours: "
+                                                      + ", ".join("#" + h.upper()
+                                                                  for h in
+                                                                  sorted(hexes)[:8])})
+            elif op == "ask_human":
+                msg = str(st.get("message") or st.get("text") or "").strip()
+                if not msg:
+                    issues.append({"step": i, "op": "ask_human", "blocking": True,
+                                   "msg": 'an ask_human step needs "message"',
+                                   "fix": 'message: "the question you want asked"'})
+                exp = str(st.get("expect") or "confirm").lower()
+                if exp == "choice" and not (st.get("choices") or []):
+                    issues.append({"step": i, "op": "ask_human", "blocking": True,
+                                   "msg": "expect=choice but no choices[]",
+                                   "fix": 'choices: ["option a", "option b"]'})
+            elif op == "compile" or op == "restyle":
+                pass
+            # a compile for an asset that does not exist and no step makes
+            if op == "animate" or op == "sequence":
+                whos = st.get("assets") or ([st.get("asset")] if st.get("asset") else [])
+                if isinstance(whos, str):
+                    whos = [whos]
+                for w in (whos or []):
+                    wl = str(w).lower()
+                    if made_assets.get(wl) is None and not _resolve(str(w)):
+                        issues.append({"step": i, "op": op, "blocking": True,
+                                       "msg": f"{op} targets {str(w)!r} which "
+                                              "does not exist and no earlier "
+                                              "step creates it",
+                                       "fix": 'add {"op":"create","name":'
+                                              + repr(str(w)) + "} before it"})
+            if op == "compile":
+                who = str(st.get("asset") or "").strip()
+                if who and made_assets.get(who.lower()) is None \
+                        and not _resolve(who):
+                    # the create-after-compile ordering bug: compiling an
+                    # asset that is never created anywhere in this plan
+                    later = any(isinstance(s2, dict)
+                                and str(s2.get("op")) == "create"
+                                and str(s2.get("name") or "").lower() == who.lower()
+                                for s2 in (steps or [])[i:])
+                    if not later:
+                        issues.append({"step": i, "op": "compile", "blocking": True,
+                                       "msg": f"compile targets {who!r}, which "
+                                              "does not exist in the library "
+                                              "and no step of this plan makes it",
+                                       "fix": 'create it first: {"op":"create",'
+                                              '"name":' + repr(who) + "}"})
+        # fold in a fix for the move issue's empty-fix edge
+        for iss in issues:
+            if not iss.get("fix"):
+                iss["fix"] = "see the message"
+    except Exception as exc:
+        issues.append({"step": 0, "op": "validate_plan", "blocking": False,
+                       "msg": f"the pre-flight walk itself hit {exc} - "
+                              "reported, not fatal",
+                       "fix": "the per-step validation still runs"})
+    return issues
+
+
+def _check_validate_plan(storage, sim, step, title, steps, payload, text):
+    """The standalone read-op door: validate a plan object (or the plan
+    this step runs inside) without running anything."""
+    target = step.get("plan") if isinstance(step.get("plan"), dict) else None
+    if target is None:
+        target_steps = steps
+    else:
+        target_steps = target.get("steps") or []
+    issues = validate_plan_issues(storage, sim, target_steps, payload)
+    blocking = [x for x in issues if x.get("blocking")]
+    det = (f"{len(target_steps)} step(s) checked: {len(blocking)} blocking "
+           f"issue(s), {len(issues) - len(blocking)} warning(s)")
+    if issues:
+        det += " - first: " + "; ".join(
+            f"step {x.get('step')} ({x.get('op')}): {x.get('msg')}"
+            for x in issues[:3])
+    return _mkrow("validate_plan", title, not blocking, det,
+                  issues=issues, data={"issues": issues,
+                                       "blocking": len(blocking)})
+
+
 def _check_errors(storage, sim, step, title):
     """The failing head revisions, exactly what the red badge counts.
 
@@ -1230,6 +1855,20 @@ def _check_inspect(storage, sim, step, title):
         return _mkrow("inspect", title, False,
                       'inspect needs "assets": ["name", ...] - the assets to read')
     want_source = step.get("source", False)
+    # (2026.12.21-5) PAGED SOURCE. batch3_weapons_fx cut mid-line at 12,928
+    # chars because the whole DSL rode one row - the operator had to paste
+    # two overlapping uploads to read one document. Source now pages:
+    # source_limit chars per read (default 12000), source_offset where to
+    # start, sourceNext = the next offset (or null at the end) so a long
+    # rig is read COMPLETELY through the plan itself.
+    try:
+        src_off = max(0, int(step.get("source_offset") or 0))
+    except (TypeError, ValueError):
+        src_off = 0
+    try:
+        src_lim = max(200, min(int(step.get("source_limit") or 12000), 60000))
+    except (TypeError, ValueError):
+        src_lim = 12000
     entries, missing = [], []
     for nm in names[:24]:
         e = sim.resolve(nm)
@@ -1268,8 +1907,12 @@ def _check_inspect(storage, sim, step, title):
         if msgs:
             row["errorMessages"] = msgs
         if want_source:
-            row["source"] = h.get("dsl") or ""
-            row["sourceChars"] = len(row["source"])
+            full_src = h.get("dsl") or ""
+            row["sourceChars"] = len(full_src)
+            row["sourceOffset"] = src_off
+            row["source"] = full_src[src_off:src_off + src_lim]
+            row["sourceNext"] = (src_off + src_lim) \
+                if src_off + src_lim < len(full_src) else None
         rows.append(row)
     ok = not missing
     detail = (f"{len(rows)} definition(s) read"
@@ -1541,10 +2184,34 @@ def _check_validate(storage, sim, step, title):
             slots = sim.slots_for(e) or []
         except Exception:
             slots = []
-        if slots and not any((s.get("texture") for s in slots)):
+        # (2026.12.21-5) BUG 4b - ONE SCOPE LADDER, BOTH TOOLS. validate
+        # used to check `slot.texture`, a field asset_slots never sets, so
+        # every asset read "N colour slot(s), none bound" while selfcheck
+        # on the same folder said "all bound" - selfcheck resolved the
+        # folder-scoped slot_bindings, validate did not. Both now answer
+        # from resolved_slot_bindings, the same merged ladder, and the
+        # message says how many are bound and which colours are not.
+        bound_n = 0
+        unbound_hexes = []
+        try:
+            effective = storage.resolved_slot_bindings(e["id"]) or {}
+            for s in slots:
+                hx = str(s.get("hex") or "").upper()
+                if hx and effective.get(hx):
+                    bound_n += 1
+                elif hx:
+                    unbound_hexes.append(hx)
+        except Exception:
+            effective, bound_n = {}, 0
+            unbound_hexes = [str(s.get("hex") or "") for s in slots]
+        if slots and bound_n < len(slots):
             problems.append({"code": "unbound-slots",
-                              "msg": f"{len(slots)} colour slot(s), none bound to a texture"
-                                    " (flat colours - fine, but a slotmap would dress them)"})
+                             "msg": f"{bound_n} of {len(slots)} colour slot(s) "
+                                   "bound to a texture"
+                                   + (f" - unbound: " + ", ".join(unbound_hexes[:6])
+                                      if unbound_hexes else "")
+                                   + " (flat colours - fine, but a slotmap "
+                                     "would dress them)"})
         if h and h.get("status") == "PASS" and not (h.get("anim") or "").strip():
             if (e["kind"] or "") in ("model", "prop"):
                 problems.append({"code": "no-clips",
@@ -2028,10 +2695,47 @@ def _check_step(storage, sim, step, op, title, notes):
             return _mkrow(op, title, False,
                           "unknown format(s): " + ", ".join(bad)
                           + " - glb, obj, stl, ply, dae, usdz, dsl, report, zip")
-        scope = str(step.get("scope") or "head")
-        return _mkrow(op, title, True,
-                      f"export {len(ids)} asset(s) as {', '.join(fmts)} ({scope}) "
-                      "to the export mirror")
+        scope = str(step.get("scope") or "head").lower()
+        if scope not in ("head", "all", "picked"):
+            scope = "head"
+        # (2026.12.21-5) the preview names WHAT it will export: the head
+        # revision per asset (BUG 1 made this say nothing while the apply
+        # died on a dead v1), and the layout/collision policy is validated
+        # here so a bad token refuses the step before anything runs.
+        layout = str(step.get("layout") or "").strip()
+        if layout:
+            toks = set(_re.findall(r"\{([a-zA-Z_]+)\}", layout))
+            bad_toks = sorted(toks - set(storage._LAYOUT_TOKENS))
+            if bad_toks:
+                return _mkrow(op, title, False,
+                              "unknown layout token(s): "
+                              + ", ".join("{" + t + "}" for t in bad_toks)
+                              + " - the tokens are: "
+                              + ", ".join("{" + t + "}"
+                                          for t in storage._LAYOUT_TOKENS))
+            if "{" in layout.replace("{" + "}", "") and "}" not in layout:
+                return _mkrow(op, title, False,
+                              f"the layout {layout!r} has an unclosed {{")
+        collision = str(step.get("collision") or "suffix").strip().lower()
+        if collision not in ("suffix", "overwrite", "fail"):
+            return _mkrow(op, title, False,
+                          'collision must be "suffix", "overwrite" or "fail"')
+        heads = _head_revisions(storage, sim,
+                                [e for nm in (names or [])
+                                 if (e := sim.resolve(str(nm)))])
+        will = []
+        for pid, h in heads.items():
+            if scope == "head":
+                will.append(f"{h.get('name') or pid} {h.get('tag') or '?'}"
+                            f" ({h.get('status') or '?'})")
+        det = (f"export {len(ids)} asset(s) as {', '.join(fmts)} ({scope})"
+               + (f" to {str(step.get('root') or 'exports')!r} as {layout!r}"
+                  + (f", collision {collision}" if collision != "suffix" else "")
+                  if layout else " to the export mirror")
+               + (f" - head(s): {'; '.join(will[:5])}"
+                  + (f" (+{len(will) - 5})" if len(will) > 5 else "")
+                  if will else ""))
+        return _mkrow(op, title, True, det)
 
     if op == "world":
         name = str(step.get("world") or step.get("name") or "").strip()
@@ -2237,6 +2941,59 @@ def _check_step(storage, sim, step, op, title, notes):
         if target not in storage.TEXTURE_TARGETS + ("any",):
             return _mkrow(op, title, False, f"target {target!r} must be one of: {', '.join(storage.TEXTURE_TARGETS)}, any")
         return _mkrow(op, title, True, f"{entry['name']!r} is for {target} surfaces")
+
+    elif op == "sequence":
+        # (2026.12.21-3) THE SEQUENCES STEP - the automation door for the
+        # animation SEQUENCE presets. The validation IS the same dry-run
+        # door the paste uses (storage.anim_combos_apply), so a preview
+        # can never promise what an apply refuses: every named rig is
+        # judged against its OWN clips, and a sequence it cannot fully
+        # play is refused with the missing names.
+        assets = step.get("assets") or ([step.get("asset")] if step.get("asset") else [])
+        if isinstance(assets, str):
+            assets = [assets]
+        assets = [str(a).strip() for a in assets if str(a).strip()]
+        if not assets:
+            return _mkrow(op, title, False,
+                          'a sequence step needs "asset"/"assets" - which rigs get the presets')
+        if step.get("combos") is None and not str(step.get("text") or "").strip():
+            return _mkrow(op, title, False,
+                          'a sequence step needs "combos" (the list) or "text" (a strata.animcombo.v1 reply)')
+        ids = []
+        for a in assets:
+            e = sim.resolve(a)
+            if not e:
+                return _mkrow(op, title, False, f"no asset called {a!r}")
+            if e["id"].startswith("(new)") and not e.get("compiled"):
+                return _mkrow(op, title, False,
+                              f"{e['name']!r} has no revision yet - add a compile step for it "
+                              "before the sequence step (a sequence chains clips that exist)")
+            ids.append(e["id"])
+        try:
+            payload = {"assetIds": ids, "dryRun": True}
+            if step.get("combos") is not None:
+                payload["combos"] = step.get("combos")
+            else:
+                payload["text"] = str(step.get("text") or "")
+            if step.get("replace"):
+                payload["replace"] = True
+            dry = storage.anim_combos_apply(payload)
+        except Exception as exc:
+            return _mkrow(op, title, False, f"the sequences did not validate: {exc}")
+        good = [r for r in (dry.get("rows") or []) if r.get("status") == "OK"]
+        bad = [r for r in (dry.get("rows") or []) if r.get("status") != "OK"]
+        if bad or not good:
+            why = "; ".join(f"{r.get('name')}: {r.get('error') or r.get('status')}"
+                            for r in (bad or dry.get("rows") or [])[:4])
+            return _mkrow(op, title, False, why or "no valid sequences in that step")
+        names = sorted({n for r in good for n in (r.get("combos") or [])})
+        steps_n = sum(r.get("steps") or 0 for r in good)
+        det = (f"{len(good)} rig(s) get {len(names)} sequence(s), {steps_n} step(s): "
+               + ", ".join(names[:8]) + (" …" if len(names) > 8 else ""))
+        for r in good:
+            for s in (r.get("skipped") or [])[:4]:
+                det += f"; {r.get('name')}: {s}"
+        return _mkrow(op, title, True, det, assets=[str(a) for a in assets])
 
     elif op == "animate":
         # One asset or many. Many means an @asset <name> line between each
@@ -2561,8 +3318,27 @@ def _exec_step(storage, sim, step, op, row, title, notes):
     elif op == "export":
         # THE EXPORT STEP: the same bytes the export menu writes, into the
         # export mirror the operator configured (workspace/exports/ when no
-        # mirror is set). Preview validated the names already; the write
-        # names the file and every skipped revision in the row.
+        # mirror is set).
+        #
+        # (2026.12.21-5) BUG 1 - THE HEAD POINTER. Seven logged rounds prove
+        # this step exported revision v1 of vanguard_base_rig while the
+        # head was v11/v14/v15, because it took `commits[0]` of a list the
+        # bootstrap orders OLDEST-FIRST: on single-revision assets that is
+        # accidentally the head (the 12 weapons that "worked"), on this
+        # asset it was a dead v1 created as track=auto with no compiled
+        # source - so every export died on it and the skip message lied
+        # "does not compile" about a revision that was never the head.
+        # Every revision decision goes through storage.resolve_export_commits
+        # now (the same pointer selfcheck reads), scope is honored for real
+        # (head | all), and every skip names the revision it tried and that
+        # revision's actual errors.
+        #
+        # (2026.12.21-5) FEATURE 1 - LAYOUT: an optional "layout" template
+        # writes the export as the folder structure the operator chose
+        # ({track}/{folder}/{asset}/{asset}_v{rev}.{ext} - see
+        # storage.export_layout_files) with a manifest.json the engine
+        # reads. No layout = today's flat names, so existing plans keep
+        # their meaning.
         import io as _io
         import datetime as _dt
         names = step.get("assets")
@@ -2578,15 +3354,61 @@ def _exec_step(storage, sim, step, op, row, title, notes):
         fmts = step.get("formats") or ["zip"]
         if isinstance(fmts, str):
             fmts = [f.strip() for f in fmts.split(",") if f.strip()]
-        scope = str(step.get("scope") or "head")
+        scope = str(step.get("scope") or "head").lower()
+        if scope not in ("head", "all", "picked"):
+            scope = "head"
+        layout = str(step.get("layout") or "").strip()
+        collision = str(step.get("collision") or "suffix").strip().lower()
+        root_opt = str(step.get("root") or "").strip()
+        manifest_opt = step.get("manifest")
+        manifest_opt = ("" if manifest_opt is None
+                        else str(manifest_opt).strip())
+        if manifest_opt == "":
+            manifest_opt = "manifest.json"
         st = storage.get_settings()
-        out_dir = Path(str(st.get("exportMirrorDir") or "")).expanduser() \
-            if st.get("exportMirrorDir") else (storage.root / "exports")
-        out_dir = Path(out_dir)
+        # the LAYOUT door writes where the step says; the classic door keeps
+        # the mirror the operator configured
+        if layout:
+            base_dir = root_opt or "exports"
+        else:
+            base_dir = str(st.get("exportMirrorDir") or "") or "exports"
+        out_dir = Path(base_dir).expanduser()
         if not out_dir.is_absolute():
             out_dir = (storage.root / out_dir).resolve()
         out_dir.mkdir(parents=True, exist_ok=True)
-        wrote = []
+        wrote, skips = [], []
+        if layout:
+            # FEATURE 1: one door does tokens, traversal refusal, collision
+            # policy and the manifest - and resolves the head the same way
+            # the classic path does.
+            try:
+                lay = storage.export_layout_files(
+                    ids, fmts, scope=scope, layout=layout, root=base_dir,
+                    manifest=manifest_opt, collision=collision)
+            except ValueError as exc:
+                row(op, title, False, str(exc))
+                return
+            for f in (lay.get("files") or []):
+                wrote.append(str(Path(lay["root"]) / f["path"]))
+            skips.extend(f"{s.get('asset')} {s.get('rev')}: {s.get('msg')}"
+                         for s in (lay.get("skipped") or []))
+            if lay.get("manifestPath"):
+                wrote.append(f"MANIFEST {lay['manifestPath']} "
+                             f"({len((lay.get('entries') or []))} asset(s))")
+            detail = (f"exported {len(lay.get('files') or [])} file(s) of "
+                      f"{len(lay.get('entries') or [])} asset(s) to "
+                      f"{lay['root']} as {layout!r}"
+                      + (f"; skipped: {'; '.join(skips[:3])}"
+                         + (f" (+{len(skips) - 3})" if len(skips) > 3 else "")
+                         if skips else ""))
+            row(op, title, True, detail)
+            sim.touched.update(ids)
+            return
+        # ---- the classic flat door, head-resolved ------------------
+        resolved = storage.resolve_export_commits(ids, scope=scope)
+        for pid, proj, commits in resolved:
+            if not commits:
+                skips.append(f"{proj.get('name') or pid}: no revisions at all")
         for fmt in fmts:
             if fmt == "zip":
                 data, _ct, nm = storage.build_bulk_zip(ids, "zip", scope)
@@ -2594,36 +3416,45 @@ def _exec_step(storage, sim, step, op, row, title, notes):
                 fn = f"plan_export_{len(ids)}assets_{stamp}.zip"
                 (out_dir / fn).write_bytes(data)
                 wrote.append(str(out_dir / fn))
-            elif fmt == "report":
-                # the STORED report rides the commit itself
-                for pid in ids:
-                    proj = (storage.get_bootstrap_state(full_ids=[pid])
-                            .get("projects") or {}).get(pid) or {}
-                    head = (proj.get("commits") or [{}])[0]
+                continue
+            for pid, proj, commits in resolved:
+                nm = proj.get("name") or pid
+                for c in commits:
+                    if c.get("status") != "PASS":
+                        errs = []
+                        try:
+                            from studio.util import parse_report_errors
+                            errs = [e.get("message") or ""
+                                    for e in parse_report_errors(
+                                        c.get("report") or "", limit=3)]
+                        except Exception:
+                            pass
+                        head_id = proj.get("head_commit_id") or ""
+                        which = ("the head"
+                                 if head_id == c.get("id")
+                                 else "NOT the head")
+                        skips.append(
+                            f"{nm} {c.get('tag')} ({which}): does not compile, "
+                            f"{c.get('errors') or 0} error(s)"
+                            + (": " + " | ".join(e for e in errs if e)
+                               if errs else ""))
+                        continue
+                    if fmt == "report":
+                        # the STORED report rides the commit itself
+                        try:
+                            rep = c.get("report") or ""
+                            if not rep.strip():
+                                raise ValueError("this revision has no report")
+                            fn = out_dir / (f"{nm}_{c.get('tag') or 'head'}_report.txt")
+                            fn.write_text(rep, encoding="utf-8")
+                            wrote.append(str(fn))
+                        except Exception as exc:
+                            skips.append(f"{nm} {c.get('tag')}: {exc}")
+                        continue
                     try:
-                        rep = (storage._commit_row(pid, head.get("id") or "")
-                               .get("report") or "")
-                        if not rep.strip():
-                            raise ValueError("this revision has no report")
-                        base = f"{proj.get('name') or pid}_{head.get('tag') or 'head'}"
-                        fn = out_dir / (base + "_report.txt")
-                        fn.write_text(rep, encoding="utf-8")
-                        wrote.append(str(fn))
+                        got = storage.real_exports(pid, c)
                     except Exception as exc:
-                        wrote.append(f"(skip {proj.get('name') or pid}: {exc})")
-            else:
-                # real_exports builds {filename: bytes} fresh from the stored
-                # source and needs the FULL commit row (the slim bootstrap
-                # commit has no dsl).
-                boot = storage.get_bootstrap_state(full_ids=ids)
-                for pid in ids:
-                    proj = (boot.get("projects") or {}).get(pid) or {}
-                    head = (proj.get("commits") or [{}])[0]
-                    try:
-                        row_c = storage._commit_row(pid, head.get("id") or "")
-                        got = storage.real_exports(pid, row_c)
-                    except Exception as exc:
-                        wrote.append(f"(skip {proj.get('name') or pid}: {exc})")
+                        skips.append(f"{nm} {c.get('tag')}: {exc}")
                         continue
                     want = {"glb": ".glb", "obj": ".obj", "stl": ".stl",
                             "ply": ".ply", "dae": ".dae", "usdz": ".usdz",
@@ -2632,13 +3463,17 @@ def _exec_step(storage, sim, step, op, row, title, notes):
                     for fname, data in (got or {}).items():
                         if want and not fname.endswith(want):
                             continue
-                        base = f"{proj.get('name') or pid}_{head.get('tag') or 'head'}"
-                        fn = f"{base}_{fname}"
+                        fn = f"{nm}_{c.get('tag') or 'head'}_{fname}"
                         (out_dir / fn).write_bytes(data)
                         wrote.append(str(out_dir / fn))
-        row(op, title, True,
-            "exported to " + "; ".join(wrote[:6])
-            + (f" (+{len(wrote) - 6} more)" if len(wrote) > 6 else ""))
+        parts = ["exported " + "; ".join(wrote[:5])
+                 + (f" (+{len(wrote) - 5} more)" if len(wrote) > 5 else "")] \
+            if wrote else []
+        if skips:
+            parts.append("skipped: " + "; ".join(skips[:4])
+                         + (f" (+{len(skips) - 4})" if len(skips) > 4 else ""))
+        row(op, title, bool(wrote) or not skips,
+            "; ".join(parts) or "nothing to export")
         sim.touched.update(ids)
 
     elif op == "slotmap":
@@ -2678,6 +3513,46 @@ def _exec_step(storage, sim, step, op, row, title, notes):
         sim.touched.add(entry["id"])
         row(op, title, True, f"{entry['name']!r} is for {target} surfaces")
 
+    elif op == "sequence":
+        # (2026.12.21-3) THE SEQUENCES STEP, EXECUTED - the same door the
+        # paste uses, so a plan and a hand-paste can never disagree. Every
+        # rig is judged against its own clips; the refused ones are named
+        # in the row, the passed ones carry their presets from here on.
+        assets = step.get("assets") or ([step.get("asset")] if step.get("asset") else [])
+        if isinstance(assets, str):
+            assets = [assets]
+        assets = [str(a).strip() for a in assets if str(a).strip()]
+        ids = []
+        for a in assets:
+            e = sim.resolve(a)
+            if not e:
+                raise ValueError(f"no asset called {a!r}")
+            ids.append(e["id"])
+        payload = {"assetIds": ids}
+        if step.get("combos") is not None:
+            payload["combos"] = step.get("combos")
+        else:
+            payload["text"] = str(step.get("text") or "")
+        if step.get("replace"):
+            payload["replace"] = True
+        got = storage.anim_combos_apply(payload)
+        ok_rows = [r for r in (got.get("rows") or []) if r.get("status") == "OK"]
+        bad_rows = [r for r in (got.get("rows") or []) if r.get("status") != "OK"]
+        for r in ok_rows:
+            if r.get("projectId"):
+                sim.touched.add(r["projectId"])
+        names = sorted({n for r in ok_rows for n in (r.get("combos") or [])})
+        steps_n = sum(r.get("steps") or 0 for r in ok_rows)
+        det = (f"{len(ok_rows)} rig(s) now carry {len(names)} sequence(s) "
+               f"({steps_n} step(s)): " + ", ".join(names[:8])
+               + (" …" if len(names) > 8 else ""))
+        for r in ok_rows:
+            for s in (r.get("skipped") or [])[:4]:
+                det += f"; {r.get('name')}: {s}"
+        for r in bad_rows[:4]:
+            det += f"; REFUSED {r.get('name')}: {r.get('error') or r.get('status')}"
+        row(op, title, not bad_rows and bool(ok_rows), det)
+
     elif op == "animate":
         # One asset or many - the many case reuses the batch door, so a
         # runbook and a paste can never disagree about @asset markers.
@@ -2698,8 +3573,35 @@ def _exec_step(storage, sim, step, op, row, title, notes):
             proj = (out.get("projects") or {}).get(entry["id"]) or {}
             commits = proj.get("commits") or []
             head = commits[-1] if commits else {}
+            # (2026.12.21-5) MERGE OR REPLACE, SAID. "filed v12 as PASS"
+            # told the operator nothing about which of the two it was:
+            # animate MERGES the named clips into the current clip set
+            # (existing clips of other names are preserved untouched) -
+            # a clip of the SAME name replaces its old definition. The
+            # step detail says both sides of that arithmetic.
+            try:
+                blocks = storage.extract_animation_blocks(clips_text or "")
+                new_names = [storage._anim_block_name(b) for b in blocks]
+                new_names = [n for n in new_names if n]
+            except Exception:
+                new_names = []
+            kept = []
+            try:
+                prior = storage._combo_clips_of(entry["id"], {}) or {}
+                kept = [c.get("name") for c in (prior.get("clips") or [])
+                        if c.get("name") and c.get("name") not in new_names]
+            except Exception:
+                kept = []
             row(op, title, head.get("status") == "PASS",
-                f"animated revision {head.get('tag', '?')} filed as {head.get('status', '?')}")
+                f"merged {len(new_names)} clip(s)"
+                + (f" ({', '.join(sorted(set(new_names))[:8])})"
+                   if new_names else "")
+                + f", {len(kept)} existing preserved"
+                + (f" ({', '.join(sorted(kept)[:8])})" if kept else "")
+                + f" - animated revision {head.get('tag', '?')} filed as "
+                  f"{head.get('status', '?')}"
+                + ("" if head.get("status") == "PASS"
+                   else f" - {head.get('errors')} error(s), see its REPORT tab"))
         else:
             ids = []
             for a in assets:

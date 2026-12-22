@@ -1,0 +1,56 @@
+THE BUG 2 ACCEPTANCE, IN A REAL BROWSER (build 2026.12.21-5)
+============================================================
+
+The operator's acceptance: "run a 3-step plan (stage, find,
+compile-with-a-deliberate-error). Sidebar shows 3 rows, the compile
+row is red and expands to the error text."
+
+Driven with a headless Chrome against python3 studio_server.py
+(port 8788, fresh workspace). The plan:
+
+  {"format":"strata.plan.v2","taskGroupId":"browser-accept",
+   "taskTitle":"the browser acceptance","steps":[
+    {"op":"stage","name":"Build the ghost",
+     "note":"three steps, one deliberately broken"},
+    {"op":"find","assets":["nothing_here_yet"]},
+    {"op":"compile","asset":"ghost_rig","source":"model ..."}]}
+
+THE LEFT PANEL BEFORE THE RUN (previously the empty-sidebar repro;
+the step rows exist from the PREVIEW, before anything executes):
+
+  SESSION - ROUND 1 OF 1 - the browser acceptance - browser-accept
+  ROUND 1 - 1 page(s) - 0 ran
+  [stage section] Build the ghost - STEPS 1-3 - NOT RUN YET
+  . 2 . find        -> 0/1 found - missing: nothing_here_yet
+  . 3 . compile     -> no asset called 'ghost_rig' - create it in an
+                       earlier step (or by name in the tree)
+
+AFTER RUN TO THE NEXT STOP (the live door streamed the rows while the
+page ran; wall time and per-section counts are stamped):
+
+  ROUND 1 - 1 page(s) - 3 ran - 1 failed - wall 58.0s
+  [stage section] Build the ghost - DEC 22, 07:47 AM - 2 RAN - 1 FAILED
+  v 2 . find        -> 0/1 found - missing: nothing_here_yet   [0ms]
+  X 3 . compile     -> no asset called 'ghost_rig' - create it in an
+                       earlier step (or by name in the tree)      [0ms]
+
+CLICKING THE FAILED ROW EXPANDS THE EXACT ERROR, WITH COPY:
+
+  X 3 . compile
+  no asset called 'ghost_rig' - create it in an earlier step (or by
+  name in the tree)
+  0ms
+  [the exact error text]
+  [COPY THE ERROR]
+
+THE AUTOMATE PANEL, same session:
+
+  ALL THE STUFF THAT IS DONE - 1 SESSIONS (1 active . 0 done), 2
+  ROUNDS, 3 STEPS RAN, 1 FAILED, 0 ASSETS TOUCHED, BY CATEGORY:
+  build 1 / change 0 / read & check 1 / export & download 0 /
+  stage & flow 2 / maintain 0
+  WHAT A PLAN CAN DO - EVERY ACTION, CATEGORIZED -
+  shape budget rev 2026.12.21-5 - BUILD (3 op(s)) ... EXPORT &
+  DOWNLOAD ... STAGE & FLOW ... MAINTAIN
+
+The runner and the panel both answered on the first browser pass.

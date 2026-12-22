@@ -784,7 +784,9 @@ class MetaMixin:
         "steps": [
           { "clip": "jump",  "speed": 1.0, "vfx": "dust_puff", "sfx": "jump" },
           { "clip": "fall",  "speed": 0.8, "sfx": "wind" },
-          { "clip": "land",  "speed": 1.2, "vfx": "dust_puff", "sfx": "slam", "hold": 0.15 }
+          { "clip": "land",  "speed": 1.2, "delay": 0.15, "hold": 0.15,
+            "vfx": "dust_puff", "sfx": "slam" },
+          { "clip": "windup", "speed": 0.55, "sfx": "creak" }
         ]
       }
     ]
@@ -855,8 +857,16 @@ class MetaMixin:
                 hold = max(0.0, min(3.0, float(st.get("hold", 0) or 0)))
             except Exception:
                 hold = 0.0
+            # (2026.12.21-3) WAIT - "the customization of like WHEN": the
+            # seconds a step WAITS before it starts (0 = it starts the
+            # beat the previous step ends). "wait" is accepted as an alias.
+            try:
+                delay = max(0.0, min(3.0,
+                                     float(st.get("delay", st.get("wait", 0)) or 0)))
+            except Exception:
+                delay = 0.0
             clean.append({"clip": clip, "speed": round(speed, 3),
-                          "hold": round(hold, 3),
+                          "hold": round(hold, 3), "delay": round(delay, 3),
                           "vfx": str(st.get("vfx") or "").strip(),
                           "sfx": str(st.get("sfx") or "").strip()})
         return {"name": name,
@@ -1054,10 +1064,13 @@ class MetaMixin:
         P.append("ANIMATION COMBOS - sequence the clips these rigs ALREADY have.")
         P.append("")
         P.append("A combo is a NAMED, ORDERED LIST OF STEPS over a rig's existing clips:")
-        P.append("- each STEP names a clip that rig really has, its own speed (0.25-2), an")
-        P.append("  optional hold (seconds to pause at the step's end), an optional vfx (this")
-        P.append("  rig's effect names, or any evocative name - dust_puff, spark_burst -)")
-        P.append("  and an optional sfx cue fired when the step starts.")
+        P.append("- each STEP names a clip that rig really has, its own speed (ANY value")
+        P.append("  0.25-2, e.g. 0.55 for a heavy wind-up or 1.25 for a fast jab), an")
+        P.append("  optional delay (seconds it WAITS before it starts - the beat between")
+        P.append("  steps), an optional hold (seconds to pause at the step's end), an")
+        P.append("  optional vfx (this rig's effect names, or any evocative name -")
+        P.append("  dust_puff, spark_burst) and an optional sfx cue fired when the")
+        P.append("  step starts.")
         P.append("- combos play step after step: jump -> fall -> land, windup -> strike ->")
         P.append("  recover, and so on. loop=true makes the whole sequence repeat.")
         P.append("- give several combos per rig where they make sense (combat, movement,")

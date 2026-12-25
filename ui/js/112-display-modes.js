@@ -20,6 +20,7 @@
  * read the registry; nothing invents a private list any more. A mode
  * a track does not have is refused at the table, not discovered by a
  * blank rectangle.
+ *                                            (2026.12.23-6)
  *
  * Part of the ordered ui/js/*.js chain: these files share one global
  * scope. Load order is defined by ui/index.html and must not change.
@@ -159,6 +160,13 @@
     catch { saved = {}; }
     saved[surface] = modeId;
     try { localStorage.setItem(MODE_STORE + assetId, JSON.stringify(saved)); } catch {}
+    // (2026.12.23-6) THE SCALE REFERENCE SURVIVES MODE SWITCHES. The
+    // stage-side mode doors rebuild scene content on their own paths;
+    // if the 2.1 m reference is on, it is re-asserted here so a switch
+    // can never leave it wiped or half-built. buildScaleRef() (05) is
+    // idempotent (remove + rebuild), so the assert is a cheap no-op
+    // when the group is intact.
+    if (window.__scaleRefAssert) { try { window.__scaleRefAssert(); } catch {} }
     return true;
   };
 

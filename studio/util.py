@@ -277,6 +277,66 @@ def safe_budget_json(value, budget: int) -> str:
         return "{}"
 
 
+def safe_budget_list(value, budget: int) -> str:
+    """(2026.12.23-6) Serialize a LIST into at most `budget` bytes of valid
+    JSON that is ALWAYS AN ARRAY - the storage writer for answers_json.
+
+    Why this exists: safe_budget_json's non-dict fallback returns "{}",
+    and a truthy non-array answers object reached the runner's ledger,
+    where `.find is not a function` killed the paint (48b-plan-ledger).
+    This variant keeps the list contract the reader relies on:
+
+      * a list that fits is serialized whole;
+      * a list that does not fit gets its long strings clipped first
+        (about 8000 chars each, marked '…[trimmed]'), so whole entries
+        survive;
+      * still too big: OLDEST entries are dropped, the NEWEST kept - the
+        answers the relay still needs are the late ones;
+      * non-list input, or nothing that fits, serializes as "[]".
+
+    The output always parses and is always a JSON array, never an object.
+    """
+    def _dumps(v):
+        return json.dumps(v, ensure_ascii=False, separators=(",", ":"))
+
+    if not isinstance(value, list):
+        return "[]"
+    try:
+        s = _dumps(value)
+        if len(s) <= budget:
+            return s
+    except Exception:
+        return "[]"
+
+    def _clip(v, cap):
+        if isinstance(v, str) and len(v) > cap:
+            return v[:cap] + " …[trimmed]"
+        if isinstance(v, list):
+            return [_clip(x, cap) for x in v]
+        if isinstance(v, dict):
+            return {k: _clip(x, cap) for k, x in v.items()}
+        return v
+
+    # pass 1: clip the long strings inside entries, keep every entry
+    for cap in (8000, 1600, 400):
+        try:
+            s = _dumps([_clip(e, cap) for e in value])
+            if len(s) <= budget:
+                return s
+        except Exception:
+            break
+    # pass 2: drop the OLDEST entries until it fits - newest survive
+    work = list(value)
+    for keep in range(len(work) - 1, 0, -1):
+        try:
+            s = _dumps(work[-keep:])
+        except Exception:
+            continue
+        if len(s) <= budget:
+            return s
+    return "[]"
+
+
 
 def now_hhmm() -> str:
     return datetime.datetime.now().strftime("%H:%M")

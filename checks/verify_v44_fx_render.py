@@ -368,10 +368,12 @@ idx = (Path(ROOT) / "ui" / "index.html").read_text()
 check("wiring: index.html loads 113 + 114 before boot",
       idx.index('src="ui/js/113-fx2-engine.js') < idx.index('src="ui/js/45-boot.js')
       and idx.index('src="ui/js/114-fx-showcase.js') < idx.index('src="ui/js/45-boot.js'), "")
+from studio.http_api import BUILD_ID as _BUILD  # noqa: E402
 check("wiring: version stamp bumped",
-      # (2026.12.20-8) the stamp check pins the RUNNING build; the
-      # 2026.12.20-8 round bumped every ?v= tag + DB_BUILD.
-      "2026.12.20-8" in idx and "2026.12.20-7" not in idx, "stale stamp")
+      # (2026.12.20-8) the stamp check pinned the RUNNING build.
+      # (2026.12.23-7) it READS it now: parity with the current
+      # BUILD_ID, not a literal that goes stale every round.
+      _BUILD in idx and f"window.DB_BUILD = '{_BUILD}'" in idx, "stale stamp")
 
 for f in ("113-fx2-engine.js", "114-fx-showcase.js", "05-stage-core.js",
           "09-stage-bar.js", "52-vfx.js", "84-vfx-bank-card.js",

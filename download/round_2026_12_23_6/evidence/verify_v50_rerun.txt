@@ -1,0 +1,106 @@
+
+== A. FLORA LOADS - the compile order + severity honesty ==
+  ok   strangler_s: report=False is not the false 'no geometry' FAIL
+  ok   strangler_s: both report paths agree on status
+  ok   strangler_s: geometry verdict is PASS or WARN, never the phantom FAIL
+  ok   strangler_s: the warnings are the honest size notes, not blockers
+  ok   strangler_s: the mesh payload carries real triangles
+  ok   spire_m: report=False is not the false 'no geometry' FAIL
+  ok   spire_m: both report paths agree on status
+  ok   spire_m: geometry verdict is PASS or WARN, never the phantom FAIL
+  ok   spire_m: the warnings are the honest size notes, not blockers
+  ok   spire_m: the mesh payload carries real triangles
+  ok   mangrove_m: report=False is not the false 'no geometry' FAIL
+  ok   mangrove_m: both report paths agree on status
+  ok   mangrove_m: geometry verdict is PASS or WARN, never the phantom FAIL
+  ok   mangrove_m: the warnings are the honest size notes, not blockers
+  ok   mangrove_m: the mesh payload carries real triangles
+  ok   a flora doc with no parts still FAILs honestly
+  ok   the anchored canopy is connected (declared _host unions before sampling)
+  ok   build records the declared _host on canopy parts
+  ok   out-of-bounds samples are a WARN with a fix, not a blocker
+  ok   preview_any renders a flora thumbnail PNG
+
+== B. FX SUBSTANCE - opacity/thickness + no ghost sprites ==
+  ok   the bank compiles clean with the new controls
+  ok   header opacity=0.9 lands as the spawn alpha0 default
+  ok   header thickness=2.0 lands as the spawn multiplier
+  ok   an explicit spawn opacity= WINS over the header default
+  ok   ranges parse (a..b) on both controls
+  ok   opacity=0.3..0.6 reads as a range
+  ok   thickness=1..2 reads as a range
+  ok   render thickness= lands on the render kind (ribbon/beam/bolt width)
+  ok   the engine honors spawn.thickness at birth
+  ok   the PREVIEW scales are read at spawn (the TUNE sliders)
+  ok   the smoke sprite is no longer a 0.22 ghost
+  ok   the dust sprite is no longer invisible (0.07 -> 0.18)
+  ok   the fog/distortion kind multipliers un-ghosted
+  ok   the chip gains the TUNE door
+  ok   the TUNE panel copies the exact grammar lines for the AI
+  ok   the tune scales reset when the open asset stops being a bank
+  ok   the vfx prompt teaches the plain-words controls
+  ok   the spec doc carries the header defaults + spawn controls
+
+== C. MORE COMMON FORMATS - PLY/DAE/USDZ + TGA/BMP, every door ==
+  ok   the model track exports the new formats
+  ok   the prop track exports the new formats
+  ok   the structure track exports the new formats
+  ok   the flora track exports the new formats
+  ok   the texture track exports tga/bmp
+  ok   flora exports .glb (there was no flora branch at all)
+  ok   flora exports .stl (there was no flora branch at all)
+  ok   flora exports .obj (there was no flora branch at all)
+  ok   flora exports .ply (there was no flora branch at all)
+  ok   flora exports .dae (there was no flora branch at all)
+  ok   flora exports .usdz (there was no flora branch at all)
+  ok   flora exports _preview.png (there was no flora branch at all)
+  ok   the PLY header is a real binary_little_endian file
+  ok   the DAE is a Collada 1.4.1 document with triangles
+  ok   the USDZ is a stored zip carrying one .usda
+  ok   the usda names faceVertexCounts and displayColor
+  ok   the generic GLB carries the glTF magic + JSON scene
+  ok   structure exports .glb (the scope list promised it; no file existed)
+  ok   structure exports .stl (the scope list promised it; no file existed)
+  ok   structure exports .obj (the scope list promised it; no file existed)
+  ok   structure exports .ply (the scope list promised it; no file existed)
+  ok   structure exports .dae (the scope list promised it; no file existed)
+  ok   structure exports .usdz (the scope list promised it; no file existed)
+  ok   structure exports .structure.json (the scope list promised it; no file existed)
+  ok   model exports ply/dae/usdz
+  ok   TGA: 32-bit top-down, right size
+  ok   BMP: the BM signature + a 24-bit body
+  ok   texture exports tga/bmp through the real door
+  ok   the export op accepts ply/dae/usdz
+  ok   the export op still names an unknown format honestly
+  ok   the registry's export op teaches the new formats
+  ok   the export menu carries the new format cards
+  ok   the settings mapping allowlist matches the server
+
+== D. THE SELF-CHECK FOLDER - live, synced, self-checking ==
+  ok   the drift gate passes on THIS build
+  ok   ops_registry.json carries the live 49-op registry
+  ok   the registry's export op lists the new formats
+*FAIL the stamp records every copied source  17 (builder lists 16)
+  ok   dbcheck --selfcheck runs the AI EYES standalone (PASS/WARN, footprint)
+  ok   dbcheck --selfcheck --json answers the v1 format for tool-call readers
+  ok   the plan check rejects the unknown op and names the 49-op registry
+  ok   the plan check accepts the new ops (selfcheck, vfx_policy scope, ply/usdz export)
+  ok   dbcheck still ends READY on the operator's own tree (exit 0, real sheet)
+  ok   the README teaches the current truth (49 ops, 12 scope keys, AI EYES)
+  ok   the stamp detects the tampered module (the gate is real)
+
+== E. THE PARSE-PAGE RESTYLE + THE CLIENT ==
+  ok   the step rows carry state tones (emerald ran / red failed edges)
+  ok   the rail rows gained the state accent bar + log-sized type
+  ok   the rows breathe (roomier padding, column gap)
+  ok   the offline stylesheet gate is green (incl. the new utilities)
+  ok   node --check 48-plan-runner.js
+  ok   node --check 88-export-menu.js
+  ok   node --check 79-settings-page.js
+  ok   node --check 113-fx2-engine.js
+  ok   node --check 114-fx-showcase.js
+  ok   py_compile on every touched module
+*FAIL BUILD stamped 2026.12.21-5 everywhere  
+
+================================================================
+VERIFY V50: 91 passed, 2 failed

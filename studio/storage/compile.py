@@ -205,6 +205,18 @@ class CompileMixin:
     def _write_project_manifest(self, project_id: str):
         # Full, not slim: this file is the on-disk mirror of one asset, so
         # it carries that asset's whole revision history by design.
+        #
+        # (2026.12.23-7) ...AND ITS META. The operator's words: the
+        # sequential animations have to be "SAVED PROPERLY" and be "PART
+        # OF THE MODEL THING" - and this file, the on-disk truth a lost
+        # studio.db is rebuilt from, dropped them, because the bootstrap
+        # it read never carried asset_meta. The full form now ships two
+        # additive keys with every project: `meta` (the parsed values -
+        # the anim_combos sequences, the block plan, every per-asset
+        # key) and `metaCounts` (which keys exist and how much they
+        # hold). Nothing else needed changing here: the full bootstrap is
+        # the one thing this file writes, so the meta rides along and
+        # sync_disk_projects (backup.py) imports it back absent-only.
         boot = self.get_bootstrap_state(full_ids=[project_id])
         proj = boot["projects"].get(project_id)
         if not proj:

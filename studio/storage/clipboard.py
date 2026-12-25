@@ -705,7 +705,20 @@ class ClipboardMixin:
         pdir = self.projects_dir / project_id
         if pdir.exists():
             self._trash_dir.mkdir(parents=True, exist_ok=True)
-            shutil.move(str(pdir), str(self._trash_dir / project_id))
+            # (2026.12.23-7) A DELETE OF THE SAME ID TWICE MUST NOT 400
+            # AND MUST NOT ORPHAN. Creating an asset with the same name
+            # again reuses the same slug id; deleting it a second time
+            # met a trash/<id> that already existed, shutil.move 400'd
+            # AFTER the DB row was already gone - and the left-behind
+            # folder was silently re-imported on the next boot, a ghost
+            # the operator could not delete again. The trash target
+            # suffixes itself until it is free; every tombstone stays.
+            target = self._trash_dir / project_id
+            n = 1
+            while target.exists():
+                target = self._trash_dir / f"{project_id}_{n}"
+                n += 1
+            shutil.move(str(pdir), str(target))
             self._prune_trash()
         if next_p:
             try:

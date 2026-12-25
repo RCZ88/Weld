@@ -1,0 +1,65 @@
+
+=== static: the ledger law is written in the code ===
+[PASS] 48b exists (the ledger painters + the live run)
+[PASS] 48: the rail renders through the ledger, with the legacy paint kept
+[PASS] 48: the run doors route through the live-or-sync orchestrator
+[PASS] 48: the §1 per-step fields ride the preview rows and the absorb
+[PASS] 48: READ rows have their own chip tone (the read state is visible)
+[PASS] 48: PLAN_READ_OPS carries the contract §7 reads
+[PASS] 48: §6 pre-flight issues render inline (step + fix)
+[PASS] 48: the change report names the VFX/SFX banks + the whole round
+[PASS] 48b: the row contract (chip + clipped line + ms + expandable body)
+[PASS] 48b: read rows summarise from row.data (the planDataRow spirit)
+[PASS] 48b: stage sections show the date + the step range + the assets
+[PASS] 48b: ask stops show the question and the answer inline
+[PASS] 48b: the per-round header (ROUND N / PLAN, pages, ran, failed, wall)
+[PASS] 48b: the session identity chip rides above the ledger header
+[PASS] 48b: the §1 poll loop is bounded, paints rows, absorbs the result
+[PASS] 48b: the feature-detect falls back on 404 / ok:false / no job
+[PASS] 48b: session rounds recover lost reports via {action:'round_report'}
+[PASS] 91: a view-only session renders the rail ledger (the empty-sidebar fix)
+[PASS] 91: the old strip-the-rail code is GONE
+[PASS] index: 48b loads right after 48, before 50
+
+=== node: the touched files parse ===
+[PASS] node --check 48-plan-runner.js
+[PASS] node --check 48b-plan-ledger.js
+[PASS] node --check 91-sessions.js
+
+=== behavior: the real runner, driven like the UI drives it ===
+[PASS] T1: a live apply answering ok:false completes via the SYNCHRONOUS path
+[PASS] T1: the sessionless header says PLAN with ran/failed counts
+[PASS] T1: THE RAIL HAS THE 3 STEPS (stage divider + find + compile)
+[PASS] T1: the compile row is RED (border-red-400/30) and its chip says ✗ 3 · compile
+[PASS] T1: expanding the failed row shows the EXACT error text
+[PASS] T1: the failed row's COPY hands over the exact error
+[PASS] T1: the read row expands to a summary computed from data (12/12 found)
+[PASS] T1: VIEW FULL DATA opens the modal with the whole JSON
+[PASS] T1: clicking a row JUMPS the runner to its page (cursor 0)
+[PASS] T2: a live apply that 404s falls back and completes
+[PASS] T3: a pre-§1 server (live ignored) is absorbed with NO second run
+[PASS] T4: the per-round header says ROUND 2 with the pages count
+[PASS] T4: the stage section divider carries title + step range + date
+[PASS] T4: the session chip rides above the ledger
+[PASS] T4: LIVE PAINT - the first poll's row lands while the page runs
+[PASS] T4: the running marker pulses on the live stage
+[PASS] T4: the finished round paints ms + the failed chip
+[PASS] T4: the wall line shows (live during the run)
+[PASS] T4: the recorded round's wallMs renders (1m 24s)
+[PASS] T4: earlier rounds are collapsed one-liners
+[PASS] T4: a LOST report is RECOVERED via round_report, with the ask + answer
+[PASS] T4: clicking an old round never moves the live plan
+[PASS] T4: the ask stop shows the question and the answer inline
+[PASS] T5: a view-only session renders the LATEST round's ledger
+[PASS] T5: the older round stays a one-liner, the rail is NOT empty
+[PASS] T5: the older round recovers + expands in the view-only rail
+[PASS] T6: the change report names the VFX/SFX banks compiled
+[PASS] T6: the totals line states the whole round
+[PASS] T6: planFinalReportText mirrors it
+[PASS] the STATUS JSON still speaks strata.report.v2 (read state)
+
+=== gates: the offline stylesheet ===
+[PASS] the offline stylesheet audit passes (every utility styled)
+
+verify_v55: 54 passed, 0 failed
+RUNNER SIDEBAR LEDGER VERIFIED

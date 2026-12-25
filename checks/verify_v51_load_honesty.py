@@ -324,10 +324,18 @@ check("the selfcheck bundle is in sync (structurebridge changed this round)",
 
 idx = (ROOT / "ui/index.html").read_text(encoding="utf-8")
 api = (ROOT / "studio/http_api.py").read_text(encoding="utf-8")
-# (2026.12.21-3) the stamp parity check follows the current build
-check("BUILD stamped 2026.12.21-5 everywhere",
-      "window.DB_BUILD = '2026.12.21-5'" in idx
-      and api.count('BUILD_ID = "2026.12.21-5"') == 1)
+# (2026.12.21-3) the stamp parity check follows the current build.
+# (2026.12.23-7) it READS it now instead of pinning a literal: the pin
+# went stale every time the stamp bumped and failed a check that had
+# not otherwise changed. The law is PARITY (server == UI) and matching
+# the newest CHANGELOG round, not any one literal.
+from studio.http_api import BUILD_ID  # noqa: E402
+_m = re.search(r"^## (\d{4}\.\d{2}\.\d{2}-\d+) ",
+                (ROOT / "CHANGELOG.md").read_text(encoding="utf-8"), re.M)
+check(f"BUILD stamped {BUILD_ID} everywhere (and it is the newest CHANGELOG round)",
+      f"window.DB_BUILD = '{BUILD_ID}'" in idx
+      and api.count(f'BUILD_ID = "{BUILD_ID}"') == 1
+      and bool(_m) and _m.group(1) == BUILD_ID)
 
 print()
 print("=" * 64)

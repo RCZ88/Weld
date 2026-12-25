@@ -560,6 +560,38 @@ class StorageBase:
         settings = self.get_settings()
         projects = {}
         with self._connect() as conn:
+            # (2026.12.23-7) THE SEQUENCES ARE PART OF THE MODEL THING.
+            # The operator's words: the sequential animations have to be
+            # "SAVED PROPERLY" and be "PART OF THE MODEL THING" - and they
+            # were not. The combos ride asset_meta (key anim_combos), but
+            # the bootstrap payload never said so: an asset stated its
+            # commits and its chat, and the sequences it owned were
+            # invisible until a door asked for them by name - so the
+            # manifest written from this payload, the repo zip and a
+            # database rebuilt from disk all shipped without them, and a
+            # lost studio.db took the operator's sequences with it. Now
+            # every project states its meta, in two rungs:
+            #   metaCounts - BOTH forms, cheap: which keys exist and how
+            #     much they hold. A list value counts its items, so
+            #     {"anim_combos": 2} means the rig owns two sequences;
+            #     any other shape counts 1 (the row exists).
+            #   meta - FULL form only: the parsed values themselves, so
+            #     the manifest (written from the full form) carries them
+            #     to disk. Slim stays slim: counts, never values.
+            # One grouped read over a small table serves both rungs.
+            meta_counts = {}        # pid -> {key: count}
+            meta_values = {}         # pid -> {key: parsed} - full pids only
+            for m in conn.execute(
+                    "SELECT project_id, key, value_json FROM asset_meta").fetchall():
+                mpid, mkey = m["project_id"], m["key"]
+                try:
+                    mval = json.loads(m["value_json"])
+                except Exception:
+                    mval = None       # corrupt row: count it, never ship it
+                meta_counts.setdefault(mpid, {})[mkey] = (
+                    len(mval) if isinstance(mval, list) else 1)
+                if mpid in full and mval is not None:
+                    meta_values.setdefault(mpid, {})[mkey] = mval
             p_rows = conn.execute("SELECT * FROM projects ORDER BY created_at ASC").fetchall()
             for p in p_rows:
                 pid = p["id"]
@@ -635,7 +667,19 @@ class StorageBase:
                     # made ten minutes ago is found by time, not spelling.
                     "createdAt": p["created_at"] if "created_at" in p.keys() else "",
                     "updatedAt": p["updated_at"] if "updated_at" in p.keys() else "",
+                    # (2026.12.23-7) the meta ride, rung 1: every project,
+                    # both forms, states which meta keys it holds (the
+                    # anim_combos count is the sequence badge the cards
+                    # wanted). See the grouped read above for the law.
+                    "metaCounts": meta_counts.get(pid, {}),
                 }
+                if pid in full:
+                    # (2026.12.23-7) the meta ride, rung 2: the values
+                    # themselves, FULL form only - the manifest is written
+                    # from this form, and the disk mirror must carry the
+                    # sequences or a db rebuild loses them. Slim never
+                    # carries values (bloat law).
+                    projects[pid]["meta"] = meta_values.get(pid, {})
 
         return {
             "ok": True,
@@ -685,6 +729,31 @@ class StorageBase:
             return {}
         boot = self.get_bootstrap_state(full_ids=[project_id])
         return boot["projects"].get(project_id) or {}
+
+
+
+    def _project_meta(self, project_id: str) -> dict:
+        """(2026.12.23-7) One asset's asset_meta rows as {key: parsed value}.
+
+        The operator's words: the sequential animations must be "SAVED
+        PROPERLY" and be "PART OF THE MODEL THING" - and the handoff zip
+        dropped them, because the bootstrap it read from was the slim one
+        (counts only, bloat law). This is the single-project twin of the
+        grouped read get_bootstrap_state does: the same table, the same
+        lenient parse, so what a single-asset export (the repo zip's
+        asset_meta.json) ships is exactly what the bootstrap states.
+        """
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT key, value_json FROM asset_meta WHERE project_id=?",
+                (project_id,)).fetchall()
+        out = {}
+        for r in rows:
+            try:
+                out[r["key"]] = json.loads(r["value_json"])
+            except Exception:
+                continue          # corrupt row: never shipped, never fatal
+        return out
 
 
 

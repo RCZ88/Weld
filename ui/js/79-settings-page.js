@@ -188,7 +188,18 @@
     const dot = (sc) => setCarries(sc) ? 'text-emerald-300' : 'text-zinc-600';
     const icon = (sc) => setCarries(sc) ? 'lock' : 'lock_open';
 
+    /* (2026.12.23-8) WHY-FIRST: the operator asked for "the settings too
+     * with like all the mcp config and like all the other configuration"
+     * — so before any picker, the rail opens with ONE honest line that
+     * maps every configuration this page carries to where it lives. Only
+     * what is really here is listed (the engine panel, the AI providers
+     * panel, and the per-scope editors this rail switches between); the
+     * configurations that are NOT reachable from here are a report for
+     * the lead, not something to paper over on the rail. */
     rail.innerHTML = `
+      <div class="px-2 py-1.5 rounded-xl bg-white/[0.03] border border-white/[0.08] font-mono text-[9px] text-zinc-500 leading-snug">
+        ALL CONFIGURATION — Engine &amp; relay · API keys (vault) · MCP server · Copy size limit (split into .txt or one .zip) · Style &amp; animation locks per scope · Scoped defaults · Export mapping · Palette · Bank policies · Paths &amp; export mirror
+      </div>
       <button class="w-full text-left px-2 py-2 rounded-xl flex items-center gap-1.5 tactile-btn ${_setSel === SET_ENGINE ? 'bg-white/[0.12] ring-1 ring-white/25' : 'hover:bg-white/[0.06]'}" data-set-sel="${SET_ENGINE}">
         <span class="material-symbols-outlined text-[14px] text-emerald-300">bolt</span>
         <span class="font-mono text-[9.5px] ${_setSel === SET_ENGINE ? 'text-white' : 'text-zinc-300'}">ENGINE &amp; LLM RELAY</span>
@@ -1622,3 +1633,347 @@
     SP_LAB.raf = requestAnimationFrame(spLabTick);
   }
   window.setAiClipLab = setAiClipLab;
+
+  /* ==================================================================
+   * (2026.12.23-7) GIVE YOUR AI THE KEYS — THE SETUP PROMPT CARD.
+   *
+   * The operator: "also make sure that the api and the MCP IS WORKING
+   * PROPERLY and there's a prompt that I CAN USE TO TELL MY AI SET IT
+   * UP. AND STUFF LIKE THAT."
+   *
+   * That prompt now exists as ONE text (studio/mcp.py's
+   * build_setup_prompt, served at GET /api/setup_prompt, mirrored as
+   * AI_SETUP_PROMPT.md in the bundle). This card puts its copy button
+   * where the technical room already is: the AI PROVIDERS page.
+   *
+   * 109-settings-providers.js owns everything INSIDE
+   * #settings-providers-panel and repaints the panel's innerHTML on
+   * every refresh, so a card appended once would be wiped on the next
+   * paint. The same hook this file already trusts for the settings
+   * modal ("nothing can show the modal without touching its class
+   * list") works here: watch the panel's children, and whenever the
+   * card is missing, put it back at the bottom. Whatever paints the
+   * panel, the card survives.
+   * ================================================================== */
+  const SP_SETUP_CARD_ID = 'sp-setup-prompt-card';
+
+  function spSetupPromptCardHtml() {
+    return `
+      <div id="${SP_SETUP_CARD_ID}" class="p-3.5 rounded-2xl border border-violet-300/30 bg-violet-400/[0.05] flex flex-col gap-2.5">
+        <div class="flex items-center gap-2">
+          <span class="material-symbols-outlined text-[16px] text-violet-300">key_vertical</span>
+          <div class="font-mono text-[11px] font-bold text-white uppercase">GIVE YOUR AI THE KEYS — the setup prompt</div>
+          <div class="flex-1"></div>
+          <span class="font-mono text-[8.5px] text-zinc-500">GET /api/setup_prompt · same text as AI_SETUP_PROMPT.md</span>
+        </div>
+        <div class="font-mono text-[9px] text-zinc-400 leading-snug">
+          ONE text with everything a fresh AI needs to drive this studio: what the studio is,
+          the exact MCP config block (command + args, no env vars), the HTTP doors if it can
+          only curl, every tool the MCP server has, how to verify which build it is talking
+          to, and the rule to never invent your library. Copy it, paste it into a brand-new
+          AI chat, and that chat is set up — it will know to check
+          <span class="text-zinc-200">/api/health</span> first and expect the right build stamp.
+        </div>
+        <div class="flex items-center gap-2">
+          <button type="button" id="sp-setup-prompt-copy" class="px-3.5 py-1.5 rounded-full bg-violet-400/[0.12] hover:bg-violet-400/25 border border-violet-400/30 font-mono text-[10px] font-semibold text-violet-200 tactile-btn">COPY THE SETUP PROMPT</button>
+          <span class="font-mono text-[8.5px] text-zinc-600">the studio server must be running — the prompt names this machine's real paths</span>
+        </div>
+      </div>`;
+  }
+
+  async function spCopySetupPrompt() {
+    if (!requireServer()) return;
+    busyOn('FETCHING THE SETUP PROMPT…', 'reading /api/setup_prompt');
+    try {
+      const r = await apiCall('/api/setup_prompt', {}, true);
+      const prompt = r.prompt || '';
+      if (!prompt) { toast('NOTHING TO COPY', 'The setup prompt came back empty.', 'warn'); return; }
+      await copyTextRobust(prompt);
+      copyResultToast('clipboard', 'SETUP PROMPT COPIED',
+        `${(r.chars || prompt.length).toLocaleString()} chars (build ${r.build || '?'}) — paste it into a fresh AI chat; it starts by checking the studio's health and build.`);
+    } catch (err) {
+      toast('SETUP PROMPT FAILED',
+        'could not read /api/setup_prompt — ' + err.message, 'err');
+    } finally { busyOff(); }
+  }
+
+  /* ==================================================================
+   * (2026.12.23-8) THE MCP CONFIG CARD + THE ALL-CONFIGURATION STRIP.
+   *
+   * The operator: "focusing on updating ... the settings too with like
+   * all the mcp config and like all the other configuration."
+   *
+   * The AI PROVIDERS panel had 109's MCP section (the tool list, the
+   * client snippets - with /ABSOLUTE/PATH placeholders) and, since
+   * 2026.12.23-7, the setup-prompt card. What the operator still could
+   * not do FROM SETTINGS was:
+   *   - copy THE EXACT mcpServers JSON for THIS machine - the block
+   *     whose args name this bundle's real absolute mcp_server.py;
+   *   - read the honest status: how many tools (a live count, not a
+   *     number someone typed into a template), stdio JSON-RPC, every
+   *     call forwarded to THIS studio's HTTP API, studio running first.
+   *
+   * This card does both, and it never guesses the path: the config
+   * block is parsed out of THE ONE SETUP PROMPT (GET /api/setup_prompt,
+   * generated by studio/mcp.py's build_setup_prompt from this machine's
+   * own files - so its "mcpServers" block IS the truth for this
+   * machine). Fallbacks at every step: JSON that will not parse is
+   * shown raw; no block at all shows the prompt's MCP section
+   * verbatim; no prompt shows an honest failure line. The tool count
+   * and the catalogue come from the live registry (GET /api/mcp/info)
+   * - always the fetched list's length, never a hardcoded "26", so the
+   * day the registry says 30 the card says 30.
+   * ================================================================== */
+  const SP_MCP_CARD_ID = 'sp-mcp-config-card';
+  const SP_MCP = { open: false, tools: null };  // null = not fetched yet; false = the fetch failed
+
+  /** The collapsed catalogue's toggle label. The count is ALWAYS the
+   * fetched list's length - a hardcoded tool number would be a lie the
+   * day the registry changes. */
+  function spMcpToolsLabel() {
+    const n = Array.isArray(SP_MCP.tools) ? SP_MCP.tools.length : 0;
+    return SP_MCP.open ? 'HIDE THE TOOLS' : String(n) + ' TOOLS — view';
+  }
+
+  /** The card skeleton. Static HTML - the async fill (spMcpFillCard)
+   * replaces every "reading…" placeholder with the fetched truth. The
+   * link-row at the bottom only renders when the round-7 setup-prompt
+   * card is actually in the DOM - never a pointer to something that is
+   * not there. */
+  function spMcpCardHtml() {
+    const hasSetupCard = !!document.getElementById(SP_SETUP_CARD_ID);
+    return `
+      <div id="${SP_MCP_CARD_ID}" class="p-3.5 rounded-2xl border border-sky-400/20 bg-sky-400/[0.03] flex flex-col gap-2.5">
+        <div class="flex items-center gap-2">
+          <span class="material-symbols-outlined text-[16px] text-sky-300">hub</span>
+          <div class="font-mono text-[11px] font-bold text-white uppercase">THE MCP SERVER — what an agent plugs into</div>
+          <div class="flex-1"></div>
+          <span class="font-mono text-[8.5px] text-zinc-500">GET /api/mcp/info · GET /api/setup_prompt</span>
+        </div>
+        <div class="font-mono text-[9px] text-zinc-400 leading-snug" id="sp-mcp-status">reading the live tool registry…</div>
+        <div class="flex flex-col gap-1.5">
+          <div class="flex items-center gap-1.5">
+            <span class="font-mono text-[9px] text-zinc-400 uppercase tracking-wider">The config block — this machine\u2019s exact mcpServers JSON</span>
+            <div class="flex-1"></div>
+            <button type="button" class="px-1.5 py-0.5 rounded-full bg-sky-400/[0.12] hover:bg-sky-400/25 border border-sky-400/30 font-mono text-[8.5px] font-semibold text-sky-200 tactile-btn shrink-0" id="sp-mcp-config-copy" title="Copy exactly what the block shows - this one IS meant to be copied">COPY</button>
+          </div>
+          <pre id="sp-mcp-config-pre" class="font-mono text-[8.5px] text-zinc-300 bg-black/40 border border-white/[0.08] rounded-lg p-2 overflow-x-auto whitespace-pre leading-snug">reading the setup prompt…</pre>
+          <div class="font-mono text-[8px] text-zinc-600 leading-snug" id="sp-mcp-config-note"></div>
+        </div>
+        <div class="flex flex-col gap-1">
+          <button type="button" class="self-start px-2.5 py-1 rounded-full bg-white/[0.06] hover:bg-white/[0.14] border border-white/[0.1] font-mono text-[9px] font-semibold text-zinc-300 tactile-btn" id="sp-mcp-tools-toggle">reading the tool count…</button>
+          <div class="hidden flex-col gap-1 max-h-48 overflow-y-auto db-scroll pr-1" id="sp-mcp-tools"></div>
+        </div>
+        ${hasSetupCard ? `
+        <div class="flex items-center gap-1 font-mono text-[8.5px] text-zinc-500 leading-snug">
+          <span class="material-symbols-outlined text-[11px] text-zinc-500 shrink-0">arrow_upward</span>
+          <span>The full setup prompt (MCP + HTTP + the honesty rules) is one copy away in the card above.</span>
+        </div>` : ''}
+      </div>`;
+  }
+
+  /** The one-liner the server's own setup prompt uses (studio/mcp.py
+   * _tool_oneliners): the first sentence, period put back - a purpose
+   * cut mid-word is a small lie, and none of these runs long. */
+  function spMcpOneLiner(desc) {
+    const f = String(desc || '').trim().split('. ')[0].trim();
+    return f ? f.replace(/\.+$/, '') + '.' : '';
+  }
+
+  /** The setup prompt's MCP section, VERBATIM - the fallback when the
+   * mcpServers block cannot be extracted. Runs from its header to the
+   * next HOW TO CONNECT header, exactly as the prompt carries it, so
+   * even the fallback is the machine's own words. '' when the header is
+   * missing (a build that predates the setup prompt). */
+  function spMcpMcpSectionVerbatim(txt) {
+    const s = String(txt || '');
+    const i = s.indexOf('HOW TO CONNECT - MCP');
+    if (i < 0) return '';
+    const j = s.indexOf('HOW TO CONNECT - HTTP', i);
+    return s.slice(i, j < 0 ? s.length : j).trim();
+  }
+
+  /** THE CONFIG-BLOCK BUILDER: lift the "mcpServers" JSON object out of
+   * the setup prompt text and return it as the exact block to show and
+   * copy. Braces are matched with full string/escape awareness, so a
+   * path containing braces or quotes cannot fool it. Every failure
+   * degrades honestly: clean JSON -> the block re-serialised; JSON that
+   * will not parse -> the raw block exactly as the prompt carries it;
+   * no block at all -> the MCP section verbatim (or '' so the caller
+   * can say it plainly). Nothing is ever invented here. */
+  function spMcpExtractConfigBlock(promptText) {
+    const txt = String(promptText || '');
+    const at = txt.indexOf('"mcpServers"');
+    if (at < 0) return { mode: 'section', text: spMcpMcpSectionVerbatim(txt) };
+    let start = -1;
+    for (let i = at - 1; i >= 0; i--) {
+      const ch = txt[i];
+      if (ch === '{') { start = i; break; }
+      if (ch === '}') break;             // unbalanced above - do not guess
+    }
+    if (start < 0) return { mode: 'section', text: spMcpMcpSectionVerbatim(txt) };
+    let depth = 0, end = -1, inStr = false, esc = false;
+    for (let i = start; i < txt.length; i++) {
+      const ch = txt[i];
+      if (inStr) {
+        if (esc) esc = false;
+        else if (ch === '\\') esc = true;
+        else if (ch === '"') inStr = false;
+        continue;
+      }
+      if (ch === '"') inStr = true;
+      else if (ch === '{') depth++;
+      else if (ch === '}') { depth--; if (depth === 0) { end = i; break; } }
+    }
+    if (end < 0) return { mode: 'section', text: spMcpMcpSectionVerbatim(txt) };
+    const raw = txt.slice(start, end + 1);
+    try {
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === 'object' && parsed.mcpServers
+          && typeof parsed.mcpServers === 'object') {
+        return { mode: 'json', text: JSON.stringify(parsed, null, 2) };
+      }
+    } catch { /* fall through: show it raw instead of pretending */ }
+    return { mode: 'raw', text: raw };
+  }
+
+  /** The card's wiring: the small COPY on the config block (copies what
+   * the <pre> SHOWS, read at click time so a late fill can never copy a
+   * placeholder) and the catalogue's collapsed/open toggle. */
+  function spMcpWireCard() {
+    const card = document.getElementById(SP_MCP_CARD_ID);
+    if (!card) return;
+    const copyBtn = card.querySelector('#sp-mcp-config-copy');
+    if (copyBtn) copyBtn.addEventListener('click', async () => {
+      const pre = document.getElementById('sp-mcp-config-pre');
+      const txt = pre ? String(pre.textContent || '').trim() : '';
+      if (!pre || pre.dataset.spMcpCopy !== '1' || !txt) {
+        toast('NOTHING TO COPY YET', 'The config block has not arrived - give the studio a moment.', 'warn');
+        return;
+      }
+      try {
+        await copyTextRobust(txt);
+        copyResultToast('clipboard', 'MCP CONFIG COPIED',
+          'The exact mcpServers JSON for this machine - paste it into your MCP client and restart it.');
+      } catch (err) { toast('COPY FAILED', err.message, 'err'); }
+    });
+    const tgl = card.querySelector('#sp-mcp-tools-toggle');
+    if (tgl) tgl.addEventListener('click', () => {
+      SP_MCP.open = !SP_MCP.open;
+      const list = document.getElementById('sp-mcp-tools');
+      if (list) {
+        list.classList.toggle('hidden', !SP_MCP.open);
+        list.classList.toggle('flex', SP_MCP.open);
+      }
+      tgl.textContent = spMcpToolsLabel();
+    });
+  }
+
+  /** The async fill: the honest status line + the tool catalogue from
+   * the live registry, and the config block parsed out of the one
+   * setup prompt. Every fetch is guarded (the settings page only
+   * exists with the server up, but the card still says so plainly if
+   * the registry will not answer), and every list is Array.isArray'd -
+   * the 2026.12.23-6 law. If 109 repaints the panel mid-flight, the
+   * orphaned fill aborts on its dead card instead of writing into a
+   * stranger. */
+  async function spMcpFillCard() {
+    const card = document.getElementById(SP_MCP_CARD_ID);
+    if (!card) return;
+    const statusEl = card.querySelector('#sp-mcp-status');
+    const pre = card.querySelector('#sp-mcp-config-pre');
+    const note = card.querySelector('#sp-mcp-config-note');
+    const tgl = card.querySelector('#sp-mcp-tools-toggle');
+    const list = card.querySelector('#sp-mcp-tools');
+    if (!statusEl || !pre || !note || !tgl || !list) return;
+
+    /* ---- THE HONEST STATUS LINE + THE COLLAPSED TOOL CATALOGUE ---- */
+    let tools = false;                       // false = the fetch failed
+    try {
+      const r = await apiCall('/api/mcp/info', { method: 'GET' }, true);
+      tools = Array.isArray(r && r.tools) ? r.tools : [];
+    } catch { tools = false; }
+    if (!card.isConnected) return;           // wiped mid-fetch - a newer fill owns the card now
+    SP_MCP.tools = tools;
+    if (tools === false) {
+      statusEl.textContent = 'The MCP registry could not be read — the studio did not answer — is the server up? The config block below still shows what the setup prompt last said.';
+      tgl.textContent = 'TOOLS — unavailable';
+      tgl.disabled = true;
+      tgl.classList.add('opacity-40');
+      list.innerHTML = '';
+    } else {
+      const n = tools.length;                // the live count, never a constant
+      statusEl.innerHTML = `The studio\u2019s MCP server speaks <span class="text-zinc-100 font-bold">${n} tool${n === 1 ? '' : 's'}</span> (counted from the live registry — never a hardcoded number) over stdio, newline-delimited JSON-RPC 2.0. Every tool call is forwarded to this studio\u2019s HTTP API — <span class="text-zinc-200">the studio server must be running first.</span>`;
+      tgl.textContent = spMcpToolsLabel();
+      tgl.disabled = false;
+      tgl.classList.remove('opacity-40');
+      list.innerHTML = tools.map(t => `
+        <div class="flex items-start gap-2 px-2 py-1.5 rounded-lg bg-black/30 border border-white/[0.06]">
+          <span class="font-mono text-[9.5px] font-bold text-sky-200 shrink-0">${escapeHtml(t.name || '')}</span>
+          <span class="font-mono text-[8.5px] text-zinc-500 leading-snug">${escapeHtml(spMcpOneLiner(t.description))}</span>
+        </div>`).join('');
+    }
+    list.classList.toggle('hidden', !SP_MCP.open);
+    list.classList.toggle('flex', SP_MCP.open);
+
+    /* ---- THE CONFIG BLOCK, parsed out of THE ONE SETUP PROMPT. The
+     *      prompt is generated from this machine's own files, so its
+     *      mcpServers block is the exact truth for this machine - the
+     *      card never derives a path from the URL or guesses one. */
+    let block = null;
+    try {
+      const r = await apiCall('/api/setup_prompt', {}, true);
+      block = spMcpExtractConfigBlock(r && r.prompt);
+    } catch (err) {
+      block = { mode: 'error', error: (err && err.message) || 'unknown error' };
+    }
+    if (!card.isConnected) return;
+    if (block.mode === 'json') {
+      pre.textContent = block.text;
+      note.textContent = 'Parsed from the setup prompt\u2019s MCP block: command + args, with this bundle\u2019s real absolute mcp_server.py path - no env vars. Read-only; the COPY button is the door.';
+      pre.dataset.spMcpCopy = '1';
+    } else if (block.mode === 'raw') {
+      pre.textContent = block.text;
+      note.textContent = 'The mcpServers block did not parse as JSON - shown exactly as the setup prompt carries it.';
+      pre.dataset.spMcpCopy = '1';
+    } else if (block.mode === 'section' && block.text) {
+      pre.textContent = block.text;
+      note.textContent = 'The block could not be extracted - the setup prompt\u2019s MCP section, verbatim.';
+      pre.dataset.spMcpCopy = '1';
+    } else if (block.mode === 'section') {
+      pre.textContent = '';
+      note.textContent = 'The setup prompt carries no MCP section - nothing honest to show for this build.';
+      delete pre.dataset.spMcpCopy;
+    } else {
+      pre.textContent = '';
+      note.textContent = 'Could not read /api/setup_prompt (' + block.error + '). The config block names this machine\u2019s real paths - retry once the studio answers.';
+      delete pre.dataset.spMcpCopy;
+    }
+  }
+
+  (function wireSetupPromptCard() {
+    const host = document.getElementById('settings-providers-panel');
+    if (!host) return;
+    const ensure = () => {
+      if (!document.getElementById(SP_SETUP_CARD_ID)) {
+        // (2026.12.23-8) if the MCP card somehow got here first, the
+        // setup card still lands ABOVE it - the MCP card's link-row says
+        // "the card above", and that must stay true.
+        const mcpCard = document.getElementById(SP_MCP_CARD_ID);
+        if (mcpCard) mcpCard.insertAdjacentHTML('beforebegin', spSetupPromptCardHtml());
+        else host.insertAdjacentHTML('beforeend', spSetupPromptCardHtml());
+        const btn = document.getElementById('sp-setup-prompt-copy');
+        if (btn) btn.addEventListener('click', spCopySetupPrompt);
+      }
+      // (2026.12.23-8) THE MCP CONFIG CARD rides the SAME observer - one
+      // hook, two cards, no second MutationObserver. Whatever repaints
+      // the panel, both survive.
+      if (!document.getElementById(SP_MCP_CARD_ID)) {
+        host.insertAdjacentHTML('beforeend', spMcpCardHtml());
+        spMcpWireCard();
+        spMcpFillCard();
+      }
+    };
+    new MutationObserver(ensure).observe(host, { childList: true });
+    ensure();
+  })();

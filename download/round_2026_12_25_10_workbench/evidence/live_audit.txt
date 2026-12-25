@@ -1,0 +1,42 @@
+LIVE BROWSER AUDIT — round 2026.12.25-10 (Playwright + real server :8901,
+real pointer gestures, per-section browsers)
+
+SECTION 1 — windows + dock + sequences ........ 13/13
+  boot: page rendered; zero page errors
+  windows: card windowized with resize box; 3 zones + blur + 3 controls
+  windows: blur toggle off/on works
+  windows: REAL-MOUSE SE drag grows the card (1152x810 -> grew; after the
+           dbWinToAbsolute cap fix the second drag grows too)
+  windows: size + blur persisted in one record {x,y,w,h,blur}
+  windows: opened popup raised above the one beneath (raise-on-show,
+           counter at 500)
+  dock: timeline keeps its floor with an asset open (floor 200 real now)
+  dock: nothing overflows the dock pill
+  seq: combo chip present on the dock (live picker behaviour covered by
+       the 42-check harness; the seeded example carries no combos)
+
+SECTION 2 — runner + composer + same-id gate ... 15/15
+  runner: gate functions exist (planOpenGate, planQueuePush, planOpenChoice)
+  runner: plan 1 opened through the real path; queue chip in the rail
+  composer: STEP-1 copy strip beside the paste box; strip says STEP 1
+  composer: WHAT THE PROMPT CONTAINS card; 8+ section rows painted
+  composer: footer de-crowded (digest moved up)
+  composer: peek loaded the real digest from the server; every section
+            gained a VIEW excerpt; VIEW opens a real excerpt
+  gate: same-id plan warns (veil shown; the warning names the SAME
+        AUTOMATION); SEPARATE rewrites to a fresh minted taskGroupId;
+        the runner reopened with the separated plan
+
+SECTION 3 — unfinished-plan gate + queue + narrow dock ... 6/6
+  gate3: plan A open and unfinished
+  gate3: unfinished-plan warning fired (ANOTHER PLAN IS ALREADY OPEN)
+  gate3: the warning offers QUEUE and SWAP
+  gate3: QUEUE parked the new plan; the open plan untouched
+  queue: the chip opens the parked plan (gate-b)
+  dock: at 1100px no dock overflow
+
+NOTE — the earlier "renderer crashes" in this round's harness were not
+crashes at all: the new choice veils (correctly) block until the operator
+picks, and the harness was awaiting that choice - the bash timeout then
+read as a page close. The gates work; the harness now clicks through the
+veils like the operator does.

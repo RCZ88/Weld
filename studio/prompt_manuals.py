@@ -35,6 +35,26 @@ they were; three optional blocks can ride after them:
 
 None of the three is filled by default: an untouched packer copies the
 same neutral reference text it always did.
+
+(2026.12.23-7) THE LAST GRAMMAR + THE ONE-CLICK EVERYTHING PRESET.
+The operator's words, verbatim: "also make one prompt that gives a new
+AI all the context about all of the syntaxes of like the general model
+and like one where it's the most complete with all of the formats and
+shit for not just the model types and shit but also like the common
+actions too." Two closes:
+
+  - the SEQUENCES (ANIMATION COMBOS) manual teaches strata.animcombo.v1
+    - the one grammar the packer never carried. Every rule in it is
+    DERIVED from the real validator in studio/storage/meta.py
+    (_combo_norm, _combo_validate_for, anim_combos_apply), not
+    invented here;
+  - build_manual_prompt accepts the special id "*" (or "all"), which
+    expands to every manual in registry order: one call, one prompt,
+    everything the studio knows - every grammar and every common
+    action. The panel's THE COMPLETE PROMPT button is the same thing
+    for a human, and it rides the 2026.12.21-3 NEUTRAL contract: it
+    changes ONLY the manual ticks - the note, the referents and the
+    folder scope stay exactly as the operator left them.
 """
 
 from studio.compile_bridge import HAS_DESIGNBRIDGE, db_core
@@ -124,6 +144,130 @@ WHEN AN AI IS ASKED TO MOVE THINGS
   not in front of you, ask for the library page
   (GET /api/query?what=assets&limit=100&offset=0) instead of guessing:
   a name that does not exist selects nothing.
+"""
+
+# (2026.12.23-7) THE SEQUENCES MANUAL. The operator: "also make one
+# prompt that gives a new AI all the context about all of the syntaxes
+# of like the general model and like one where it's the most complete
+# with all of the formats and shit for not just the model types and
+# shit but also like the common actions too." - strata.animcombo.v1
+# was the one format the packer never taught. Every field name, limit
+# and rule below is the truth of studio/storage/meta.py (COMBO_EXAMPLE,
+# _combo_norm, _combo_validate_for, anim_combos_apply, and the combo
+# player in ui/js/05-stage-core.js for delay/hold semantics); the
+# example matches those rules exactly. If meta.py changes its limits,
+# this text must follow - it is a mirror, not a second source of law.
+COMBOS_MANUAL = """SEQUENCES (ANIMATION COMBOS) - chained clips as one named preset
+
+A SEQUENCE (the studio also calls it a COMBO) is a NAMED, ORDERED LIST
+OF STEPS over the clips an asset ALREADY has: jump -> fall -> land as
+one playable preset, no new keys authored. Each step names a clip that
+rig really has, plays it at its own speed, can wait a beat before it
+starts, can freeze a beat at its end, and can fire a VFX and an SFX
+when it starts - through the same door a clip's events use, so the
+particles, the audio and the log chips behave exactly alike. A
+sequence never edits the clips themselves. It rides the asset as
+METADATA: the model document and the exported bytes are untouched, the
+presets show in the ANIMATE panel's sequences list and on the asset's
+SETUP card (PLAY / EDIT / DELETE per combo, plus the NEW COMBO
+editor), play from the stage bar's sequences chip, and can be authored
+by a plan step {"op": "sequence", "assets": [...], "combos": <list> or
+"text": <a strata.animcombo.v1 reply>, "replace": <bool>}.
+
+THE JSON - format strata.animcombo.v1. One object; give a rig as many
+combos as it deserves (combat, movement, emotes), the operator plays
+each by name:
+  {
+    "format": "strata.animcombo.v1",
+    "combos": [
+      {
+        "name": "jump_land",
+        "label": "Jump - Fall - Land",
+        "loop": false,
+        "steps": [
+          { "clip": "jump", "speed": 1.0, "vfx": "dust_puff", "sfx": "jump" },
+          { "clip": "fall", "speed": 0.8, "sfx": "wind" },
+          { "clip": "land", "speed": 1.2, "delay": 0.15, "hold": 0.15,
+            "vfx": "dust_puff", "sfx": "slam" }
+        ]
+      },
+      {
+        "name": "heavy_strike",
+        "label": "Wind-up - Strike - Recover",
+        "loop": false,
+        "steps": [
+          { "clip": "windup", "speed": 0.55, "sfx": "creak" },
+          { "clip": "strike", "speed": 1.25, "hold": 0.1,
+            "vfx": "hit_spark", "sfx": "slam" },
+          { "clip": "recover", "speed": 0.9, "delay": 0.2 }
+        ]
+      }
+    ]
+  }
+
+THE FIELDS (the apply validator enforces every one of these)
+  format   must be exactly "strata.animcombo.v1".
+  combos   the list. A combo needs 1-32 steps, no more, no fewer.
+  name     required. Lowercased, anything outside [a-z0-9_-] becomes
+           "_", edges are stripped - "Jump Land!" saves as jump_land.
+           Two combos of the same name in one reply: the later wins.
+  label    optional human name for cards and chips, kept to 80 chars.
+  loop     true replays the whole chain from the first step when it
+           ends.
+  steps    the ordered list. Per step:
+    clip   REQUIRED - a clip the rig really has (the judging rule
+           below decides what happens when it does not).
+    speed  playback multiplier, ANY value 0.25-2 (0.55 for a heavy
+           wind-up, 1.25 for a fast jab; the editor's chips offer
+           0.25/0.5/0.75/1/1.25/1.5/2). Missing or unreadable = 1;
+           outside the range clamps to the nearest end. A
+           whole-sequence speed slider (0.25x-2x) rides on top while
+           it plays.
+    delay  optional seconds the step WAITS before it starts, 0-3
+           ("wait" is accepted as an alias). 0 = it starts the beat
+           the previous step ends; while it waits, the pose holds
+           where the previous step ended.
+    hold   optional seconds frozen at the step's END, 0-3.
+    vfx    optional effect name, fired when the step starts,
+           anchored on the model the same way a clip event is. Not
+           one of this asset's own effects? It still fires (via the
+           pattern bank) and the apply reports a note.
+    sfx    optional sound cue, fired when the step starts.
+
+THE JUDGING RULE (one rig or a batch - never a silent skip)
+  Every asset is judged against ITS OWN compiled clips:
+  - a combo whose steps name a clip that rig does not have is SKIPPED
+    for that rig and reported with the missing names (and the clips
+    the rig does have); every combo the rig CAN play still applies.
+    When none of the set survives, that asset is a FAIL row and
+    nothing is written for it.
+  - an asset with no compiling model revision is a FAIL row.
+  - the batch apply sends the SAME set to every ticked rig; the batch
+    ask covers up to 16 rigs and lists each rig's real clips - with
+    durations, its effect names and its cue names - under its own
+    "@asset <name>" line, so one reply can carry per-rig combos.
+  - inside a plan, a {"op": "sequence"} step is judged the same way:
+    a rig that cannot fully play a sequence is refused with the
+    missing names, and the step fails.
+
+REPLACE OR MERGE
+  By default a reply MERGES by name: a combo with the same name as an
+  existing one overwrites it, all others stay, and the stored set is
+  kept sorted by name. "replace": true in the apply payload swaps the
+  asset's whole combo set for the new list - and an empty list with
+  replace is an explicit wipe. The paste doors preview first (dryRun):
+  validated, reported, written only on the operator's click.
+
+HOW AN AI ANSWERS A COPY-THE-ASK PROMPT
+  The ask (COPY THE ASK - the ANIMATE panel's sequences section or the
+  SETUP card) teaches this grammar over the rig's REAL clip list.
+  Reply with ONE JSON object, format strata.animcombo.v1 - fenced or
+  bare, the paste door takes the object between the first { and the
+  last }. Use ONLY clip names the ask listed for that rig, and prefer
+  its listed effect and cue names: an invented clip name gets that
+  combo skipped and reported, never silently dropped. For a batch ask,
+  write one combo block per rig, each under its own "@asset <name>"
+  line, so the studio can file each rig's combos onto that rig alone.
 """
 
 ANIM_MANUAL_HEAD = [
@@ -267,6 +411,13 @@ MANUALS = [
      "blurb": "The full clip syntax: keys on bones, eases, events (hit/telegraph/window/sfx/camera), sockets, fx, timing doctrine, walk cycles.",
      "keywords": "animation animations animate clip clips key keyframe keys bone bones event events combat ease socket walk idle attack",
      "text": _animation_manual},
+    # (2026.12.23-7) THE SEQUENCES MANUAL - the last grammar the packer
+    # was missing. Sits right after the animation manual it chains on:
+    # clips are the vocabulary, sequences are the sentences.
+    {"id": "combos", "group": "MOTION & LOOK", "title": "SEQUENCES (ANIMATION COMBOS)",
+     "blurb": "The strata.animcombo.v1 grammar: named, ordered steps over the clips a rig already has - per-step speed, wait, hold, vfx + sfx, loop - plus the per-rig judging rule and replace/merge.",
+     "keywords": "sequence sequences combo combos animcombo chain preset presets step steps speed hold wait delay jump land movement emote display",
+     "text": lambda: COMBOS_MANUAL},
     {"id": "styles", "group": "MOTION & LOOK", "title": "STYLES & LOCKS",
      "blurb": "How a look is specified as JSON - palette, complexity, symmetry, silhouette, forbid - and how the spec becomes a scoped style lock.",
      "keywords": "style styles lock locks look art direction palette lut theme spec",
@@ -286,6 +437,16 @@ MANUALS = [
 ]
 
 _BY_ID = {m["id"]: m for m in MANUALS}
+
+# (2026.12.23-7) THE EVERYTHING PRESET, script-friendly: the exact ids of
+# every manual, in registry order - the same list the special id "*"
+# expands to inside build_manual_prompt, exposed so a caller can tick,
+# compare or count without re-deriving it. The operator's ask: "also
+# make one prompt that gives a new AI all the context about all of the
+# syntaxes of like the general model and like one where it's the most
+# complete with all of the formats and shit for not just the model
+# types and shit but also like the common actions too."
+ALL_MANUAL_IDS = [m["id"] for m in MANUALS]
 
 # Manual texts are deterministic, so they are built once per process.
 _CACHE = {}
@@ -398,7 +559,17 @@ def build_manual_prompt(ids: list, note: str = "", refer=None,
     """
     wanted = []
     for mid in (ids or []):
-        m = _BY_ID.get(str(mid or "").strip())
+        token = str(mid or "").strip()
+        # (2026.12.23-7) THE EVERYTHING PRESET - "*" (or "all") expands
+        # to every manual in registry order, deduplicated, so ONE call
+        # builds the most complete prompt the studio can produce. For
+        # any other id list the behavior is exactly what it always was.
+        if token == "*" or token.lower() == "all":
+            for m in MANUALS:
+                if m not in wanted:
+                    wanted.append(m)
+            continue
+        m = _BY_ID.get(token)
         if m and m not in wanted:
             wanted.append(m)
     if not wanted:

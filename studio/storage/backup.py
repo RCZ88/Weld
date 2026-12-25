@@ -11,6 +11,12 @@ directions of that promise:
   sync_disk_projects() import any on-disk manifest the database does not
                        know about (never deletes, never overwrites)
 
+(2026.12.23-7) manifests now also carry the asset's per-asset `meta`
+(the anim_combos sequences the operator called "PART OF THE MODEL
+THING", the block plan, every key), and the import brings those keys
+back the same way the module treats everything else: absent keys only,
+never an overwrite of a key the database already has.
+
 Why this exists: a delivered bundle once shipped a workspace/ folder with
 a database full of someone else's test data, and an operator unzipping
 it over their install lost their library in one move. A bundle that
@@ -226,7 +232,12 @@ class BackupMixin:
         manifest is the full on-disk mirror of one asset (written by
         _write_project_manifest on every change), so it carries
         everything the database needs: the project row, its branches,
-        every commit and the chat history.
+        every commit and the chat history - and, since 2026.12.23-7, its
+        per-asset `meta` (the anim_combos sequences among them), imported
+        under the same law: a key the database already has keeps the
+        database's value, whatever the disk says. Returns the number of
+        ASSETS imported (the int three callers and /api/rebuild already
+        speak); the meta keys that came back are printed under verbose.
         """
         if not self.projects_dir.exists():
             return 0
@@ -259,19 +270,25 @@ class BackupMixin:
                         continue
                     try:
                         self._drop_project_rows(conn, pid)
-                        self._import_manifest_rows(conn, man)
+                        keys = self._import_manifest_rows(conn, man)
                         imported += 1
                         if verbose:
                             print(f"  re-adopted from disk: {pid}")
+                            # (2026.12.23-7) say which meta keys came back
+                            if keys:
+                                print(f"    meta restored: {', '.join(sorted(keys))}")
                     except Exception as exc:
                         if verbose:
                             print(f"  could not re-adopt {pid}: {exc}")
                     continue
                 try:
-                    self._import_manifest_rows(conn, man)
+                    keys = self._import_manifest_rows(conn, man)
                     imported += 1
                     if verbose:
                         print(f"  restored from disk: {pid}")
+                        # (2026.12.23-7) say which meta keys came back
+                        if keys:
+                            print(f"    meta restored: {', '.join(sorted(keys))}")
                 except Exception as exc:
                     if verbose:
                         print(f"  could not restore {pid}: {exc}")
@@ -287,6 +304,17 @@ class BackupMixin:
         conn.execute("DELETE FROM projects WHERE id=?", (pid,))
 
     def _import_manifest_rows(self, conn: sqlite3.Connection, man: dict):
+        """Insert one manifest's rows. Returns the meta keys it imported.
+
+        (2026.12.23-7) The manifest's `meta` (the anim_combos sequences
+        the operator said must be "SAVED PROPERLY" as "PART OF THE MODEL
+        THING", plus every other per-asset key) is imported under the
+        standing law of this module: never deletes, never overwrites -
+        only keys the database does NOT already have for this asset are
+        inserted, so a database that is ahead of the disk keeps its
+        newer value and a stale disk copy cannot resurrect a key the
+        operator cleared.
+        """
         pid = str(man.get("id"))
         ts = now_iso()
         conn.execute(
@@ -352,3 +380,29 @@ class BackupMixin:
                      str(msg.get("userPrompt") or ""), str(msg.get("engineeredPrompt") or ""),
                      str(msg.get("rawAiResponse") or ""),
                      str(msg.get("extractedDsl") or ""), ts))
+        # (2026.12.23-7) META COMES BACK WITH THE ASSET. A database rebuilt
+        # from disk used to lose every per-asset key with it - the
+        # anim_combos sequences first of all. The manifest's `meta` is a
+        # {key: value} dict (written by _write_project_manifest from the
+        # full bootstrap); absent keys are inserted, existing keys are
+        # left exactly as the database has them (never overwrites).
+        # Manifests from older builds carry no `meta` at all and import
+        # the way they always did.
+        meta_keys = []
+        meta_doc = man.get("meta")
+        if isinstance(meta_doc, dict):
+            for k, v in meta_doc.items():
+                key = str(k or "").strip()
+                if not key:
+                    continue
+                have = conn.execute(
+                    "SELECT 1 FROM asset_meta WHERE project_id=? AND key=?",
+                    (pid, key)).fetchone()
+                if have:
+                    continue          # the database's value wins - never overwrites
+                conn.execute(
+                    "INSERT INTO asset_meta (project_id, key, value_json, updated_at)"
+                    " VALUES (?, ?, ?, ?)",
+                    (pid, key, json.dumps(v), ts))
+                meta_keys.append(key)
+        return meta_keys

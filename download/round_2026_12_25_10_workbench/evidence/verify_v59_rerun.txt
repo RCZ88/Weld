@@ -1,0 +1,102 @@
+=== A. THE MODEL KEEPS ITS MOVES (asset_meta is first-class) ===
+[PASS] A1 the rig exists and compiled (with real clips)
+      pid='v59_persist_rig'
+[PASS] A2 the sequences landed through the real door
+      {"ok": true, "dryRun": false, "rows": [{"name": "v59_persist_rig", "projectId": "v59_persist_rig", "skipped": [], "error": "", "status": "OK", "combos": ["jump_
+[PASS] A3 slim carries metaCounts.anim_combos == 2 and NO values
+      metaCounts={'anim_combos': 2, 'block_plan': 1}
+[PASS] A4 full carries meta.anim_combos (the two named sequences)
+      names=['jump_land', 'spin_loop']
+[PASS] A5 the on-disk manifest carries the meta (set_meta refreshed it the moment it saved - no other mutation was run)
+      manifest keys=['activeBranch', 'branches', 'chatHistory', 'commitCount', 'commits', 'createdAt', 'folder', 'headCommitId', 'icon', 'id', 'meta', 'metaCounts', 'name', 'slim', 'track', 'updatedAt']
+[PASS] A6 repo.zip carries <asset>/asset_meta.json with the sequences
+      entries=['v59_persist_rig/asset_meta.json']
+[PASS] A7 a duplicated rig keeps its sequences
+      new_pid='v59_persist_rig_copy_a5e0'
+Recovered 2 asset(s) from disk into the database.
+[PASS] A8 a wiped DB rebuilds from disk WITH the sequences
+      names=['jump_land', 'spin_loop']
+[PASS] A9 sync never overwrites a key the DB already has
+      before=['slab'] after=['slab']
+
+=== B. THE SEQUENCES ARE VISIBLE (part of the model thing) ===
+[PASS] B1 121-seq-badges.js parses
+[PASS] B2 index.html wires 121 into the chain
+[PASS] B3 the library rows + grid cards call seqBadgeFor (guarded)
+      call sites=5
+[PASS] B4 the identity card has the ANIMATION SEQUENCES section (real data door + PLAY)
+[PASS] B5 the SETUP header states the count; every apply repaints it
+[PASS] B6 node --check ui/js/15-render.js
+[PASS] B6 node --check ui/js/66-identity-card.js
+[PASS] B6 node --check ui/js/36-setup-groups.js
+[PASS] B6 node --check ui/js/111-anim-combos.js
+
+=== C. THE SURFACES SAY WHAT THEY'RE FOR (canvas alive) ===
+[PASS] C1 119-mode-purpose.js parses + is wired
+[PASS] C2 all four purposes are spelled out
+[PASS] C3 the world empty-canvas card exists and paints through paintWorldPanel
+[PASS] C4 the scene empty card says its purpose
+[PASS] C5 the ERASE drag-rect is armed (the promise is real)
+[PASS] C6 the form labels lost their no-op underscores; the canvas hint follows resizes; Enter applies in both panels
+[PASS] C7 the mode painter calls the purpose strip on every switch
+[PASS] C8 node --check ui/js/63-world-builder.js
+[PASS] C8 node --check ui/js/50-scene-mode.js
+
+=== D. THE COMPLETE PROMPT (one prompt, everything) ===
+[PASS] D1 the SEQUENCES manual is registered under MOTION & LOOK
+      17 manuals
+[PASS] D2 it teaches the real format (v1 JSON, speeds, the judging rule)
+[PASS] D3 the '*' preset packs EVERY manual in registry order
+      17 sections
+[PASS] D4 the complete prompt is honest about its size
+      chars=120456 tokens~30114
+[PASS] D5 the packer UI has the one-click row (tick everything + clear)
+[PASS] D6 node --check 98-prompt-panel.js
+
+=== E. THE ONE SETUP PROMPT + THE MCP, LIVE ===
+[PASS] E1 the /api/setup_prompt door exists in the API
+[PASS] E2 the setup prompt is the real thing (MCP block + HTTP doors + the build + the honesty rules)
+      chars=8388
+[PASS] E3 AI_SETUP_PROMPT.md is the generated file (no drift)
+      file_chars=8389
+[PASS] E4 the server boots on build 2026.12.25-10
+[PASS] E5 /api/setup_prompt answers ok with the build + the text
+      chars=8388
+[PASS] E6 MCP initialize + tools/list answer
+      26 tools
+[PASS] E7 the health tool names the live build
+[PASS] E8 the dead tool is alive (list_textures reads the real textures door, answers as a result, not an error)
+      {"jsonrpc": "2.0", "id": null, "result": {"content": [{"type": "text", "text": "rusted_iron  (for blocks)"}]}}
+
+=== F. WHAT CHANGED (the automation shows its own work) ===
+[PASS] F1 the WHAT CHANGED card + the copy button exist
+[PASS] F2 the honest paths exist (no changes / malformed report)
+[PASS] F3 the rail round headers carry the guarded changes chip
+[PASS] F4 node --check ui/js/51-automate-panel.js
+[PASS] F4 node --check ui/js/48b-plan-ledger.js
+
+=== G. HOUSEKEEPING THE SWARM SURFACED ===
+[PASS] G1 delete the same-named asset twice: no 400, no orphan
+[PASS] G2 a fresh boot imports no ghost of the deleted asset
+      library=['stalker_mob', 'coffee_mug', 'rusted_iron']
+[PASS] G3 the assets door reads the real updatedAt stamp
+[PASS] G4 py_compile studio/storage/base.py
+[PASS] G4 py_compile studio/storage/compile.py
+[PASS] G4 py_compile studio/storage/exports.py
+[PASS] G4 py_compile studio/storage/backup.py
+[PASS] G4 py_compile studio/storage/projects.py
+[PASS] G4 py_compile studio/storage/meta.py
+[PASS] G4 py_compile studio/storage/clipboard.py
+[PASS] G4 py_compile studio/http_api.py
+[PASS] G4 py_compile studio/prompt_manuals.py
+[PASS] G4 py_compile studio/mcp.py
+[PASS] G5 the self-check bundle is in sync (drift gate clean)
+      SELF-CHECK BUNDLE IN SYNC - compilers, studio closure, ops registry
+
+=== H. THE STAMP (one answer everywhere) ===
+[PASS] H1 the server stamps 2026.12.25-10 and so does the UI
+[PASS] H2 the newest CHANGELOG round IS the stamped build
+      changelog=2026.12.25-10 vs 2026.12.25-10
+
+verify_v59: 62 passed, 0 failed
+THE HUMAN-CENTRIC ROUND VERIFIED

@@ -386,4 +386,56 @@ class LibraryMixin:
             "assets": broken,
             "folders": sorted(folders.values(),
                               key=lambda r: (-r["errors"], r["folder"])),
+            # (2026.12.23-9) THE SCENE ROLLUP. "the ai should be able to
+            # see the groupings of the errors from which scene" - the same
+            # broken rows, folded by the SCENE each asset is placed in, so
+            # a repair round can be aimed at "the boss arena" instead of
+            # "every folder that happens to contribute to it". An asset no
+            # scene placed lands in (not in any scene) - it is never
+            # silently dropped from the picture.
+            "scenes": self._scenes_error_rollup(broken),
         }
+
+    def _scenes_error_rollup(self, broken: list) -> list:
+        """Broken rows folded by scene membership, worst scene first."""
+        try:
+            scenes = self.list_scenes() or []
+        except Exception:
+            scenes = []
+        rows, placed = [], set()
+        for sc in scenes:
+            # A scene item is {"asset": <project id>, "pos", ...} - the
+            # id is the join key; the name is only a stale-cache fallback.
+            ids, names = set(), set()
+            for it in (sc.get("items") or []):
+                if not isinstance(it, dict):
+                    continue
+                pid = str(it.get("asset") or "").strip()
+                if pid:
+                    ids.add(pid)
+                nm = str(it.get("name") or "").strip()
+                if nm:
+                    names.add(nm.lower())
+            hit = [b for b in broken
+                   if b.get("id") in ids
+                   or str(b.get("name") or "").strip().lower() in names]
+            if not hit:
+                continue
+            for b in hit:
+                placed.add(b.get("id"))
+            rows.append({
+                "scene": sc.get("name") or sc.get("id") or "(unnamed scene)",
+                "assets": len(hit),
+                "errors": sum(int(b.get("errors") or 1) for b in hit),
+                "names": [b.get("name") for b in hit][:24],
+            })
+        stray = [b for b in broken if b.get("id") not in placed]
+        if stray:
+            rows.append({
+                "scene": "(not in any scene)",
+                "assets": len(stray),
+                "errors": sum(int(b.get("errors") or 1) for b in stray),
+                "names": [b.get("name") for b in stray][:24],
+            })
+        rows.sort(key=lambda r: (-r["errors"], str(r["scene"]).lower()))
+        return rows

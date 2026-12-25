@@ -135,8 +135,15 @@
       </div>`;
     totals.querySelector('#autohist-copy').addEventListener('click', async () => {
       try {
-        await copyTextRobust(JSON.stringify(r, null, 2));
-        toast('HISTORY COPIED', 'Paste it to your AI; it sees every automation and its outcome.', 'ok');
+        // (2026.12.23-9) the big-copy door, compactible - the whole
+        // automation history over the cap ships as a digest.
+        const res = await copyBigTextForAi('automation-history',
+          JSON.stringify(r, null, 2), {
+            what: 'the automation history',
+            note: 'Paste it to your AI - over the cap it ships as a digest.',
+            compactible: true,
+          });
+        if (!res.split) toast('HISTORY COPIED', 'Paste it to your AI; it sees every automation and its outcome.', 'ok');
       } catch (err) { toast('COPY FAILED', err.message, 'err'); }
     });
 
@@ -1295,8 +1302,15 @@ window.openImportsLedger = openImportsLedger;
         title: 'Every step row as JSON - paste it to your AI',
         run: async () => {
           try {
-            await copyTextRobust(JSON.stringify(steps, null, 2));
-            toast('STEPS COPIED', 'The whole round as step JSON - the report your AI reads back.', 'ok');
+            // (2026.12.23-9) the big-copy door, compactible - a whole
+            // round's step rows over the cap ship as a digest.
+            const res = await copyBigTextForAi('automation-steps',
+              JSON.stringify(steps, null, 2), {
+                what: 'the round\'s step rows',
+                note: 'Paste it to your AI - over the cap it ships as a digest.',
+                compactible: true,
+              });
+            if (!res.split) toast('STEPS COPIED', 'The whole round as step JSON - the report your AI reads back.', 'ok');
           } catch (err) { toast('COPY FAILED', err.message, 'err'); }
         } }],
     });

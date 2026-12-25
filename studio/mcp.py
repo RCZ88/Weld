@@ -16,11 +16,17 @@ Run it (the studio server must be running):
 Protocol: MCP over stdio, newline-delimited JSON-RPC 2.0. Only the parts a
 tool-using client needs are implemented: initialize, ping, tools/list,
 tools/call.
+
+(2026.12.23-7) build_setup_prompt(base_url) in this module is THE ONE
+SETUP PROMPT - the text an operator pastes into a fresh AI chat. It is
+served at GET /api/setup_prompt and saved (generated, never edited) as
+AI_SETUP_PROMPT.md at the bundle root.
 """
 
 import argparse
 import json
 import sys
+from pathlib import Path
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -351,8 +357,15 @@ TOOLS = [
 
 
 def _tool_health(args):
+    # (2026.12.23-7) WHY-FIRST: the operator demanded "make sure that the
+    # api and the MCP IS WORKING PROPERLY" - and the one thing a health
+    # answer could not say was WHICH build answered. /api/health has
+    # carried the build stamp all along; the tool dropped it, so an
+    # agent could never prove it was talking to the build it was told
+    # to expect. It rides the reply now.
     r = _call("GET", "/api/health")
-    return f"Studio is up. Engine: {r.get('engine')}. Database: {r.get('dbPath')}"
+    return (f"Studio is up. Build {r.get('build')}. "
+            f"Engine: {r.get('engine')}. Database: {r.get('dbPath')}")
 
 
 def _tool_list_assets(args):
@@ -373,9 +386,19 @@ def _tool_list_assets(args):
     r = _call("GET", "/api/query?" + _u.urlencode(q))
     rows = []
     for a in (r.get("assets") or []):
+        # (2026.12.23-7) WHY-FIRST: the operator demanded the MCP "WORKING
+        # PROPERLY" - and this column always printed "updated " with
+        # nothing after it, because the /api/query asset rows carry
+        # "updated" from a key the bootstrap never fills (their real
+        # fresh-stamp key is "updatedAt"; "created" IS carried). Say the
+        # stamp that exists, labelled for what it is - a date that is a
+        # lie is worse than a shorter line.
+        upd = str(a.get("updated") or "")[:10]
+        cre = str(a.get("created") or "")[:10]
+        when = f"  updated {upd}" if upd else (f"  created {cre}" if cre else "")
         rows.append(f'{a.get("name")}  [{a.get("track")}]'
                     + (f'  in {a.get("folder")}/' if a.get("folder") else "")
-                    + f'  updated {str(a.get("updated") or "")[:10]}')
+                    + when)
     head = f'{r.get("total", 0)} match(es), showing {r.get("returned", "")}.'
     if r.get("next"):
         head += f'  More: offset={r.get("offset", 0) + r.get("count", 0)}.'
@@ -501,11 +524,27 @@ def _tool_scopes(args):
 
 
 def _tool_list_textures(args):
-    boot = _call("GET", "/api/bootstrap")
-    names = [t.get("name") for t in (boot.get("textures") or [])]
-    if not names:
+    # (2026.12.23-7) WHY-FIRST: the operator demanded the MCP "WORKING
+    # PROPERLY" - and this tool could never name a single texture: it
+    # read boot["textures"], a key /api/bootstrap has never carried, so
+    # every answer was the empty-library line even with a full texture
+    # shelf. The real read door is the query side's what=textures
+    # (storage.usable_textures: authored texture assets + imported PNGs,
+    # with the target each is for) - the same list the slotmap prompt
+    # teaches from, so tool and prompt can never disagree.
+    r = _call("GET", "/api/query?what=textures")
+    rows = []
+    for t in (r.get("textures") or []):
+        line = str(t.get("name") or "")
+        target = str(t.get("target") or "").strip()
+        if target and target not in ("any", ""):
+            line += f"  (for {target}s)"
+        if t.get("folder"):
+            line += f"  in {t.get('folder')}/"
+        rows.append(line)
+    if not rows:
         return "(no textures yet - a texture is itself an asset of the texture track)"
-    return "\n".join(names)
+    return "\n".join(rows)
 
 
 def _tool_export(args):
@@ -545,9 +584,17 @@ def _tool_query_assets(args):
     rows = r.get("assets") or []
     head = (f"{r.get('count', len(rows))} of {r.get('total', '?')} asset(s)"
             + (f" filters={r.get('filters')}" if r.get("filters") else ""))
-    return head + "\n" + "\n".join(
-        f"{a.get('name')} [{a.get('track')}] {a.get('folder') or '(unfiled)'} "
-        f"updated {str(a.get('updated') or '')[:10]}" for a in rows)
+
+    def _row(a):
+        # (2026.12.23-7) WHY-FIRST: same honest-stamp fix as list_assets -
+        # "updated" is empty in the query rows, "created" is real, and
+        # the MCP answer must never print a date column that is a blank
+        # lie ("make sure ... the MCP IS WORKING PROPERLY").
+        upd = str(a.get("updated") or "")[:10]
+        stamp = f"updated {upd}" if upd else f"created {str(a.get('created') or '')[:10]}"
+        return (f"{a.get('name')} [{a.get('track')}] {a.get('folder') or '(unfiled)'} "
+                f"{stamp}")
+    return head + "\n" + "\n".join(_row(a) for a in rows)
 
 
 def _tool_action_history(args):
@@ -714,6 +761,169 @@ HANDLERS = {
     "eyes": _tool_eyes,
     "coverage": _tool_coverage,
 }
+
+
+# --------------------------------------------------- the one setup prompt
+# (2026.12.23-7) WHY-FIRST: the operator asked for "a prompt that I CAN
+# USE TO TELL MY AI SET IT UP. AND STUFF LIKE THAT." The setup story used
+# to live in pieces - MCP_SETUP.md for the MCP half, the tools brief for
+# the JSON half, nothing that said how to VERIFY the connection - so
+# every fresh chat had to be hand-taught. This is ONE text, generated
+# from the live registry and the real routes, served at
+# GET /api/setup_prompt and saved as AI_SETUP_PROMPT.md. It is built,
+# never hand-written: the tool list is read from TOOLS above, the build
+# stamp from studio/http_api.py, and the paths from this file's own
+# location - so it cannot name a tool that does not exist.
+
+def _bundle_root() -> str:
+    """The folder that holds studio_server.py and mcp_server.py."""
+    return str(Path(__file__).resolve().parent.parent)
+
+
+def _setup_build_id() -> str:
+    """The one build stamp /api/health reports (studio/http_api.py)."""
+    from studio.http_api import BUILD_ID
+    return BUILD_ID
+
+
+def _tool_oneliners() -> list:
+    """Name + one-line purpose per tool, straight off the live TOOLS
+    registry - the same list tools/list answers with, so the prompt can
+    never advertise a tool the server does not have. The full first
+    sentence rides along (no mid-word cuts): a truncated purpose is a
+    small lie, and none of these exceeds a line and a half."""
+    out = []
+    for t in TOOLS:
+        first = (t.get("description") or "").strip().split(". ")[0].strip()
+        if first:
+            first = first.rstrip(".") + "."     # "query.." -> "query."
+        out.append(f"  {t.get('name')} - {first}")
+    return out
+
+
+def build_setup_prompt(base_url: str) -> str:
+    """The full text an operator pastes into a FRESH AI chat to set the
+    studio up. base_url is the studio server's URL (http://127.0.0.1:8765).
+    Sections, in order: what this is; MCP connect; HTTP connect; the tool
+    catalogue; verify the connection; honesty rules. Every route, tool
+    name, path and stamp below comes from the live code."""
+    root = _bundle_root()
+    build = _setup_build_id()
+    mcp_path = root + "/mcp_server.py"
+    base = (base_url or "http://127.0.0.1:8765").rstrip("/")
+
+    parts = []
+    parts.append(f"""SET UP DESIGNBRIDGE STUDIO - READ THIS FIRST
+
+WHAT THIS IS
+DesignBridge Studio is a local-first asset pipeline: a server on this
+machine ({base}) with a browser UI, that turns short text design
+documents into game-ready 3D models, props, buildings, textures, VFX and
+sound banks (glTF 2.0 / obj / stl exports), validated by a real compiler
+whose text report an AI can read. Everything runs on 127.0.0.1 - no
+cloud, no API key needed to drive it.""")
+
+    parts.append(f"""HOW TO CONNECT - MCP (the proper way)
+The studio server must be running FIRST. Start it in the bundle folder:
+
+    python3 studio_server.py
+    (default port 8765; check it is up: {base}/api/health)
+
+Then register this bundle's MCP server with any MCP-capable client
+(Claude Desktop, Claude Code, Cursor, Windsurf, Zed, ...). The exact
+JSON config block (server name + command + args - no env vars needed):
+
+{{
+  "mcpServers": {{
+    "designbridge-studio": {{
+      "command": "python3",
+      "args": ["{mcp_path}"]
+    }}
+  }}
+}}
+
+Transport: stdio, newline-delimited JSON-RPC 2.0. Every tool call is
+forwarded over HTTP to the studio server above; if the studio runs on
+another port, add the argument
+    "--studio", "{base}"
+to the args list.""")
+
+    parts.append(f"""HOW TO CONNECT - HTTP INSTEAD (if you can curl but not spawn processes)
+Base URL: {base}
+The most useful doors (a GET is a question, a POST is an action):
+
+  GET  {base}/api/health
+       Is the studio up, which engine, which build.
+  GET  {base}/api/bootstrap
+       The whole studio state in one payload: every asset, folder,
+       setting, workspace.
+  GET  {base}/api/query?what=assets&limit=100&offset=0
+       Page the library (folder=, search=, track=, order=newest narrow
+       it; what=catalog is the counts-by-track-and-folder summary).
+  GET  {base}/api/runbook/ops
+       Every plan op with its fields, grouped by category.
+  GET  {base}/api/asset/<id>
+       One asset in full: source, compiler report, colour slots,
+       branches, revision history.
+  POST {base}/api/runbook/prompt
+       The PLAN PROMPT: the strata.plan.v2 format with the live library
+       baked in. Body {{"task": "...", "sections": [...]}} slims it;
+       {{"manifest": true}} lists the sections and their sizes.
+  POST {base}/api/runbook/preview
+       Dry-run a plan: every step checked against the real library,
+       nothing written.
+  POST {base}/api/runbook/apply
+       Execute a plan. ask_human steps are NOT executed - they come
+       back as instructions for the operator.
+
+The one mutation you will actually send (POST {base}/api/runbook/apply,
+Content-Type: application/json) - a plan that files a folder, creates a
+model asset in it, and asks the operator to look:
+
+{{
+  "text": "{{\\"format\\": \\"strata.plan.v2\\", \\"steps\\": [{{\\"op\\": \\"folder\\", \\"path\\": \\"mobs\\"}}, {{\\"op\\": \\"create\\", \\"name\\": \\"my_mob\\", \\"track\\": \\"model\\", \\"folder\\": \\"mobs\\"}}, {{\\"op\\": \\"ask_human\\", \\"title\\": \\"Look at the stage\\", \\"message\\": \\"my_mob was created - check it looks right\\", \\"expect\\": \\"confirm\\"}}]}}"
+}}""")
+
+    tools_list = "\n".join(_tool_oneliners())
+    parts.append(f"""THE TOOL CATALOGUE (what you get over MCP)
+{len(TOOLS)} tools, straight from the live registry:
+{tools_list}
+
+Where the full grammar lives:
+  - POST {base}/api/runbook/prompt (or the plan_prompt tool): the
+    strata.plan.v2 plan format with the live library baked in - the one
+    format that drives the whole studio.
+  - GET {base}/api/toolsprompt: EVERY JSON the studio accepts, and where
+    each lands.
+  - GET {base}/api/manuals lists the reference manuals (the prompt
+    packer's registry); POST {base}/api/manuals/build packs the ticked
+    ones into one prompt.""")
+
+    parts.append(f"""VERIFY THE CONNECTION (do this before anything else)
+Call the health tool (MCP), or:
+    GET {base}/api/health
+A GOOD ANSWER looks like:
+    {{"ok": true, "engine": "DESIGNBRIDGE_CORE", "build": "{build}", ...}}
+ok must be true, and build must be exactly "{build}" - if the build is
+older, say so and stop: the studio was not restarted after the upgrade.
+If nothing answers, the studio server is not running - say so and stop.
+Then call list_assets (or GET {base}/api/query?what=assets) to see the
+REAL library before you plan anything.""")
+
+    parts.append(f"""HONESTY RULES (binding)
+1. If the studio is not reachable, SAY SO and stop. Never invent
+   library contents, asset names, folders, textures or reports.
+2. Real asset names only - take them from list_assets /
+   GET {base}/api/query?what=assets. If you do not have the library
+   page, ask for it (or call for it) instead of guessing.
+3. Always validate_plan (or POST {base}/api/runbook/preview) before
+   apply_plan. Show what failed instead of editing silently.
+4. ask_human steps are for the operator. Hand them over verbatim;
+   never answer one yourself.
+5. Everything stays on this machine - do not send studio data anywhere
+   else.""")
+
+    return "\n\n\n".join(parts) + "\n"
 
 
 # ------------------------------------------------------------------ the protocol

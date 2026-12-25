@@ -1,6 +1,7 @@
 /* =====================================================================
  * DesignBridge Studio - 03-ui-kit.js
  * C. Toasts, busy bar, downloads, tiny formatting helpers.
+ *                                            (2026.12.23-6)
  *
  * Part of the ordered ui/js/*.js chain: these files share one global
  * scope, so anything defined in an earlier file is visible here.
@@ -12,8 +13,17 @@
   /* =====================================================================
    * C. TOASTS
    * ===================================================================== */
+  /* (2026.12.23-6) AUDIT #6: the quote joins the escape set. The tree,
+   * the panels and the world lists interpolate names into ATTRIBUTE
+   * slots (title="...", data-path="..."), and an unescaped `"` there
+   * closed the attribute and opened an injection door. Escaping it in
+   * this ONE function makes every attribute interpolation in the
+   * studio safe; in text nodes &quot; simply renders back as ", so no
+   * caller needs a second variant (the few callers that chained an
+   * extra .replace(/"/g,'&quot;') after it are now redundant, not
+   * harmful - they find no raw quote left to double-escape). */
   function escapeHtml(s) {
-    return String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    return String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
   }
   /* ------------------------------------------------------------------
    * BUSY + DOWNLOADS
@@ -141,12 +151,29 @@
     throw new Error('No copy method worked - select the text by hand.');
   }
 
-  /** The one-line report every copy site shares. */
+  /** The one-line report every copy site shares.
+   * (2026.12.23-8) THE DOWNLOAD FALLBACK SAYS WHO REFUSED. The operator:
+   * "if it's off no matter how big it is it should be copied into the
+   * clipboard" - and it is: with the split off, copyBigTextForAi hands
+   * the WHOLE text to copyTextRobust, no studio-side cap anywhere. The
+   * one gate left is the browser's own clipboard, and when it refuses a
+   * write that big, copyTextRobust falls to a .txt download - a browser
+   * limit, not a studio one. The old toast ("TOO BIG FOR THE
+   * CLIPBOARD") read like the studio had quietly re-applied the maximum
+   * the operator had just turned off, so the toast now names the browser
+   * and points at the one setting that turns a refusal into pastable
+   * parts: the split. */
   function copyResultToast(how, what = 'PROMPT COPIED', detail = '') {
     if (how === 'download') {
-      toast('TOO BIG FOR THE CLIPBOARD',
-        (detail ? detail + ' — ' : '') + 'saved as a .txt download instead. '
-        + 'The file has everything; open it and paste from there.', 'warn');
+      const cfg = splitCopySettings();
+      toast('THE BROWSER REFUSED THE CLIPBOARD WRITE',
+        (detail ? detail + ' — ' : '')
+        + (cfg.on
+          ? 'The browser refused a clipboard write this big — saved as ONE .txt download instead. '
+            + 'Lower the maximum per file in Settings so copies this big split into pastable parts.'
+          : 'The browser refused a clipboard write this big — saved as ONE .txt download instead. '
+            + 'Turn the split on in Settings to cut it into pastable parts.'),
+        'warn');
       return;
     }
     toast(what, detail, 'ok');
@@ -172,15 +199,62 @@
    * paste them in order.
    * =================================================================== */
 
-  /** The split settings, with the defaults the studio ships. */
+  /** The split settings, with the defaults the studio ships.
+   * (2026.12.23-8) The operator: "also i need you to make sure there's
+   * the settings for the copy size limit or we can even turn it off. so
+   * if it's off no matter how big it is it should be copied into the
+   * clipboard. but we can turn it on to make it so we can adjust the size
+   * of each file split size thing. so it's not always static at 19kb if
+   * I'm not mistaken." The knobs were already here (splitCopyOn /
+   * splitCopyUnit / splitCopyMax, default 20000 CHARS, floor 500) - this
+   * round they gain a fourth, splitCopyZip: "also should be a setting
+   * that allows us to default export those copy thing in a zip" - over
+   * the maximum, ONE .zip instead of N .txt downloads. The lead wires the
+   * checkbox; this read is the studio's side of the contract: `zip` is
+   * true only when the setting was explicitly saved on. */
   function splitCopySettings() {
     const s = (typeof state !== 'undefined' && state.settings) || {};
     return {
       on: s.splitCopyOn !== false,
       unit: s.splitCopyUnit === 'words' ? 'words' : 'chars',
       max: Math.max(500, parseInt(s.splitCopyMax, 10) || 20000),
+      zip: s.splitCopyZip === true,
+      // (2026.12.23-9) THE COMPACT LAYER - a digest cap for the
+      // report-shaped copies. Prompts are NEVER compacted; a caller opts
+      // in with opts.compactible. ON by default: the operator's word was
+      // "not all responses from the system copied should be like 1000
+      // lines".
+      compactOn: s.aiCompactOn !== false,
+      compactMax: Math.max(2000, parseInt(s.aiCompactMax, 10) || 12000),
     };
   }
+
+  /* (2026.12.23-9) THE DIGEST CUT - head + named elision + tail. Reports
+   * are front-loaded (the summary first) and tail-loaded (the contracts
+   * last); the middle is what a digest drops. The elision says what was
+   * elided and how to get it back, so the AI never mistakes a digest for
+   * the whole thing. */
+  function compactAiText(label, text, maxChars) {
+    const s = String(text ?? '');
+    const cap = Math.max(2000, maxChars | 0);
+    if (s.length <= cap) return { text: s, compacted: false, chars: s.length };
+    const headLen = Math.floor(cap * 0.85);
+    const tailLen = Math.max(200, cap - headLen);
+    const head = s.slice(0, headLen).replace(/\n+$/, '');
+    const tail = s.slice(s.length - tailLen).replace(/^\n+/, '');
+    const elided = s.length - head.length - tail.length;
+    const marker = [
+      '',
+      '\u2500'.repeat(46),
+      `[DIGEST] ${label}: ${elided.toLocaleString()} chars (${(elided / s.length * 100).toFixed(0)}%) elided here - the studio is set to keep report-shaped copies under ${cap.toLocaleString()} chars.`,
+      'The head and the tail are verbatim. Need the elided middle? Re-run the same read op (query/inspect/errors/report) - it pages, and its rows answer exactly. Do NOT ask the operator to paste more by hand.',
+      '\u2500'.repeat(46),
+      '',
+    ].join('\n');
+    return { text: head + marker + tail, compacted: true,
+             chars: s.length, kept: headLen + tailLen };
+  }
+  window.compactAiText = compactAiText;
 
   function _measureText(text, unit) {
     if (unit === 'words') return String(text).trim() ? String(text).trim().split(/\s+/).length : 0;
@@ -239,20 +313,160 @@
     setTimeout(() => URL.revokeObjectURL(href), 8000);
   }
 
+  /* =====================================================================
+   * (2026.12.23-8) THE STORE-MODE ZIP WRITER - no dependencies.
+   *
+   * The operator: "also should be a setting that allows us to default
+   * export those copy thing in a zip." When a big copy splits, N .txt
+   * downloads scatter across the downloads folder; ONE .zip keeps the
+   * whole round in one hand-off. STORE mode (compression method 0)
+   * needs no compressor at all - the parts are plain text the relay
+   * reads as-is - so this is the minimal layout every unzipper
+   * understands:
+   *   [local file header (30 bytes) + name][data]  ...per entry
+   *   [central directory entry (46 bytes) + name]  ...per entry
+   *   [end of central directory (22 bytes)]
+   * Little-endian throughout, names UTF-8 (flag 0x0800), no extra
+   * fields, no comments, sizes = byte lengths, one date/time stamp
+   * taken from a Date in DOS format. Pure: no DOM, no state - the
+   * acceptance harness evals these declarations straight out of this
+   * file.
+   * =================================================================== */
+
+  /* CRC-32 (reflected 0xEDB88320), table built once per studio load.
+   * _zipCrc32 folds raw bytes; the standard check value
+   * '123456789' -> 0xCBF43926. */
+  const _ZIP_CRC_TABLE = (() => {
+    const t = new Uint32Array(256);
+    for (let i = 0; i < 256; i++) {
+      let c = i;
+      for (let k = 0; k < 8; k++) c = (c & 1) ? (0xEDB88320 ^ (c >>> 1)) : (c >>> 1);
+      t[i] = c >>> 0;
+    }
+    return t;
+  })();
+
+  function _zipCrc32(bytes) {
+    let c = 0xFFFFFFFF;
+    for (let i = 0; i < bytes.length; i++) {
+      c = _ZIP_CRC_TABLE[(c ^ bytes[i]) & 0xFF] ^ (c >>> 8);
+    }
+    return (c ^ 0xFFFFFFFF) >>> 0;
+  }
+
+  /* The zip format predates 64-bit epoch fields: the stamp is the DOS
+   * pair (2-byte time, 2-byte date, years since 1980) of THIS zip. */
+  function _zipDosDateTime(d) {
+    const time = ((d.getHours() << 11) | (d.getMinutes() << 5) | (d.getSeconds() >> 1)) & 0xFFFF;
+    const date = (((d.getFullYear() - 1980) << 9) | ((d.getMonth() + 1) << 5) | d.getDate()) & 0xFFFF;
+    return { time, date };
+  }
+
+  /** entries: [{ name, text }] -> the bytes of ONE .zip (store mode).
+   *  Returns a Uint8Array; the caller wraps it in a Blob to download. */
+  function makeStoreZip(entries) {
+    const enc = new TextEncoder();
+    const rows = (Array.isArray(entries) ? entries : [])
+      .filter(e => e && typeof e.name === 'string' && e.name)
+      .map(e => ({ name: enc.encode(e.name), data: enc.encode(String(e.text ?? '')) }));
+    const { time, date } = _zipDosDateTime(new Date());
+    const locals = [];
+    const centrals = [];
+    let offset = 0;
+    rows.forEach(r => {
+      const crc = _zipCrc32(r.data);
+      const lh = new Uint8Array(30 + r.name.length);
+      const lv = new DataView(lh.buffer);
+      lv.setUint32(0, 0x04034b50, true);     // PK\x03\x04 - local file header
+      lv.setUint16(4, 20, true);             // version needed to extract: 2.0
+      lv.setUint16(6, 0x0800, true);         // general purpose: names are UTF-8
+      lv.setUint16(8, 0, true);              // method 0 = store, no compression
+      lv.setUint16(10, time, true);
+      lv.setUint16(12, date, true);
+      lv.setUint32(14, crc, true);
+      lv.setUint32(18, r.data.length, true); // compressed size (store: same)
+      lv.setUint32(22, r.data.length, true); // uncompressed size
+      lv.setUint16(26, r.name.length, true);
+      lv.setUint16(28, 0, true);             // extra field length: none
+      lh.set(r.name, 30);
+      locals.push(lh, r.data);
+      const cd = new Uint8Array(46 + r.name.length);
+      const cv = new DataView(cd.buffer);
+      cv.setUint32(0, 0x02014b50, true);     // PK\x01\x02 - central directory
+      cv.setUint16(4, 20, true);             // version made by
+      cv.setUint16(6, 20, true);             // version needed
+      cv.setUint16(8, 0x0800, true);
+      cv.setUint16(10, 0, true);             // method 0
+      cv.setUint16(12, time, true);
+      cv.setUint16(14, date, true);
+      cv.setUint32(16, crc, true);
+      cv.setUint32(20, r.data.length, true);
+      cv.setUint32(24, r.data.length, true);
+      cv.setUint16(28, r.name.length, true);
+      cv.setUint16(30, 0, true);             // extra: none
+      cv.setUint16(32, 0, true);             // file comment: none
+      cv.setUint16(34, 0, true);             // disk number start
+      cv.setUint16(36, 0, true);             // internal file attrs
+      cv.setUint32(38, 0, true);             // external file attrs
+      cv.setUint32(42, offset, true);        // local header offset of this entry
+      cd.set(r.name, 46);
+      centrals.push(cd);
+      offset += lh.length + r.data.length;
+    });
+    const cdSize = centrals.reduce((a, b) => a + b.length, 0);
+    const out = new Uint8Array(offset + cdSize + 22);
+    let pos = 0;
+    for (const chunk of locals) { out.set(chunk, pos); pos += chunk.length; }
+    for (const chunk of centrals) { out.set(chunk, pos); pos += chunk.length; }
+    const ev = new DataView(out.buffer, pos);
+    ev.setUint32(0, 0x06054b50, true);      // PK\x05\x06 - end of central dir
+    ev.setUint16(4, 0, true);                // this disk
+    ev.setUint16(6, 0, true);                // disk with the central directory
+    ev.setUint16(8, Math.min(rows.length, 0xFFFF), true);   // entries this disk
+    ev.setUint16(10, Math.min(rows.length, 0xFFFF), true);  // entries total
+    ev.setUint32(12, cdSize, true);          // central directory size
+    ev.setUint32(16, offset, true);          // central directory offset
+    ev.setUint16(20, 0, true);               // comment length: none
+    return out;
+  }
+
   /** The door for every copy that can be big. Under the setting's
    *  maximum, or with the setting off, it is the ordinary clipboard copy
    *  (callers keep their own toasts). Over it: the text is cut into
    *  numbered .txt files (each with a PART k OF n header) and downloaded,
    *  and part 1 is ALSO placed on the clipboard so the round can start
-   *  immediately. opts: { what, note } name the copy in the split toast. */
+   *  immediately. opts: { what, note } name the copy in the split toast.
+   *
+   *  (2026.12.23-8) OFF IS REALLY OFF - verified against the operator's
+   *  words: "so if it's off no matter how big it is it should be copied
+   *  into the clipboard". With the split off, the WHOLE text goes to
+   *  copyTextRobust with no studio-side cap anywhere; the only gate left
+   *  is the browser's own clipboard, and when IT refuses, the fallback
+   *  download + copyResultToast says the browser's name, never implies a
+   *  studio limit. Over the maximum with splitCopyZip ON, the same
+   *  numbered parts (plus a _WHAT_THIS_IS.txt that explains the folder)
+   *  land as ONE .zip instead of N loose .txt downloads. */
   async function copyBigTextForAi(label, text, opts) {
     const o = opts || {};
-    const s = String(text ?? '');
+    let s = String(text ?? '');
     const cfg = splitCopySettings();
+    // (2026.12.23-9) THE COMPACT LAYER, only for the copies that declared
+    // themselves compactible (report-shaped): the digest cut runs FIRST,
+    // the split then sees the digest. Prompts ride untouched, verbatim,
+    // exactly as before.
+    let compacted = false;
+    if (o.compactible && cfg.compactOn && s.length > cfg.compactMax) {
+      const res = compactAiText(String(label || 'the report'), s, cfg.compactMax);
+      s = res.text;
+      compacted = true;
+      const linesBefore = String(text ?? '').split('\n').length;
+      toast('COMPACTED FOR THE AI',
+        `${linesBefore.toLocaleString()} lines were about to ride this copy - it ships as a digest under the ${cfg.compactMax.toLocaleString()}-char cap instead (head + tail, the elision named). Re-run the read op for the middle.`, 'ok');
+    }
     const size = _measureText(s, cfg.unit);
     if (!cfg.on || size <= cfg.max) {
       const how = await copyTextRobust(s);
-      return { split: false, how, size };
+      return { split: false, how, size, compacted };
     }
     const parts = splitTextParts(s, cfg.unit, cfg.max);
     const slug = String(label || 'designbridge-copy')
@@ -260,15 +474,54 @@
       || 'designbridge-copy';
     const stamp = new Date().toISOString().replace(/[:T]/g, '-').slice(0, 16);
     const n = parts.length;
+    // Every part names itself so an unzipped folder (or one stray
+    // download) still explains which paste it is.
+    const partName = (k) =>
+      `${slug}_part${String(k + 1).padStart(2, '0')}of${String(n).padStart(2, '0')}`;
+    const headerFor = (k) => [
+      `PART ${k + 1} OF ${n} — ${o.what || 'the studio copy'}`,
+      `Paste this to your AI${n > 1 ? ' first' : ''}, in order (part ${k + 1} of ${n}).`,
+      '',
+      '',
+    ].join('\n');
+    // (2026.12.23-8) THE ZIP BRANCH: one hand-off instead of a download
+    // bar full of .txts - same numbered parts, same headers, plus the
+    // readme at the zip root so the unzipped folder explains itself.
+    // Part 1 still goes to the clipboard, exactly like file mode.
+    if (cfg.zip) {
+      const entries = parts.map((p, k) => ({ name: partName(k) + '.txt', text: headerFor(k) + p }));
+      entries.push({
+        name: '_WHAT_THIS_IS.txt',
+        text: [
+          `WHAT THIS IS: ${o.what || 'the studio copy'}, split into ${n} part(s) by DesignBridge Studio.`,
+          `WHEN: ${new Date().toISOString()}`,
+          'HOW TO USE IT: paste the .txt part(s) to your AI in order, part 1 first'
+            + ' — part 1 is on the clipboard too.',
+          `WHY IT IS SPLIT: ${size.toLocaleString()} ${cfg.unit} is over the maximum set in Settings`
+            + ` (${cfg.max.toLocaleString()} ${cfg.unit} per part).`,
+          '',
+        ].join('\n'),
+      });
+      const bytes = makeStoreZip(entries);
+      const blob = new Blob([bytes], { type: 'application/zip' });
+      const href = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = href;
+      a.download = `${slug}_${stamp}_split.zip`;
+      document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(href), 8000);
+      let how = 'download';
+      try { how = await copyTextRobust(parts[0]); } catch {}
+      toast(`SPLIT INTO A ZIP — ${n} PART${n === 1 ? '' : 'S'} + THE README`,
+        `${size.toLocaleString()} ${cfg.unit} is over the ${cfg.max.toLocaleString()} ${cfg.unit} maximum`
+        + ` — one .zip (${prettyBytes(bytes.length)}) with the ${n} numbered part(s) and _WHAT_THIS_IS.txt inside,`
+        + ' part 1 on the clipboard.'
+        + (compacted ? ' (the text was compacted to a digest first)' : '')
+        + (o.note ? ' ' + o.note : ''), 'ok');
+      return { split: true, zip: true, how, size, parts: n, compacted };
+    }
     parts.forEach((p, k) => {
-      const header = [
-        `PART ${k + 1} OF ${n} — ${o.what || 'the studio copy'}`,
-        `Paste this to your AI${n > 1 ? ' first' : ''}, in order (part ${k + 1} of ${n}).`,
-        '',
-        '',
-      ].join('\n');
-      _downloadTextFile(`${slug}_part${String(k + 1).padStart(2, '0')}of${String(n).padStart(2, '0')}_${stamp}.txt`,
-        header + p);
+      _downloadTextFile(partName(k) + '_' + stamp + '.txt', headerFor(k) + p);
     });
     // Part 1 also goes to the clipboard so the relay can start pasting at
     // once; the files carry the whole round in order.
@@ -277,11 +530,13 @@
     toast('SPLIT INTO ' + n + ' FILE' + (n === 1 ? '' : 'S'),
       `${size.toLocaleString()} ${cfg.unit} is over the ${cfg.max.toLocaleString()} ${cfg.unit} maximum`
       + ` - ${n} .txt file(s) downloaded, part 1 on the clipboard.`
+      + (compacted ? ' (the text was compacted to a digest first)' : '')
       + (o.note ? ' ' + o.note : ''), 'ok');
-    return { split: true, how, size, parts: n };
+    return { split: true, how, size, parts: n, compacted };
   }
   window.copyBigTextForAi = copyBigTextForAi;
   window.splitTextParts = splitTextParts;
+  window.makeStoreZip = makeStoreZip;
 
   function toast(title, detail = '', tone = 'neutral') {
     const stack = document.getElementById('toast-stack');
@@ -295,6 +550,10 @@
     el.className = `pointer-events-auto glass-pod-panel px-3.5 py-2.5 rounded-2xl border ${tones[tone] || tones.neutral} font-mono text-[11px] flex flex-col gap-0.5 max-w-xs animate-modal-in`;
     el.innerHTML = `<span class="font-bold tracking-wide">${escapeHtml(title)}</span>${detail ? `<span class="text-zinc-400 text-[10.5px] leading-snug">${escapeHtml(detail)}</span>` : ''}`;
     stack.appendChild(el);
+    // (2026.12.23-9) THE STACK CAP: "the error just showing as a
+    // notification and shouldn't pile up". More than four live toasts
+    // and the oldest fold away - a burst can never build a wall.
+    while (stack.children.length > 4) stack.firstElementChild.remove();
     setTimeout(() => {
       el.style.transition = 'all 0.22s ease';
       el.style.opacity = '0';

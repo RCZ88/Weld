@@ -162,13 +162,22 @@ sentinels; 19-5 finishes the class:
   and the live HTTP door on the operator's uploaded reply - 6/6 filed,
   banks verbatim (21/21, 16/16 lines), all PASS. Suites re-run: v38 63,
   v36 65, v37 54, prompt ops, geometry policy, filing options.
-- LANDED INERT, WIRED NEXT ROUND: `studio/readops.py` (the shared read
-  contract view/fields/limit/offset/next/max_chars + the hard task_scope
-  fence) and `studio/strict.py` (socket-space, ground y<0, track
-  mismatch, name drift, failing-bank references, empty-body, clip
-  vocabulary). The plan.v2 upgrade (task_scope enforcement, barrier
-  relay, surgical ops, deps/where_used, scoped prompt injection) is the
-  open round that wires them.
+- LANDED INERT, WIRED 2026.12.23-9 (the read contract half):
+  `studio/readops.py`'s view/limit/offset/max_chars ladder is now LIVE
+  on the plan reads - inspect takes view:'names'|'summary'|'meta'|
+  'full' (meta is the legacy default; full pages the source with
+  sourceNext), max_chars budgets whole reads (held-back rows are
+  named, never a mid-row cut), query takes view:'names'; the plan
+  prompt teaches it as the RETRIEVE EFFICIENTLY doctrine, and the
+  session handoff + context package ship compact (digest by default,
+  {"op":"report","round":N} / full:true restore the verbatim payload).
+  Proof: `checks/verify_v61_error_grammar.py` (59 gates, D1-D13).
+  STILL INERT: the hard `task_scope` fence (TaskScope.read_ok/
+  write_refusal) and `studio/strict.py` (socket-space, ground y<0,
+  track mismatch, name drift, failing-bank references, empty-body,
+  clip vocabulary). The plan.v2 upgrade (task_scope enforcement,
+  barrier relay, surgical ops, deps/where_used, scoped prompt
+  injection) is the open round that wires them.
 
 ## THE PREVIOUS BUILD: 2026.12.15-4 — the creator's round
 

@@ -78,9 +78,22 @@ MARKERS = {
     # db-ann-line are querySelector hooks only.
     "scope-tab-btn", "db-scroll", "db-ann-line",
     # (2026.12.21-3) query hooks from the copyable-errors + runner
+    "cps-card", "cps-row",
     # showcase rounds: intake-copy-err (25-intake) and plan-cc (the
     # runner's change-card) are querySelector hooks only.
     "intake-copy-err", "plan-cc",
+    # (2026.12.23-6) this round's self-styled / query-hook tokens:
+    # ec-toast-view (the error toast's VIEW chip) and plan-veil-note
+    # (the run-veil note) carry their CSS in the JS-injected
+    # <style id="round6-plan-css">; sc-pick buttons wear their Tailwind
+    # utilities inline; scale-ref is a THREE.Group NAME, not a class.
+    "ec-toast-view", "plan-veil-note", "sc-pick", "scale-ref",
+    # (2026.12.25-10) this round's query-hook tokens: cc-row is the
+    # sequence picker's row hook (111-anim-combos, styled by its inline
+    # utilities); poc-pick is the plan open-flow choice button
+    # (48-plan-runner, styled by its inline utilities + the round-6
+    # <style id="round6-plan-css"> block). Neither needs sheet CSS.
+    "cc-row", "poc-pick",
     # (2026.12.17-2) getElementById / querySelector hooks surfaced by the
     # ternary-aware collector, plus CSS-value words that ride in quoted
     # style strings. None of these need utility CSS.
@@ -256,6 +269,7 @@ COLORS = {
     "sky-950": _c("#082f49", 8, 47, 73),
     "red-100": _c("#fee2e2", 254, 226, 226),
     "red-300": _c("#fca5a5", 252, 165, 165),
+    "rose-300": _c("#fda4af", 253, 164, 175),
     "red-400": _c("#f87171", 248, 113, 113),
     "red-500": _c("#ef4444", 239, 68, 68),
     "red-950": _c("#450a0a", 69, 10, 10),

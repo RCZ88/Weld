@@ -1,6 +1,7 @@
 /* =====================================================================
  * DesignBridge Studio - 09-stage-bar.js
  * THE STAGE BAR - sun, gizmo, edges, zone + render loop.
+ *                                            (2026.12.23-6)
  *
  * Part of the ordered ui/js/*.js chain: these files share one global
  * scope, so anything defined in an earlier file is visible here.
@@ -99,12 +100,16 @@
     // mark() pill styling still fits them there.
     mark('sb-sun', sunOn, 'bg-sky-300 text-zinc-950 border-sky-300');
     mark('sb-gizmo', sunGizmo, 'bg-amber-200 text-zinc-950 border-amber-200');
-    // BORDERS and MEASURE are grid tiles in the DISPLAY panel: the pill
-    // restyle would clobber the tile classes, so their on-state rides
-    // the same is-on class markToggle uses.
-    ['sb-edges', 'sb-dims'].forEach(id => {
+    // BORDERS, MEASURE and SCALE REF are grid tiles in the DISPLAY
+    // panel: the pill restyle would clobber the tile classes, so their
+    // on-state rides the same is-on class markToggle uses.
+    // (2026.12.23-6) sb-scaleref joins the tiles - the 2.1 m silhouette
+    // toggle lives beside MEASURE, where the scale question is asked.
+    ['sb-edges', 'sb-dims', 'sb-scaleref'].forEach(id => {
       const b = document.getElementById(id);
-      if (b) b.classList.toggle('is-on', id === 'sb-dims' ? showDims : showEdges);
+      if (!b) return;
+      const on = id === 'sb-dims' ? showDims : id === 'sb-scaleref' ? showScaleRef : showEdges;
+      b.classList.toggle('is-on', on);
     });
     const gz = document.getElementById('sb-gizmo');
     if (gz) {

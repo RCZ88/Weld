@@ -1,6 +1,6 @@
 /* =====================================================================
  * DesignBridge Studio - 67-plan-steps.js
- * THE PLAN STUDIO - one automation door, ONE screen.
+ * THE PLAN STUDIO - one automation door, ONE screen. (2026.12.23-6)
  *
  * (2026.12.4-10) This used to be TWO TABS - "CONFIGURE & PROMPT AI" and
  * "PASTE & EXECUTE PLAN" - and the split was the problem:
@@ -433,7 +433,7 @@
           <div class="flex flex-col gap-1.5 min-h-0 ps-paste-col">
             <div class="flex items-center gap-1.5 flex-wrap">
               <div class="font-mono text-[10px] font-bold text-zinc-300 uppercase tracking-wide">PASTE &amp; EXECUTE — the AI's reply</div>
-              ${running ? `<span class="px-2 py-0.5 rounded-full bg-amber-400/10 border border-amber-400/30 font-mono text-[9px] font-bold text-amber-200 shrink-0" title="A task is already running - a pasted follow-up plan joins its group in the history">CONTINUES: ${escapeHtml(running.title)}</span>` : ''}
+              ${running ? `<span class="px-2 py-0.5 rounded-full bg-amber-400/10 border border-amber-400/30 font-mono text-[9px] font-bold text-amber-200 shrink-0" title="Another session is open - an id-less plan asks where it lands when it runs; a plan carrying its own taskGroupId always wins">OPEN ELSEWHERE: ${escapeHtml(running.title)}</span>` : ''}
               <span class="flex-1"></span>
               <button type="button" class="px-3 py-1 rounded-full bg-amber-400/90 hover:bg-amber-300 text-black font-mono text-[10px] font-bold tactile-btn shrink-0" data-ps-run title="Check the pasted plan against the real studio, then walk it page by page">
                 <span class="material-symbols-outlined text-[12px] align-middle mr-0.5">play_arrow</span>RUN IT
@@ -444,7 +444,7 @@
               placeholder='{"format":"strata.plan.v2","steps":[ ... ]} — paste the AI&#39;s reply; every step is checked against the real studio while you type'></textarea>
             <div class="flex items-center gap-1.5 flex-wrap">
               <span class="font-mono text-[9px] text-zinc-500 uppercase tracking-wider">TASK GROUP</span>
-              <span class="font-mono text-[9px] text-zinc-500">${running ? 'a follow-up plan joins the running task; a plan carrying its own taskGroupId always wins'
+              <span class="font-mono text-[9px] text-zinc-500">${running ? 'an id-less plan ASKS where it lands (new session / append as a round / no session); a plan carrying its own taskGroupId always wins'
                 : 'give this round a name and every follow-up plan lands under it in the history'}</span>
             </div>
             <input id="plan-studio-tasktitle" type="text" spellcheck="false" value="${running ? escapeHtml(running.title) : ''}"
@@ -632,6 +632,13 @@
     const body = document.getElementById('plan-steps-body');
     const area = document.getElementById('plan-studio-paste');
     if (!area) return;
+    // (2026.12.23-6, FIX 2) the double-apply lock: never fire a run while
+    // another plan is still in flight - the veil is up, and this door
+    // must refuse too, not stack a second apply behind it.
+    if (typeof planRunning !== 'undefined' && planRunning) {
+      planRunRefuseToast();
+      return;
+    }
     const raw = area.value.trim();
     if (!raw) {
       area.focus();
@@ -649,6 +656,11 @@
     } catch { /* the preview already complained */ }
     const scopeSel = (document.getElementById('plan-studio-scope') || {}).value || '';
     closePlanSteps();
+    // (2026.12.23-6, FIX 6) gid='' flows into the SAME decision as every
+    // other door: openPlanRunner -> sessionsPlanOpened. An id-less plan
+    // asks where it lands (new session / append to the open one / none)
+    // instead of silently inheriting a group; the Plan Studio's task
+    // title rides along as the new session's name when one is minted.
     if (typeof replyIsAPlan === 'function' && replyIsAPlan(raw)) {
       openPlanRunner(raw, { taskGroupId: gid, taskTitle: gtitle, scopeFolder: scopeSel });
       return;
@@ -658,6 +670,9 @@
         method: 'POST', body: JSON.stringify({ text: raw,
           taskGroupId: gid, taskTitle: gtitle, scopeFolder: scopeSel }),
       }));
+      // (2026.12.23-6, FIX 3) apiCall answers null while the server is not
+      // live - bail honestly instead of dereferencing it.
+      if (!r) throw new Error('the studio server is not answering - the plan did not run');
       if (!r.ok) throw new Error(r.error || 'The runbook could not be read.');
       await afterMutation(r, 'PLAN RUN',
         `${(r.counts || {}).done || 0} step(s) done`

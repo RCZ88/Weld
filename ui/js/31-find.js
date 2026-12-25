@@ -1,6 +1,7 @@
 /* =====================================================================
  * DesignBridge Studio - 31-find.js
  * FIND (ctrl/cmd+F) - search assets, folders, source lines.
+ *                                            (2026.12.23-6)
  *
  * Part of the ordered ui/js/*.js chain: these files share one global
  * scope, so anything defined in an earlier file is visible here.
@@ -167,7 +168,11 @@
     if (!h) return;
     closeFind();
     if (h.kind === 'folder') {
-      // Open every folder on the way down, so the match is actually visible.
+      // Open every folder on the way down, so the match is actually
+      // visible. (2026.12.23-6) A FOCUS could be hiding the match's
+      // ancestors entirely - a search result must never land outside
+      // the view, so the focus clears here too.
+      state.folderFocus = '';
       const segs = h.path.split('/');
       const list = treeToggled();
       segs.forEach((_, i) => {
@@ -238,9 +243,18 @@
   document.getElementById('left-sort-btn').addEventListener('click', e => {
     const r = e.currentTarget.getBoundingClientRect();
     const cur = state.settings.assetSort || 'name';
+    // (2026.12.23-6) the menu SAYS the folders follow: NEWEST/OLDEST/
+    // VERSIONS sort the folder rows too (17-wiring.js folderSorter reads
+    // each folder's recursive aggregates), so the rows no longer pretend
+    // the sort is about files only.
+    const SORT_ROW_LABELS = {
+      newest: 'NEWEST — files and folders by latest change',
+      created: 'OLDEST — files and folders by first created',
+      versions: 'VERSIONS — files by count, folders by total revisions',
+    };
     openCtxMenu(r.left - 120, r.bottom + 6, [
       ...Object.entries(ASSET_SORTS).map(([k, [label]]) => ({
-        label, icon: k === cur ? 'check' : 'sort',
+        label: SORT_ROW_LABELS[k] || label, icon: k === cur ? 'check' : 'sort',
         hint: k === cur ? 'current' : '',
         run: () => { state.settings.assetSort = k; syncSettings({ assetSort: k }); renderAll(); },
       })),
@@ -279,5 +293,30 @@
     }
     else if (e.key === 'Escape') { e.preventDefault(); closeFind(); }
   });
+
+  /* ------------------------------------------------------------------
+   * (2026.12.23-6) REVEAL MUST BEAT FOCUS. revealAsset (27-ctx-menu.js)
+   * opens the folders above an asset and scrolls to its card - and with
+   * a FOLDER FOCUS active the card may not be in the DOM at all (focus
+   * paints only the focused subtree). The whole point of a reveal is
+   * "show me this thing", so every reveal first clears the focus.
+   *
+   * 27-ctx-menu.js is not this round's file, so the hook is a WRAP, not
+   * an edit: this file is the first one after it in the chain, so the
+   * global it declares is re-bound here once, and every caller - openAsset
+   * (27), findGo (here), revealNewAssets (93), the context menus - gets
+   * the focus-clearing behaviour through the one door they all share.
+   * The wrapper keeps the original return value; the one renderAll it
+   * adds only happens when a focus was actually set (nothing pays the
+   * repaint when focus is off).
+   * ------------------------------------------------------------------ */
+  const _revealAssetOrig = revealAsset;
+  revealAsset = function (pid, opts) {
+    if (state.folderFocus) {
+      state.folderFocus = '';
+      renderAll();
+    }
+    return _revealAssetOrig(pid, opts);
+  };
 
 

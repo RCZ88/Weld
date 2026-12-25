@@ -162,6 +162,16 @@ class MetaMixin:
                 " VALUES (?,?,?,?) ON CONFLICT(project_id, key)"
                 " DO UPDATE SET value_json=excluded.value_json, updated_at=excluded.updated_at",
                 (project_id, key, json.dumps(value), now_iso()))
+        # (2026.12.23-7) SAVED PROPERLY, THE MOMENT IT IS SAVED. The disk
+        # manifest.json is the on-disk TRUTH a lost studio.db rebuilds
+        # from - before this line, a saved animation SEQUENCE lived only
+        # in the database until the NEXT asset mutation happened to
+        # rewrite the manifest, so a crash in that window (or a copy of
+        # the projects/ tree) lost the operator's sequences. The rule the
+        # round fixed for meta now holds at the write itself: every meta
+        # mutation ends with the manifest current, exactly like compile,
+        # rename and intake do.
+        self._write_project_manifest(project_id)
         return {"ok": True, "value": value}
 
 

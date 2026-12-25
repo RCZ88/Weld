@@ -23,8 +23,34 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import unquote, urlparse
 
+from studio.styles import CANONICAL_ANCHORS, KIND_SIZES, SCALE_REV
 
-SYSTEM_CONTEXT = """ABOUT THIS SYSTEM - read this before anything else
+
+def _scale_section() -> str:
+    """(2026.12.23-6) THE SCALE, quoting the canonical table's own numbers
+    (studio/styles.py: CANONICAL_ANCHORS / KIND_SIZES) - no duplicated
+    digits here, so the guide the AI reads, the prompts it is given and
+    the scale check that judges it can never disagree."""
+    blk = CANONICAL_ANCHORS["block_vox"]
+    w, h, d = CANONICAL_ANCHORS["humanoid_vox"]
+    dw, dh, dd = CANONICAL_ANCHORS["door_vox"]
+    lo, hi = KIND_SIZES["humanoid"]["range"]
+    return "\n".join([
+        "THE SCALE - get this right or everything is the wrong size",
+        f"  {blk} voxels = 1 metre = 1 block. One structure cell is one block",
+        "  is one metre. These numbers come from the ONE canonical scale",
+        f"  table (scale reference revision {SCALE_REV}) the studio's scale",
+        "  check enforces after every compile:",
+        f"    humanoid standing     {w} x {h} x {d} voxels",
+        f"    one block              {blk} x {blk} x {blk}",
+        f"    a two-block door        {dw} x {dh} x {dd}",
+        f"  So a {h}-unit-tall humanoid is {h / blk:.1f} m tall, not {h} blocks; the",
+        f"  humanoid envelope is {lo}-{hi} m. A 2.2 m boss is about",
+        f"  {int(round(2.2 * blk))} units. A 1/8 m step is {blk // 8} units.",
+    ])
+
+
+SYSTEM_CONTEXT = ("""ABOUT THIS SYSTEM - read this before anything else
 
 You are the design half of a two-part pipeline that produces real, usable game
 assets. You write a short text document. A compiler called designbridge turns
@@ -99,14 +125,9 @@ WHAT COMES OUT THE OTHER END - the COMPILER writes these, never you
 
   These files load in Blender, three.js, Godot, Unity and custom Java/OpenGL
   engines. The numbers you choose are real dimensions in a real scene.
-
-THE SCALE - get this right or everything is the wrong size
-  16 voxels = 1 metre = 1 block.
-  So a 32-unit-tall model is 2 m tall, not 32 blocks. A 2.2 m boss is 35
-  units. A full block is 16 units on a side. A 1/8 m step is 2 units.
-  One structure cell is one block is one metre.
-
-WHAT THE STUDIO CAN DO FOR YOU - take the initiative and ask for these
+"""
+    + "\n" + _scale_section() + "\n\n"
+    + """WHAT THE STUDIO CAN DO FOR YOU - take the initiative and ask for these
   You are not limited to writing one document and waiting. Each of these is a
   real feature with a prompt behind it, and you may propose using one whenever
   it would get the job done faster or more accurately. Say which you want and
@@ -168,7 +189,7 @@ HOW TO WORK
   COMPLETE document - never a patch, a diff, or "the rest is unchanged". Stay
   inside the shape budget you are given; it is checked after every compile.
   If the report shows an error, fixing it comes before adding anything new.
-"""
+""")
 
 
 

@@ -55,6 +55,20 @@ FOOTPRINT_MAX_ROWS = 44
 MAX_DIAG_LINES = 12
 MAX_LINT_LINES = 10
 
+# (2026.12.23-6) THE SCALE TABLES - one source with the prompts, in
+# studio/styles.py beside the budget tables. styles.py is part of the
+# byte-copied self-check bundle closure (tools/build_selfcheck_bundle.py
+# lists it since 2026.12.23-6); the import stays defensive so a future
+# closure miss SKIPs the scale row honestly instead of crashing.
+try:
+    from studio.styles import (KIND_SIZES, KIND_PATTERNS, CANONICAL_ANCHORS,
+                               SCALE_REV, bounds_metres, extract_brief_metres,
+                               match_scale_kind)
+except Exception:
+    KIND_SIZES = KIND_PATTERNS = CANONICAL_ANCHORS = None
+    SCALE_REV = ""
+    bounds_metres = extract_brief_metres = match_scale_kind = None
+
 FENCE_RE = re.compile(r"```[a-zA-Z0-9]*\s*\n(.*?)```", re.S)
 SELF_CHECK_FORMAT = "strata.selfcheck.v1"
 
@@ -594,6 +608,70 @@ def _t(name, state, detail):
     return {"name": name, "state": state, "detail": detail}
 
 
+def _scale_test(name, kind, bounds, brief=""):
+    """(2026.12.23-6) The `scale` verdict: the compiled size against the
+    kind envelope the canonical table names, AND the brief's own prose
+    metres. WARN/SKIP only - scale is never a hard error; the fix rides
+    the detail as text (the suggested resize op).
+    """
+    if KIND_SIZES is None or match_scale_kind is None or bounds_metres is None:
+        return _t("scale", "SKIP",
+                  "the scale tables are unavailable in this build "
+                  "(studio/styles.py did not import)")
+    if kind not in ("model", "prop", "structure", "flora"):
+        return None
+    met = bounds_metres(bounds, kind)
+    if not met:
+        return _t("scale", "SKIP",
+                  f"no measurable bounds to judge scale ({bounds or 'none'})")
+    h = float(met.get("h") or 0)
+    measure = h if h > 0 else max(float(met.get("w") or 0),
+                                   float(met.get("d") or 0), h)
+    word = "tall" if h > 0 else "across"
+    parts, state = [], "SKIP"
+
+    # a. the kind envelope the asset's NAME suggests
+    k, env, _matched = match_scale_kind(name, kind)
+    if k and env:
+        lo, hi = env["range"]
+        if lo <= measure <= hi:
+            state = "PASS"
+            parts.append(f"{measure:.2f} m {word} - inside the {k} "
+                         f"envelope ({lo:.1f}-{hi:.1f} m)")
+        else:
+            state = "WARN"
+            fix = env.get("resize_hint") or ("resize into "
+                                             f"{lo:.1f}-{hi:.1f} m, or restate units")
+            parts.append(f"{measure:.2f} m {word} - '{name}' looks like "
+                         f"{k} (expect {lo:.1f}-{hi:.1f} m). Fix: {fix}")
+
+    # b. the brief's own prose metres ("about 2.2 m tall") - the most
+    #    authorial statement of intent there is, so it outranks a guess
+    asks = extract_brief_metres(brief) if (brief and extract_brief_metres) else []
+    ask = next((a for a in asks if a.get("context") in ("tall", "size")), None)
+    if ask:
+        want = float(ask.get("value") or 0)
+        if want > 0:
+            if abs(measure - want) / want > 0.40:
+                state = "WARN"
+                parts.append(f"brief asked ~{want:g} m {ask.get('context')} "
+                             f"({ask.get('text')}); compiled at "
+                             f"{measure:.2f} m - wrong scale. Fix: resize "
+                             "the document to match the brief, or restate "
+                             "the units")
+            elif state != "WARN":
+                state = "PASS"
+                parts.append(f"matches the brief's ~{want:g} m "
+                             f"({ask.get('text')})")
+
+    if not parts:
+        return _t("scale", "SKIP",
+                  f"no scale envelope for '{name}' on the {kind} track - "
+                  "name it like what it is (humanoid, tree, door...) or "
+                  "state the metres in the brief")
+    return _t("scale", state, " · ".join(parts))
+
+
 def _bank_counts(kind, doc) -> int:
     return (len(getattr(doc, "effects", None) or {})
             + len(getattr(doc, "fx", None) or {})
@@ -624,7 +702,8 @@ def _geometry_count(kind, doc) -> str:
     return ""
 
 
-def _tests_for(storage, result, kind, doc, pid=None, dsl="", folder=""):
+def _tests_for(storage, result, kind, doc, pid=None, dsl="", folder="",
+               name="", brief=""):
     """The studio's own rules, named and evidenced - no new policy is
     invented here; every test mirrors a check the studio already runs
     (compile doors, the scope audit, the anim coverage, the bank
@@ -781,6 +860,12 @@ def _tests_for(storage, result, kind, doc, pid=None, dsl="", folder=""):
                                 "no vfx/sfx policy row for this asset"))
         except Exception:
             pass
+    # 10. scale (2026.12.23-6) - the compiled size vs the kind envelope
+    #     in the canonical table, plus the brief's own prose metres.
+    #     WARN/SKIP only - never a hard error.
+    srow = _scale_test(name or "", kind, result.bounds, brief)
+    if srow:
+        tests.append(srow)
     return tests
 
 
@@ -794,9 +879,24 @@ def _verdict_of(tests, warnings) -> str:
     return "PASS"
 
 
-def _check_one(storage, name, pid, cid, dsl, eyes, folder="", kind_hint=""):
+def _check_one(storage, name, pid, cid, dsl, eyes, folder="", kind_hint="",
+               brief=""):
     """One target's full review: compile, measures, tests, seeing."""
     from studio.compile_bridge import compile_source
+    # (2026.12.23-6) the stored asset's own brief rides the scale test -
+    # "about 2.2 m tall" in the brief is the author's own size contract.
+    # The brief is the first new_take row of the asset's chat history
+    # (the boot rows are slim and do not carry it).
+    brief = str(brief or "")
+    if pid and storage is not None and not brief:
+        try:
+            chat = (storage.get_full_project(pid) or {}).get("chatHistory") or []
+            first = next((c for c in reversed(chat)
+                          if (c.get("mode") == "new_take") and c.get("userPrompt")),
+                         None)
+            brief = str((first or {}).get("userPrompt") or "")
+        except Exception:
+            brief = ""
     row = {"target": name, "projectId": pid, "commitId": cid,
            "folder": folder or "", "kind": kind_hint or ""}
     try:
@@ -830,7 +930,8 @@ def _check_one(storage, name, pid, cid, dsl, eyes, folder="", kind_hint=""):
     if result.errors and not row["diags"]:
         row["diags"] = [{"sev": "error", "msg": "compile failed (no diagnostics captured)"}]
     row["tests"] = _tests_for(storage, result, kind, doc if doc is not None else None,
-                              pid=pid, dsl=dsl, folder=folder or "")
+                              pid=pid, dsl=dsl, folder=folder or "",
+                              name=name, brief=brief)
     row["verdict"] = _verdict_of(row["tests"], result.warnings)
 
     # ---- THE EYES -------------------------------------------------
@@ -1027,7 +1128,8 @@ def run_selfcheck(storage, payload: dict) -> dict:
         rows.append(_check_one(storage, t["name"], t.get("projectId"),
                                t.get("commitId"), t["dsl"], eyes,
                                folder=t.get("folder") or "",
-                               kind_hint=t.get("track") or ""))
+                               kind_hint=t.get("track") or "",
+                               brief=str(payload.get("brief") or "")))
     verdicts = [r.get("verdict") for r in rows]
     failed = sum(1 for v in verdicts if v == "FAIL")
     warned = sum(1 for v in verdicts if v == "WARN")

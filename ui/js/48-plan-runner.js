@@ -1,6 +1,6 @@
 /* =====================================================================
  * DesignBridge Studio - 48-plan-runner.js
- * THE PLAN RUNNER - a pasted plan walked page by page.
+ * THE PLAN RUNNER - a pasted plan walked page by page. (2026.12.23-6)
  *
  * A runbook applied in one lump answered "what happened" with a wall of
  * toasts. A PLAN has flow ops now - stages, notes, opens and, above all,
@@ -19,6 +19,397 @@
 
   let planState = null;       // {text, pages, cursor, results, answers}
   let planPreviewCache = null;
+
+  /* (2026.12.23-6, FIX 2) THE DOUBLE-APPLY LOCK. withBusy's bar is a
+   * promise, not a gate: a second click re-entered the run while the
+   * first apply was still in flight and the same page went to the
+   * server twice. planRunning is the real lock. Every run ENTRY claims
+   * it (48b's planRunRange, the sync fallback below, and the until-ask
+   * walk), clears it in finally, and every other entry early-returns
+   * with a toast while it is set. The plan-run veil below makes the
+   * whole window refuse clicks while a run is in flight. */
+  let planRunning = false;
+
+  function planRunRefuseToast() {
+    toast('ALREADY RUNNING',
+      'A plan is still working - it finishes before another starts.', 'warn');
+  }
+
+  /** (2026.12.23-6, FIX 1 helper) Array-shaped guard for server / round /
+   *  plan data: over-budget trims can deliver {} where a list was
+   *  promised, and `(x || [])` only guards the null/undefined case -
+   * `{}.find` still crashes. Shared by this file, 48b and 91. */
+  function planArr(v) { return Array.isArray(v) ? v : []; }
+
+  /* (2026.12.23-6) THE ROUND-6 STYLE BLOCK. The runner does not own the
+   * studio's css files, so the furniture this round adds - the run veil,
+   * the run-button lockout, the session-choice dialog, the error-center
+   * toast chip - styles itself from ONE injected <style>, id
+   * round6-plan-css. Idempotent: one element, no matter who calls first. */
+  function round6EnsureCss() {
+    if (document.getElementById('round6-plan-css')) return;
+    const st = document.createElement('style');
+    st.id = 'round6-plan-css';
+    st.textContent = `
+/* FIX 2 - the run veil: above the runner (z-280) and the busy bar
+   (z-300), below the ask dialog (z-420). Transparent, but it eats every
+   click with a busy cursor while a plan is in flight. */
+#plan-run-veil{position:fixed;inset:0;z-index:330;background:transparent;pointer-events:auto;cursor:progress}
+#plan-run-veil .plan-veil-note{position:absolute;right:28px;bottom:112px;pointer-events:none;display:inline-flex;align-items:center;gap:7px;padding:7px 13px;border-radius:9999px;background:rgba(9,9,11,.87);border:1px solid rgba(255,255,255,.16);color:#e4e4e7;font:700 10px/1.3 ui-monospace,SFMono-Regular,Menlo,monospace;letter-spacing:.06em;text-transform:uppercase}
+#plan-run-veil .plan-veil-note .material-symbols-outlined{font-size:13px;color:#6ee7b7;animation:plan-veil-spin 1.1s linear infinite}
+@keyframes plan-veil-spin{to{transform:rotate(360deg)}}
+/* FIX 2 - every run door is visibly out of reach while a run is in flight */
+body.plan-running #plan-run-page,
+body.plan-running #plan-run-one,
+body.plan-running #plan-run-all,
+body.plan-running #plan-retry-err,
+body.plan-running #plan-steps-run,
+body.plan-running [data-ps-run],
+body.plan-running #sess-run-next,
+body.plan-running #automate-run-plan,
+body.plan-running #automate-resume{opacity:.35;pointer-events:none}
+/* FIX 6 - the session-choice dialog: dark, in the studio's language */
+#sess-choice-veil{position:fixed;inset:0;z-index:400;background:rgba(0,0,0,.72);backdrop-filter:blur(5px);display:flex;align-items:center;justify-content:center;padding:24px}
+#sess-choice-card{width:100%;max-width:500px;border-radius:26px;background:rgba(14,15,19,.98);border:1px solid rgba(255,255,255,.12);box-shadow:0 24px 64px rgba(0,0,0,.55)}
+#sess-choice-veil .sc-pick{transition:background .15s ease,border-color .15s ease}
+/* (2026.12.25-10) THE OPEN-FLOW CHOICE - same glass, one step above the
+   session choice so the two can never share a screen undetected */
+#plan-open-veil{position:fixed;inset:0;z-index:410;background:rgba(0,0,0,.72);backdrop-filter:blur(5px);display:flex;align-items:center;justify-content:center;padding:24px}
+#plan-open-card{width:100%;max-width:520px;border-radius:26px;background:rgba(14,15,19,.98);border:1px solid rgba(255,255,255,.12);box-shadow:0 24px 64px rgba(0,0,0,.55)}
+#plan-open-veil .poc-pick{transition:background .15s ease,border-color .15s ease}
+/* FIX 8 - the error toast's VIEW chip (the drawer opens on click) */
+.ec-toast-click{cursor:pointer}
+.ec-toast-click:hover{border-color:rgba(248,113,113,.65)}
+.ec-toast-view{align-self:flex-end;margin-top:3px;display:inline-flex;align-items:center;gap:4px;padding:2px 9px;border-radius:9999px;background:rgba(248,113,113,.14);border:1px solid rgba(248,113,113,.35);color:#fca5a5;font:700 8.5px/1.3 ui-monospace,SFMono-Regular,Menlo,monospace;letter-spacing:.09em}
+.ec-toast-click[data-tone="warn"]{cursor:pointer}
+.ec-toast-click[data-tone="warn"]:hover{border-color:rgba(251,191,36,.65)}
+.ec-toast-click[data-tone="warn"] .ec-toast-view{background:rgba(251,191,36,.12);border-color:rgba(251,191,36,.35);color:#fcd34d}`;
+    (document.head || document.documentElement).appendChild(st);
+  }
+  round6EnsureCss();
+
+  /* (2026.12.23-6, FIX 2) The veil itself: a full-screen transparent
+   * div shown while planRunning - pointer-events eat every click, the
+   * cursor says busy, and one quiet note (bottom-right, above the toast
+   * stack) says why. Created and removed from JS; the style lives in the
+   * round6 style block. */
+  function planRunVeilSync() {
+    try {
+      let veil = document.getElementById('plan-run-veil');
+      if (planRunning) {
+        document.body.classList.add('plan-running');
+        if (!veil) {
+          veil = document.createElement('div');
+          veil.id = 'plan-run-veil';
+          veil.innerHTML = `<div class="plan-veil-note">`
+            + `<span class="material-symbols-outlined">progress_activity</span>`
+            + `<span>the plan is running \u2014 extra clicks are ignored</span></div>`;
+          document.body.appendChild(veil);
+        }
+      } else {
+        document.body.classList.remove('plan-running');
+        if (veil) veil.remove();
+      }
+    } catch { /* the veil is a nicety - never break a run for it */ }
+  }
+
+  /* ================================================================== *
+   * (2026.12.25-10) THE OPEN-FLOW GUARDS.
+   *
+   * The operator's words, verbatim: "there's the problem with like A NEW
+   * AUTOMATION DISTURBING THE EXISTING AUTOMATION THAT IS RUNNING. when
+   * the new automation with the AI planning is created, it SHOULD BE A
+   * SEPARATE AUTOMATION. if it detects the same name or id, it should
+   * warn the user that it's going to continue on the same thing."
+   *
+   * The runner is one window walking one planState - opening plan B on
+   * top of a live plan A used to clobber planState mid-flight and
+   * silence A forever. Three gates now stand between a pasted plan and
+   * that clobber, in priority order:
+   *
+   *   1. MID-RUN: nothing replaces a plan while it executes. The new
+   *      plan either waits in THE QUEUE (a chip in the plan rail, opened
+   *      from there the moment the run stops) or the running one is
+   *      brought to front. There is no "replace anyway" - the in-flight
+   *      walk holds references into planState; stepping on it is the
+   *      exact disturbance being fixed, consent or not.
+   *   2. SAME NAME OR ID: a plan whose taskGroupId (or taskTitle)
+   *      matches an existing session SAYS SO before it opens - the
+   *      operator picks CONTINUE the same automation (round N+1 of
+   *      that session) or START A SEPARATE AUTOMATION (the plan text is
+   *      rewritten with a freshly minted taskGroupId, so it lands as
+   *      its own session, round 1). Never a silent join again.
+   *   3. A DIFFERENT, UNFINISHED PLAN IS OPEN: focus it, queue the new
+   *      one, or swap - and a swap KEEPS the current plan in RECENT
+   *      PLANS at its live cursor, so nothing is lost, only parked.
+   *
+   * The composer's own continuation (RUN NEXT ROUND with opts.sessionId)
+   * and a plain reopen of the same text pass every gate untouched.
+   * ================================================================== */
+  const planQueue = [];
+  let planOpeningFromQueue = false;
+
+  /** The choice veil itself: one card, up to three picks, Esc and
+   *  outside-click answer null. Reuses the round-6 choice glass so the
+   *  two dialogs are one design language. */
+  function planOpenChoice(cfg) {
+    return new Promise(resolve => {
+      let done = false;
+      const finish = v => {
+        if (done) return;
+        done = true;
+        document.removeEventListener('keydown', onKey, true);
+        const veil = document.getElementById('plan-open-veil');
+        if (veil) veil.remove();
+        resolve(v);
+      };
+      const onKey = e => {
+        if (e.key === 'Escape') { try { e.stopPropagation(); } catch {} finish(null); }
+      };
+      document.addEventListener('keydown', onKey, true);
+      try { round6EnsureCss(); } catch {}
+      const toneMap = {
+        emerald: 'bg-emerald-400/[0.13] hover:bg-emerald-400/25 border border-emerald-400/40 text-emerald-200',
+        amber:   'bg-amber-400/[0.13] hover:bg-amber-400/25 border border-amber-400/40 text-amber-200',
+        sky:     'bg-sky-400/[0.13] hover:bg-sky-400/25 border border-sky-400/40 text-sky-200',
+        red:     'bg-red-400/[0.10] hover:bg-red-400/20 border border-red-400/35 text-red-200',
+        zinc:    'bg-white/[0.06] hover:bg-white/[0.14] border border-white/[0.12] text-zinc-200',
+      };
+      const veil = document.createElement('div');
+      veil.id = 'plan-open-veil';
+      veil.addEventListener('click', ev => { if (ev.target === veil) finish(null); });
+      veil.innerHTML = `
+        <div id="plan-open-card" role="dialog" aria-modal="true">
+          <div class="px-5 pt-5 pb-1 flex items-start gap-3">
+            <span class="material-symbols-outlined text-[22px] text-amber-300 shrink-0">${escapeHtml(cfg.icon || 'alt_route')}</span>
+            <div class="min-w-0 flex-1">
+              <div class="font-mono text-[13px] font-bold text-white uppercase tracking-wide">${escapeHtml(cfg.title || '')}</div>
+              <div class="font-mono text-[9.5px] text-zinc-400 leading-snug mt-1">${escapeHtml(cfg.body || '')}</div>
+            </div>
+          </div>
+          <div class="px-5 pb-5 pt-2 flex flex-col gap-2">
+            ${(cfg.picks || []).map(p => `
+              <button type="button" class="poc-pick w-full text-left px-3.5 py-2.5 rounded-2xl flex items-center gap-2.5 tactile-btn ${toneMap[p.tone] || toneMap.zinc}" data-poc="${escapeHtml(p.value)}">
+                <span class="material-symbols-outlined text-[17px] shrink-0">${escapeHtml(p.icon || 'chevron_right')}</span>
+                <span class="min-w-0 flex-1">
+                  <span class="block font-mono text-[11px] font-bold">${escapeHtml(p.label || p.value)}${p.def ? ' <span class="ml-1 px-1.5 py-0.5 rounded-full bg-white/10 border border-white/20 font-mono text-[7.5px] text-zinc-300 align-middle">DEFAULT</span>' : ''}</span>
+                  <span class="block font-mono text-[9px] text-zinc-400 leading-snug">${escapeHtml(p.sub || '')}</span>
+                </span>
+              </button>`).join('')}
+          </div>
+        </div>`;
+      document.body.appendChild(veil);
+      veil.querySelectorAll('[data-poc]').forEach(b =>
+        b.addEventListener('click', () => finish(b.dataset.poc)));
+    });
+  }
+
+  /** A best-effort fresh session list for the same-id detector. Falls
+   *  back to the sessions module's own rows when the server is busy -
+   *  a stale list only changes the WORDING of a warning, never a gate. */
+  async function planSessionsSnapshot() {
+    try {
+      const r = await apiCall('/api/sessions', {
+        method: 'POST', body: JSON.stringify({ action: 'list' }),
+      });
+      if (r && Array.isArray(r.sessions)) return r.sessions;
+    } catch { /* offline: the fallback below is still honest */ }
+    try {
+      if (typeof sessionsList !== 'undefined' && Array.isArray(sessionsList))
+        return sessionsList;
+    } catch {}
+    return [];
+  }
+
+  /** Mint a session-grade taskGroupId locally when the sessions module
+   *  is somehow not loaded - same shape as its own minter. */
+  function planMintGroupId(title) {
+    if (typeof sessMintGroupId === 'function') return sessMintGroupId(title);
+    const d = new Date(); const p = n => String(n).padStart(2, '0');
+    const slug = String(title || 'task').toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 32) || 'task';
+    return `plan-${slug}-${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-`
+      + `${p(d.getHours())}${p(d.getMinutes())}`;
+  }
+
+  /** Rewrite the plan's taskGroupId so it lands as a SEPARATE
+   *  automation. Surgical: only the id's own quoted value changes, so
+   *  the rest of the pasted plan is untouched. Answers {ok, id, text}
+   *  or {ok:false} when the text carries no rewritable id. */
+  function planSeparateGroupId(text, oldId, title) {
+    if (!oldId) return { ok: false };
+    const esc = oldId.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const re = new RegExp('("taskGroupId"\\s*:\\s*")' + esc + '(")');
+    if (!re.test(text)) return { ok: false };
+    const nid = planMintGroupId(title);
+    return { ok: true, id: nid, text: text.replace(re, '$1' + nid + '$2') };
+  }
+
+  /** THE QUEUE. Parked plans paint as one chip in the plan rail - it
+   *  opens the next one when no run is in flight, and says so when one
+   *  is. Deduped by text, capped at six: a queue is a courtesy, not a
+   *  warehouse. */
+  function planQueuePush(text, opts) {
+    if (planQueue.some(q => q.text === text)) return;
+    planQueue.push({ text, opts: opts || {} });
+    if (planQueue.length > 6) planQueue.shift();
+    planQueuePaint();
+  }
+
+  function planQueuePaint() {
+    const chip = document.getElementById('plan-queue-chip');
+    if (!chip) return;
+    const n = planQueue.length;
+    chip.classList.toggle('hidden', !n);
+    if (!n) return;
+    const cnt = chip.querySelector('#plan-queue-count');
+    if (cnt) cnt.textContent = String(n);
+    chip.title = `${n} plan(s) waiting - click to open the next one once nothing is running`;
+  }
+
+  async function planQueueOpenNext() {
+    if (!planQueue.length) return;
+    if (planRunning) { planRunRefuseToast(); return; }
+    const next = planQueue.shift();
+    planQueuePaint();
+    // the queue's own pick skips the unfinished-plan gate once - the
+    // operator already chose this moment.
+    planOpeningFromQueue = true;
+    try { await openPlanRunner(next.text, next.opts); }
+    finally { planOpeningFromQueue = false; }
+  }
+
+  /** The gate itself. Returns {ok:false} (handled: queued / focused /
+   *  dismissed) or {ok:true, text} with a possibly rewritten text. */
+  async function planOpenGate(raw, opts) {
+    const sameReopen = !!(planState && planState.text === raw);
+
+    /* --- GATE 1: a run is in flight -------------------------------- */
+    if (planRunning && !sameReopen) {
+      const rt = (planState && planState.taskTitle)
+        || (planArr(planState && planState.pages)[0] || {}).title || 'the running plan';
+      const pick = await planOpenChoice({
+        icon: 'progress_activity',
+        title: 'AN AUTOMATION IS RUNNING',
+        body: `"${rt}" is mid-step. Nothing may step on a running plan - this is exactly the disturbance the guards exist to stop.`,
+        picks: [
+          { value: 'queue', label: 'THIS ONE WAITS IN THE QUEUE',
+            sub: 'it opens from the plan rail the moment the run stops',
+            icon: 'queue', tone: 'amber', def: true },
+          { value: 'front', label: 'BRING THE RUNNING ONE IN FRONT',
+            sub: 'its window is already open - nothing else changes',
+            icon: 'visibility', tone: 'emerald' },
+          { value: 'cancel', label: 'NEVER MIND', sub: 'nothing opens, nothing is parked',
+            icon: 'close', tone: 'zinc' },
+        ],
+      });
+      if (pick === 'queue') {
+        planQueuePush(raw, opts);
+        const qt = ((typeof sessParsePlanMeta === 'function' ? sessParsePlanMeta(raw) : {}) || {}).title
+          || 'the new plan';
+        toast('QUEUED - THE RUN IS UNTOUCHED',
+          `"${qt}" waits in the plan rail (bottom of The plan) and opens the moment "${rt}" stops.`, 'ok');
+      } else if (pick === 'front') {
+        const r = planRunnerDom();
+        r.classList.remove('hidden'); r.classList.add('flex');
+      }
+      return { ok: false };
+    }
+
+    /* --- GATE 2: same name or id as an existing session ------------- */
+    let meta = { id: '', title: '' };
+    try { if (typeof sessParsePlanMeta === 'function') meta = sessParsePlanMeta(raw) || meta; } catch {}
+    const ownContinuation = !!(opts.sessionId && meta.id && opts.sessionId === meta.id);
+    if (!ownContinuation && !sameReopen && (meta.id || meta.title)
+        && typeof sessParsePlanMeta === 'function') {
+      const list = await planSessionsSnapshot();
+      const idHit = meta.id ? list.find(s => s && s.id === meta.id) : null;
+      const titleHit = !idHit && meta.title
+        ? list.find(s => s && String(s.title || '').toLowerCase() === meta.title.toLowerCase()) : null;
+      const hit = idHit || titleHit;
+      if (hit) {
+        const rounds = Array.isArray(hit.rounds) ? hit.rounds.length : 0;
+        const byId = !!idHit;
+        const pick = await planOpenChoice({
+          icon: 'alt_route',
+          title: 'SAME AUTOMATION DETECTED',
+          body: `This plan carries the ${byId ? 'same taskGroupId' : 'same task name'} as "${hit.title || 'an existing session'}" - continuing it appends its round ${rounds + 1} to THAT automation.`,
+          picks: [
+            { value: 'continue', label: `CONTINUE "${(hit.title || 'the session').slice(0, 40)}"`,
+              sub: `round ${rounds + 1} joins the same session - its history, reports and contracts ride along`,
+              icon: 'all_inclusive', tone: 'emerald', def: byId },
+            { value: 'separate', label: 'START A SEPARATE AUTOMATION',
+              sub: 'the plan is rewritten with a fresh taskGroupId - a new session, round 1',
+              icon: 'call_split', tone: 'sky', def: !byId },
+            { value: 'cancel', label: 'NEVER MIND', sub: 'nothing opens',
+              icon: 'close', tone: 'zinc' },
+          ],
+        });
+        if (!pick) return { ok: false };
+        if (pick === 'separate') {
+          const sep = planSeparateGroupId(raw, meta.id,
+            meta.title || (planArr(planState && planState.pages)[0] || {}).title || 'plan');
+          if (sep.ok) {
+            raw = sep.text;
+            toast('SEPARATE AUTOMATION',
+              `taskGroupId rewritten to ${sep.id} - this plan opens as its OWN session, round 1.`, 'ok');
+          } else {
+            toast('COULD NOT SPLIT IT',
+              'the pasted text carries no rewritable taskGroupId - the plan continues the same session after all.', 'warn');
+          }
+        }
+      }
+    }
+
+    /* --- GATE 3: a different, unfinished plan is already open ------- */
+    const cur = planState;
+    const continuation = !!(opts.sessionId && cur && cur.sessionId === opts.sessionId);
+    if (cur && cur.text !== raw && !continuation && !sameReopen
+        && !planOpeningFromQueue) {
+      const finished = cur.cursor >= planArr(cur.pages).length - 1;
+      if (!finished) {
+        const ct = cur.taskTitle
+          || (planArr(cur.pages)[0] || {}).title || 'the open plan';
+        const pick = await planOpenChoice({
+          icon: 'layers',
+          title: 'ANOTHER PLAN IS ALREADY OPEN',
+          body: `"${ct}" is unfinished (page ${(cur.cursor || 0) + 1} of ${planArr(cur.pages).length}). Opening this one on top of it would disturb it - pick what happens:`,
+          picks: [
+            { value: 'front', label: 'BRING THE OPEN ONE IN FRONT',
+              sub: 'you forgot it was there - it shows, nothing changes',
+              icon: 'visibility', tone: 'emerald', def: true },
+            { value: 'queue', label: 'THIS ONE WAITS IN THE QUEUE',
+              sub: 'it opens from the plan rail when the current one stops',
+              icon: 'queue', tone: 'amber' },
+            { value: 'swap', label: 'SWAP - OPEN THE NEW ONE',
+              sub: `"${ct}" stays in RECENT PLANS at its live page - one click resumes it`,
+              icon: 'swap_horiz', tone: 'sky' },
+            { value: 'cancel', label: 'NEVER MIND', sub: 'nothing opens',
+              icon: 'close', tone: 'zinc' },
+          ],
+        });
+        if (!pick) return { ok: false };
+        if (pick === 'front') {
+          const r = planRunnerDom();
+          r.classList.remove('hidden'); r.classList.add('flex');
+          return { ok: false };
+        }
+        if (pick === 'queue') {
+          planQueuePush(raw, opts);
+          toast('QUEUED BESIDE THE OPEN PLAN',
+            'The plan rail carries it now - it opens when the current one is not mid-run.', 'ok');
+          return { ok: false };
+        }
+        if (pick !== 'swap') return { ok: false };
+        // SWAP: the current plan keeps its live cursor in RECENT PLANS
+        // before the new text takes the runner - reopen, not restart.
+        try { planHistoryPush(cur.text, cur.pages, cur.results, cur.cursor); } catch {}
+        toast('PLANS SWAPPED',
+          `"${ct}" is in RECENT PLANS at page ${(cur.cursor || 0) + 1} - reopen it there any time.`, 'ok');
+      }
+    }
+    return { ok: true, text: raw };
+  }
 
   /* ------------------------------------------------------------------ *
    * Geometry of a plan: split the validated steps into pages.
@@ -77,22 +468,27 @@
   function planSave() {
     if (!planState) return;
     try {
+      // (2026.12.23-6, FIX 6) _inheritedGroup is GONE from the payload: the
+      // old inherit behavior wrote it, and the one-time cleanup in
+      // sessionsPlanOpened is what removes it. It is never persisted (or
+      // re-fired) again.
       const { text, pages, cursor, results, answers, taskGroupId, taskTitle,
               sessionId, roundNumber, sessionDirective, sessionDirectiveSummary,
-              _roundRecorded, _inheritedGroup, _sessionViewOnly,
+              _roundRecorded, _sessionViewOnly, _taskGroupAdopted,
               scopeFolder } = planState;
-      let payload = JSON.stringify({ text, pages, cursor, results, answers, taskGroupId, taskTitle,
+      const rows = planArr(results);
+      let payload = JSON.stringify({ text, pages, cursor, results: rows, answers: planArr(answers), taskGroupId, taskTitle,
               sessionId, roundNumber, sessionDirective, sessionDirectiveSummary,
-              _roundRecorded, _inheritedGroup, _sessionViewOnly,
+              _roundRecorded, _sessionViewOnly, _taskGroupAdopted,
               scopeFolder });
       // Read ops can carry big data (inspected sources, query pages); a
       // plan too big for localStorage would save NOTHING, so the data is
       // the first thing to go - re-running a read page brings it back.
       if (payload.length > 1200000) {
-        payload = JSON.stringify({ text, pages, cursor, answers,
+        payload = JSON.stringify({ text, pages, cursor, answers: planArr(answers),
           sessionId, roundNumber, sessionDirective, sessionDirectiveSummary,
-          _roundRecorded, _inheritedGroup, _sessionViewOnly,
-          results: results.map(r => ({ ...r, data: undefined })) });
+          _roundRecorded, _sessionViewOnly,
+          results: rows.map(r => ({ ...r, data: undefined })) });
       }
       localStorage.setItem(PLAN_STORE_KEY, payload);
     } catch {}
@@ -148,7 +544,7 @@
   }
   function planHistoryPush(text, pages, results, cursor) {
     try {
-      const rows = results || [];
+      const rows = planArr(results);
       const done = rows.filter(r => r.ok === true).length;
       const failed = rows.filter(r => r.ok === false).length;
       const entry = {
@@ -189,6 +585,12 @@
     root = document.createElement('div');
     root.id = 'plan-runner';
     root.className = 'hidden fixed inset-0 z-[280] items-center justify-center p-6';
+    // (2026.12.23-8) The COPY STATUS tooltip answers the operator's
+    // question in place ("does it copy like the overall ALL THE STATUS
+    // that includes everything of like the things retrieved or what?
+    // is it the overall progress of things?") - and the click no longer
+    // copies blindly: copyPlanStatus opens the cps- choice modal (the
+    // FULL REPORT with everything retrieved, or the SUMMARY).
     root.innerHTML = `
       <div class="absolute inset-0 bg-black/70 backdrop-blur-sm"></div>
       <div class="relative w-full max-w-5xl h-[86vh] flex rounded-[26px] glass-pod-panel overflow-hidden">
@@ -201,7 +603,11 @@
           <div class="font-mono text-[9px] px-4 pb-2 hidden text-sky-300 bg-sky-950/40 rounded mx-3 mb-1 py-1 px-2 border border-sky-900" id="plan-scope-chip"></div>
           <div class="flex-1 overflow-y-auto px-2 pb-2 flex flex-col gap-1" id="plan-rail"></div>
           <div class="p-2 border-t border-white/[0.08] flex flex-col gap-1">
-            <button id="plan-copy-status" class="w-full px-3 py-1.5 rounded-xl bg-emerald-400/15 hover:bg-emerald-400/25 border border-emerald-400/30 font-mono text-[10px] font-bold text-emerald-200 tactile-btn">COPY STATUS FOR THE AI</button>
+            <button id="plan-queue-chip" class="hidden w-full px-3 py-1.5 rounded-xl bg-amber-400/10 hover:bg-amber-400/20 border border-amber-400/30 font-mono text-[9.5px] font-bold text-amber-200 tactile-btn flex items-center justify-center gap-1.5" title="Plans that wait because a run was in flight - click to open the next one">
+              <span class="material-symbols-outlined text-[12px]">queue</span>
+              <span id="plan-queue-count">0</span> PLAN(S) WAITING - OPEN THE NEXT
+            </button>
+            <button id="plan-copy-status" class="w-full px-3 py-1.5 rounded-xl bg-emerald-400/15 hover:bg-emerald-400/25 border border-emerald-400/30 font-mono text-[10px] font-bold text-emerald-200 tactile-btn" title="Hands your AI the FULL round report: every step's result, everything the read steps retrieved, the stages, your answers, and where the plan stopped.">COPY STATUS FOR THE AI</button>
             <button id="plan-copy-link" class="w-full px-3 py-1.5 rounded-xl bg-white/[0.06] hover:bg-white/[0.14] border border-white/[0.1] font-mono text-[10px] font-semibold text-zinc-300 tactile-btn">COPY AS A LINK</button>
             <button id="plan-close" class="w-full px-3 py-1.5 rounded-xl bg-white/[0.06] hover:bg-white/[0.14] border border-white/[0.1] font-mono text-[10px] font-semibold text-zinc-300 tactile-btn">CLOSE</button>
           </div>
@@ -224,6 +630,10 @@
     root.querySelector('#plan-close').addEventListener('click', closePlanRunner);
     root.querySelector('#plan-copy-status').addEventListener('click', copyPlanStatus);
     root.querySelector('#plan-copy-link').addEventListener('click', copyPlanAsLink);
+    // (2026.12.25-10) the queue chip: parked plans live in the rail until
+    // no run is in flight - one click opens the next one.
+    const pq = root.querySelector('#plan-queue-chip');
+    if (pq) pq.addEventListener('click', () => { planQueueOpenNext(); });
     return root;
   }
 
@@ -236,8 +646,14 @@
    * Opening: validate the whole plan once, then walk it.
    * ------------------------------------------------------------------ */
   async function openPlanRunner(text, opts = {}) {
-    const raw = String(text || '').trim();
+    let raw = String(text || '').trim();
     if (!raw) return;
+    // (2026.12.25-10) THE OPEN-FLOW GATES run BEFORE anything is touched:
+    // mid-run plans are never clobbered, same-name/same-id plans warn,
+    // unfinished plans are never silently replaced.
+    const gate = await planOpenGate(raw, opts);
+    if (!gate.ok) return;
+    raw = gate.text;
     const root = planRunnerDom();
     // The window system reads this: a minimized plan tab carries its text
     // in the tab record, so restoring it after a reload re-runs the whole
@@ -246,6 +662,22 @@
     root.classList.remove('hidden'); root.classList.add('flex');
     document.getElementById('plan-page-body').innerHTML =
       '<div class="font-mono text-[11px] text-zinc-500">checking the plan against the real studio…</div>';
+    // (2026.12.23-6, FIX 3) WAIT FOR THE SERVER BEFORE JUDGING THE PLAN.
+    // The old loop tested `window.API` - API is a top-level const in
+    // 01-api.js, never a window property, so the wait never waited:
+    // offline, apiCall answered null after zero seconds and `if (!r.ok)`
+    // threw, leaving the overlay stuck on "checking the plan…". The
+    // BARE binding is the test (the 91 sessionsBoot pattern), and a
+    // null answer bails honestly instead of crashing.
+    for (let i = 0; i < 40 && !(typeof API !== 'undefined' && API && API.LIVE); i++) {
+      await new Promise(res => setTimeout(res, 150));
+    }
+    if (typeof API === 'undefined' || !API || !API.LIVE) {
+      toast('STUDIO OFFLINE',
+        'The studio server is not answering - the plan was not checked. Open it again once the server is back.', 'err');
+      closePlanRunner();
+      return;
+    }
     let r;
     try {
       r = await withBusy('CHECKING THE PLAN…', () => apiCall('/api/runbook/preview', {
@@ -256,12 +688,20 @@
         `<div class="font-mono text-[11px] text-red-300">${escapeHtml(err.message)}</div>`;
       return;
     }
+    // (2026.12.23-6, FIX 3) apiCall answers null while the backend is not
+    // live - bail honestly, never dereference it blind.
+    if (!r) {
+      toast('STUDIO OFFLINE',
+        'The studio server is not answering - the plan was not checked. Open it again once the server is back.', 'err');
+      closePlanRunner();
+      return;
+    }
     if (!r.ok) {
       document.getElementById('plan-page-body').innerHTML =
         `<div class="font-mono text-[11px] text-red-300 leading-relaxed">${escapeHtml(r.error || 'Could not read that plan.')}</div>`;
       return;
     }
-    const pages = planPages(r.steps || []);
+    const pages = planPages(planArr(r.steps));
     if (!pages.length) {
       document.getElementById('plan-page-body').innerHTML =
         '<div class="font-mono text-[11px] text-zinc-500">That plan has no steps.</div>';
@@ -286,13 +726,14 @@
       inGroup.id = String(opts.taskGroupId).trim();
       inGroup.title = String(opts.taskTitle || '').trim();
     }
-    if (!inGroup.id && planState && planState.taskGroupId && planState.text !== raw) {
-      // A NEW plan pasted while a task is running: the relay loop's next
-      // round. It inherits the parent group, so the history reads as one
-      // thread instead of confetti.
-      inGroup.id = planState.taskGroupId;
-      inGroup.title = planState.taskTitle;
-    }
+    // (2026.12.23-6, FIX 6) NO SILENT INHERIT ANY MORE. A new id-less plan
+    // used to adopt the running plan's taskGroupId here ("the relay
+    // loop's next round") - and different plans merged into ONE session,
+    // which is exactly what the operator said must never happen. The
+    // decision now lives ONLY in sessionsPlanOpened (91-sessions.js):
+    // an id-less plan asks where it lands (START A NEW SESSION /
+    // APPEND TO THE OPEN ONE / RUN WITHOUT SESSION), and only an
+    // explicit choice (or the plan's own taskGroupId) names a session.
     if (inGroup.id && !inGroup.title) inGroup.title = 'automation task';
     // (2026.12.19-4) THE FOLDER SCOPE: the plan may declare scopeFolder;
     // the operator's pick (opts.scopeFolder) overrides it, and a relay
@@ -314,7 +755,7 @@
       // pages, inspected sources, validation issues) rides the report
       // verbatim - a count with the names dropped was the bug this
       // rewrite exists to kill.
-      results: (r.steps || []).map(s => ({
+      results: planArr(r.steps).map(s => ({
         op: s.op, title: s.title, ok: null, detail: s.detail,
         data: s.data || s.findings || s.issues || null,
         assets: s.assets, angles: s.angles, snapshot: s.snapshot,
@@ -472,9 +913,9 @@
    *  report show the work, not just the words. */
   function planTouchedSoFar() {
     const seen = new Map();
-    (planState.pages || []).forEach(pg => {
+    planArr(planState && planState.pages).forEach(pg => {
       if (!pg.ranAt) return;
-      (pg.touched || []).forEach(ch => { if (ch && ch.id && !seen.has(ch.id)) seen.set(ch.id, ch); });
+      planArr(pg.touched).forEach(ch => { if (ch && ch.id && !seen.has(ch.id)) seen.set(ch.id, ch); });
     });
     return [...seen.values()];
   }
@@ -516,7 +957,7 @@
       seen.set(k, (id && !ch.id) ? Object.assign({}, ch, { id }) : ch);
     };
     planTouchedSoFar().forEach(add);
-    ((planState && planState.results) || []).forEach(r => (r.changes || []).forEach(add));
+    planArr(planState && planState.results).forEach(r => planArr(r.changes).forEach(add));
     return [...seen.values()];
   }
 
@@ -540,11 +981,11 @@
   }
 
   function planVfxSfxRows(ps) {
-    return ((ps && ps.results) || []).filter(r => {
+    return planArr(ps && ps.results).filter(r => {
       if (!r || r.ok !== true) return false;
-      if ((r.changes || []).some(ch => planIsVfxSfxTrack(ch && ch.track))) return true;
+      if (planArr(r.changes).some(ch => planIsVfxSfxTrack(ch && ch.track))) return true;
       if (r.op === 'compile') {
-        const tgt = r.target || ((r.changes || [])[0] || {}).name || '';
+        const tgt = r.target || ((planArr(r.changes))[0] || {}).name || '';
         if (planIsVfxSfxTrack(planTrackOfName(tgt))) return true;
       }
       return false;
@@ -558,18 +999,18 @@
   function planFinalReportHtml() {
     if (!planState) return '';
     const ps = planState;
-    const ranPages = (ps.pages || []).filter(pg => pg.ranAt);
+    const ranPages = planArr(ps.pages).filter(pg => pg.ranAt);
     const changes = planCollectChanges();
-    const animRows = (ps.results || []).filter(r => r.ok && r.op === 'animate');
-    const seqRows = (ps.results || []).filter(r => r.ok && r.op === 'sequence');
-    const folderRows = (ps.results || []).filter(r => r.ok && r.op === 'folder');
+    const animRows = planArr(ps.results).filter(r => r.ok && r.op === 'animate');
+    const seqRows = planArr(ps.results).filter(r => r.ok && r.op === 'sequence');
+    const folderRows = planArr(ps.results).filter(r => r.ok && r.op === 'folder');
     const vfxsfxRows = planVfxSfxRows(ps);
     if (!ranPages.length && !changes.length && !animRows.length && !seqRows.length) return '';
     // (2026.12.21-5) the header's totals line states the whole round in
     // one sentence - stages, steps done, failures, assets, answers.
-    const doneSteps = (ps.results || []).filter(r => r.ok === true).length;
-    const bad = (ps.results || []).filter(r => r.ok === false).length;
-    const nAnswers = (ps.answers || []).length;
+    const doneSteps = planArr(ps.results).filter(r => r.ok === true).length;
+    const bad = planArr(ps.results).filter(r => r.ok === false).length;
+    const nAnswers = planArr(ps.answers).length;
     const bits = [];
     bits.push(`<div class="px-3.5 py-2.5 rounded-2xl bg-emerald-400/[0.07] border border-emerald-400/25 flex flex-col gap-1">
       <div class="flex items-center gap-2 flex-wrap">
@@ -606,15 +1047,15 @@
     if (!planState) return '';
     const ps = planState;
     const changes = planCollectChanges();
-    const ranPages = (ps.pages || []).filter(pg => pg.ranAt);
-    const doneSteps = (ps.results || []).filter(r => r.ok === true).length;
-    const badSteps = (ps.results || []).filter(r => r.ok === false).length;
+    const ranPages = planArr(ps.pages).filter(pg => pg.ranAt);
+    const doneSteps = planArr(ps.results).filter(r => r.ok === true).length;
+    const badSteps = planArr(ps.results).filter(r => r.ok === false).length;
     const lines = ['THE CHANGE REPORT OF THIS ROUND',
-      `${ranPages.length} stage(s) ran, ${doneSteps} step(s) done, ${badSteps} failed, ${changes.length} asset(s) touched, ${(ps.answers || []).length} answer(s)`];
+      `${ranPages.length} stage(s) ran, ${doneSteps} step(s) done, ${badSteps} failed, ${changes.length} asset(s) touched, ${planArr(ps.answers).length} answer(s)`];
     changes.forEach(ch => lines.push(`  - ${ch.name} [${ch.track}] ${ch.head || '-'} ${ch.status || ''}`
       + ((ch.clips || []).length ? ` · ${(ch.clips || []).length} clip(s)` : '')
       + ((ch.sequences || []).length ? ` · ${(ch.sequences || []).length} sequence(s)` : '')));
-    (ps.results || []).filter(r => r.ok && (r.op === 'animate' || r.op === 'sequence' || r.op === 'folder'))
+    planArr(ps.results).filter(r => r.ok && (r.op === 'animate' || r.op === 'sequence' || r.op === 'folder'))
       .forEach(r => lines.push(`  - [${r.op}] ${r.detail || r.title}`));
     planVfxSfxRows(ps)
       .forEach(r => lines.push(`  - [${r.op}] ${r.detail || r.title} (vfx/sfx bank)`));
@@ -650,7 +1091,7 @@
       rail.innerHTML = pages.map((p, i) => {
         const done = i < cursor;
         const active = i === cursor;
-        const ran = results.slice(p.from - 1, p.to - 1).some(r => r.ok !== null);
+        const ran = planArr(results).slice(p.from - 1, p.to - 1).some(r => r.ok !== null);
         const isRelay = p.kind === 'ask' && (p.row || {}).relay;
         const icon = p.kind === 'ask'
           ? ((p.row || {}).op === 'prompt' ? 'auto_awesome'
@@ -717,6 +1158,9 @@
     if (isRelay) renderRelayPage(p, body, footer);
     else if (p.kind === 'ask') renderAskPage(p, body, footer);
     else renderAutoPage(p, body, footer);
+    // (2026.12.25-10) every render repaints the queue chip - a plan
+    // parked mid-run reappears on every page this cheap way.
+    planQueuePaint();
   }
 
   /* (2026.12.21-1) THE PARSE-PAGE RESTYLE - "the fonts and the
@@ -760,7 +1204,7 @@
    * library dump rides along any more: the AI that needs names asks with
    * a query op, it does not get a stale 60-name footer. */
   function planPageReport(p) {
-    const rows = planState.results.slice(p.from - 1, p.to - 1);
+    const rows = planArr(planState.results).slice(p.from - 1, p.to - 1);
     return JSON.stringify({
       format: 'strata.report.v2',
       page: p.title, steps: p.from + '-' + (p.to - 1),
@@ -779,9 +1223,12 @@
     try {
       // (2026.12.16-1) page reports carry read-op data in full, so they
       // can outgrow one paste; the split door handles both sizes.
+      // (2026.12.23-9) COMPACTIBLE: over the compact cap the page report
+      // ships as a digest - the operator's "not 1000 lines" rule.
       const res = await copyBigTextForAi('page-report', planPageReport(p), {
         what: 'the page report',
         note: 'Paste the parts to your AI in order - part 1 is on the clipboard.',
+        compactible: true,
       });
       if (!res.split) {
         toast('PAGE REPORT COPIED', 'Paste it to your AI; it sees exactly what ran and what failed.', 'ok');
@@ -819,9 +1266,16 @@
       </div>`);
     body.querySelector('#plan-copy-err').addEventListener('click', async () => {
       try {
-        await copyTextRobust(planPageReport(p)
-          + '\n\nERROR: ' + planState._lastError.message);
-        toast('ERROR COPIED', 'Paste it to your AI so it can fix the plan.', 'ok');
+        // (2026.12.23-9) the error copy rides the big-copy door too - a
+        // failed page's report plus the error can outgrow a paste, and
+        // compactible keeps the whole thing digest-sized.
+        const res = await copyBigTextForAi('page-error',
+          planPageReport(p) + '\n\nERROR: ' + planState._lastError.message, {
+            what: 'the page report with the error',
+            note: 'Paste it to your AI so it can fix the plan.',
+            compactible: true,
+          });
+        if (!res.split) toast('ERROR COPIED', 'Paste it to your AI so it can fix the plan.', 'ok');
       } catch (err) { toast('COPY FAILED', err.message, 'err'); }
     });
     body.querySelector('#plan-retry-err').addEventListener('click', () => runPlanPage(p));
@@ -852,14 +1306,14 @@
     }
     let rows = [];
     if (Array.isArray(r.data)) rows = r.data;
-    else if (r.data.assets) rows = r.data.assets;
-    else if (r.data.textures) rows = r.data.textures;
-    else if (r.data.findings) rows = r.data.findings;
-    else if (r.data.issues) rows = r.data.issues;
+    else if (Array.isArray(r.data.assets)) rows = r.data.assets;
+    else if (Array.isArray(r.data.textures)) rows = r.data.textures;
+    else if (Array.isArray(r.data.findings)) rows = r.data.findings;
+    else if (Array.isArray(r.data.issues)) rows = r.data.issues;
     else if (r.data.tree) {
       rows = Object.entries(r.data.tree).flatMap(([f, list]) =>
-        (list || []).map(a => ({ folder: f, name: a.name, track: a.track })));
-    } else if (r.data.folders) {
+        (Array.isArray(list) ? list : []).map(a => ({ folder: f, name: a.name, track: a.track })));
+    } else if (Array.isArray(r.data.folders)) {
       rows = r.data.folders.map(f => ({ folder: f.path, count: f.count }));
     }
     if (!rows.length && !Array.isArray(r.data)) return `
@@ -950,7 +1404,7 @@
   }
 
   function renderAutoPage(p, body, footer) {
-    const rows = planState.results.slice(p.from - 1, p.to - 1);
+    const rows = planArr(planState.results).slice(p.from - 1, p.to - 1);
     const ran = rows.some(r => r.ok !== null);
     const bad = rows.filter(r => r.ok === false).length;
     const one = p.to - p.from === 1;
@@ -1035,9 +1489,17 @@
         const i = Number(b.dataset.planDi);
         const r = planState.results[p.from - 1 + i];
         try {
-          await copyTextRobust(JSON.stringify({ op: r.op, detail: r.detail, data: r.data,
-            ...(r.changes ? { changed: r.changes.map(c => c.name) } : {}) }, null, 2));
-          toast('DATA COPIED', 'The full answer of that step, for your AI.', 'ok');
+          // (2026.12.23-9) read data rides the big-copy door, compactible
+          // - a 500-row query page ships as a digest with the re-fetch
+          // instruction instead of a 1000-line paste.
+          const res = await copyBigTextForAi('step-data',
+            JSON.stringify({ op: r.op, detail: r.detail, data: r.data,
+              ...(r.changes ? { changed: r.changes.map(c => c.name) } : {}) }, null, 2), {
+              what: `the ${r.op} read data`,
+              note: 'Paste it to your AI - over the cap it ships as a digest.',
+              compactible: true,
+            });
+          if (!res.split) toast('DATA COPIED', 'The full answer of that step, for your AI.', 'ok');
         } catch (err) { toast('COPY FAILED', err.message, 'err'); }
       }));
     planWireChangeCards(body);
@@ -1086,7 +1548,7 @@
   function renderRelayPage(p, body, footer) {
     const a = p.row || {};
     const prompt = a.message || a.detail || '';
-    const prev = (planState.answers || []).find(x => x.page === planState.cursor);
+    const prev = planArr(planState.answers).find(x => x.page === planState.cursor);
     // (2026.12.21-3) the same SHOW IT DIRECTLY door on the relay turn:
     // what the plan built so far sits above the prompt the operator is
     // about to carry to their AI.
@@ -1142,13 +1604,13 @@
     footer.querySelector('#plan-relay-continue').addEventListener('click', () => {
       const answer = (body.querySelector('#plan-relay-answer').value || '').trim();
       if (!answer) { toast('PASTE THE REPLY', 'Or SKIP if this turn is not needed.', 'warn'); return; }
-      planState.answers = (planState.answers || []).filter(x => x.page !== planState.cursor);
+      planState.answers = planArr(planState.answers).filter(x => x.page !== planState.cursor);
       planState.answers.push({ page: planState.cursor, title: a.title || 'relay', answer, relay: true });
       planState.cursor += 1; planSave(); renderPlanRunner();
       toast('RELAY DONE', 'The reply rides the report - COPY STATUS when you want it in your AI.', 'ok');
     });
     footer.querySelector('#plan-answer-skip').addEventListener('click', () => {
-      planState.answers = (planState.answers || []).filter(x => x.page !== planState.cursor);
+      planState.answers = planArr(planState.answers).filter(x => x.page !== planState.cursor);
       planState.answers.push({ page: planState.cursor, title: a.title || 'relay', answer: '(skipped)', relay: true });
       planState.cursor += 1; planSave(); renderPlanRunner();
     });
@@ -1157,13 +1619,13 @@
   function renderAskPage(p, body, footer) {
     const a = p.row;
     const expect = a.expect || 'confirm';
-    const prev = planState.answers.find(x => x.page === planState.cursor);
-    const checklist = (a.checklist || []).map((c, i) => `
+    const prev = planArr(planState.answers).find(x => x.page === planState.cursor);
+    const checklist = planArr(a.checklist).map((c, i) => `
       <label class="flex items-start gap-2.5 px-3.5 py-2.5 rounded-xl bg-black/30 border border-white/[0.09] cursor-pointer hover:bg-black/45 tactile-btn">
         <input type="checkbox" class="plan-check mt-0.5 rounded focus:ring-0 w-3.5 h-3.5 accent-emerald-400" data-ci="${i}"/>
         <span class="font-mono text-[11px] text-zinc-200 leading-snug">${escapeHtml(c)}</span>
       </label>`).join('');
-    const choices = (a.choices || []).map((c, i) => `
+    const choices = planArr(a.choices).map((c, i) => `
       <button class="plan-choice px-4 py-2.5 rounded-xl bg-white/[0.07] hover:bg-white/[0.16] border border-white/[0.12] font-mono text-[11px] font-semibold text-zinc-100 tactile-btn text-left" data-ch="${escapeHtml(c)}">${escapeHtml(c)}</button>`).join('');
     const meta = (a.title && a.title !== a.message) ? `<div class="font-mono text-[10px] uppercase tracking-widest text-amber-300 mb-2">${escapeHtml(a.title)}</div>` : '';
     // (2026.12.21-3) "when the AI tells us to check things, it should
@@ -1216,12 +1678,12 @@
       } else if (expect === 'text') {
         answer = (body.querySelector('#plan-answer-text').value || '').trim() || '(no answer)';
       }
-      planState.answers = (planState.answers || []).filter(x => x.page !== planState.cursor);
+      planState.answers = planArr(planState.answers).filter(x => x.page !== planState.cursor);
       planState.answers.push({ page: planState.cursor, title: a.title || a.message || 'question', answer });
       planState.cursor += 1; planSave(); renderPlanRunner();
     });
     footer.querySelector('#plan-answer-skip').addEventListener('click', () => {
-      planState.answers = (planState.answers || []).filter(x => x.page !== planState.cursor);
+      planState.answers = planArr(planState.answers).filter(x => x.page !== planState.cursor);
       planState.answers.push({ page: planState.cursor, title: a.title || 'question', answer: '(skipped)' });
       planState.cursor += 1; planSave(); renderPlanRunner();
     });
@@ -1244,14 +1706,23 @@
     document.getElementById('plan-page-title').textContent = 'Plan walked';
     document.getElementById('plan-page-sub').textContent = 'every page ran or was answered';
     document.getElementById('plan-progress').textContent = `${planState.pages.length}/${planState.pages.length}`;
-    const okSteps = planState.results.filter(r => r.ok === true).length;
-    const badSteps = planState.results.filter(r => r.ok === false).length;
+    const okSteps = planArr(planState.results).filter(r => r.ok === true).length;
+    const badSteps = planArr(planState.results).filter(r => r.ok === false).length;
     document.getElementById('plan-page-body').innerHTML = `
       ${planFinalReportHtml()}
       <div class="max-w-2xl flex flex-col gap-3">
-        <div class="font-mono text-[13px] text-zinc-100">${okSteps} step(s) ran${badSteps ? `, ${badSteps} could not` : ''}, ${planState.answers.length} answer(s) given.</div>
+        <div class="font-mono text-[13px] text-zinc-100">${okSteps} step(s) ran${badSteps ? `, ${badSteps} could not` : ''}, ${planArr(planState.answers).length} answer(s) given.</div>
         <div class="font-mono text-[10.5px] text-zinc-400 leading-relaxed">Copy the status back to the AI and it can write the next plan knowing exactly what happened - which steps ran, which failed and why, and every answer you gave at the stops.</div>
         <div class="font-mono text-[10.5px] text-zinc-400 leading-relaxed">Closing the runner keeps the plan; reopen it from the command palette to run it again.</div>
+        ${(typeof sessionsAdoptPlanlessRun === 'function') ? `
+        <div class="px-4 py-3 rounded-2xl bg-sky-400/[0.06] border border-sky-400/25 flex items-center gap-3">
+          <span class="material-symbols-outlined text-[20px] text-sky-300 shrink-0">all_inclusive</span>
+          <div class="flex-1 min-w-0">
+            <div class="font-mono text-[11px] font-bold text-sky-200">THIS PLAN RAN WITHOUT A SESSION</div>
+            <div class="font-mono text-[9.5px] text-zinc-400 leading-snug">Record it as round 1 of its own NEW session to continue it by rounds - the handoff prompt and ASK THE AI come with it.</div>
+          </div>
+          <button id="plan-record-session" class="px-3 py-1.5 rounded-full bg-sky-400/20 hover:bg-sky-400/30 border border-sky-400/35 font-mono text-[10px] font-bold text-sky-100 tactile-btn shrink-0">RECORD AS A SESSION</button>
+        </div>` : ''}
       </div>`;
     planWireChangeCards(document.getElementById('plan-page-body'));
     const chCopy = document.getElementById('plan-copy-changes');
@@ -1262,8 +1733,12 @@
           'Every asset, animation, sequence and folder this round touched, with the stages and their dates.', 'ok');
       } catch (err) { toast('COPY FAILED', err.message, 'err'); }
     });
+    const recSess = document.getElementById('plan-record-session');
+    if (recSess) recSess.addEventListener('click', () => sessionsAdoptPlanlessRun(planState));
+    // (2026.12.23-8) Same honest tooltip on the done-screen copy; the
+    // click opens the cps- choice modal, exactly like the rail button.
     document.getElementById('plan-footer').innerHTML = `
-      <button id="plan-copy-status-2" class="px-5 py-2 rounded-full bg-emerald-400/20 hover:bg-emerald-400/30 border border-emerald-400/35 font-mono text-xs font-bold text-emerald-200 tactile-btn">COPY STATUS FOR THE AI</button>
+      <button id="plan-copy-status-2" class="px-5 py-2 rounded-full bg-emerald-400/20 hover:bg-emerald-400/30 border border-emerald-400/35 font-mono text-xs font-bold text-emerald-200 tactile-btn" title="Hands your AI the FULL round report: every step's result, everything the read steps retrieved, the stages, your answers, and where the plan stopped.">COPY STATUS FOR THE AI</button>
       <div class="flex-1"></div>
       <button id="plan-discard" class="px-3 py-1.5 rounded-full font-mono text-[10px] text-zinc-500 hover:text-red-300 underline tactile-btn">DISCARD THE PLAN</button>`;
     document.getElementById('plan-footer').querySelector('#plan-copy-status-2')
@@ -1286,21 +1761,43 @@
    * an unhandled rejection.
    * ------------------------------------------------------------------ */
   async function planRunSyncApply(from, to, page, opts = {}) {
-    let r = null;
-    try {
-      r = await apiCall('/api/runbook/apply', {
-        method: 'POST', body: JSON.stringify({ text: planState.text, from, to,
-          taskGroupId: planState.taskGroupId || '', taskTitle: planState.taskTitle || '', scopeFolder: planState.scopeFolder || '' }),
-      });
-    } catch (err) {
-      showPlanError(page, err.message);
-      return;
+    // (2026.12.23-6, FIX 2) THE SYNC PATH CLAIMS THE SAME LOCK the live
+    // one holds: withBusy blocked nothing, so two clicks could stack
+    // applies. opts.noClaim marks the callers that already hold it
+    // (48b's planRunRange fallback, the until-ask walk).
+    let claimed = false;
+    if (!opts.noClaim) {
+      if (planRunning) { planRunRefuseToast(); return; }
+      planRunning = true; claimed = true; planRunVeilSync();
     }
-    if (!r.ok) { showPlanError(page, r.error || 'the plan could not be run'); return; }
-    absorbPlanResult(r, { range: [from, to], advanceTo: opts.advanceTo });
+    try {
+      let r = null;
+      try {
+        r = await apiCall('/api/runbook/apply', {
+          method: 'POST', body: JSON.stringify({ text: planState.text, from, to,
+            taskGroupId: planState.taskGroupId || '', taskTitle: planState.taskTitle || '', scopeFolder: planState.scopeFolder || '' }),
+        });
+      } catch (err) {
+        showPlanError(page, err.message);
+        return;
+      }
+      // (2026.12.23-6, FIX 3) apiCall answers null while the backend is
+      // not live - say so instead of throwing on r.ok.
+      if (!r) {
+        showPlanError(page, 'the studio server is not answering - the page did not run');
+        return;
+      }
+      if (!r.ok) { showPlanError(page, r.error || 'the plan could not be run'); return; }
+      absorbPlanResult(r, { range: [from, to], advanceTo: opts.advanceTo });
+    } finally {
+      if (claimed) { planRunning = false; planRunVeilSync(); }
+    }
   }
 
   async function runPlanRange(from, to, page) {
+    // (2026.12.23-6, FIX 2) refuse BEFORE the busy bar even spins - the
+    // lock itself lives in planRunRange / planRunSyncApply.
+    if (planRunning) { planRunRefuseToast(); return; }
     if (typeof planRunRange === 'function') {
       await withBusy(`RUNNING STEP ${from}…`, () => planRunRange(from, to, page));
       return;
@@ -1309,6 +1806,7 @@
   }
 
   async function runPlanPage(p) {
+    if (planRunning) { planRunRefuseToast(); return; }
     if (typeof planRunRange === 'function') {
       await withBusy('RUNNING THE PAGE…', () => planRunRange(p.from, p.to, p));
       return;
@@ -1317,19 +1815,79 @@
   }
 
   async function runPlanPagesUntilAsk(first) {
-    const { pages, cursor } = planState;
-    let i = pages.indexOf(first);
-    while (i < pages.length && pages[i].kind !== 'ask') {
-      const runOne = (typeof planRunRange === 'function')
-        ? () => planRunRange(pages[i].from, pages[i].to, pages[i], { advanceTo: i + 1 })
-        : () => planRunSyncApply(pages[i].from, pages[i].to, pages[i], { advanceTo: i + 1 });
-      await withBusy(`RUNNING PAGE ${i + 1}…`, runOne);
-      if (pages[i + 1] && pages[i + 1].kind === 'ask') break;
-      i += 1;
+    // (2026.12.23-6, FIX 2 + FIX 4) The walk claims the lock for its WHOLE
+    // length - the veil must not blink away between pages and invite a
+    // second click - and its callers pass noClaim down.
+    if (planRunning) { planRunRefuseToast(); return; }
+    planRunning = true; planRunVeilSync();
+    try {
+      const pages = planArr(planState && planState.pages);
+      let i = pages.indexOf(first);
+      while (i >= 0 && i < pages.length && pages[i].kind !== 'ask') {
+        const pg = pages[i];
+        // (2026.12.23-6, FIX 4a) the `ran` guard RUN PAGE has: a page
+        // that already ran is skipped, not re-applied - the current page
+        // used to be applied twice when the walk was fired from it.
+        const ran = planArr(planState && planState.results)
+          .slice(pg.from - 1, pg.to - 1)
+          .some(r => r && r.ok !== null && r.ok !== undefined);
+        if (!ran) {
+          const runOne = (typeof planRunRange === 'function')
+            ? () => planRunRange(pg.from, pg.to, pg, { advanceTo: i + 1, noClaim: true })
+            : () => planRunSyncApply(pg.from, pg.to, pg, { advanceTo: i + 1, noClaim: true });
+          await withBusy(`RUNNING PAGE ${i + 1}…`, runOne);
+          // (2026.12.23-6, FIX 4b) a FAILED STEP STOPS THE WALK: toast the
+          // first error and keep the failed page's inline error on screen
+          // - the next page is never fired over a failure.
+          const rows = planArr(planState && planState.results)
+            .slice(pg.from - 1, pg.to - 1);
+          const badRow = rows.find(r => r && (r.ok === false
+            || String(r.state || '').trim().toLowerCase().replace(/\s+/g, '') === 'failed'));
+          if (badRow) {
+            if (planState && planState.cursor !== i) {
+              planState.cursor = i; planSave();
+            }
+            renderPlanRunner();
+            toast('STOPPED \u2014 A STEP FAILED',
+              String((badRow.detail || badRow.title) || 'a step on this page could not run').slice(0, 300)
+                + ' \u2014 the error is on the page; fix it or RETRY before continuing.', 'err');
+            return;
+          }
+        }
+        if (pages[i + 1] && pages[i + 1].kind === 'ask') break;
+        i += 1;
+      }
+      // (2026.12.25-10) the walk stopped (an ask page or the plan's
+      // end) - if plans are parked in the queue, THIS is the moment
+      // they become openable, and the operator hears it once.
+      if (planQueue.length) {
+        toast('ANOTHER AUTOMATION IS WAITING',
+          `${planQueue.length} plan(s) sit in the plan rail (bottom of The plan) - open the next one whenever you are ready.`, 'warn');
+      }
+    } finally {
+      planRunning = false; planRunVeilSync();
     }
   }
 
   async function absorbPlanResult(r, opts = {}) {
+    // (2026.12.23-6, FIX 6) A PLAN WITH NO GROUP OF ITS OWN: /api/runbook/
+    // apply mints a taskGroupId server-side (this round's backend
+    // contract). Adopt it on the FIRST apply so the plan's later pages
+    // carry the same group - otherwise every page would mint its own
+    // and the automation history would confetti. No session is created
+    // or joined by this; the session decision stays in
+    // sessionsPlanOpened alone.
+    try {
+      if (r && typeof r.taskGroupId === 'string' && r.taskGroupId
+          && planState && !planState.taskGroupId) {
+        planState.taskGroupId = r.taskGroupId;
+        // (integration) the minted id is RUN BOOKKEEPING ONLY - flagged
+        // so a reopen never treats it as a session claim
+        // (sessionsPlanOpened checks _taskGroupAdopted).
+        planState._taskGroupAdopted = true;
+        planSave();
+      }
+    } catch { /* the group id is bookkeeping - never break the run */ }
     // (2026.12.19-4) the scope stamp rides every result; the chip says
     // what the fence WAS, refused steps say REFUSED (scope) in their rows.
     if (r.scopeFolder !== undefined) {
@@ -1339,7 +1897,7 @@
     // write each row's FULL outcome back into the plan's step results -
     // the detail, and the DATA of every read op (findings, query pages,
     // inspected sources, validation issues), so the report carries it.
-    (r.steps || []).forEach(row => {
+    (planArr(r.steps)).forEach(row => {
       const m = /^(\d+)\./.exec(row.title || '');
       if (m) {
         const idx = Number(m[1]) - 1;
@@ -1387,14 +1945,14 @@
     // with a visual on what are the changes made."
     try {
       const [f, t] = opts.range || [1, (planState.results.length + 1) || 2];
-      const rowsNow = planState.results || [];
+      const rowsNow = planArr(planState.results);
       (planState.pages || []).forEach(pg => {
         if (!(pg.from < t && pg.to > f)) return;
         const pageRows = rowsNow.slice(pg.from - 1, pg.to - 1);
         const lastTs = [...pageRows].reverse().find(x => x.ts);
         pg.ranAt = (lastTs && lastTs.ts) || new Date().toISOString();
         const seen = new Set((pg.touched || []).map(x => x.id));
-        pageRows.forEach(x => (x.changes || []).forEach(ch => {
+        pageRows.forEach(x => planArr(x.changes).forEach(ch => {
           if (ch && ch.id && !seen.has(ch.id)) {
             seen.add(ch.id);
             (pg.touched = pg.touched || []).push(ch);
@@ -1406,8 +1964,8 @@
     // Direct the tree to the first asset this page created.
     if (typeof afterMutationReveal === 'function') { try { afterMutationReveal(beforeIds); } catch {} }
     // open steps put their assets on the stage for the operator to look at
-    const openNames = (r.steps || []).filter(s => s.op === 'open' && s.ok)
-      .flatMap(s => s.assets || []);
+    const openNames = planArr(r.steps).filter(s => s.op === 'open' && s.ok)
+      .flatMap(s => planArr(s.assets));
     const target = openNames.length
       ? Object.values(state.projects).find(p => openNames.includes(p.name)) : null;
     if (target) openAsset(target.id);
@@ -1438,14 +1996,46 @@
 
   /* ------------------------------------------------------------------ *
    * The round trip back: one JSON block the AI can plan from.
+   *
+   * (2026.12.23-8) TWO HONEST SIZES OF "THE STATUS". The operator:
+   * "make sure that the copy status thing is clear. as in does it copy
+   * like the overall ALL THE STATUS that includes everything of like the
+   * things retrieved or what? is it the overall progress of things?"
+   * planStatusJson() stays the FULL report every existing caller gets
+   * (byte for byte - 91-sessions' round record, the v55 checks, the
+   * ledger): every step's detail, EVERYTHING the read steps retrieved
+   * (steps[].data), the stages, the answers, the next page. The new
+   * planStatusJson({ summary: true }) is the OTHER reading - the overall
+   * progress: the SAME shape and the SAME format string, so it is still
+   * a valid strata.report.v2, but each read step carries a one-line
+   * digest (dataDigest) instead of its payload and steps[].data is
+   * replaced by dataOmitted: true. The note field says which variant
+   * the reader is holding, so an AI (or a check) can tell them apart.
    * ------------------------------------------------------------------ */
-  function planStatusJson() {
+
+  /* (2026.12.23-8) The summary's detail: the FIRST line, capped, never a
+   * wall. Guards every shape the same way planArr does. */
+  function _planFirstLine(s, cap = 300) {
+    const line = String(s ?? '').split(/\r?\n/)[0] || '';
+    return line.length > cap ? line.slice(0, Math.max(0, cap - 3)) + '...' : line;
+  }
+
+  /* (2026.12.23-8) The summary's stand-in for a read step's full data:
+   * WHAT it retrieved, counted - never the payload itself. */
+  function _planDataDigest(d) {
+    if (Array.isArray(d)) return planArr(d).length + ' item(s) retrieved';
+    if (d && typeof d === 'object') return Object.keys(d).length + ' field(s) retrieved';
+    return _planFirstLine(d, 160);
+  }
+
+  function planStatusJson(opts) {
+    const summary = !!(opts && opts.summary);
     const { results, answers } = planState || {};
-    const rows = (results || []).map(r => ({
+    const rows = planArr(results).map(r => ({
       step: r.title, op: r.op,
       state: r.ok === null ? 'not run'
         : r.ok ? (PLAN_READ_OPS.has(r.op) ? 'read' : 'done') : 'failed',
-      detail: r.detail,
+      detail: summary ? _planFirstLine(r.detail) : r.detail,
       ...(r.ts ? { ts: r.ts } : {}),
       // (2026.12.21-5) contract §1 per-step fields ride the recorded
       // report too, so a round re-opened view-only (its ledger drawn from
@@ -1457,38 +2047,157 @@
         ...(c.clips ? { clips: c.clips } : {}),
         ...(c.sequences ? { sequences: c.sequences } : {}),
       })) } : {}),
-      ...(r.data ? { data: r.data } : {}),
+      ...(r.data ? (summary
+        ? { dataOmitted: true, dataDigest: _planDataDigest(r.data) }
+        : { data: r.data }) : {}),
     }));
     return JSON.stringify({
       format: 'strata.report.v2',
-      note: 'The report of the plan you wrote, as reported by the studio. steps[].state is done / failed / read / not-run; executed steps carry ts (when they ran), ms (how long the step took) and target (the asset or folder it worked on) when the run stamped them, and changed[] (every asset they wrote - asset/track/head/status/clips/sequences); read ops carry their full data in steps[].data. stages[] says which stage pages ran, when (ranAt), and what they touched. answers[] is what the operator said at your ask_human stops, relay[].answer is the reply their AI gave at your relay turns.',
+      note: 'The report of the plan you wrote, as reported by the studio. steps[].state is done / failed / read / not-run; executed steps carry ts (when they ran), ms (how long the step took) and target (the asset or folder it worked on) when the run stamped them, and changed[] (every asset they wrote - asset/track/head/status/clips/sequences); read ops carry their full data in steps[].data. stages[] says which stage pages ran, when (ranAt), and what they touched. answers[] is what the operator said at your ask_human stops, relay[].answer is the reply their AI gave at your relay turns.'
+        + (summary
+          ? '\n\nSUMMARY VARIANT: the read steps carry only a one-line digest of what they retrieved (steps[].dataDigest) and no data (dataOmitted: true); details are trimmed to their first line. For the overall progress of the plan. The FULL REPORT variant carries EVERYTHING the read steps retrieved and is what a relay round needs.'
+          : ''),
       steps: rows,
-      stages: (planState.pages || []).map((pg, i) => ({
+      stages: planArr(planState && planState.pages).map((pg, i) => ({
         stage: i + 1, title: pg.title,
         steps: `${pg.from}-${pg.to - 1}`,
         state: pg.ranAt ? 'ran' : 'not run',
         ...(pg.ranAt ? { ranAt: pg.ranAt } : {}),
         ...(pg.touched && pg.touched.length ? { touched: pg.touched.map(t => t.name) } : {}),
       })),
-      answers: (answers || []).map(a => ({ question: a.title, answer: a.answer, relay: !!a.relay })),
+      answers: planArr(answers).map(a => ({ question: a.title, answer: a.answer, relay: !!a.relay })),
       nextPage: (planState.pages[planState.cursor] || {}).title || null,
     }, null, 2);
   }
 
-  async function copyPlanStatus() {
-    if (!planState) return;
+  /* =====================================================================
+   * (2026.12.23-8) THE COPY-STATUS CHOICE (ids prefix cps-).
+   * A tooltip cannot carry an honest choice, so the click stops one
+   * beat: a small modal - one element, created once - names both
+   * variants, says each one's CURRENT size in characters (straight from
+   * the two builders), and lets the operator pick. THE FULL REPORT is
+   * the default row (what the relay needs); THE SUMMARY answers "is it
+   * the overall progress of things?"; CANCEL copies nothing. Both copy
+   * paths go through copyBigTextForAi, so the split / zip settings
+   * apply to both identically, and the toasts say the variant and the
+   * honest size.
+   * =================================================================== */
+  function cpsEnsureCss() {
+    if (document.getElementById('round8-cps-css')) return;
+    const st = document.createElement('style');
+    st.id = 'round8-cps-css';
+    st.textContent = `
+/* The copy-status choice: above the runner (z-280) and the session
+   composer (z-400), below the ctx-menu (z-480). */
+#cps-root{position:fixed;inset:0;z-index:440;background:rgba(0,0,0,.72);backdrop-filter:blur(5px)}
+#cps-root .cps-card{width:100%;max-width:600px;border-radius:26px;border:1px solid rgba(255,255,255,.12);box-shadow:0 24px 64px rgba(0,0,0,.55)}
+#cps-root .cps-row{transition:background .15s ease,border-color .15s ease}`;
+    (document.head || document.documentElement).appendChild(st);
+  }
+
+  function cpsClose() {
+    const root = document.getElementById('cps-root');
+    if (root) { root.classList.add('hidden'); root.classList.remove('flex'); }
+  }
+
+  /* One DOM tree, created once, shown and refilled - the studio's modal
+   * pattern (the runner itself, the session-choice dialog). */
+  function cpsModalDom() {
+    let root = document.getElementById('cps-root');
+    if (root) return root;
+    cpsEnsureCss();
+    root = document.createElement('div');
+    root.id = 'cps-root';
+    root.className = 'hidden fixed inset-0 items-center justify-center p-6';
+    root.innerHTML = `
+      <div class="cps-card relative w-full glass-pod-panel p-5 flex flex-col gap-3">
+        <div class="flex items-start gap-2.5">
+          <span class="material-symbols-outlined text-[19px] text-emerald-300 mt-0.5">content_paste</span>
+          <div class="flex-1 min-w-0">
+            <div class="font-mono text-[12.5px] font-bold text-white uppercase tracking-wide" id="cps-title">COPY THE STATUS FOR THE AI</div>
+            <div class="font-mono text-[9.5px] text-zinc-500 leading-snug">Both are the round status, valid strata.report.v2. The FULL REPORT carries everything; the SUMMARY is the overall progress with no retrieved data.</div>
+          </div>
+        </div>
+        <button id="cps-full" class="cps-row w-full text-left px-4 py-3 rounded-2xl bg-emerald-400/[0.1] hover:bg-emerald-400/20 border border-emerald-400/40 flex items-start gap-3 tactile-btn">
+          <span class="material-symbols-outlined text-[17px] text-emerald-300 mt-0.5">inventory_2</span>
+          <span class="flex-1 min-w-0">
+            <span class="flex items-baseline gap-2">
+              <span class="font-mono text-[11px] font-bold text-emerald-200 uppercase tracking-wide">The full report</span>
+              <span class="font-mono text-[9px] text-emerald-300/80" id="cps-full-size">—</span>
+            </span>
+            <span class="block font-mono text-[9.5px] text-zinc-400 leading-snug">Every step's result AND everything the read steps retrieved (their full data), the stages, your answers, and where the plan stopped — this includes EVERYTHING retrieved by the read steps, so it is what a relay round needs.</span>
+          </span>
+        </button>
+        <button id="cps-summary" class="cps-row w-full text-left px-4 py-3 rounded-2xl bg-white/[0.05] hover:bg-white/[0.12] border border-white/[0.12] flex items-start gap-3 tactile-btn">
+          <span class="material-symbols-outlined text-[17px] text-sky-300 mt-0.5">summarize</span>
+          <span class="flex-1 min-w-0">
+            <span class="flex items-baseline gap-2">
+              <span class="font-mono text-[11px] font-bold text-sky-200 uppercase tracking-wide">The summary</span>
+              <span class="font-mono text-[9px] text-sky-300/80" id="cps-summary-size">—</span>
+            </span>
+            <span class="block font-mono text-[9.5px] text-zinc-400 leading-snug">The same steps and states — the overall progress of the plan — but no retrieved data: each read step carries a one-line digest of what it got, and details are trimmed to their first line. For a quick check, not for a relay.</span>
+          </span>
+        </button>
+        <button id="cps-cancel" class="self-start px-3 py-1.5 rounded-full font-mono text-[10px] text-zinc-500 hover:text-white underline tactile-btn">CANCEL — copy nothing</button>
+      </div>`;
+    document.body.appendChild(root);
+    root.addEventListener('click', (e) => { if (e.target === root) cpsClose(); });
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && !root.classList.contains('hidden')) cpsClose();
+    });
+    root.querySelector('#cps-full').addEventListener('click', () => { cpsCopyVariant('full'); });
+    root.querySelector('#cps-summary').addEventListener('click', () => { cpsCopyVariant('summary'); });
+    root.querySelector('#cps-cancel').addEventListener('click', cpsClose);
+    return root;
+  }
+
+  function cpsOpen() {
+    const root = cpsModalDom();
+    // The honest current sizes, read off the two builders themselves -
+    // the same numbers the copy will hand over.
+    let fullLen = 0, sumLen = 0;
+    try { fullLen = planStatusJson().length; } catch {}
+    try { sumLen = planStatusJson({ summary: true }).length; } catch {}
+    root.querySelector('#cps-full-size').textContent = fullLen.toLocaleString() + ' chars';
+    root.querySelector('#cps-summary-size').textContent = sumLen.toLocaleString() + ' chars';
+    root.classList.remove('hidden'); root.classList.add('flex');
+  }
+
+  async function cpsCopyVariant(variant) {
+    cpsClose();
+    const summary = variant === 'summary';
     try {
-      // (2026.12.16-1) A report with many read ops carries their full data,
-      // so it can outgrow one paste; over the split maximum it lands as
-      // numbered .txt files the relay pastes in order.
-      const res = await copyBigTextForAi('plan-report', planStatusJson(), {
-        what: 'the plan report',
-        note: 'Paste the parts to your AI in order - part 1 is on the clipboard.',
+      const text = planStatusJson(summary ? { summary: true } : undefined);
+      const variantName = summary ? 'the round status summary' : 'the full round status';
+      const res = await copyBigTextForAi('plan-report', text, {
+        what: variantName,
+        // The note rides the split toast too, so even the split path
+        // says WHICH variant it just handed over.
+        note: 'This is ' + variantName
+          + ' - paste the parts to your AI in order; part 1 is on the clipboard.',
       });
       if (!res.split) {
-        toast('STATUS COPIED', 'Paste it to the AI; it knows exactly where the plan stopped', 'ok');
+        if (res.how === 'download') {
+          // The browser refused the whole write: copyResultToast says WHO
+          // refused and points at the split setting - honestly.
+          copyResultToast('download', 'STATUS NOT PASTED',
+            (summary ? 'The round status summary' : 'The full round status')
+            + ' (' + text.length.toLocaleString() + ' chars)');
+        } else {
+          toast(summary ? 'SUMMARY COPIED' : 'FULL STATUS COPIED',
+            (summary ? 'The round status summary' : 'The full round status')
+            + ' — ' + text.length.toLocaleString() + ' chars — is on the clipboard. '
+            + 'Paste it to your AI; it knows exactly where the plan stopped.', 'ok');
+        }
       }
     } catch (err) { toast('COPY FAILED', err.message, 'err'); }
+  }
+
+  async function copyPlanStatus() {
+    if (!planState) return;
+    // (2026.12.23-8) No more blind copy: the button asks WHICH status,
+    // with both sizes on the label, before anything lands anywhere.
+    cpsOpen();
   }
 
   /* A saved plan from a previous session can be resumed where it stopped. */
@@ -1578,7 +2287,10 @@
       // The runner previews against the real studio, so a link that fires
       // before the server is answering would open onto an error page. Wait
       // for it, briefly.
-      for (let i = 0; i < 40 && !(window.API && API.LIVE); i++) {
+      // (2026.12.23-6, FIX 3) API is a top-level const, NOT a window
+      // property - the old `window.API` test was always falsy-ish, so
+      // this wait never happened. The BARE binding is the test.
+      for (let i = 0; i < 40 && !(typeof API !== 'undefined' && API && API.LIVE); i++) {
         await new Promise(r => setTimeout(r, 150));
       }
     };

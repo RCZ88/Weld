@@ -619,6 +619,20 @@ class ProjectMixin:
                         h["user_prompt"], h["engineered_prompt"], h["raw_ai_response"], h["extracted_dsl"], ts,
                     ),
                 )
+            # (2026.12.23-7) THE COPY KEEPS ITS MOVES. A duplicated rig
+            # arrived without its asset_meta - its animation SEQUENCES
+            # (anim_combos), its block plan, every key - even though the
+            # manifest/repo.zip side of round -7 makes that metadata
+            # first-class "part of the model thing". The paste of a copy
+            # must be the whole asset, or the operator duplicates a rig
+            # and silently loses every sequence they tuned.
+            metas = conn.execute(
+                "SELECT * FROM asset_meta WHERE project_id=?", (project_id,)).fetchall()
+            for m in metas:
+                conn.execute(
+                    "INSERT INTO asset_meta (project_id, key, value_json, updated_at)"
+                    " VALUES (?,?,?,?)",
+                    (new_pid, m["key"], m["value_json"], ts))
 
         self.update_settings({"activeProjectId": new_pid})
         if new_folder:

@@ -384,6 +384,29 @@ if _v53.stderr.strip():
     print(_v53.stderr.rstrip())
 check("verify_v53_bank_playback exits 0", _v53.returncode == 0, f"exit {_v53.returncode}")
 
+# (2026.12.23-7) THE BATTERY IS COMPLETE: rounds v54..v59 shipped their
+# scripts but were never wired into this battery - a green verify_all
+# could say nothing about six shipped rounds. Every round suite from
+# v54 (selfcheck clip keys) through v60 (the fix-and-library round) now
+# rides the same run, so ONE command answers for the whole history.
+for _suite in ("verify_v54_selfcheck_clip_keys",
+               "verify_v55_runner_ledger",
+               "verify_v56_automate_catalogue",
+               "verify_v57_ship_it",
+               "verify_v58_continuation_and_scale",
+               "verify_v59_human_centric",
+               "verify_v60_fix_and_library",
+               "verify_v61_error_grammar",
+               # (2026.12.25-10) the workbench round joins the battery.
+               "verify_v62_workbench_round"):
+    _r = subprocess.run(
+        [sys.executable, str(Path(__file__).resolve().parent / f"{_suite}.py")],
+        capture_output=True, text=True)
+    print(_r.stdout.rstrip())
+    if _r.stderr.strip():
+        print(_r.stderr.rstrip())
+    check(f"{_suite} exits 0", _r.returncode == 0, f"exit {_r.returncode}")
+
 print()
 print(f"{len(PASS)} passed, {len(FAIL)} failed")
 if FAIL:

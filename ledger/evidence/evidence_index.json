@@ -1,6 +1,6 @@
 {
  "index_version": 1,
- "updated": "2026.12.21-4",
+ "updated": "2026.12.23-9",
  "root": "/home/z/my-project",
  "note": "INDEX ONLY - the evidence files stay under download/ and are never copied into the ledger. round stamp -> { dir, exists, files }.",
  "evidence": {
@@ -154,6 +154,36 @@
    "exists": true,
    "files": 3,
    "note": "the playback round: the live-door payloads of both probe banks (the showcase directive rides the payload while the stage stays standalone), the verify_v53 output (41 checks incl. the node harness that drives the real 102 transport: no auto-seed, the pass, the selected cue, the attach, the SYNC refusal, the wired SYNC, the no-host rebuild), the full battery log (50/50 live)."
+  },
+  "2026.12.21-5": {
+   "dir": "download/round_2026_12_21_5_ship_it/evidence",
+   "exists": true,
+   "files": 4,
+   "note": ""
+  },
+  "2026.12.23-6": {
+   "dir": "download/round_2026_12_23_6/evidence",
+   "exists": true,
+   "files": 11,
+   "note": ""
+  },
+  "2026.12.23-7": {
+   "dir": "download/round_2026_12_23_7/evidence",
+   "exists": true,
+   "files": 9,
+   "note": ""
+  },
+  "2026.12.23-8": {
+   "dir": "download/round_2026_12_23_8/evidence",
+   "exists": true,
+   "files": 9,
+   "note": ""
+  },
+  "2026.12.23-9": {
+   "dir": "download/round_2026_12_23_9/evidence",
+   "exists": true,
+   "files": 15,
+   "note": "the error-grammar round: severity split, batch-fix honesty, retrieve-efficiently, references, errors by scene"
   }
  }
 }

@@ -310,10 +310,14 @@ idx = (ROOT / "ui/index.html").read_text(encoding="utf-8")
 check("index.html carries the new doors",
       all(x in idx for x in ("dock-selfcheck-btn", "hw-perf-btn", "recents-shelf",
                              "115-selfcheck.js", "116-perf-rec.js", "117-recents.js")))
-# (2026.12.21-3) the stamp parity check follows the current build
-check("BUILD stamped 2026.12.21-5 everywhere",
-      "window.DB_BUILD = '2026.12.21-5'" in idx
-      and (ROOT / "studio/http_api.py").read_text(encoding="utf-8").count('BUILD_ID = "2026.12.21-5"') == 1)
+# (2026.12.21-3) the stamp parity check follows the current build.
+# (2026.12.23-7) it READS the build now instead of pinning a literal -
+# the pin went stale every round and failed an otherwise-unchanged
+# check. The law is PARITY (server == UI == newest CHANGELOG round).
+from studio.http_api import BUILD_ID  # noqa: E402
+check(f"BUILD stamped {BUILD_ID} everywhere",
+      f"window.DB_BUILD = '{BUILD_ID}'" in idx
+      and (ROOT / "studio/http_api.py").read_text(encoding="utf-8").count(f'BUILD_ID = "{BUILD_ID}"') == 1)
 import studio.mcp as mcp_mod                                    # noqa: E402
 names = {t["name"] for t in mcp_mod.TOOLS}
 check("MCP speaks the new tools", {"selfcheck", "eyes", "coverage"} <= names,

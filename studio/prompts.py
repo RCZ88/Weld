@@ -28,7 +28,9 @@ from studio.compile_bridge import HAS_DESIGNBRIDGE, db_core
 from studio.dsl import TRACK_KINDS, detect_kind_from_source, resolve_kind
 from studio.guides import ARCHITECTURE_DOCTRINE, BOTANY_GRAMMAR, CORE_12, FLORA_GRAMMAR, GOTCHAS, INDUSTRIAL_DOCTRINE, STRUCTURE_GRAMMAR, STYLE_KNOWN_KEYS, SYSTEM_CONTEXT, _FORM_NOTE
 from studio.palette import nearest_in_palette, palette_of, palette_table
-from studio.styles import DETAIL_NOTE, clips_block, normalize_style, size_budget_note, slot_block, style_constraints_text, texture_target_block
+from studio.styles import (DETAIL_NOTE, clips_block, normalize_style, scale_anchors_text,
+                          size_budget_note, slot_block, style_constraints_text,
+                          texture_target_block)
 
 
 # ---------------------------------------------------------------------
@@ -959,21 +961,25 @@ def build_engineered_prompt(payload):
     if kind == "texture" and payload.get("textureIntent"):
         extra.append(texture_target_block(payload.get("textureIntent")))
 
-    # (2026.12.15-4) THE SCALE ANCHORS MODULE - the proportion references a
-    # blind author has no feel for: humanoid 16x34x12, one block 16x16x16,
-    # a two-block door. Default ON (feats unset); chip-gated when the
-    # caller sent a features list.
+    # (2026.12.23-6) THE SCALE ANCHORS MODULE - the proportion references a
+    # blind author has no feel for, now DERIVED from the one canonical
+    # table (styles.CANONICAL_ANCHORS / styles.KIND_SIZES) so no prompt can
+    # teach a different humanoid than the scale lint enforces. Default ON
+    # (feats unset); chip-gated when the caller sent a features list. The
+    # chip id stays 'voxel_scale_anchors'.
     if chip("voxel_scale_anchors") and kind in ("model", "prop", "structure", "flora"):
-        extra.append(
-            "STRATA SCALE ANCHORS - 16 px = 1 m = 1 block\n"
-            "  Judge every proportion against these before sending:\n"
-            "    humanoid standing     16 x 34 x 12 voxels\n"
-            "    one block              16 x 16 x 16\n"
-            "    a two-block door        16 x 32 x 8\n"
-            "  The ground is y=0 and the model touches it exactly. Fractions are\n"
-            "  legal. Check your bounds against the anchors - a head wider than the\n"
-            "  torso reads as a toy, and legs shorter than two blocks read as a pet."
-        )
+        extra.append(scale_anchors_text(kind))
+
+    # (2026.12.23-6) TARGET_SIZE FINALLY REACHES THE PROMPT. The scope
+    # setting (storage.resolved_target_size) resolves per asset and
+    # rides the payload as _targetSize (http_api's /api/prompt resolves
+    # it); this line turns it into a contract the compile is measured
+    # against - the selfcheck's size-vs-scope row judges the same value.
+    _ts = str(payload.get("_targetSize") or payload.get("targetSize")
+              or "").strip()
+    if _ts and kind in ("model", "prop", "structure", "flora"):
+        extra.append(f"operator scale target: {_ts} - the compiled result "
+                     "must be within ±30% of it")
 
     # A model or prop's colour slots, and which already carry a texture.
     if kind in ("model", "prop") and payload.get("slots") \
@@ -1588,7 +1594,7 @@ def _lock_runs(rows: list) -> list:
 
 
 def fixbatch_scan(storage, folder: str = "", project_ids: list = None,
-                 folders: list = None) -> list:
+                 folders: list = None, unfiled: bool = False) -> list:
     """Every asset in a folder - or in SEVERAL folders at once - whose
     head FAILS.
 
@@ -1596,12 +1602,18 @@ def fixbatch_scan(storage, folder: str = "", project_ids: list = None,
     sees WHAT is broken and HOW MANY before committing to a round. Each
     row carries its own folder, so a multi-folder round stays legible.
 
+    (2026.12.23-9) unfiled=True scopes the scan to assets with NO folder -
+    the honest form of the error center's "(unfiled)" FIX FOLDER door,
+    which used to pass folder="" and silently scan the WHOLE library.
+
     (2026.12.20-7) Each row carries STRUCTURED diagnostics first - the
     exact {line, code, message, fix} rows persisted on the commit at
     compile time - falling back to the report text only when a commit
     predates them. `error_count > 0` with an empty list is impossible.
     """
     rows = _multi_folder_projects(storage, folder, folders)
+    if unfiled:
+        rows = [r for r in rows if not (r.get("folder") or "").strip("/")]
     if project_ids is not None:
         want = {str(x) for x in project_ids}
         rows = [r for r in rows if r["id"] in want or r["name"] in want]
@@ -1636,7 +1648,7 @@ def fixbatch_scan(storage, folder: str = "", project_ids: list = None,
 
 def fixbatch_prompt(storage, folder: str = "", project_ids: list = None,
                     include_source: bool = True, doctrine: bool = True,
-                    folders: list = None) -> dict:
+                    folders: list = None, unfiled: bool = False) -> dict:
     """ONE repair prompt for every broken asset in a folder - or in
     SEVERAL folders at once (2026.12.4-9: the multi-folder batch fix
     round; each asset carries its own folder so the reply stays
@@ -1648,9 +1660,11 @@ def fixbatch_prompt(storage, folder: str = "", project_ids: list = None,
     its full current document. The answer is one fenced block per asset,
     which the studio files as new revisions of the SAME assets.
     """
-    broken = fixbatch_scan(storage, folder, project_ids, folders=folders)
+    broken = fixbatch_scan(storage, folder, project_ids, folders=folders,
+                           unfiled=unfiled)
     if not broken:
         return {"ok": True, "prompt": "", "broken": [], "count": 0,
+                "unfiled": bool(unfiled),
                 "folders": folders or ([folder] if folder else [])}
     # The intake caps one paste at 24 documents; a bigger repair set is
     # split into rounds, worst (most errors) first.

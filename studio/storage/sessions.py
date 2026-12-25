@@ -23,6 +23,7 @@ import re
 import sqlite3
 
 from studio.util import safe_budget_json as _safe_json
+from studio.util import safe_budget_list as _safe_list
 
 
 # The states a session moves through. They are stored verbatim; the UI
@@ -56,6 +57,19 @@ def _j(value, fallback):
         return json.loads(value) if value else fallback
     except Exception:
         return fallback
+
+
+def _jlist(value):
+    """(2026.12.23-6) Parse stored JSON that must be a LIST - and coerce
+    anything else to []. The old over-budget writer stored answers as
+    '{}'; _j(read that back as a truthy non-array and the runner's
+    ledger crashed on it (.find is not a function). A list column now
+    can never hand the reader a non-list."""
+    try:
+        got = json.loads(value) if value else []
+    except Exception:
+        return []
+    return got if isinstance(got, list) else []
 
 
 # (2026.12.21-5) BUG 3 - THE REPORT THAT NEVER COMES BACK EMPTY.
@@ -230,7 +244,7 @@ class SessionsMixin:
                     "partial": partial,
                     "reportSource": source,
                     "counts": _j(r["counts_json"], {}),
-                    "answers": _j(r["answers_json"], []),
+                    "answers": _jlist(r["answers_json"]),
                     "directive": r["session_directive"],
                 })
             return {"ok": True, "session": {
@@ -353,7 +367,7 @@ class SessionsMixin:
                 "wallMs": int(r.get("wall_ms") or 0) if "wall_ms" in r.keys() else 0,
                 "planSummary": r.get("plan_summary") or "",
                 "counts": _j(r.get("counts_json"), {}),
-                "answers": _j(r.get("answers_json"), []),
+                "answers": _jlist(r.get("answers_json")),
                 "report": rep, "partial": partial, "reportSource": source,
             }}
 
@@ -387,7 +401,16 @@ class SessionsMixin:
     def session_round_start(self, session_id: str, plan_text: str,
                             plan_summary: str = "") -> dict:
         """Record that round N+1 began. The round number is assigned here
-        and returned, so the runner can show 'Round 2' while it walks."""
+        and returned, so the runner can show 'Round 2' while it walks.
+
+        (2026.12.23-6) REUSE, NOT GHOSTS. Two plans starting back-to-back
+        used to open TWO 'running' rows and nothing ever closed the first
+        - a killed page left a ghost round forever 'running', and the
+        timeline showed rounds that never happened. Now: when the
+        session's LATEST round is still 'running', that round is REUSED
+        (same number back, `reused: true`, no insert) and every OTHER
+        still-'running' row of the session is closed as 'partial' - the
+        honest tombstone for a walk the runner abandoned mid-page."""
         self._ensure_sessions_tables()
         sid = str(session_id or "").strip()
         with self._connect() as conn:
@@ -395,6 +418,29 @@ class SessionsMixin:
                              (sid,)).fetchone()
             if not s:
                 return {"ok": False, "error": f"no session '{sid}'"}
+            latest = conn.execute(
+                "SELECT number, status FROM session_rounds"
+                " WHERE session_id = ? ORDER BY number DESC LIMIT 1",
+                (sid,)).fetchone()
+            if latest and (latest["status"] or "") == "running":
+                # reuse the round the runner is already in
+                n = int(latest["number"])
+                ghosts = conn.execute(
+                    "UPDATE session_rounds SET status = 'partial',"
+                    " completed_at = ? WHERE session_id = ?"
+                    " AND status = 'running' AND number != ?",
+                    (_now(), sid, n))
+                if ghosts.rowcount:
+                    self._session_event(conn, sid, "round_ghost_closed",
+                                        f"{ghosts.rowcount} older round(s)"
+                                        " still marked running -> partial")
+                conn.execute(
+                    "UPDATE sessions SET status = 'running', current_round = ?,"
+                    " updated_at = ? WHERE id = ?", (n, _now(), sid))
+                self._session_event(conn, sid, "round_reused",
+                                    f"round {n}: still running - reused")
+                return {"ok": True, "round": n, "number": n,
+                        "reused": True}
             row = conn.execute(
                 "SELECT COALESCE(MAX(number), 0) + 1 AS n FROM session_rounds"
                 " WHERE session_id = ?", (sid,)).fetchone()
@@ -411,7 +457,7 @@ class SessionsMixin:
                 " updated_at = ? WHERE id = ?", (n, _now(), sid))
             self._session_event(conn, sid, "round_started",
                                 f"round {n}: {str(plan_summary or '')[:200]}")
-            return {"ok": True, "round": n}
+            return {"ok": True, "round": n, "number": n, "reused": False}
 
     def session_round_finish(self, session_id: str, number: int,
                              report: dict = None, counts: dict = None,
@@ -437,7 +483,11 @@ class SessionsMixin:
         report = report if isinstance(report, dict) else {}
         counts = counts if isinstance(counts, dict) else {}
         rep_json = _safe_json(report, _REPORT_DB_BUDGET)
-        ans_json = _safe_json(answers if isinstance(answers, list) else [],
+        # (2026.12.23-6) answers are a LIST contract: the reader (.find on
+        # the array, 48b-plan-ledger) crashed on the old writer's '{}'
+        # fallback for an over-budget list. safe_budget_list always
+        # serializes a JSON array.
+        ans_json = _safe_list(answers if isinstance(answers, list) else [],
                               _ANSWERS_DB_BUDGET)
         # THE SIDECAR: the full report, untrimmed, as plain JSON a grep or
         # a backup script can read. Written BEFORE the row so a crash between

@@ -36,7 +36,7 @@
 
 'use strict';
 
-  const ERRS = { total: -1, assets: [], folders: [], at: 0 };
+  const ERRS = { total: -1, assets: [], folders: [], scenes: [], at: 0 };
 
   /* The project button's red dot - the LIBRARY-scoped half of the error
    * picture, painted where "which project, and is it healthy" is asked.
@@ -64,6 +64,11 @@
       ERRS.total = r.total || 0;
       ERRS.assets = r.assets || [];
       ERRS.folders = r.folders || [];
+      // (2026.12.23-9) THE SCENE ROLLUP rides the census: "the ai should
+      // be able to see the groupings of the errors from which scene" - the
+      // error center's COPY THE LIST folds by it, and the errors op
+      // serves the same rows to the AI.
+      ERRS.scenes = r.scenes || [];
     } catch { return; }
     paintProjectDot();
     // The ONE pill (99-error-center.js) counts runtime + library

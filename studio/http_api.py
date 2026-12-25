@@ -14,6 +14,7 @@ import io
 import json
 import os
 import re
+import secrets
 import shutil
 import sqlite3
 import struct
@@ -56,7 +57,25 @@ SCRIPT_DIR = Path(__file__).resolve().parent.parent
 # shows it in the header (#build-stamp) and /api/health reports it, so
 # "which build is running?" always has a one-glance answer. Keep it in
 # sync with the stamp in ui/index.html when you bump it.
-BUILD_ID = "2026.12.21-5"
+BUILD_ID = "2026.12.25-10"
+
+
+def _derive_task_group_id(title: str = "") -> str:
+    """(2026.12.23-6) A readable, PER-CALL-UNIQUE taskGroupId for a plan or
+    session that arrived without one.
+
+    The old derivation, slug(title)-YYYY-MM-DD, collided the moment two
+    projects started on the same day - two DIFFERENT tasks then reopened
+    the same session row and their rounds merged into one timeline (the
+    "all JSON plans combine into ONE session" bug). The suffix makes a
+    collision need the same title, the same day AND the same 16-bit
+    draw; the day keeps it readable and sortable in the session list.
+    """
+    base = re.sub(r"[^a-z0-9]+", "-",
+                  str(title or "").lower()).strip("-")[:40]
+    base = base or "task"
+    return (f"{base}-{datetime.date.today().isoformat()}"
+            f"-{secrets.token_hex(2)}")
 
 
 
@@ -257,7 +276,12 @@ def query_state(storage: StudioStorage, params: dict) -> dict:
         return {
             "id": pid, "name": p.get("name") or pid,
             "folder": p.get("folder") or "", "track": p.get("track") or "auto",
-            "head": p.get("headCommitId") or "", "updated": p.get("updated") or "",
+            "head": p.get("headCommitId") or "",
+            # (2026.12.23-7) the bootstrap key is updatedAt - "updated"
+            # never existed, so the assets reply always carried an empty
+            # date column. Read the real stamp, keep the old name as a
+            # fallback for any payload that ever carried it.
+            "updated": p.get("updatedAt") or p.get("updated") or "",
             "created": p.get("createdAt") or "",
         }
 
@@ -797,7 +821,7 @@ def make_handler(storage: StudioStorage, html_path: Path):
                     # from, so the AUTOMATE panel and the AI can never
                     # disagree about what exists.
                     from studio.runbook import RUNBOOK_OPS
-                    from studio.styles import BUDGET_REV
+                    from studio.styles import BUDGET_REV, SCALE_REV
                     cats = [
                         ("BUILD", ("create", "folder", "compile")),
                         ("CHANGE", ("animate", "sequence", "slotmap",
@@ -839,6 +863,7 @@ def make_handler(storage: StudioStorage, html_path: Path):
                         groups.append({"name": "OTHER", "ops": extra})
                     return self._send_json({
                         "ok": True, "budgetRevision": BUDGET_REV,
+                        "scaleRevision": SCALE_REV,
                         "build": BUILD_ID, "categories": groups,
                     })
 
@@ -1031,6 +1056,27 @@ def make_handler(storage: StudioStorage, html_path: Path):
                 if path == "/api/mcp/info":
                     return self._send_json(mcp_info())
 
+                # (2026.12.23-7) WHY-FIRST: the operator asked for "a
+                # prompt that I CAN USE TO TELL MY AI SET IT UP. AND
+                # STUFF LIKE THAT." THE ONE SETUP PROMPT: the whole
+                # connect story (MCP config, HTTP doors, the tool
+                # catalogue, how to verify the build, the honesty rules)
+                # as one text an operator pastes into a fresh AI chat.
+                # Built by studio/mcp.py's build_setup_prompt from the
+                # live tool registry and this file's BUILD_ID - never
+                # hand-written, so it cannot name a tool or a build that
+                # does not exist. The UI's AI PROVIDERS page copies it
+                # from here; AI_SETUP_PROMPT.md carries the same text.
+                if path == "/api/setup_prompt":
+                    from studio.mcp import build_setup_prompt
+                    host = (self.headers.get("Host") or "").strip()
+                    if not re.fullmatch(r"[A-Za-z0-9.\-]+:\d{1,5}", host):
+                        host = "127.0.0.1:8765"
+                    prompt = build_setup_prompt(f"http://{host}")
+                    return self._send_json({"ok": True, "build": BUILD_ID,
+                                            "prompt": prompt,
+                                            "chars": len(prompt)})
+
                 if path == "/api/undo/state":
                     # What the header's undo/redo buttons read: whether each
                     # is live and WHICH action it would act on.
@@ -1105,6 +1151,22 @@ def make_handler(storage: StudioStorage, html_path: Path):
                 if path == "/api/manuals":
                     from studio.prompt_manuals import manuals_list
                     return self._send_json(manuals_list())
+
+                # (2026.12.23-8) THE PROMPT LIBRARY - WHY-FIRST, the
+                # operator's words: "i should be able to see all of the
+                # prompts. so like one button on the prompts page allow me
+                # to see like just a library of prompts. not to be copied
+                # just for me to check them." GET lists EVERY prompt the
+                # studio can produce (manuals, per-asset grammars,
+                # round-trips, the setup story) with honest sizes and no
+                # heavy text; the full text comes from the POST view door
+                # next to /api/manuals/build below. Read-only by contract:
+                # the copy doors stay where they are.
+                if path == "/api/prompts/library":
+                    from studio.prompt_library import library_list
+                    out = library_list(storage)
+                    out["build"] = BUILD_ID
+                    return self._send_json(out)
 
                 if path.startswith("/ui/"):
                     # The Studio UI now lives as real files under ui/ (index.html
@@ -1729,7 +1791,13 @@ def make_handler(storage: StudioStorage, html_path: Path):
                         include_source=str(body.get("includeSource", "true")).lower()
                         not in ("false", "0", "no"),
                         doctrine=str(body.get("doctrine", "true")).lower()
-                        not in ("false", "0", "no"))
+                        not in ("false", "0", "no"),
+                        # (2026.12.23-9) unfiled=true scopes the round to the
+                        # UNFILED assets only. The old lie: the error center's
+                        # "(unfiled)" FIX FOLDER button passed folder="", which
+                        # the scan reads as THE WHOLE LIBRARY - a round
+                        # labeled "unfiled" silently repaired everything.
+                        unfiled=bool(body.get("unfiled")))
                     r["folders"] = storage.list_folders()
                     return self._send_json(r)
                 # ---- THE BOTANICAL MODE (2026.12.6-6) ----------------------
@@ -2310,6 +2378,31 @@ def make_handler(storage: StudioStorage, html_path: Path):
                         return self._send_json({"ok": False, "error": str(exc)}, 400)
                     return self._send_json(res)
 
+                # (2026.12.23-8) THE PROMPT LIBRARY, view door - ONE full
+                # prompt text, read-only. WHY-FIRST: "i should be able to
+                # see all of the prompts ... not to be copied just for me
+                # to check them." projectId is resolved the same way the
+                # /api/prompt door resolves it (the bootstrap's project
+                # row), so per-asset prompts bake against the real open
+                # asset; without one, the library's honest placeholder
+                # render is served and flagged. Every builder failure
+                # answers ok:false - never a 500, never a blank pane.
+                if path == "/api/prompts/library/view":
+                    from studio.prompt_library import library_view
+                    vpid = str(body.get("projectId") or "").strip()
+                    vproj = None
+                    if vpid:
+                        vboot = storage.get_bootstrap_state()
+                        vproj = ((vboot.get("projects") or {}).get(vpid)) or None
+                    vhost = (self.headers.get("Host") or "").strip()
+                    if not re.fullmatch(r"[A-Za-z0-9.\-]+:\d{1,5}", vhost):
+                        vhost = "127.0.0.1:8765"
+                    vres = library_view(str(body.get("id") or ""),
+                                        project=vproj, storage=storage,
+                                        base_url=f"http://{vhost}")
+                    return self._send_json(vres,
+                                           200 if vres.get("ok") else 400)
+
                 if path == "/api/runbook/prompt":
                     # The one prompt that turns an AI loose on the whole
                     # studio: a numbered plan of operations, pasted back once.
@@ -2355,6 +2448,19 @@ def make_handler(storage: StudioStorage, html_path: Path):
                     # paints WHILE the server works instead of only when
                     # the page finishes. The synchronous path is unchanged
                     # for every other caller.
+                    #
+                    # (2026.12.23-6) SESSION SEPARATION, apply side: a plan
+                    # that carries NO taskGroupId gets one MINTED here and
+                    # returned in the response, so the client can adopt it
+                    # for a NEW session instead of silently inheriting the
+                    # previous plan's group. A taskGroupId that IS present
+                    # passes through untouched (and the plan text's own id,
+                    # when it declares one, still wins inside plan_runbook).
+                    _minted_group = ""
+                    if not str(body.get("taskGroupId") or "").strip():
+                        _minted_group = _derive_task_group_id(
+                            str(body.get("taskTitle") or ""))
+                        body["taskGroupId"] = _minted_group
                     if body.get("live"):
                         # plan_runbook is already module-imported; do NOT
                         # re-import it here - an inner import would make the
@@ -2406,7 +2512,10 @@ def make_handler(storage: StudioStorage, html_path: Path):
                             "ok": True, "job": jid,
                             "total": total,
                             "from": body.get("from") or 1,
-                            "to": body.get("to") or (total + 1)})
+                            "to": body.get("to") or (total + 1),
+                            **({"taskGroupId": _minted_group}
+                               if _minted_group else {}),
+                        })
                     res = plan_runbook(storage, body, body.get("text") or "", apply=True,
                                        from_step=body.get("from"), to_step=body.get("to"))
                     if not res.get("ok"):
@@ -2462,17 +2571,19 @@ def make_handler(storage: StudioStorage, html_path: Path):
                         return self._send_json(res, 200 if res.get("ok") else 404)
                     if action == "create":
                         # A session id may be omitted when the operator
-                        # starts from the UI: derive a stable, readable
-                        # taskGroupId from the title + date.
+                        # starts from the UI: derive a readable
+                        # taskGroupId. (2026.12.23-6) UNIQUE PER CALL: the
+                        # old slug(title)-YYYY-MM-DD collided the same
+                        # day, so two DIFFERENT projects reopened the
+                        # SAME session row and merged their rounds -
+                        # separate plans are separate projects. The title
+                        # may arrive as `title` or `taskTitle`.
+                        title = str(body.get("title")
+                                    or body.get("taskTitle") or "").strip()
                         if not sid:
-                            title = str(body.get("taskTitle") or "").strip()
-                            base = re.sub(r"[^a-z0-9]+", "-",
-                                          title.lower()).strip("-")[:40]
-                            base = base or "task"
-                            sid = (base + "-"
-                                   + datetime.date.today().isoformat())
+                            sid = _derive_task_group_id(title)
                         return self._send_json(storage.session_create(
-                            sid, str(body.get("taskTitle") or "")))
+                            sid, title or str(body.get("taskTitle") or "")))
                     if action == "round_start":
                         return self._send_json(storage.session_round_start(
                             sid, str(body.get("planText") or ""),
@@ -2535,15 +2646,70 @@ def make_handler(storage: StudioStorage, html_path: Path):
                         # the copy-back TEXT for the AI: the package plus
                         # the continuation, phased-delivery and completion
                         # contracts. Built server-side like every prompt.
-                        res = session_context_prompt(storage, sid, BUILD_ID)
+                        # (2026.12.23-9) full=true restores the COMPLETE
+                        # verbatim round report; the default is the DIGEST
+                        # (every step + state + detail, read data as
+                        # counts) - the operator's efficiency rule.
+                        res = session_context_prompt(
+                            storage, sid, BUILD_ID,
+                            full=bool(body.get("full")))
                         return self._send_json(res,
                                                200 if res.get("ok") else 404)
+                    if action == "auto_continue":
+                        # (2026.12.23-6) THE SYSTEM PROMPTS THE AI ITSELF.
+                        # The handoff prompt the context door builds is sent
+                        # straight to the configured provider - the relay
+                        # without the operator's copy-paste. RELAY ONLY:
+                        # the reply comes back as text for the operator to
+                        # review; it is NEVER applied as a plan here, and
+                        # no session state changes.
+                        if not sid:
+                            return self._send_json(
+                                {"ok": False, "error": "sessionId required"}, 400)
+                        res = session_context_prompt(storage, sid, BUILD_ID)
+                        if not res.get("ok"):
+                            return self._send_json(res, 404)
+                        settings = {}
+                        try:
+                            settings = storage.get_settings() or {}
+                        except Exception:
+                            settings = {}
+                        provider = str(settings.get("llmProvider")
+                                       or "").strip() or "ollama"
+                        endpoint = str(settings.get("llmEndpoint") or "").strip()
+                        if not settings.get("llmEnabled") or not endpoint:
+                            # the same precondition the UI's RUN AI button
+                            # checks, said as a human sentence
+                            return self._send_json({
+                                "ok": False, "sessionId": sid,
+                                "error": "no AI provider configured - add one "
+                                         "in Settings > AI Providers, or copy "
+                                         "the handoff prompt instead"})
+                        current = 0
+                        try:
+                            current = int(((storage.session_get(sid)
+                                            .get("session") or {})
+                                           .get("currentRound")) or 0)
+                        except Exception:
+                            current = 0
+                        try:
+                            got = storage.run_direct_llm(res.get("prompt") or "")
+                        except Exception as exc:
+                            return self._send_json({
+                                "ok": False, "sessionId": sid,
+                                "error": f"the AI provider call failed: {exc}"})
+                        return self._send_json({
+                            "ok": True, "sessionId": sid,
+                            "round": current + 1,
+                            "prompt": res.get("prompt") or "",
+                            "text": (got or {}).get("rawAiResponse") or "",
+                            "provider": provider})
                     return self._send_json(
                         {"ok": False,
                          "error": "unknown action - use list/get/create/"
                                   "round_start/round_finish/status/rename/"
                                   "summary/archive/unarchive/complete/reopen/"
-                                  "context/context_prompt"}, 400)
+                                  "context/context_prompt/auto_continue"}, 400)
 
                 if path == "/api/blockshapes/prompt":
                     cands = storage.blockshape_candidates(
@@ -2783,6 +2949,12 @@ def make_handler(storage: StudioStorage, html_path: Path):
                         payload["_openFolder"] = p.get("folder") or ""
                         if "textures" not in payload:
                             payload["textures"] = storage.list_textures()
+                        # (2026.12.23-6) target_size rides the batch prompt
+                        # too - same resolution as /api/prompt
+                        try:
+                            payload["_targetSize"] = storage.resolved_target_size(pid)
+                        except Exception:
+                            pass
                         try:
                             alock = storage.resolved_anim_lock(pid)
                         except Exception:
@@ -3067,6 +3239,14 @@ def make_handler(storage: StudioStorage, html_path: Path):
                             body["_vfxPolicy"] = storage.vfx_policy_for_folder(body["_openFolder"])
                             body["_sfxPolicy"] = storage.sfx_policy_for_folder(body["_openFolder"])
                             body["_shapeControls"] = storage.shape_controls_for_folder(body["_openFolder"])
+                        except Exception:
+                            pass
+                        # (2026.12.23-6) TARGET_SIZE REACHES THE PROMPT: the
+                        # resolved scope setting for THIS asset rides the
+                        # payload; prompts.py turns it into the operator
+                        # scale-target contract line.
+                        try:
+                            body["_targetSize"] = storage.resolved_target_size(pid)
                         except Exception:
                             pass
                         try:

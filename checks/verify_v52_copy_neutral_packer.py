@@ -368,14 +368,24 @@ check("the sequence segments + the selectable lint rows are styled",
       ".rack-combo-seg" in css and "user-select: text" in css, "")
 check("the dock FX group is one pill in the HTML",
       'id="vfx-fx-btn"' in idx
-      and idx.index('min-[1200px]:flex items-center gap-1 px-1.5 py-1 rounded-full')
+      # (2026.12.25-10) the FX pill's fold moved 1200 -> 1366 (the dock
+      # floor+fold contract): lesser readouts yield BEFORE the timeline.
+      and idx.index('min-[1366px]:flex items-center gap-1 px-1.5 py-1 rounded-full')
       < idx.index('id="vfx-fx-btn"'), "")
 
 section("I. the BUILD stamp - one answer everywhere")
 from studio.http_api import BUILD_ID  # noqa: E402
-check("the server stamp is 2026.12.21-5", BUILD_ID == "2026.12.21-5", BUILD_ID)
+# (2026.12.23-7) the stamp gate READS the current build instead of
+# pinning a literal: the pin went stale every time the stamp bumped and
+# failed a check that had not otherwise changed. The law is PARITY and
+# matching the newest CHANGELOG round.
+_m = re.search(r"^## (\d{4}\.\d{2}\.\d{2}-\d+) ",
+                (ROOT / "CHANGELOG.md").read_text(encoding="utf-8"), re.M)
+check(f"the server stamp is the newest CHANGELOG round ({BUILD_ID})",
+      bool(_m) and BUILD_ID == _m.group(1),
+      f"server {BUILD_ID} vs CHANGELOG {_m.group(1) if _m else '-'}")
 check("the UI stamp matches the server",
-      "window.DB_BUILD = '2026.12.21-5'" in idx, "")
+      f"window.DB_BUILD = '{BUILD_ID}'" in idx, "")
 
 print(f"\n{'=' * 64}\nverify_v52: {PASS} passed, {FAIL} failed\n{'=' * 64}")
 sys.exit(1 if FAIL else 0)

@@ -1,6 +1,7 @@
 /* =====================================================================
  * DesignBridge Studio - 17-wiring.js
  * N. UI wiring - tabs, buttons, keyboard, command palette.
+ *                                            (2026.12.23-6)
  *
  * Part of the ordered ui/js/*.js chain: these files share one global
  * scope, so anything defined in an earlier file is visible here.
@@ -638,6 +639,11 @@
     // 'M' does the same thing when the viewport has the focus and nothing
     // is being typed.
     document.getElementById('sb-dims').addEventListener('click', () => toggleDims());
+    // (2026.12.23-6) THE SCALE REFERENCE: the 2.1 m wireframe human +
+    // the 1 m / 2 m ground rings + the metre ladder - the visual answer
+    // to "a giant and a pistol look identical because the camera fits
+    // them both". Next to MEASURE in the DISPLAY panel, same wiring.
+    document.getElementById('sb-scaleref').addEventListener('click', () => toggleScaleRef());
     window.addEventListener('keydown', e => {
       if ((e.key || '').toLowerCase() !== 'm' || e.ctrlKey || e.metaKey || e.altKey) return;
       if (typing(e.target)) return;
@@ -743,6 +749,35 @@
   function assetSorter() {
     const key = state.settings.assetSort || 'name';
     return (ASSET_SORTS[key] || ASSET_SORTS.name)[1];
+  }
+
+  /* (2026.12.23-6) SORT MUST REACH THE FOLDERS. "...an alphabetical
+   * order, but if I then choose NEWEST sorting it is only applied to
+   * the models and not the folders" - the folder rows were hardcoded
+   * to localeCompare at every level while the assets honoured the sort
+   * menu. folderSorter() honours the SAME setting against each node's
+   * recursive aggregates (15-render.js derives them during the tree
+   * walk: latest = newest updatedAt||createdAt anywhere under it,
+   * earliest = oldest createdAt, revs = total revision count), so:
+   *   name     -> the folder's own name (the old behaviour, still the
+   *               default and the tiebreak of every other mode)
+   *   newest   -> latest change anywhere under the folder, newest first
+   *   created  -> the folder's earliest creation, oldest first
+   *   versions -> total revisions under it, most first
+   *   track    -> a folder has no one track, so it falls back to name
+   * A folder that contains nothing sorts as if its dates were '' - it
+   * cannot beat a folder with anything in it, which is the honest read. */
+  function folderSorter() {
+    const key = state.settings.assetSort || 'name';
+    const nm = (a, b) => (a.name || '').localeCompare(b.name || '');
+    const agg = (n, f) => String(((n && n.agg) || {})[f] || '');
+    switch (key) {
+      case 'newest':  return (a, b) => agg(b, 'latest').localeCompare(agg(a, 'latest')) || nm(a, b);
+      case 'created': return (a, b) => agg(a, 'earliest').localeCompare(agg(b, 'earliest')) || nm(a, b);
+      case 'versions': return (a, b) => (((b.agg || {}).revs || 0) - ((a.agg || {}).revs || 0)) || nm(a, b);
+      case 'track':   return nm;   // no one track to compare - name is the stable key
+      default:        return nm;   // 'name'
+    }
   }
 
   function folderPaths() {
@@ -1065,12 +1100,24 @@
     // ACTIVE provider has one (asked politely, answered masked).
     provKeyStatus();
     // (2026.12.16-1) the big-copies split settings.
+    // (2026.12.23-8) the ZIP option joins them: "should be a setting
+    // that allows us to default export those copy thing in a zip" -
+    // over the maximum, the split lands as ONE .zip instead of N .txt
+    // files (read strictly, like the kit reads it).
     const spOn = document.getElementById('set-split-on');
     const spUnit = document.getElementById('set-split-unit');
     const spMax = document.getElementById('set-split-max');
+    const spZip = document.getElementById('set-split-zip');
     if (spOn) spOn.checked = s.splitCopyOn !== false;
     if (spUnit) spUnit.value = s.splitCopyUnit === 'words' ? 'words' : 'chars';
     if (spMax) spMax.value = s.splitCopyMax || 20000;
+    if (spZip) spZip.checked = s.splitCopyZip === true;
+    // (2026.12.23-9) the compact layer rides the same card: report-shaped
+    // copies over the cap ship as digests (prompts are never compacted).
+    const cpOn = document.getElementById('set-ai-compact-on');
+    const cpMax = document.getElementById('set-ai-compact-max');
+    if (cpOn) cpOn.checked = s.aiCompactOn !== false;
+    if (cpMax) cpMax.value = s.aiCompactMax || 12000;
     updateEngineBadge();
   }
   /* The masked key status under the relay form: the vault answers
@@ -1107,6 +1154,7 @@
     // maximum is clamped the same way copyBigTextForAi clamps it, so a
     // typo can never make every copy split into confetti.
     const spMax = Math.max(500, parseInt(document.getElementById('set-split-max').value, 10) || 20000);
+    const cpMax = Math.max(2000, parseInt((document.getElementById('set-ai-compact-max') || {}).value, 10) || 12000);
     syncSettings({
       llmEnabled: document.getElementById('set-llm-enabled').checked,
       llmAutoCompile: document.getElementById('set-llm-autocompile').checked,
@@ -1118,6 +1166,12 @@
       splitCopyOn: document.getElementById('set-split-on').checked,
       splitCopyUnit: document.getElementById('set-split-unit').value,
       splitCopyMax: spMax,
+      // (2026.12.23-8) the zip default rides the same save.
+      splitCopyZip: !!(document.getElementById('set-split-zip') || {}).checked,
+      // (2026.12.23-9) the compact layer: digests for report-shaped
+      // copies over the cap - prompts are never compacted.
+      aiCompactOn: !!(document.getElementById('set-ai-compact-on') || {}).checked,
+      aiCompactMax: cpMax,
     }, true);
     closeSettings();
     toast('SETTINGS SAVED', API.LIVE ? 'Written to the local SQLite store' : 'Session only — no server connected', API.LIVE ? 'ok' : 'warn');
@@ -1211,6 +1265,15 @@
       { label: 'Texture library — groups, palettes, import your own PNG', kbd: '', icon: 'texture', run: openTexLib },
       { label: 'All prompts — copy any, or paste a reply to its door', kbd: 'P', icon: 'forum', run: () => openPromptPalette() },
       { label: 'THE MANUAL PACKER — many manuals, one prompt (one-way: moving items, styles, animations, nothing comes back)', kbd: '', icon: 'library_books', run: () => openManualPacker() },
+      // (2026.12.23-8) THE TWO NEW DOORS, in the palette where the
+      // operator lives: "i should be able to see all of the prompts ... a
+      // library of prompts, not to be copied just for me to check them",
+      // and "if there's a list of errors when running something there
+      // should be a button that is able to compile them and co-create a
+      // prompt and utilize the ai to fix it properly". Both guarded:
+      // an unloaded module tells the truth instead of throwing.
+      ...(typeof window.openPromptLibrary === 'function' ? [{ label: 'PROMPT LIBRARY — every prompt the studio can produce, read-only', kbd: '', icon: 'auto_stories', run: () => window.openPromptLibrary() }] : []),
+      ...(typeof window.openRoundFixAI === 'function' ? [{ label: 'FIX THE LAST ROUND WITH AI — the failed steps compiled into one fix prompt (copy or relay)', kbd: '', icon: 'healing', run: () => window.openRoundFixAI() }] : []),
       { label: 'Toggle 2D blueprints', kbd: '', icon: 'square_foot', run: toggleOrtho },
       { label: 'Reset the 3D view', kbd: 'F', icon: 'recenter', run: () => document.getElementById('cam-reset').click() },
       { label: 'Toggle the floor grid', kbd: 'G', icon: 'grid_on', run: () => document.getElementById('cam-floor').click() },

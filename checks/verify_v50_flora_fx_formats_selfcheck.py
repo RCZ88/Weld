@@ -349,8 +349,20 @@ check("ops_registry.json carries the live 49-op registry",
 check("the registry's export op lists the new formats",
       "ply" in reg["ops"]["export"]["fields"])
 stamp = json.loads((ROOT / "selfcheck/SYNC-STAMP.json").read_text(encoding="utf-8"))
+# (2026.12.23-6) the expected count is the BUILDER's own list, never a
+# literal - styles.py joined the closure this round (16 -> 17) and every
+# future closure change must not need this check re-patched.
+_bundler = (ROOT / "tools/build_selfcheck_bundle.py").read_text(encoding="utf-8")
+import re as _re
+_expected = (len(_re.findall(r'"[\w\-]+\.py"', _bundler.split("ROOT_COPIES")[1].split("]")[0]))
+             + len(_re.findall(r'"[\w\-]+\.py"', _bundler.split("STUDIO_COPIES")[1].split("]")[0]))
+             # (2026.12.23-7) the ops_registry.json the bundler also
+             # writes rides the stamp as a copied source - the literal
+             # 16-vs-17 pin failed this gate from the day it shipped.
+             + (1 if "ops_registry.json" in _bundler else 0))
 check("the stamp records every copied source",
-      len(stamp.get("sources", {})) == 16, str(len(stamp.get("sources", {}))))
+      len(stamp.get("sources", {})) == _expected,
+      f"{len(stamp.get('sources', {}))} (builder lists {_expected})")
 
 # the bundle exercised from a SCRATCH COPY (proves it is self-contained)
 SC = Path("/tmp/verify50_selfcheck")
@@ -453,11 +465,14 @@ py = subprocess.run([sys.executable, "-m", "py_compile"] +
 check("py_compile on every touched module", py.returncode == 0, py.stderr[:200])
 
 idx = (ROOT / "ui/index.html").read_text(encoding="utf-8")
-# (2026.12.21-3) the stamp parity check follows the current build
-check("BUILD stamped 2026.12.21-5 everywhere",
-      "window.DB_BUILD = '2026.12.21-5'" in idx
+# (2026.12.21-3) the stamp parity check follows the current build.
+# (2026.12.23-7) it READS it now instead of pinning a literal that
+# goes stale every round.
+from studio.http_api import BUILD_ID  # noqa: E402
+check(f"BUILD stamped {BUILD_ID} everywhere",
+      f"window.DB_BUILD = '{BUILD_ID}'" in idx
       and (ROOT / "studio/http_api.py").read_text(encoding="utf-8")
-      .count('BUILD_ID = "2026.12.21-5"') == 1)
+      .count(f'BUILD_ID = "{BUILD_ID}"') == 1)
 
 # ------------------------------------------------------- the verdict
 print(f"\n{'=' * 64}\nVERIFY V50: {PASS} passed, {FAIL} failed")

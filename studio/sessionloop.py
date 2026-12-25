@@ -70,15 +70,109 @@ def _first_object(text: str) -> str:
     return m.group(0) if m else "{}"
 
 
-def session_context_prompt(storage, session_id: str, build: str = "") -> dict:
+# (2026.12.23-9) THE REPORT DIGEST. The operator's word: "not all responses
+# from the system copied should be like 1000 lines." The session handoff
+# used to embed the COMPLETE latest report verbatim - read-heavy rounds
+# made the handoff enormous, and the AI re-read its own output every
+# round. The digest keeps every step's identity, state and detail (the
+# first lines), and compresses only the read DATA to counts; the complete
+# payload stays one op away: {"op":"report","round":N}.
+
+def _brief_value(v, cap=48):
+    if isinstance(v, list):
+        return f"{len(v)} row(s)"
+    if isinstance(v, dict):
+        return f"object with {len(v)} key(s)"
+    s = str(v)
+    return (s[:cap] + "…") if len(s) > cap else s
+
+
+def _data_digest(d):
+    """One read's data, as a count - never its whole payload."""
+    if isinstance(d, list):
+        return {"rows": len(d),
+                "omitted": "the full rows ride the report op"}
+    if isinstance(d, dict):
+        keep = {}
+        for k, v in list(d.items())[:10]:
+            if isinstance(v, list):
+                keep[k] = f"{len(v)} row(s)"
+            elif isinstance(v, dict):
+                keep[k] = f"{len(v)} key(s)"
+            else:
+                keep[k] = _brief_value(v)
+        return keep
+    return _brief_value(d)
+
+
+def _step_digest(st):
+    row = {}
+    for k in ("n", "op", "title", "ok", "state", "status", "assets",
+              "target", "elapsed"):
+        v = st.get(k)
+        if v not in (None, "", []):
+            row[k] = v
+    det = str(st.get("detail") or "").strip()
+    if det:
+        lines = [l for l in det.splitlines() if l.strip()][:2]
+        row["detail"] = ("\n".join(lines)[:300]
+                         + ("…" if len(det) > 300 else ""))
+    d = st.get("data")
+    if d is not None:
+        row["dataDigest"] = _data_digest(d)
+        row["dataOmitted"] = True
+    return row
+
+
+def digest_report(report: dict) -> dict:
+    """The compact twin of a strata.report.v2 payload: every step kept,
+    its read data compressed to counts, both pages[] and flat steps[]
+    shapes honoured. Scalars ride as-is."""
+    if not isinstance(report, dict):
+        return report
+    out = {}
+    for k, v in report.items():
+        if k in ("steps", "pages", "data"):
+            continue
+        if isinstance(v, (str, int, float, bool)) or v is None:
+            out[k] = v
+    steps = report.get("steps")
+    if isinstance(steps, list):
+        out["steps"] = [_step_digest(s) for s in steps if isinstance(s, dict)]
+    pages = report.get("pages")
+    if isinstance(pages, list):
+        pg = []
+        for p in pages:
+            if not isinstance(p, dict):
+                continue
+            np = {k: v for k, v in p.items()
+                  if k not in ("steps", "data")
+                  and isinstance(v, (str, int, float, bool))}
+            ps = p.get("steps")
+            if isinstance(ps, list):
+                np["steps"] = [_step_digest(s) for s in ps
+                               if isinstance(s, dict)]
+            pg.append(np)
+        out["pages"] = pg
+    out["digest"] = True
+    out["digestNote"] = ("read-op data is compressed to counts - the "
+                         "COMPLETE payload re-fetches with "
+                         '{"op":"report","round":N} or the same read op')
+    return out
+
+
+def session_context_prompt(storage, session_id: str, build: str = "",
+                           full: bool = False) -> dict:
     """The copy-back package for the AI, as text.
 
     Structure (in order):
       1. WHO / WHERE - session title, stable taskGroupId, round number,
          studio build. The taskGroupId is the thread's identity: the next
          plan MUST carry it (or omit it and inherit).
-      2. WHAT HAPPENED - one line per earlier round, then the COMPLETE
-         latest strata.report.v2 - the data, not a summary of it.
+      2. WHAT HAPPENED - one line per earlier round, then the latest
+         strata.report.v2: a DIGEST by default (every step, its state and
+         detail, read data as counts - the operator's efficiency rule),
+         or the complete verbatim payload when full=True;
       3. THE CONTINUATION CONTRACT - answer with one valid strata.plan.v2
          JSON; never re-do work the reports already show done; ask with
          read ops instead of asking the operator.
@@ -121,7 +215,10 @@ def session_context_prompt(storage, session_id: str, build: str = "") -> dict:
                    + (f", {c.get('failed', 0)} failed" if c.get("failed") else ""))
             L.append(f"  · {tag}")
         L.append("")
-    L.append(f"THE ROUND {n} REPORT (complete, verbatim)")
+    L.append(f"THE ROUND {n} REPORT "
+             + ("(complete, verbatim)" if full
+                else "(digest - every step, its state and detail; read data"
+                     " compressed to counts)"))
     if latest.get("report") and isinstance(latest.get("report"), dict) \
             and latest["report"]:
         if latest["report"].get("partial"):
@@ -130,8 +227,14 @@ def session_context_prompt(storage, session_id: str, build: str = "") -> dict:
             L.append(" their states and their details are real; re-fetch any")
             L.append(" read data with a query/inspect step)")
         L.append("```json")
-        L.append(json.dumps(latest["report"], indent=1))
+        L.append(json.dumps(latest["report"] if full
+                            else digest_report(latest["report"]), indent=1))
         L.append("```")
+        if not full:
+            L.append("(need a read's full rows? They are one op away:")
+            L.append(f' {{"op":"report","round":{n}}} re-fetches the complete')
+            L.append(" report, or re-run the same read op paged - do not ask")
+            L.append(" the operator to paste what a read op returns)")
     else:
         # (2026.12.21-5) BUG 3: this branch is only reachable when the
         # round truly recorded NOTHING (no report, no ledger rows, no

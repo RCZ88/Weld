@@ -1,7 +1,7 @@
 {
   "note": "the self-check bundle - byte-copied from the live tree by tools/build_selfcheck_bundle.py; never hand-edited; --check fails any round that ships a stale copy",
   "sources": {
-    "designbridge.py": "7a532ad9af1b8dfc73b710616b8ac9b8f663f0e3b19fe4cc3971327a9c86571e",
+    "designbridge.py": "1bb6284c40718ab2e6d4f9675a28e7ca589e05d5ab8b4331ece508472d20b404",
     "florabridge.py": "1331120bbdbcd18218d3dc389b93815a9a492cd8207f965b8dd9f2b39b8ea5a7",
     "ops_registry.json": "generated from studio/runbook.py at build time",
     "structurebridge.py": "b67134f879449a96a6f110d097464ad7a98fc78c2b13c28cf0052cf1334b477f",
@@ -11,9 +11,10 @@
     "studio/dsl.py": "8898da107671f563e49e41aa75992065bff80aa5b26cdc9b42c566a77f87b0b2",
     "studio/errors.py": "728aaa23fb284395411b8b6aa637e72c85ca3a57df7ec5a3874a40ea7e5cbe6b",
     "studio/fx2_eval.py": "7078f57dc1788cb9bcb45b764a12d4d333ca5b3f18a9050e9a056eb1dd8a8438",
-    "studio/selfcheck.py": "ea77faa2f56fc74ffdd68a3dd13f2b08c3423de28540ec8e16319838b3d1b2e6",
+    "studio/selfcheck.py": "fd31daf27a2541d1935f9d39fba88d20dccfe61115986871a73dc96939d7c474",
     "studio/sfxgen.py": "5c311f8a554c75235978c4780273c88c94fa2434a127a4b31c43479cd231a369",
     "studio/soundbank.py": "f46e7d539562f717c3bf67e05bdb858b4f90b155247e9fcd8969ea9298991dc7",
+    "studio/styles.py": "b8ba93bc8be3f77e5deb5ad939286181769c2d15bd7e6d9173b975b5208d5aa1",
     "studio/telemetry.py": "32b311686790b677bb99dba7536a3da5ed342f15204c8c99a9dca55e0ebc4507",
     "studio/vfx2.py": "81bfed4557979fead0b726712bfa41042a4e338bf409b35f240be8cb8633d361",
     "studio/vfxbank.py": "ec6f5c7421d8d397f87e07b92ef085b37e05b8dfc7d9e830a3509a7d78ad3079"

@@ -153,6 +153,7 @@
         const want = btn.dataset.packerWant === 'all';
         PACKER.manuals.filter(m => m.group === g).forEach(m =>
           want ? PACKER.picked.add(m.id) : PACKER.picked.delete(m.id));
+        packerRenderPresetRow();
         packerRenderList();
         packerRebuild();
       }));
@@ -200,6 +201,7 @@
       const cb = row.querySelector('[data-packer-check]');
       if (cb) cb.checked = onNow;
     }
+    packerRenderPresetRow();
     packerSave();
     packerRebuild();
   }
@@ -331,6 +333,7 @@
     if (ta) ta.value = typeof s.note === 'string' ? s.note : '';
     packerFillScopeControls();
     packerRenderList();
+    packerRenderPresetRow();
     packerSave();
     packerRebuild();
   }
@@ -389,10 +392,144 @@
     if (ta) ta.value = '';
     packerFillScopeControls();
     packerRenderList();
+    packerRenderPresetRow();
     packerSave();
     packerRebuild();
     toast('CLEARED — NEUTRAL',
       'No manuals ticked, every customization empty. The next copy is exactly what you tick.', 'ok');
+  }
+
+  /* ------------------------------------------------------------------
+   * (2026.12.23-7) THE COMPLETE PROMPT - the one-click everything row.
+   * The operator's words: "also make one prompt that gives a new AI all
+   * the context about all of the syntaxes of like the general model and
+   * like one where it's the most complete with all of the formats and
+   * shit for not just the model types and shit but also like the common
+   * actions too." -> one button ticks EVERY manual (every grammar +
+   * every common action, the new SEQUENCES manual included), the
+   * preview and the honest char/token count update through the same
+   * /api/manuals/build door, and the same COPY flow ships it.
+   *
+   * THE NEUTRAL-SELECTION LAW (2026.12.21-3) rides here too: ticking
+   * everything changes ONLY the manual ticks - the note, the referents
+   * and the folder scope stay exactly as the operator left them.
+   * CLEAR THE TICKS is the symmetric way out: it unticks every manual
+   * and touches nothing else either. The row is injected from here
+   * because index.html is not this round's file to touch; it sits at
+   * the top of the packer, above SAVED SELECTIONS.
+   * ------------------------------------------------------------------ */
+  function packerEverythingRow() {
+    let row = document.getElementById('manual-packer-everything');
+    if (row) return row;
+    const anchor = document.getElementById('manual-packer-presets');
+    const strip = anchor && anchor.parentElement;   // SAVED SELECTIONS strip
+    const host = strip && strip.parentElement;
+    if (!host) return null;
+    row = document.createElement('div');
+    row.id = 'manual-packer-everything';
+    row.className = 'flex items-center gap-2 flex-wrap p-2.5 rounded-xl bg-violet-400/[0.07] border border-violet-400/30';
+    row.innerHTML = `
+      <span class="material-symbols-outlined text-[15px] text-violet-300 shrink-0">all_inclusive</span>
+      <button id="manual-packer-everything-btn" class="px-3.5 py-1.5 rounded-full bg-violet-400/90 hover:bg-violet-300 font-mono text-[10px] font-bold text-black tactile-btn shrink-0">THE COMPLETE PROMPT</button>
+      <button id="manual-packer-clear-ticks" class="px-2.5 py-1 rounded-full bg-white/[0.06] hover:bg-white/[0.14] border border-white/10 font-mono text-[9.5px] font-semibold text-zinc-300 tactile-btn shrink-0" title="Untick every manual - the note, the referents and the folder scope are NOT touched (the CLEAR ALL button below empties those too)">CLEAR THE TICKS</button>
+      <span class="font-mono text-[8.5px] text-zinc-500 leading-snug flex-1 min-w-[160px]">every grammar + every action in ONE prompt; ticking changes only the manual ticks, never the customize blocks</span>`;
+    host.insertBefore(row, strip);
+    row.querySelector('#manual-packer-everything-btn')
+      .addEventListener('click', packerTickAll);
+    row.querySelector('#manual-packer-clear-ticks')
+      .addEventListener('click', packerClearTicks);
+    return row;
+  }
+
+  function packerRenderPresetRow() {
+    const btn = document.getElementById('manual-packer-everything-btn');
+    if (!btn) return;
+    const total = PACKER.manuals.length;
+    const allOn = total > 0 && PACKER.manuals.every(m => PACKER.picked.has(m.id));
+    // The button REFLECTS the live selection: when everything is
+    // ticked it says so; when anything is missing its label says what
+    // clicking it will do - tick every grammar + every action.
+    btn.textContent = allOn
+      ? `THE COMPLETE PROMPT — ALL ${total} SECTIONS TICKED`
+      : `THE COMPLETE PROMPT — TICK EVERY GRAMMAR + EVERY ACTION (${total} SECTIONS)`;
+    btn.className = `px-3.5 py-1.5 rounded-full font-mono text-[10px] font-bold text-black tactile-btn shrink-0 ${
+      allOn ? 'bg-emerald-400/90 hover:bg-emerald-300' : 'bg-violet-400/90 hover:bg-violet-300'}`;
+    btn.title = allOn
+      ? `Every manual is ticked - the combined prompt below is the complete one. COPY THE COMBINED PROMPT ships it.`
+      : `Tick every manual (${total} sections, the sequences one included) so one COPY carries the whole studio.`;
+    const clr = document.getElementById('manual-packer-clear-ticks');
+    if (clr) {
+      const none = !PACKER.picked.size;
+      clr.disabled = none;
+      clr.className = `px-2.5 py-1 rounded-full border font-mono text-[9.5px] font-semibold text-zinc-300 tactile-btn shrink-0 ${
+        none ? 'bg-white/[0.02] border-white/[0.06] text-zinc-600 opacity-50 cursor-not-allowed'
+            : 'bg-white/[0.06] hover:bg-white/[0.14] border-white/10'}`;
+    }
+  }
+
+  function packerTickAll() {
+    if (!PACKER.manuals.length) return;      // registry not loaded yet
+    const before = PACKER.picked.size;
+    // NEUTRAL LAW: only the ticks move. The note textarea, PACKER.refer
+    // and PACKER.folder are deliberately not read or written here.
+    PACKER.manuals.forEach(m => PACKER.picked.add(m.id));
+    packerRenderList();
+    packerRenderPresetRow();
+    packerSave();
+    packerRebuild();
+    if (PACKER.picked.size !== before) {
+      toast('EVERYTHING TICKED',
+        `${PACKER.picked.size} sections - every grammar and every action. Your note, referents and folder scope are untouched. COPY THE COMBINED PROMPT ships it.`, 'ok');
+    }
+  }
+
+  function packerClearTicks() {
+    if (!PACKER.picked.size) return;
+    PACKER.picked.clear();                    // ticks only - nothing else
+    packerRenderList();
+    packerRenderPresetRow();
+    packerSave();
+    packerRebuild();
+    toast('TICKS CLEARED',
+      'Every manual unticked - your note, referents and folder scope are untouched.', 'ok');
+  }
+
+  /* ------------------------------------------------------------------
+   * (2026.12.23-8) THE PROMPT LIBRARY DOOR - the one button on this
+   * PROMPTS page the operator asked for, verbatim: "i should be able
+   * to see all of the prompts. so like one button on the prompts page
+   * allow me to see like just a library of prompts. not to be copied
+   * just for me to check them." It rides right under the Manual
+   * Packer's own door (the packer COMBINES manuals to copy out; the
+   * library is the read-only catalogue of everything, copy-free), and
+   * it opens the modal ui/js/123-prompt-library.js owns. Injected
+   * from here because index.html is not this round's file to touch;
+   * idempotent, and it simply does not appear if the page's card is
+   * missing.
+   * ------------------------------------------------------------------ */
+  function promptLibraryDoor() {
+    const existing = document.getElementById('prompt-library-door');
+    if (existing) return existing;
+    const door = document.getElementById('open-manual-packer-btn');
+    const card = door && door.parentElement;   // the packer's violet card
+    if (!card) return null;
+    const btn = document.createElement('button');
+    btn.id = 'prompt-library-door';
+    btn.className = 'w-full flex items-center justify-center gap-1.5 py-2 rounded-full bg-white/[0.08] hover:bg-white/[0.16] border border-white/[0.12] font-mono text-[11px] font-bold text-zinc-100 tactile-btn';
+    btn.title = 'Open the read-only catalogue of every prompt the studio can produce - nothing is copied from it';
+    btn.innerHTML = `
+      <span class="material-symbols-outlined text-[13px]">menu_book</span>
+      <span>PROMPT LIBRARY — see every prompt (read-only)</span>`;
+    btn.addEventListener('click', () => {
+      if (typeof window.openPromptLibrary === 'function') {
+        window.openPromptLibrary();
+      } else {
+        toast('LIBRARY NOT LOADED',
+          'The prompt library script (123-prompt-library.js) is not in the load chain yet - it arrives with this round\'s wiring.', 'warn');
+      }
+    });
+    card.appendChild(btn);
+    return btn;
   }
 
   /* ------------------------------------------------------------------
@@ -433,6 +570,8 @@
       // later round must not sit invisibly ticked).
       const live = new Set(PACKER.manuals.map(m => m.id));
       [...PACKER.picked].forEach(id => { if (!live.has(id)) PACKER.picked.delete(id); });
+      packerEverythingRow();
+      packerRenderPresetRow();
       packerRenderList();
       packerFillScopeControls();
       packerBuildNow();
@@ -540,6 +679,18 @@
     });
 
     packerLoadSaved();
+
+    // (2026.12.23-7) the one-click EVERYTHING row rides at the top of
+    // the modal, above SAVED SELECTIONS; its state is repainted on
+    // every tick change (packerToggle, the group buttons, snapshots,
+    // CLEAR ALL, and its own two buttons).
+    packerEverythingRow();
+    packerRenderPresetRow();
+
+    // (2026.12.23-8) the PROMPT LIBRARY door rides on the PROMPTS page
+    // itself, under the packer's OPEN button - one button, every
+    // prompt, read-only.
+    promptLibraryDoor();
   })();
 
   /* Exposed for the doors: the PROMPTS tab card, the shelf row and the

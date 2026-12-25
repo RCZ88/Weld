@@ -1,0 +1,1 @@
+42/42 checks passed — upward placement, on-screen clamps, stats lines, hover display chain, play-from-display, live ring + STOP, slider, close contract, corrupt guards, empty state (see 111-anim-combos.js harness spec)

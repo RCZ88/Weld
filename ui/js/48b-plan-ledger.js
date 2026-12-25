@@ -1,6 +1,6 @@
 /* =====================================================================
  * DesignBridge Studio - 48b-plan-ledger.js
- * THE RUNNER'S LEFT LEDGER + THE LIVE RUN. (2026.12.21-5)
+ * THE RUNNER'S LEFT LEDGER + THE LIVE RUN. (2026.12.23-6)
  *
  * THE BUG this file exists to kill: "automation sidebar renders nothing.
  * The left panel of the automation popup is empty across every round,
@@ -109,14 +109,14 @@
         return `${hits}/${d.length} found`;
       }
       if (r.op === 'errors' && d && typeof d === 'object' && !Array.isArray(d)) {
-        const errs = (d.total !== undefined) ? d.total : (d.assets || []).length;
-        return `${errs} error(s), ${(d.assets || []).length} asset(s)`
-          + ((d.folders || []).length ? `, ${(d.folders || []).length} folder(s)` : '');
+        const errs = (d.total !== undefined) ? d.total : planArr(d.assets).length;
+        return `${errs} error(s), ${planArr(d.assets).length} asset(s)`
+          + (planArr(d.folders).length ? `, ${planArr(d.folders).length} folder(s)` : '');
       }
       if (r.op === 'context' && d.library) {
         return `${d.library.matchingTotal ?? 0} matching asset(s)`
-          + `, ${(d.library.textures || []).length} texture(s)`
-          + `, ${(d.library.folders || []).length} folder(s)`;
+          + `, ${planArr(d.library.textures).length} texture(s)`
+          + `, ${planArr(d.library.folders).length} folder(s)`;
       }
       if (Array.isArray(d)) {
         const total = d.length;
@@ -240,7 +240,7 @@
    *  steps nested under it. */
   function planLedgerStageHtml(p, i, rows, opts = {}) {
     const active = planState && planState.cursor === i && !planState._sessionViewOnly;
-    const pageRows = rows.slice(p.from - 1, p.to - 1);
+    const pageRows = planArr(rows).slice(p.from - 1, p.to - 1);
     const nested = [];
     pageRows.forEach((r, k) => {
       if (k === 0 && r.op === 'stage') return;            // the divider is this row
@@ -280,7 +280,9 @@
     const icon = a.op === 'prompt' ? 'auto_awesome' : a.op === 'role' ? 'badge'
       : a.op === 'restyle' ? 'palette' : a.op === 'fixbatch' ? 'build'
       : isRelay ? 'forward_to_inbox' : 'front_hand';
-    const answered = ((planState && planState.answers) || []).find(x => x.page === i);
+    // (2026.12.23-6, FIX 1) Array.isArray, not || []: the answers can
+    // arrive as {} after an over-budget trim, and {}.find crashes.
+    const answered = planArr(planState && planState.answers).find(x => x.page === i);
     const q = String(a.message || a.detail || '').trim();
     const active = planState && planState.cursor === i && !planState._sessionViewOnly;
     return `
@@ -301,7 +303,9 @@
    *  steps ran, steps failed, wall time. */
   function planLedgerHeadHtml() {
     const ps = planState || {};
-    const rows = ps.results || [];
+    // (2026.12.23-6, FIX 1) planArr: results can be a trimmed {} - never
+    // trust `|| []` on server-shaped data.
+    const rows = planArr(ps.results);
     const ran = rows.filter(r => r && r.ok !== null && r.ok !== undefined).length;
     const bad = rows.filter(r => r && r.ok === false).length;
     const sess = !!ps.sessionId;
@@ -326,7 +330,7 @@
         <div class="flex items-center gap-1.5 min-w-0">
           <span class="material-symbols-outlined text-[12px] ${sess ? 'text-emerald-300' : 'text-zinc-300'}">${sess ? 'all_inclusive' : 'route'}</span>
           <span class="font-mono text-[9px] font-bold text-white uppercase tracking-wide shrink-0">${sess ? 'ROUND ' + (ps.roundNumber || 1) : 'PLAN'}</span>
-          <span class="font-mono text-[8px] text-zinc-500 shrink-0">${(ps.pages || []).length} page(s)</span>
+          <span class="font-mono text-[8px] text-zinc-500 shrink-0">${planArr(ps.pages).length} page(s)</span>
           <div class="flex-1"></div>
           <span class="font-mono text-[8.5px] ${ran ? 'text-emerald-300' : 'text-zinc-500'} shrink-0">${ran} ran</span>
           ${bad ? `<span class="font-mono text-[8.5px] text-red-300 shrink-0">${bad} failed</span>` : ''}
@@ -397,6 +401,15 @@
       : steps.filter(s => s && s.state === 'failed').length;
     const wall = (typeof r.wallMs === 'number') ? 'wall ' + planLedgerFmtMs(r.wallMs) : '';
     const tone = r.status === 'failed' ? 'text-red-300' : r.status === 'complete' ? 'text-emerald-300' : 'text-amber-300';
+    /* (2026.12.23-7) THE ONE HOOK this hardened file carries for the
+     * WHAT CHANGED round (T6): "make sure that the new changes is shown
+     * from the automation" - every round header in the rail grows one
+     * guarded CHANGES chip, painted by 51-automate-panel.js's exported
+     * window.wcRailChangesChip (additive; absent 51, absent button -
+     * this renderer changes nothing else). */
+    const wcChip = (typeof window !== 'undefined'
+      && typeof window.wcRailChangesChip === 'function')
+      ? window.wcRailChangesChip(r) : '';
     return `
       <div class="px-2.5 py-1.5 rounded-xl bg-black/30 border border-white/[0.07] flex items-center gap-1.5 min-w-0">
         <span class="material-symbols-outlined text-[12px] ${tone} shrink-0">${r.status === 'failed' ? 'error' : r.status === 'complete' ? 'check_circle' : 'pending'}</span>
@@ -405,6 +418,7 @@
         ${bad ? `<span class="font-mono text-[8px] text-red-300 shrink-0">${bad} failed</span>` : ''}
         ${wall ? `<span class="font-mono text-[8px] text-zinc-600 shrink-0">${escapeHtml(wall)}</span>` : ''}
         ${planLedgerRecoveredChipHtml(info)}
+        ${wcChip}
         <div class="flex-1"></div>
         ${opts.collapse ? `<button class="material-symbols-outlined text-[13px] text-zinc-500 hover:text-white tactile-btn shrink-0" data-pl-round-close="${r.number}" title="collapse this round back to one line">expand_less</button>` : ''}
       </div>`;
@@ -454,7 +468,11 @@
   }
 
   function planLedgerReportAskHtml(r, n, answers, ctx) {
-    const ans = (answers || []).find(a => a && a.question
+    // (2026.12.23-6, FIX 1) THE REPORTED CRASH lived here: a server round
+    // row can carry answers as {} (over-budget trim) and `(answers || [])`
+    // does not guard a truthy non-array - {}.find threw "TypeError:
+    // (intermediate value).find is not a function". planArr is the guard.
+    const ans = planArr(answers).find(a => a && a.question
       && (a.question === r.title || a.question === (r.detail || '').slice(0, 60)
         || (r.title || '').startsWith(a.question)));
     const q = String(r.message || r.detail || '').trim();
@@ -499,7 +517,9 @@
       const c = r.counts || {};
       bodyHtml = `<div class="px-2 py-1.5 font-mono text-[8.5px] text-zinc-500 leading-snug">the report of this round is missing and could not be recovered - the session remembers ${(c.done || 0)} step(s) ran${c.failed ? ', ' + c.failed + ' failed' : ''}, but not their rows.</div>`;
     } else {
-      bodyHtml = planLedgerReportStepsHtml(info.report, r.answers || [],
+      // (2026.12.23-6, FIX 1) same guard on the call site: r.answers can be
+      // a trimmed {} - pass a REAL array into the painter.
+      bodyHtml = planLedgerReportStepsHtml(info.report, planArr(r.answers),
         { key: 'r' + r.number + ':' });
     }
     return `
@@ -577,10 +597,12 @@
     if (planState._sessionViewOnly) {
       html = planLedgerSessionHtml();
     } else {
+      // (2026.12.23-6, FIX 1) planArr on both the pages and the results:
+      // a trimmed {} in either used to kill the whole rail render.
       html = planLedgerHeadHtml()
-        + (planState.pages || []).map((p, i) =>
+        + planArr(planState.pages).map((p, i) =>
             (p.kind === 'ask') ? planLedgerAskHtml(p, i)
-                               : planLedgerStageHtml(p, i, planState.results || [])).join('')
+                               : planLedgerStageHtml(p, i, planArr(planState.results))).join('')
         + planLedgerOldRoundsHtml(planState.roundNumber || 0);
     }
     rail.innerHTML = html;
@@ -608,8 +630,14 @@
     const btn = document.getElementById('plan-ledger-copy');
     if (btn) btn.addEventListener('click', async () => {
       try {
-        await copyTextRobust(json);
-        toast('DATA COPIED', 'The full answer of that step, for your AI.', 'ok');
+        // (2026.12.23-9) the big-copy door, compactible - read data over
+        // the cap ships as a digest with the re-fetch instruction.
+        const res = await copyBigTextForAi('ledger-data', json, {
+          what: 'the step data',
+          note: 'Paste it to your AI - over the cap it ships as a digest.',
+          compactible: true,
+        });
+        if (!res.split) toast('DATA COPIED', 'The full answer of that step, for your AI.', 'ok');
       } catch (err) { toast('COPY FAILED', err.message, 'err'); }
     });
   }
@@ -620,7 +648,7 @@
         if (ev && ev.stopPropagation) ev.stopPropagation();
         if (!planState || planState._sessionViewOnly) return;
         const i = Number(b.dataset.planPage);
-        if ((planState.pages || [])[i]) {
+        if (planArr(planState.pages)[i]) {
           planState.cursor = i; planSave(); renderPlanRunner();
         }
       });
@@ -634,7 +662,7 @@
         const jump = b.dataset.plJump;
         if (jump !== undefined && jump !== '' && planState && !planState._sessionViewOnly) {
           const i = Number(jump);
-          if ((planState.pages || [])[i]) planState.cursor = i;
+          if (planArr(planState.pages)[i]) planState.cursor = i;
           planSave();
           renderPlanRunner();
         } else {
@@ -659,8 +687,15 @@
         const r = planLedgerRowReg.get(String(b.dataset.plCopydata));
         if (!r) return;
         try {
-          await copyTextRobust(JSON.stringify({ op: r.op, detail: r.detail, data: r.data }, null, 2));
-          toast('DATA COPIED', 'The full answer of that step, for your AI.', 'ok');
+          // (2026.12.23-9) compactible: a big read page ships as a digest
+          // with the re-fetch instruction, not as a 1000-line paste.
+          const res = await copyBigTextForAi('ledger-data',
+            JSON.stringify({ op: r.op, detail: r.detail, data: r.data }, null, 2), {
+              what: `the ${r.op} read data`,
+              note: 'Paste it to your AI - over the cap it ships as a digest.',
+              compactible: true,
+            });
+          if (!res.split) toast('DATA COPIED', 'The full answer of that step, for your AI.', 'ok');
         } catch (err) { toast('COPY FAILED', err.message, 'err'); }
       });
     });
@@ -743,6 +778,18 @@
     const d = r.data;
     if (!r.ok || !d || d.ok === false) return { mode: 'fallback' };
     if (typeof d.job === 'string' && d.job) {
+      // (2026.12.23-6, FIX 6) the server MINTS a taskGroupId for a plan
+      // that carried none - adopt it NOW (not only at absorb) so every
+      // later page of this run, sync retries included, carries the same
+      // group and the automation history stays one thread per plan.
+      try {
+        if (d.taskGroupId && planState && !planState.taskGroupId) {
+          planState.taskGroupId = String(d.taskGroupId);
+          // (integration) RUN BOOKKEEPING ONLY, same as absorbPlanResult:
+          // flagged so a reopen never treats it as a session claim.
+          planState._taskGroupAdopted = true;
+        }
+      } catch { /* bookkeeping - never break the run for it */ }
       return { mode: 'live', job: d.job, total: d.total, from: d.from, to: d.to };
     }
     if (Array.isArray(d.steps)) return { mode: 'legacy', payload: d };
@@ -777,18 +824,33 @@
   /** Poll until the job is done. Returns { result } on success, or
    *  { lost:true, error? } when the live status went away - in which
    *  case the caller NEVER re-runs the range blind (the server may
-   *  still be working); it says so and offers the retry door. */
+   *  still be working); it says so and offers the retry door.
+   *  (2026.12.23-6, FIX 10) THE GENERATION TOKEN: opts.gen is the runGen
+   *  stamped on planState when THIS apply started. The poll ABORTS -
+   *  cleanup, no merge - the moment planState is gone or its token
+   *  changed, so rows from an old run can never merge into a newly
+   *  opened plan or be persisted by planSave. */
   async function planLivePoll(job, opts = {}) {
     const interval = opts.intervalMs || 800;
     const cap = Math.max(30, opts.maxPolls || 900);      // ~12 min ceiling
     const startedAt = opts.startedAt || Date.now();
+    const gen = opts.gen;
     let pageIdx = opts.page;
-    if (pageIdx === undefined && planState && planState.pages) {
+    if (pageIdx === undefined && planState && Array.isArray(planState.pages)) {
       pageIdx = planState.pages.findIndex(p => opts.from >= p.from && opts.to <= p.to);
     }
+    const genStale = () => (!planState
+      || (gen !== undefined && planState.runGen !== gen));
     for (let i = 0; i < cap; i++) {
       await planLedgerSleep(interval);
       const r = await planLiveFetch('/api/runbook/live', { job });
+      // (2026.12.23-6, FIX 10) the plan this poll serves was replaced or
+      // re-run: drop everything, answer { aborted }, never merge.
+      if (genStale()) {
+        planLedgerLive = null;
+        try { busyProgress(0, 0); } catch {}
+        return { aborted: true };
+      }
       if (r.netError) {
         if (i < 2) continue;              // one dropped poll is noise
         planLedgerLive = null;
@@ -817,38 +879,65 @@
     return { lost: true };
   }
 
+  /* (2026.12.23-6, FIX 10) the module counter behind planState.runGen -
+   * one increment per apply, so a stale poll can tell it lost its plan. */
+  let PLAN_RUN_GEN = 0;
+
   /** The one door 48's run functions go through: live when the server
-   *  speaks §1, the exact synchronous path when it does not. */
+   *  speaks §1, the exact synchronous path when it does not.
+   *  (2026.12.23-6, FIX 2) planRunRange is also a LOCKED door: it claims
+   *  planRunning (48) for the whole live run - the veil refuses clicks -
+   *  and early-returns any second entry while one is in flight.
+   *  opts.noClaim marks callers that already hold the lock (the until-ask
+   *  walk). The veil and the flag clear in the finally below, which every
+   * lost / error / finished path falls through. */
   async function planRunRange(from, to, page, opts = {}) {
-    const startedAt = Date.now();
-    const live = await planLiveApply(from, to);
-    if (live.mode === 'live') {
-      const fin = await planLivePoll(live.job, { from, to, startedAt });
-      if (fin.result) {
-        absorbPlanResult(fin.result, { range: [from, to], advanceTo: opts.advanceTo });
+    let claimed = false;
+    if (!opts.noClaim) {
+      if (planRunning) {
+        planRunRefuseToast();
         return;
       }
-      if (fin.error) {
-        showPlanError(page, fin.error
-          + ' — the live run refused the plan; RETRY runs the page synchronously.');
+      planRunning = true; claimed = true; planRunVeilSync();
+    }
+    try {
+      const startedAt = Date.now();
+      const gen = ++PLAN_RUN_GEN;
+      if (planState) planState.runGen = gen;      // FIX 10: stamp the run
+      const live = await planLiveApply(from, to);
+      if (live.mode === 'live') {
+        const fin = await planLivePoll(live.job, { from, to, startedAt, gen });
+        if (fin.aborted) return;                 // a newer run took the plan
+        if (fin.result) {
+          absorbPlanResult(fin.result, { range: [from, to], advanceTo: opts.advanceTo });
+          return;
+        }
+        if (fin.error) {
+          showPlanError(page, fin.error
+            + ' — the live run refused the plan; RETRY runs the page synchronously.');
+          return;
+        }
+        // lost: the server may still be working - never re-run blind. The
+        // rows that landed are on the left; the retry door is on the page.
+        toast('LIVE STATUS LOST',
+          'The live status of this run stopped answering - the finished rows are on the left. '
+          + 'If the page did not land, RETRY runs it synchronously.', 'warn');
+        showPlanError(page, 'the live status of this run was lost (the poll stopped answering) - '
+          + 'the steps may still have run on the server');
         return;
       }
-      // lost: the server may still be working - never re-run blind. The
-      // rows that landed are on the left; the retry door is on the page.
-      toast('LIVE STATUS LOST',
-        'The live status of this run stopped answering - the finished rows are on the left. '
-        + 'If the page did not land, RETRY runs it synchronously.', 'warn');
-      showPlanError(page, 'the live status of this run was lost (the poll stopped answering) - '
-        + 'the steps may still have run on the server');
-      return;
+      if (live.mode === 'legacy') {
+        // a pre-§1 server ignored live:true and already RAN the range:
+        // absorb the answer it gave, never ask twice.
+        absorbPlanResult(live.payload, { range: [from, to], advanceTo: opts.advanceTo });
+        return;
+      }
+      // (2026.12.23-6, FIX 2) this entry already holds the lock - the sync
+      // fallback must not try to claim it (it would refuse itself).
+      await planRunSyncApply(from, to, page, Object.assign({}, opts, { noClaim: true }));
+    } finally {
+      if (claimed) { planRunning = false; planRunVeilSync(); }
     }
-    if (live.mode === 'legacy') {
-      // a pre-§1 server ignored live:true and already RAN the range:
-      // absorb the answer it gave, never ask twice.
-      absorbPlanResult(live.payload, { range: [from, to], advanceTo: opts.advanceTo });
-      return;
-    }
-    await planRunSyncApply(from, to, page, opts);
   }
 
   window.planLedgerRender = planLedgerRender;

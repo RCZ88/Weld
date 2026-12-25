@@ -167,8 +167,14 @@
     veil.querySelector('#sc-close-btn').addEventListener('click', closeSelfCheck);
     veil.querySelector('#sc-copy-btn').addEventListener('click', async () => {
       const txt = rep.reportText || JSON.stringify(rep, null, 2);
-      await copyTextRobust(txt);
-      toast('COPIED', 'The self-check report is on the clipboard - paste it to your AI.', 'ok');
+      // (2026.12.23-9) the big-copy door, compactible - a long self-check
+      // report over the cap ships as a digest, never a wall of text.
+      const res = await copyBigTextForAi('selfcheck-report', txt, {
+        what: 'the self-check report',
+        note: 'Paste it to your AI - over the cap it ships as a digest.',
+        compactible: true,
+      });
+      if (!res.split) toast('COPIED', 'The self-check report is on the clipboard - paste it to your AI.', 'ok');
     });
     veil.querySelector('#sc-rerun-btn').addEventListener('click', async () => {
       closeSelfCheck();

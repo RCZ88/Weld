@@ -1,0 +1,60 @@
+
+=== A. the compiled contract: doc.anims holds Anim OBJECTS ===
+[PASS] the draft compiles clean (model, PASS)
+[PASS] doc.anims is a dict of 2 clips
+[PASS] the clip count and event count were ALWAYS right (compile_bridge)
+[PASS] an anim is an Anim OBJECT, never a list (the root cause, on record)
+[PASS] the Anim carries the real attributes: keys/events/loop/dur
+
+=== B. THE HONEST CLIP LINES - run_selfcheck on the raw draft ===
+[PASS] the draft self-check answers the v1 format
+      measures.clips: ['walk (6 key(s), 0.85s, 1 event(s), bones: arm_l, arm_r)', 'idle (2 key(s), 0.80s, loop, bones: arm_l)']
+[PASS] both clips ride the measures
+[PASS] walk carries the TRUE key count (6, not 0)
+[PASS] walk's seconds are the max KEY time (0.85s), not the declared dur
+[PASS] walk names both animated bones
+[PASS] walk carries its 1 event (the hit at t=0.35)
+[PASS] walk does not claim to loop (loop=false)
+[PASS] idle carries the TRUE key count (2, not 0)
+[PASS] idle's seconds are its max key time (0.80s: keys at t=0 and t=0.8)
+[PASS] idle shows ', loop' (loop=true clips mark themselves)
+[PASS] idle omits the event count (only shown when > 0)
+[PASS] idle names its bone
+[PASS] NO clip line of a keyed model reads '0 key(s)' (the operator's lie)
+[PASS] the per-clip key counts match the compiled Anim exactly
+[PASS] the report text renders for the relay (SELF-CHECK + the lint row)
+
+=== C. THE OPERATOR'S EXACT CASE - a STORED model, seeded workspace ===
+      stored stalker_mob clips: ['lunge (9 key(s), 0.50s, loop, bones: left_arm, right_arm, torso)']
+[PASS] the stored rig's lunge reads its true 9 keys
+[PASS] lunge's seconds are the max key time (0.50s)
+[PASS] lunge marks the loop and names all three bones
+[PASS] no stored clip reads '0 key(s)'
+
+=== D. _lint_rig NOW FEEDS THE REAL KEYS - the R6 proof ===
+[PASS] the out-of-order draft compiles (the doc preserves key order)
+      _lint_rig fed: [{'bone': 'arm_l', 't': 0.8}, {'bone': 'arm_l', 't': 0.2}]
+[PASS] _lint_rig passes >0 keys to lint_boxmodel (2 keys, not an empty clip)
+[PASS] the fed keys are the compiled truth (bone + t, in document order)
+[PASS] the clip payload has the shape the lint consumes ({"keys": [...]})
+[PASS] the direct _lint_rig call flags R6 (t values must be non-decreasing)
+      boxmodel-lint issues: [('R6', 'warn'), ('R10', 'info')]
+[PASS] the selfcheck's boxmodel-lint row carries R6 on the out-of-order clip
+[PASS] a clip in order raises no R6 (the rule reads data, not noise)
+
+=== E. the keyless clip: 0 keys is the truth, the dur is the seconds ===
+      keyless clip lines: ['hold (0 key(s), 2.00s, loop)']
+[PASS] a dur=2 loop clip with no keys reads its DECLARED length (2.00s, not 0.00s)
+[PASS] the lint's R7 (a clip with no keys is a no-op) now fires on it
+
+=== F. regression gates - the list-style read cannot come back quietly ===
+[PASS] gate: a compiled clip is an Anim object, and isinstance(..., list) is False
+[PASS] gate: the OLD idiom on this very object yields 0 keys (the lie, reproduced)
+[PASS] gate: 'isinstance(keys, list)' is gone from selfcheck.py (the exact bug)
+[PASS] gate: both readers now source keys from the Anim (getattr(anim, "keys", ...))
+[PASS] gate: the lint clip payload is the shape the lint consumes
+[PASS] gate: the model sfx-cues line and the kind == 'sfx' branch are untouched
+[PASS] the sfx branch still reads its bank (unchanged output)
+
+verify_v54: 40 passed, 0 failed
+HONEST CLIP READ VERIFIED

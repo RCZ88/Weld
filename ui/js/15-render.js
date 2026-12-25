@@ -1,6 +1,7 @@
 /* =====================================================================
  * DesignBridge Studio - 15-render.js
  * I. Main render - the asset tree, revision rail, right slab.
+ *                                            (2026.12.23-6)
  *
  * Part of the ordered ui/js/*.js chain: these files share one global
  * scope, so anything defined in an earlier file is visible here.
@@ -69,6 +70,76 @@
     return t != null && t > Date.now();
   }
 
+  /* =====================================================================
+   * (2026.12.23-6) THE FOCUS BREADCRUMB BAR
+   * Focused folders need a "which path am I at" display: a bar above the
+   * library list (built once, lazily - same pattern as 93-library-nav's
+   * inline search row), hidden unless a focus is active. ROOT > every
+   * ancestor > the focused folder; every ANCESTOR segment focuses that
+   * folder when clicked, the last segment marks where you are, and the
+   * ✕ SHOW ALL chip (and Esc) clears the focus. Every segment goes
+   * through escapeHtml - folder names are user text.
+   * ===================================================================== */
+  function ensureLibFocusBar() {
+    if (document.getElementById('lib-focus-bar')) return;
+    const bar = document.createElement('div');
+    bar.id = 'lib-focus-bar';
+    bar.className = 'hidden items-center gap-0.5 px-1.5 py-1 rounded-xl bg-sky-400/[0.06] border border-sky-400/25 lib-focus-bar';
+    // Above the inline search bar when it exists, otherwise above the
+    // selection bar - the bar belongs to the tree it navigates.
+    const anchor = document.getElementById('lib-search-row') || document.getElementById('select-bar');
+    if (anchor && anchor.parentElement) anchor.parentElement.insertBefore(bar, anchor);
+  }
+
+  function renderFolderBreadcrumb(focusPath) {
+    ensureLibFocusBar();
+    const bar = document.getElementById('lib-focus-bar');
+    if (!bar) return;
+    const segs = String(focusPath || '').split('/').map(x => x.trim()).filter(Boolean);
+    if (!segs.length) {
+      bar.classList.add('hidden');
+      bar.classList.remove('flex');
+      return;
+    }
+    bar.classList.remove('hidden');
+    bar.classList.add('flex');
+    const seg = (label, path, cur) => `
+      <button type="button" class="lib-crumb tactile-btn ${cur ? 'lib-crumb-cur' : ''}"
+              data-fcrumb="${escapeHtml(path)}"
+              title="${cur ? 'You are here — double-click a folder to focus it, or click any earlier segment to jump there'
+                           : 'Focus this folder — the tree shows only what is inside it'}">${escapeHtml(label)}</button>`;
+    bar.innerHTML =
+      `<span class="material-symbols-outlined text-[13px] text-sky-300 shrink-0">account_tree</span>`
+      + seg('ROOT', '', false)
+      + segs.map((s, i) =>
+          `<span class="lib-crumb-sep material-symbols-outlined text-[13px] text-zinc-600 shrink-0">chevron_right</span>`
+          + seg(s, segs.slice(0, i + 1).join('/'), i === segs.length - 1)).join('')
+      + `<span class="flex-1 min-w-1"></span>`
+      + `<button type="button" id="lib-crumb-clear" class="lib-crumb-clear tactile-btn" title="Show the whole library again (Esc)">✕ SHOW ALL</button>`;
+    bar.querySelectorAll('[data-fcrumb]').forEach(b =>
+      b.addEventListener('click', () => {
+        state.folderFocus = b.dataset.fcrumb || '';
+        renderAll();
+      }));
+    const clear = bar.querySelector('#lib-crumb-clear');
+    if (clear) clear.addEventListener('click', () => {
+      state.folderFocus = '';
+      renderAll();
+    });
+  }
+
+  /* Esc leaves the focus (the context menu's own Esc owns the first 250ms
+   * and its own visibility; typing owns Esc wherever an input has it). */
+  window.addEventListener('keydown', ev => {
+    if ((ev.key || '') !== 'Escape') return;
+    if (!state.folderFocus) return;
+    if (typeof typing === 'function' && typing(ev.target)) return;
+    const ctx = document.getElementById('ctx-menu');
+    if (ctx && !ctx.classList.contains('hidden')) return;   // the menu eats this one
+    state.folderFocus = '';
+    renderAll();
+  });
+
   function renderAll() {
     const p = getActiveProject();
     const c = getActiveCommit();
@@ -84,6 +155,7 @@
       document.getElementById('commit-rail-slot').innerHTML = '';
       document.getElementById('branch-pills-slot').innerHTML = '';
       document.getElementById('dsl-well').innerHTML = '';
+      renderFolderBreadcrumb(String(state.folderFocus || ''));
       return;
     }
 
@@ -202,6 +274,54 @@
     const countUnder = node => node.items.length
       + [...node.kids.values()].reduce((a, k) => a + countUnder(k), 0);
 
+    /* (2026.12.23-6) SORT MUST REACH THE FOLDERS + THE FOCUS MODE both
+     * need per-node RECURSIVE AGGREGATES, derived here once per render:
+     *   latest   = the newest updatedAt||createdAt of anything under it
+     *   earliest = the oldest createdAt of anything under it
+     *   revs     = the total revision count under it
+     * folderSorter() (17-wiring.js) reads node.agg for the sort menu's
+     * NEWEST/OLDEST/VERSIONS modes; the folder counts on the rows keep
+     * using countUnder, which stays the honest "how much is in here". */
+    const folderAggOf = node => {
+      let latest = '', earliest = '', revs = 0;
+      node.items.forEach(it => {
+        const u = String(it.updatedAt || it.createdAt || '');
+        const c = String(it.createdAt || '');
+        if (u > latest) latest = u;
+        if (c && (!earliest || c < earliest)) earliest = c;
+        revs += commitCountOf(it);
+      });
+      [...node.kids.values()].forEach(kid => {
+        const a = (kid.agg = folderAggOf(kid));
+        if (a.latest > latest) latest = a.latest;
+        if (a.earliest && (!earliest || a.earliest < earliest)) earliest = a.earliest;
+        revs += a.revs;
+      });
+      return { latest, earliest, revs };
+    };
+    treeRoot.agg = folderAggOf(treeRoot);
+
+    /* (2026.12.23-6) THE FOLDER FOCUS. Double-clicking a folder row
+     * focuses it: the tree shows ONLY its subtree and a breadcrumb bar
+     * names the path (ROOT > STRATA > Weapons > ...), because "I want
+     * to only look at that folder's content" kept colliding with a tree
+     * that always showed everything. Purely presentational - the
+     * subtree is resolved against the SAME derived tree the walk just
+     * built (mirroring how activeWorkspaceRoot filters above), and
+     * state.folders is never touched. A focus whose folder no longer
+     * resolves (deleted, renamed, out of the workspace scope) simply
+     * clears itself instead of leaving the view stuck on nothing. */
+    const focusPath = String(state.folderFocus || '').trim();
+    let focusNode = null;
+    if (focusPath) {
+      let node = treeRoot;
+      for (const seg of focusPath.split('/').map(x => x.trim()).filter(Boolean)) {
+        node = node && node.kids.get(seg);
+      }
+      if (node && node !== treeRoot) focusNode = node;
+      else state.folderFocus = '';   // gone: the view must not pretend it is still there
+    }
+
     const cardFor = (item, depth) => {
       const active = item.id === p.id;
       const open = treeOpen(`asset:${item.id}`);
@@ -228,13 +348,27 @@
       // compiled counts, no extra fetch). A model with effects to fire
       // should not look identical to one without.
       const av = (head.params && head.params.av) || null;
-      const avBadges = av && (av.clips || av.fx || av.sfx)
-        ? `<span class="flex items-center gap-1 mt-0.5">
-            ${av.bones ? `<span class="font-mono text-[8px] px-1 py-px rounded bg-white/[0.06] text-zinc-400 border border-white/[0.07]" title="${av.bones} bones">${av.bones}B</span>` : ''}
+      // (2026.12.23-7) THE SEQUENCE CHIP JOINS THE FOOTPRINT BADGES.
+      // "MAKE SURE THAT THE SEQUENTIAL ANIMATION FEATURE ... IT'S SAVED
+      // PROPERLY AND WE CAN SEE IT AND IT'S PART OF THE MODEL THING."
+      // The sequences were real and saved, but visible only inside the
+      // SETUP card - a model that has them looked identical to one that
+      // does not, everywhere the model is listed. The badge line that
+      // already counts bones/clips/fx/sfx now counts SEQUENCES too,
+      // straight off the payload's metaCounts (no fetch): the chip is
+      // hidden on an older server that ships no counts, never wrong.
+      // seqBadgeFor lives in 121-seq-badges.js, which loads after this
+      // file - the guard keeps every paint safe either way. It rides
+      // the SAME single badge line, so no row changes height.
+      const seqChip = (typeof seqBadgeFor === 'function') ? seqBadgeFor(item) : '';
+      const avChips = av && (av.clips || av.fx || av.sfx)
+        ? `${av.bones ? `<span class="font-mono text-[8px] px-1 py-px rounded bg-white/[0.06] text-zinc-400 border border-white/[0.07]" title="${av.bones} bones">${av.bones}B</span>` : ''}
             ${av.clips ? `<span class="font-mono text-[8px] px-1 py-px rounded bg-emerald-400/10 text-emerald-300/90 border border-emerald-400/20" title="${av.clips} animation clips">${av.clips} CLIP${av.clips === 1 ? '' : 'S'}</span>` : ''}
             ${av.fx ? `<span class="font-mono text-[8px] px-1 py-px rounded bg-amber-400/10 text-amber-300/90 border border-amber-400/20" title="${av.fx} fx definitions">${av.fx} FX</span>` : ''}
-            ${av.sfx ? `<span class="font-mono text-[8px] px-1 py-px rounded bg-sky-400/10 text-sky-300/90 border border-sky-400/20" title="${av.sfx} sfx cues">${av.sfx} SFX</span>` : ''}
-           </span>`
+            ${av.sfx ? `<span class="font-mono text-[8px] px-1 py-px rounded bg-sky-400/10 text-sky-300/90 border border-sky-400/20" title="${av.sfx} sfx cues">${av.sfx} SFX</span>` : ''}`
+        : '';
+      const avBadges = (avChips || seqChip)
+        ? `<span class="flex items-center gap-1 mt-0.5">${avChips}${seqChip}</span>`
         : '';
       return `
         <div class="proj-card group relative flex items-center justify-between gap-1 p-2.5 rounded-xl glass-card-item ${active ? 'glass-card-active' : ''} ${(depth || 0) > 0 ? 'nested-card' : ''} ${fresh ? 'just-in' : ''} cursor-pointer tactile-btn" data-proj="${escapeHtml(item.id)}" data-depth="${depth || 0}">
@@ -302,7 +436,7 @@
       // batch operations act on folders + everything under them.
       const fsel = (state.folderSelection || []).includes(node.path);
       return `
-        <div class="tree-folder group flex items-center gap-1.5 px-1 py-1 rounded-lg cursor-pointer ${fsel ? 'bg-sky-400/[0.10] ring-1 ring-sky-400/40' : 'hover:bg-white/[0.05]'}" data-path="${escapeHtml(node.path)}" data-depth="${depth}" title="Click to fold/unfold · Ctrl+click to select the folder AND its contents · shift+click the checkbox to range-select · right-click for the folder menu">
+        <div class="tree-folder group flex items-center gap-1.5 px-1 py-1 rounded-lg cursor-pointer ${fsel ? 'bg-sky-400/[0.10] ring-1 ring-sky-400/40' : 'hover:bg-white/[0.05]'}" data-path="${escapeHtml(node.path)}" data-depth="${depth}" title="Click to fold/unfold · Ctrl+click to select the folder AND its contents · Double-click to FOCUS it (only its subtree shows, breadcrumb at the top, Esc to leave) · shift+click the checkbox to range-select · right-click for the folder menu">
           <button class="tree-caret w-3.5 h-3.5 rounded flex items-center justify-center text-zinc-500 hover:text-white shrink-0" data-node="${escapeHtml(node.path)}">
             <span class="material-symbols-outlined text-[13px]">${open ? 'expand_more' : 'chevron_right'}</span>
           </button>
@@ -322,8 +456,7 @@
      * edge, which is how a file tree says "these belong to that". */
     const renderNode = (node, depth) => {
       let out = '';
-      [...node.kids.keys()].sort((a, b) => a.localeCompare(b)).forEach(key => {
-        const kid = node.kids.get(key);
+      [...node.kids.values()].sort(folderSorter()).forEach(kid => {
         out += folderRow(kid, depth);
         if (treeOpen(kid.path)) {
           const inner = renderNode(kid, depth + 1);
@@ -374,6 +507,11 @@
         : `<span class="material-symbols-outlined text-[26px] ${active ? 'text-white' : 'text-zinc-500'}">${escapeHtml(item.icon || 'view_in_ar')}</span>`;
       const trackLabel = item.track === 'auto' ? `auto \u00b7 ${eff}` : item.track;
       const fresh = isFresh(item.id);
+      // (2026.12.23-7) THE SEQUENCE CHIP, GRID FACE - same count, same
+      // honesty as the list row's badge line: the track line the card
+      // already reads gains the model's SEQUENCE count beside it, on
+      // that one line, so no grid card ever changes height.
+      const seqChip = (typeof seqBadgeFor === 'function') ? seqBadgeFor(item) : '';
       return `
         <div class="proj-card group relative flex flex-col gap-1.5 p-2 rounded-xl glass-card-item ${active ? 'glass-card-active' : ''} ${fresh ? 'just-in' : ''} cursor-pointer tactile-btn" data-proj="${escapeHtml(item.id)}" data-depth="0">
           ${fresh ? '<span class="just-in-dot">NEW</span>' : ''}
@@ -398,7 +536,10 @@
             <span class="font-mono text-[10.5px] font-semibold ${active ? 'text-white' : 'text-zinc-300'} truncate">${escapeHtml(item.name)}</span>
             ${typeof dateChipFor === 'function' ? dateChipFor(item) : ''}
           </div>
-          <span class="font-mono text-[9px] text-zinc-500 uppercase tracking-wide truncate">${escapeHtml(trackLabel)} \u00b7 ${escapeHtml(head.struct || '\u2014')}</span>
+          <div class="flex items-center gap-1 min-w-0">
+            <span class="font-mono text-[9px] text-zinc-500 uppercase tracking-wide truncate flex-1 min-w-0">${escapeHtml(trackLabel)} \u00b7 ${escapeHtml(head.struct || '\u2014')}</span>
+            ${seqChip}
+          </div>
         </div>`;
     };
 
@@ -411,7 +552,7 @@
       // folder comes out the same size.
       const gutters = Array.from({ length: Math.min(depth, 4) }, () => '<span class="depth-gutter"></span>').join('');
       return `
-        <div class="grid-folder-head tree-folder group ${((state.folderSelection || []).includes(node.path)) ? 'ring-1 ring-sky-400/40' : ''}" data-path="${escapeHtml(node.path)}" data-depth="${depth}" title="${open ? 'Hide' : 'Show'} what is in ${escapeHtml(node.path)} — right-click for the folder menu, drop an asset here to file it">
+        <div class="grid-folder-head tree-folder group ${((state.folderSelection || []).includes(node.path)) ? 'ring-1 ring-sky-400/40' : ''}" data-path="${escapeHtml(node.path)}" data-depth="${depth}" title="${open ? 'Hide' : 'Show'} what is in ${escapeHtml(node.path)} — double-click to FOCUS it · right-click for the folder menu, drop an asset here to file it">
           ${gutters}
           ${state.selectMode ? `<input type="checkbox" class="sel-fbox rounded focus:ring-0 w-3.5 h-3.5 shrink-0 accent-sky-400" data-fpath="${escapeHtml(node.path)}" ${((state.folderSelection || []).includes(node.path)) ? 'checked' : ''} title="Select this folder (shift+click selects a range across folders and assets)"/>` : ''}
           <span class="material-symbols-outlined text-[13px] text-zinc-500 group-hover:text-white shrink-0">${open ? 'expand_more' : 'chevron_right'}</span>
@@ -433,24 +574,24 @@
         } else if (!node.kids.size) {
           inner += `<div class="grid-empty-folder">empty folder — drop an asset on the header to file it here</div>`;
         }
-        const kids = [...node.kids.keys()].sort((a, b) => a.localeCompare(b))
-          .map(key => renderGridFolder(node.kids.get(key), depth + 1)).join('');
+        const kids = [...node.kids.values()].sort(folderSorter())
+          .map(kid => renderGridFolder(kid, depth + 1)).join('');
         if (kids) inner += `<div class="grid-folder-section">${kids}</div>`;
       }
       return gridHead(node, depth) + inner;
     };
 
-    const renderGrid = (root) => {
+    const renderGrid = (root, directLabel = 'Unfiled') => {
       let out = '';
-      [...root.kids.keys()].sort((a, b) => a.localeCompare(b)).forEach(key => {
-        out += renderGridFolder(root.kids.get(key), 0);
+      [...root.kids.values()].sort(folderSorter()).forEach(kid => {
+        out += renderGridFolder(kid, 0);
       });
       if (root.items.length) {
         if (root.kids.size) {
           out += `
           <div class="flex items-center gap-1.5 px-1 pt-2.5 pb-1">
-            <span class="material-symbols-outlined text-[12px] text-zinc-400">folder_off</span>
-            <span class="font-mono text-[10.5px] font-semibold text-zinc-400 uppercase tracking-wider truncate">Unfiled</span>
+            <span class="material-symbols-outlined text-[12px] text-zinc-400">${directLabel === 'Unfiled' ? 'folder_off' : 'folder'}</span>
+            <span class="font-mono text-[10.5px] font-semibold text-zinc-400 uppercase tracking-wider truncate">${escapeHtml(directLabel)}</span>
             <span class="font-mono text-[9.5px] text-zinc-600 shrink-0">${root.items.length}</span>
             <div class="flex-1 h-[1px] bg-white/[0.07]"></div>
           </div>`;
@@ -465,19 +606,29 @@
 
     const gridMode = (state.settings.libraryView || 'list') === 'grid';
     const unfiled = treeRoot.items.length;
+    // (2026.12.23-6) the FOCUS picks the tree the list shows: the
+    // focused subtree only (list: its folders + assets; grid: the same
+    // through renderGrid, with the focused folder's own name heading
+    // its direct assets instead of "Unfiled"). Everything else stays
+    // derived and intact - nothing is mutated, only not painted.
+    const focusLabel = focusNode ? focusNode.name : 'Unfiled';
     slot.innerHTML = gridMode
-      ? (renderGrid(treeRoot)
+      ? (renderGrid(focusNode || treeRoot, focusLabel)
       || `<div class="px-2.5 py-4 rounded-xl bg-black/30 border border-dashed border-white/[0.09] flex flex-col items-center gap-1 text-center">
-            <span class="material-symbols-outlined text-[18px] text-zinc-600">folder_off</span>
-            <span class="font-mono text-[10.5px] text-zinc-400">No assets yet</span>
+            <span class="material-symbols-outlined text-[18px] text-zinc-600">${focusNode ? 'folder_open' : 'folder_off'}</span>
+            <span class="font-mono text-[10.5px] text-zinc-400">${focusNode ? 'This folder is empty — drop an asset on the breadcrumb or SHOW ALL to see everything.' : 'No assets yet'}</span>
           </div>`)
-      : (renderNode(treeRoot, 0)
+      : (renderNode(focusNode || treeRoot, 0)
       || `<div class="px-2.5 py-4 rounded-xl bg-black/30 border border-dashed border-white/[0.09] flex flex-col items-center gap-1 text-center">
-            <span class="material-symbols-outlined text-[18px] text-zinc-600">folder_off</span>
-            <span class="font-mono text-[10.5px] text-zinc-400">No assets yet</span>
+            <span class="material-symbols-outlined text-[18px] text-zinc-600">${focusNode ? 'folder_open' : 'folder_off'}</span>
+            <span class="font-mono text-[10.5px] text-zinc-400">${focusNode ? 'This folder is empty — double-click another folder, or SHOW ALL to see everything.' : 'No assets yet'}</span>
           </div>`);
+    // (2026.12.23-6) the breadcrumb bar rides above the list (and above
+    // the inline search bar): ROOT > each ancestor > the focused folder,
+    // every segment clickable, plus the SHOW ALL chip.
+    renderFolderBreadcrumb(focusNode ? focusNode.path : '');
     // The grid already labels its unfiled section itself.
-    if (!gridMode && unfiled && treeRoot.kids.size) {
+    if (!gridMode && !focusNode && unfiled && treeRoot.kids.size) {
       // Unfiled assets sort last under a quiet marker, so a workspace that is
       // half organised does not look broken.
       const first = slot.querySelector(`.proj-card[data-proj="${CSS.escape(treeRoot.items[0].id)}"]`);
@@ -540,6 +691,19 @@
       // lands somewhere deliberate instead of wherever the tree happened
       // to be. The caret still just folds.
       row.classList.toggle('folder-paste-target', row.dataset.path === (state.folderTarget || ''));
+      // (2026.12.23-6) DOUBLE-CLICK FOCUSES the folder: the tree shows
+      // only its subtree (see the focus block above). One click still
+      // folds/unfolds, ctrl-click still selects the folder - the two
+      // clicks a double-click is made of fold and unfold again, so the
+      // fold state a dblclick starts from is the one it ends with.
+      row.addEventListener('dblclick', e => {
+        if (e.target.closest('.tree-caret') || e.target.closest('.sel-fbox')) return;
+        if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+        e.preventDefault();
+        e.stopPropagation();
+        state.folderFocus = row.dataset.path || '';
+        renderAll();
+      });
       row.addEventListener('click', e => {
         if (e.target.closest('.tree-caret')) return;
         // THE FOLDER IS AN OBJECT. Ctrl/Cmd+click grabs the whole folder

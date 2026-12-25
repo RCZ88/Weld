@@ -1688,6 +1688,23 @@ class ExportMixin:
         buf = io.BytesIO()
         with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
             zf.writestr(f"{project_id}/manifest.json", json.dumps(proj, indent=2))
+            # (2026.12.23-7) THE SEQUENCES RIDE THE HANDOFF. The operator's
+            # words: the sequential animations have to be "SAVED PROPERLY"
+            # and be "PART OF THE MODEL THING" - and a repo.zip, the way
+            # one workspace hands an asset to another, shipped the
+            # manifest, the chat and every revision while DROPPING the
+            # asset's meta: the anim_combos sequences, the block plan,
+            # every per-asset key, so the asset arrived unable to do what
+            # it was made to do. The bootstrap above is the SLIM one
+            # (counts only - bloat law, and the zip's manifest.json stays
+            # exactly the shape the UI consumes), so the rows are fetched
+            # directly through _project_meta, the single-asset twin of
+            # the bootstrap's own grouped read. The file is written even
+            # when the asset has no meta: {} is the honest receipt
+            # ("none"), where a missing file only says "this build never
+            # looked".
+            zf.writestr(f"{project_id}/asset_meta.json",
+                        json.dumps(self._project_meta(project_id), indent=2))
             zf.writestr(f"{project_id}/chat_history.json", json.dumps(proj.get("chatHistory", []), indent=2))
             for cm in proj["commits"]:
                 cbase = f"{project_id}/commits/{cm['tag']}_{cm['id']}"

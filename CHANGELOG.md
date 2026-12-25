@@ -4,6 +4,555 @@ Versions are `YYYY.MM.DD-N` (N = subversion within the day). The same
 stamp shows in the UI header, `/api/health`, and `/api/changelog`, so
 "which build is running?" always has one answer.
 
+## 2026.12.25-10 — THE WORKBENCH ROUND: EVERY POPUP A REAL WINDOW, THE HANDOFF BESIDE THE PASTE BOX, NO PLAN EVER STEPS ON ANOTHER
+
+### The problem this version is about
+
+The operator's words, verbatim: "MAKE SURE EVERY POPUP, WE'RE ABLE TO
+RESIZE THE HEIGHT AND WIDTH OF THAT UI POPUP, so like the automation
+popup for example ... and then i like be able to toggle the blur so that
+we can turn the blur background on and off. and also like we should be
+able to open multiple panels at the same time, collapse it minimize and
+everything. so like everything is A PROFESSIONAL SETUP"; "the prompt
+that we give back to the AI after the round. IT NEEDS TO BE PLACED
+WITHIN RANGE OF THE PASTE BACK TEXT BOX so that IT IS CLEAR WHICH
+BUTTON TO PRESS"; "THE PROMPT SHOULD SHOW DIFFERENT SECTIONS THAT IS
+INCLUDED in the prompt like if there's any errors, or the reports";
+"A NEW AUTOMATION DISTURBING THE EXISTING AUTOMATION ... when the new
+automation with the AI planning is created, it SHOULD BE A SEPARATE
+AUTOMATION. if it detects the same name or id, it should warn the user
+that it's going to continue on the same thing"; "the sequence of move
+should be the same design ui wise as the animation. IT SHOULD POP
+UPWARDS NOT DOWNWARDS AND SHOULD WHEN HOVERED SHOW THE DISPLAY FIRST";
+"THE BOTTOM BAR CENTER BAR IS A MESS. IT DOESN'T FIT, THE LINE OF
+TIMELINE DOESN'T FIT." Six demands, one round - plus the
+professional-windowing research the operator asked for.
+
+### 1. EVERY POPUP IS A REAL WINDOW — resize, blur, z-order
+
+- RESIZE: every windowized popup card gains three handles (east edge,
+  south edge, SE corner) with pointer-capture drags, per-window floors,
+  viewport ceilings, grid-snapped release, and `winSizeRestore` records
+  so a double-click returns the designed size. The plan runner and the
+  Plan Studio get real floors (560x400). Two live-audit bugs fixed on
+  the way: the handles first hung OUTSIDE the card, where a rounded
+  corner + overflow hidden clipped the corner crescent away - a real
+  pointer at the SE zone fell straight through to the backdrop (they
+  now live inside, sized to clear a 34px radius); and
+  `dbWinToAbsolute` re-wrote its drag-era `min(92vh, ...)` max-height
+  over a cap the resize system had just lifted, so a second resize
+  DRAGGED THE HEIGHT DOWN (832px pulled +28 landed at 828) - a
+  resize-wired card never gets that cap back.
+- THE BLUR TOGGLE: a third button in every popup's fixed control
+  cluster (blur_on / blur_off) hides or restores the dim+blur backdrop
+  for THAT popup, persisted in the same `{x,y,w,h,blur}` record, hidden
+  entirely when a popup has no dim layer. The layer keeps catching
+  clicks - only the visual hides.
+- Z-ORDER: clicking anywhere in a window raises it (one shared
+  counter); RAISE ON SHOW means a panel that opens is born the active
+  one; the blocking confirmations (ask dialog, session choice, plan
+  choice) are re-lifted after every raise so they can never sink. The
+  counter starts at 500 - ABOVE every designed layer - because the old
+  281 start let a modal's own z-[330] outrank the raise system
+  silently (settings opened, stayed at 330, and a freshly-raised
+  popup was born UNDER it).
+- RESET ALL WINDOWS now clears size and blur state too, and the
+  settings button says so.
+
+### 2. THE HANDOFF LIVES WITH THE PASTE BOX — and it stops being a mystery
+
+The session composer's copy action moved OUT of the footer and INTO a
+STEP 1 strip directly above the paste box: "Give this round back to
+your AI" + `COPY THE HANDOFF FOR YOUR AI` + the three-step loop spelled
+out (copy -> paste below -> RUN NEXT ROUND). The footer keeps the
+digest door only for the composer-less completed view.
+
+The new WHAT THE PROMPT CONTAINS card inspects the handoff BEFORE the
+copy: one row per section the server's builder actually puts in it
+(WHO/WHERE identity, EARLIER ROUNDS, the round N REPORT digest with
+live counts - steps ran/failed, reads, assets written -, THE ERRORS
+THE AI WILL SEE when a round failed, OPERATOR ANSWERS, the
+continuation + phased-delivery contracts, the completion marker, the
+format reminder), each with live facts from the same planState the
+server serializes, and a LOAD THE REAL TEXT door that fetches the
+actual digest, splits it into those sections by the builder's own
+headings, sizes every section, and gives each one a VIEW excerpt. The
+panel never invents a fact the prompt does not carry.
+
+### 3. NO PLAN EVER STEPS ON ANOTHER — the open-flow gates
+
+Opening plan B on top of a live plan A used to clobber planState
+mid-flight and silence A forever. Three gates now stand between a
+pasted plan and that, in priority order:
+  1. MID-RUN: nothing replaces a running plan - the new one QUEUES (a
+     chip in the plan rail, opened from there the moment the run
+     stops, announced at the stop) or the running one is brought to
+     front. There is no "replace anyway": the in-flight walk holds
+     references into planState; stepping on it is the exact
+     disturbance being fixed.
+  2. SAME NAME OR ID: a plan whose taskGroupId (or taskTitle) matches
+     an existing session SAYS SO - "SAME AUTOMATION DETECTED ... it
+     will continue on the same thing" - with CONTINUE vs START A
+     SEPARATE AUTOMATION (the plan text is rewritten with a freshly
+     minted taskGroupId, so it lands as its own session, round 1) vs
+     never mind.
+  3. A DIFFERENT, UNFINISHED PLAN IS OPEN: bring it in front, queue
+     the new one, or swap - and a swap KEEPS the current plan in
+     RECENT PLANS at its live cursor.
+The composer's own continuation and a plain reopen pass untouched.
+
+### 4. THE SEQUENCE PICKER IS THE ANIMATION PICKER'S SIBLING
+
+The SEQUENCES chip used to pop a bare menu DOWNWARD from the bottom
+dock - off-screen-ish, no preview, no edit door. It is now the
+clip-picker design exactly: the glass panel pops UP from the chip,
+rows carry step counts / loop / honest per-step duration estimates
+from the rig's own clips, hover shows THE DISPLAY FIRST (a detached
+step-chain card - every step with its speed, waits, holds, fx/sfx, and
+a red `missing` mark for a clip the rig lost), a PLAY THIS SEQUENCE
+button, hover-revealed edit pencils, a STOP row while a sequence
+plays, a feature-guarded LIVE SPEED slider, and an empty state that
+opens the composer instead of doing nothing. The dock caret now says
+expand_less.
+
+### 5. THE BOTTOM BAR FITS — the sabotage finally found
+
+The live audit caught a real, months-old bug: a 2026.12.18-6 rule -
+`#dock-anim-cluster .flex-1 { min-width: 0 }` - hit EVERY flex-1 in the
+dock, including the timeline track, silently zeroing the 200px floor
+that a rule TEN LINES BELOW was written to guarantee. The floor never
+applied once; the "LINE OF TIMELINE DOESN'T FIT" complaint was that
+sabotage. The blanket now exempts the track, the id-scoped rule is the
+ONE authority (floor 200 / cap 460 / basis 380), the pill's cap is
+1060, the time readouts fold below 1440/1700px, the speed pill below
+1280, the FX pill below 1366, the audio chip below 1600, labels
+truncate instead of squishing, and the console doors go icon-only on
+narrow viewports. At 1100px the audit measures the timeline at its
+floor with zero dock overflow.
+
+### 6. VERIFIED
+
+`checks/verify_v62_workbench_round.py 8901` — **85 passed, 0 failed**
+(the window system, the picker, the dock, the gates, the composer, the
+sheet + bundle gates, and the live API paths). The live browser audit
+(Playwright, real pointer gestures, real server): **34/34** — a real
+SE-corner drag grows the card and persists `{w,h,blur}`, the blur
+toggle hides/restores/persists, an opening popup outranks the one
+beneath, the timeline keeps its floor at 1600 and 1100px, the composer
+strip + sections card + real-digest peek + VIEW excerpts all paint, the
+same-id warning fires and SEPARATE rewrites the id, the
+unfinished-plan gate queues the new plan behind the open one, and the
+queue chip opens it. The sequence picker's own headless harness:
+**42/42** (upward placement, on-screen clamps, stats lines, the hover
+display chain, play-from-display, live ring + STOP, slider, close
+contract, corrupt-data guards, empty state). Regression battery
+(v54-v58 + the sheet, bundle and prompt gates): green; v59's two
+drift failures were the round's own not-yet-written changelog entry and
+generated setup prompt, both green after this entry landed.
+
+## 2026.12.23-9 — THE ERROR GRAMMAR ROUND: A NOTE IS NOT AN ERROR, BATCH FIX NEVER DEAD-ENDS, THE AI RETRIEVES EFFICIENTLY
+
+### The problem this version is about
+
+The operator's words, verbatim: "when i try to fix use the fix the
+error feature, it doesnt ukcing work, it doesnt select and doenst load
+hte prompt properly"; "wheres the feature of the FUKCING ERROR JUST
+SHOWING AS A NOTIFICATION AND SHOULDNT PILE UP ... the error list
+should only be opened if the user manually wants to open them"; "NOT
+ALL RESPONSES FROM THE SYSTEM COPIED SHOULD BE LIKE 1000 LINES IDIOT.
+make sure we optimize the system so that it asks the ai to be
+efficient on what it retrieves"; "i need a feature for like SELECTING
+WHAT THINGS TO REFER TO ... the controls of how the AI can see or view
+stuff should be customizable"; "the ai should be able to see the list
+of errors and see the groupings of the errors from which scene". Five
+demands, one round.
+
+### 1. THE SEVERITY SPLIT — a note is not an error
+
+The error center gains a third feed, NOTES. tone 'err' lands in MODEL /
+SYSTEM and counts in the pill; tone 'warn' ("PAGE DONE", "PLAN IN
+PROGRESS", "NOTHING PASTED YET", over-budget warnings) lands in NOTES,
+never inflates the pill, and copies as DESIGNBRIDGE NOTE - the 1000-line
+error logs that were mostly round summaries stop reading as faults.
+The drawer still never opens itself (a click only - the toast VIEW
+chip, the pill, the palette); the pill's title now says how many notes
+wait uncounted.
+
+### 2. THE PILE-UP IS DEAD
+
+The same error firing N times in a burst is ONE toast whose counter
+bumps (xN, window 10s) - not N toasts; the entry shows its xN count
+(rendered, and riding the copy); the toast stack caps at four; MUTE
+now silences error AND note toasts; entries group under the surface
+they fired on (the plan page, the modal - "which scene" answered in
+the drawer itself).
+
+### 3. BATCH FIX NEVER DEAD-ENDS
+
+The wild "NOTHING TO COPY - Rescan the folder first" is gone. The COPY
+button says the TRUE state and fixes it: still scanning (waits), every
+asset compiles (a green "nothing to ask"), no prompt yet (it triggers
+the scan itself). The offline null-answer crash (stuck "scanning..."
+forever) is caught with an honest server line + RESCAN; the empty
+folder scan paints the prompt pane instead of leaving it blank; a
+selection round keeps its scope on rebuild (SOURCES/DOCTRINE toggles
+used to silently widen the ticked set to a whole folder); the selection
+round hides the folder UI that could wreck it; rapid RESCANs get the
+seq guard; FIX THE ERRORS is never dead-gated on stale client state
+again (the server scan decides); the error center gains FIX THESE
+(pre-ticked selection round of exactly the broken assets) and an
+honest "(unfiled)" round (the old door passed folder="" and scanned
+the WHOLE library); the workshop gains SEND TO THE AI (the /api/llm/run
+relay, the reply lands in the paste box for review, never auto-filed).
+
+### 4. RETRIEVE EFFICIENTLY — the 1000-line answer
+
+The read contract that landed inert (2026.12.19-5) is WIRED: inspect
+takes view:'names'|'summary'|'meta'|'full' (names is a bare name array;
+summary is the status facts; meta is the legacy default; full pages
+the source), max_chars budgets whole reads (whole rows ride until the
+budget is spent, the held-back count is reported - never a mid-row
+cut); query takes view:'names' for the cheap sweeps. The plan prompt
+teaches it as the RETRIEVE EFFICIENTLY doctrine. The session handoff
+embeds a DIGEST of the latest report by default (every step, its state
+and detail, read data as counts; FULL REPORT VERSION is one click away,
+and {"op":"report","round":N} stays the door); the context package
+ships compact by default (one line per op; compact=false restores);
+the report-shaped copies ride a new COMPACT layer (Settings: on by
+default, cap 12000 chars) - head + named elision + tail with the
+re-fetch instruction - and PROMPTS are never compacted.
+
+### 5. REFERENCES — the operator picks what the AI looks at
+
+The AI LOOP card gains a REFERENCES picker: kind (ASSET / FOLDER /
+SCENE / BANK) + exact name + per-item depth (NAME one line / CARD the
+facts / FULL the source, paged) - up to twelve chips ride the context
+package as their own section, and {"op":"references"} re-reads the
+same picks mid-plan. A typo is reported in missing[], never silently
+dropped.
+
+### 6. ERRORS BY SCENE
+
+error_overview grows a scenes rollup (broken assets folded by the
+scene that holds them, plus a "(not in any scene)" bucket); the
+errors plan op and /api/errors carry it; the error center's COPY THE
+LIST folds by scene first. The chrome-is-not-defined extension noise
+is filtered for good (anonymous filename + extension-only globals,
+and unhandledrejection gets the same filter).
+
+## 2026.12.23-8 — THE FIX-AND-LIBRARY ROUND: ERRORS BECOME A FIX PROMPT, EVERY PROMPT IS CHECKABLE, THE COPY SAYS WHAT IT COPIES
+
+### The problem this version is about
+
+The operator's words, verbatim: "if there's a list of errors when
+running something there should be a button that is able to compile
+them and like co-create a prompt and utilize the ai to fix it
+properly"; "make sure that the copy status thing is clear"; "settings
+for the copy size limit or we can even turn it off ... a setting that
+allows us to default export those copy thing in a zip"; "i should be
+able to see all of the prompts ... a library of prompts, not to be
+copied just for me to check them"; "how is the prompts stored btw?";
+"focusing on updating the CTRL K too, the settings too with like all
+the mcp config". Five workstreams, one round.
+
+### 1. FIX WITH AI — the automation's errors become a fix prompt
+
+The AUTOMATE panel's WHAT CHANGED card grows a FIX WITH AI button the
+moment a round has failed steps (counted from the report, never a
+hunch). It opens one modal: the failed steps with their EXACT errors
+(the fixpack law - compiler rows and FIX hints ride verbatim), the
+co-created prompt for an AI that has never seen this studio (what this
+is / the errors / the strata.plan.v2 contract / where the ops
+catalogue lives), and two ways out: COPY THE FIX PROMPT (the big-copy
+door handles size) or SEND TO THE AI through the configured provider
+relay - the reply is shown with COPY THE REPLY and "paste it into RUN
+A PLAN - the preview will check every step first", NEVER auto-applied;
+no provider is the honest "add one in Settings > AI Providers, or copy
+the prompt instead". A round with zero failures says so; a report that
+cannot be fetched says why. Ctrl+K: "FIX THE LAST ROUND WITH AI".
+
+### 2. THE COPY STATUS SAYS WHAT IT COPIES
+
+"does it copy like the overall ALL THE STATUS that includes everything
+of like the things retrieved or what?" - it did, silently. The COPY
+STATUS FOR THE AI button now states its contents in the tooltip and
+opens the choice, with the size of each said out loud: THE FULL REPORT
+(every step's detail, EVERYTHING the read steps retrieved, the stages,
+your answers - what the AI relays need) or THE SUMMARY (steps +
+states, one-line digests instead of the retrieved data - a valid
+strata.report.v2 that names its variant in the note). Both go through
+the big-copy door with the variant named in the toast.
+
+### 3. THE COPY SIZE LIMIT: OFF IS REALLY OFF, AND THE SPLIT CAN ZIP
+
+The settings card is THE COPY SIZE LIMIT now, and it says what off
+means: LIMIT OFF = the whole text goes to the clipboard in ONE piece,
+no matter how big - no studio cap, ever (only the browser itself can
+refuse a giant write, and when it does the toast says so and the text
+lands as ONE .txt). LIMIT ON = the adjustable maximum (chars or words,
+default 20000, clamped) cuts the copy into numbered parts - and the
+new ZIP option exports those parts as ONE .zip (the numbered files +
+a _WHAT_THIS_IS.txt readme, part 1 still on the clipboard), written
+by a dependency-free store-mode zip builder in the kit. The settings
+rail's ALL CONFIGURATION strip names it, and the round check parses
+the zip byte-by-byte (headers, central directory, CRC-32).
+
+### 4. THE PROMPT LIBRARY — every prompt, read-only
+
+One button on the PROMPTS page ("PROMPT LIBRARY - see every prompt
+(read-only)", and a Ctrl+K entry) opens the library: 44 prompts - the
+17 packer manuals, THE COMPLETE PROMPT, the per-track asset grammars,
+the animation and sequences manuals, the world ops, the batch asks,
+the plan prompt, the tools contract, THE ONE SETUP PROMPT - grouped,
+with honest sizes and sources, each viewable full-text. Per-asset
+prompts bake against the OPEN ASSET when there is one and say
+PLACEHOLDER when there is not. Read-only by contract: the copy doors
+stay where they are.
+
+### 5. THE PROMPTS, ON THEIR OWN FILES
+
+"how is the prompts stored btw? in markdown files? it shouldn't be
+really on codes directly no?" - answered honestly and materially: the
+new prompts/ folder carries every prompt as its own .md (44 files +
+a README that states the storage model: round-trip prompts are
+TEMPLATES baked with live library state at call time, so code is their
+only truthful home; static manuals are stable and these files are
+their readable copies), generated by tools/export_prompt_files.py
+with a --check drift gate that fails any round that ships a stale
+copy. The in-app library always shows the live truth.
+
+### 6. THE SETTINGS ROOM
+
+The settings rail opens with an ALL CONFIGURATION line naming every
+room, and the AI PROVIDERS panel grows THE MCP SERVER card: the honest
+status line, the EXACT mcpServers config block for this machine
+(parsed from the setup prompt, never invented, copyable), and the
+full tool catalogue collapsed behind a count that comes from the live
+registry - not hardcoded. The configuration audit that came with it
+listed twelve settings that live only in their own panels (shape
+budgets, slotmap prompt toggles, context-package switches, vfx/sfx
+policy forms) - recorded for the next round, not papered over.
+
+## 2026.12.23-7 — THE HUMAN-CENTRIC ROUND: THE MODEL KEEPS ITS MOVES, THE SURFACES SAY WHAT THEY'RE FOR
+
+### The problem this version is about
+
+The operator's words, verbatim: "REFINE THE SYSTEM IN THE MOST
+HUMAN-CENTRIC WAY POSSIBLE TO MAKE IT THE MOST UNDERSTANDABLE PROPER UI
+SYSTEM FOR THE HUMANS"; "the current state of the canvas mode is
+unclear ... MAKE IT ALIVE AGAIN"; "MAKE SURE THAT THE SEQUENTIAL
+ANIMATION FEATURE ... IT'S SAVED PROPERLY AND WE CAN SEE IT AND IT'S
+PART OF THE MODEL THING"; "make one prompt that gives a new AI all the
+context about ALL of the syntaxes ... not just the model types but
+also the common actions"; "make sure that the API and the MCP IS
+WORKING PROPERLY and there's a prompt that I CAN USE TO TELL MY AI SET
+IT UP"; "make sure that the NEW CHANGES is shown from the automation".
+Six workstreams, one round.
+
+### 1. THE MODEL KEEPS ITS MOVES — sequences are saved with the asset, everywhere
+
+Animation SEQUENCES (strata.animcombo.v1) lived only in the database's
+asset_meta table, and it did not travel: the on-disk manifest.json
+(the documented "truth a lost studio.db rebuilds from") omitted it, a
+repo.zip handoff omitted it, a disk rebuild lost it, and COPY/PASTE
+of a rig dropped every sequence. All of it, fixed at the storage layer:
+
+- the bootstrap carries `metaCounts` per asset in BOTH slim and full
+  forms (counts only in slim - the bloat law holds) and `meta` (the
+  values) in full;
+- manifest.json carries the asset's whole meta - a DB rebuilt from
+  disk now brings the sequences back (sync imports keys the database
+  does NOT have; it never overwrites);
+- repo.zip carries `<asset>/asset_meta.json` (always written, `{}`
+  when the asset has none - an honest receipt, not a missing file);
+- `set_meta` rewrites the manifest THE MOMENT IT SAVES (a crash can
+  no longer eat a just-saved sequence);
+- a duplicated/copied rig keeps its sequences (duplicate_project
+  copies the meta rows);
+- the assets query door's `updated` column reads the real bootstrap
+  key (`updatedAt`) - it was always empty, on every asset, forever.
+
+### 2. THE SEQUENCES ARE VISIBLE — part of the model thing
+
+- a `3 SEQUENCES` chip on every library row and grid card (same
+  language as the `3 CLIPS` / `2 FX` chips; violet, the sequences
+  accent everywhere), from the live counts, hidden when there are
+  none, never a NaN;
+- the IDENTITY CARD grew an ANIMATION SEQUENCES section - the
+  combo names as PLAY buttons on the open asset, and sequences ride
+  the card's COPY FOR AI JSON;
+- the SETUP card header states `SEQUENCES · n`;
+- every apply door (editor save, single paste, BATCH APPLY, delete)
+  refreshes the counts and repaints the rows immediately.
+
+### 3. THE SURFACES SAY WHAT THEY'RE FOR — the canvas is alive again
+
+- a MODE PURPOSE STRIP rides under the CAD/AUTO/SCENE/WORLD toggle on
+  every surface: what this surface is FOR, and the first move, spelled
+  out ("THE BLOCK CANVAS - 1 block = 1 metre ... First move: NEW
+  WORLD or paste the AI's world JSON");
+- an empty WORLD canvas greets with a purpose card: NEW WORLD /
+  PASTE WORLD JSON / HOW IT WORKS (straight into the manual packer);
+  an empty SCENE the same (SEVERAL ASSETS, ONE STAGE / ADD AN ASSET);
+  both vanish with the first real content and never fight the busy
+  bar;
+- the ERASE tool's promise ("drag a rectangle to erase many at once")
+  was DEAD - erase never armed the drag, a held press became an
+  orbit. The rect erase is real now (bulk undo included, a still
+  press still erases one);
+- the form buttons lost their no-op underscores (channel_trough ->
+  channel trough), the canvas-size hint follows resizes instead of
+  saying a stale default, ENTER applies in the canvas-size and scene
+  arena fields (the number-field reflex worked nowhere), and the
+  world UNDO tooltip says what the stack really covers.
+
+### 4. THE COMPLETE PROMPT — one prompt, every syntax, every action
+
+The prompt packer gained the missing manual: SEQUENCES (ANIMATION
+COMBOS) - the full strata.animcombo.v1 grammar (fields, limits,
+the judging rule, replace/merge, the plan op) - and a one-click
+THE COMPLETE PROMPT row: every grammar (model, prop, texture,
+structure, flora, sfx, vfx, animation, sequences, styles, world) plus
+every common action (moving/cut/copy, the plan-ops contract), 17
+sections, ~120,000 chars, honest char/token counts, one COPY. The
+`"*"` preset works from scripts and over HTTP too. The neutral law
+holds: the ticks change, the operator's note/referents/folder do not.
+
+### 5. THE ONE SETUP PROMPT — give your AI the keys
+
+- `GET /api/setup_prompt` + AI_SETUP_PROMPT.md + a COPY THE SETUP
+  PROMPT card in Settings > AI PROVIDERS - one text, one source:
+  what the studio is, the MCP config block, the HTTP alternative
+  with the real endpoints and a live-tested example plan body, the
+  full 26-tool catalogue generated from the registry (a tool cannot
+  be named that does not exist), the verify-first step (build
+  2026.12.23-7), and the honesty rules (unreachable = say so and
+  stop; real names only; validate before apply; ask_human is for
+  the operator);
+- the MCP path was verified END-TO-END live: initialize, tools/list,
+  health, and every one of the 26 tools answering against the real
+  studio - which flushed out and fixed a dead tool (list_textures
+  read a key the API never carried; it said "(no textures yet)"
+  forever), a health answer that dropped the build stamp, blank
+  date columns, and an MCP_SETUP.md that still documented 13 tools
+  of a 26-tool registry.
+
+### 6. WHAT CHANGED — the automation shows its own work
+
+The AUTOMATE panel grew a WHAT CHANGED THIS ROUND card: every asset
+the round touched (name, the ops that hit it, deduped with counts,
+red + failure count where an op failed), every file an export step
+wrote, folders made or moved, ask_human answers - plus a per-round
+line in the totals ("ROUND 1 · 3 asset(s) changed · 2 file(s)
+written"), a CHANGES chip on every round header in the rail, a VIEW
+CHANGES modal, and COPY THE CHANGES (a fenced, scannable summary).
+A round that changed nothing SAYS SO; a malformed or missing report
+is named honestly ("report unavailable: ..."), never a blank card -
+the law the 2026.12.23-6 round wrote for the ledger, now held by the
+changes view too.
+
+### 7. Housekeeping the swarm surfaced
+
+- deleting a same-named asset twice 400'd AFTER the DB row was gone
+  and orphaned the folder, which booted back in as a ghost the
+  operator could not delete again - the trash target now suffixes
+  itself, every tombstone stays;
+- the build-stamp gates in the v51/v52 checks pinned a literal and
+  went stale every round - they now READ the current build and hold
+  it to the newest CHANGELOG round.
+
+## 2026.12.23-6 — THE CONTINUATION AND SCALE ROUND: ONE PLAN, ONE SESSION; ONE METRE, EVERYWHERE
+
+### The problem this version is about
+
+The operator's words, verbatim: "answers crash", "all JSON plans
+combine into ONE session?? WHY?", "the system automatically prompts
+the AI", "find a SOLUTION TO THE SCALE PROBLEM", "sorting must also
+sort the folders INSIDE folders", "double-click a folder to focus it
+only", "the error list must NOT always show", "world generation must
+NOT show a notification per model". Ten fixes, one verified round
+(checks/verify_v58_continuation_and_scale.py, 28 gates, all green).
+
+### FIX 1 (crash) — `TypeError: (intermediate value).find is not a function`
+
+`48b-plan-ledger.js:457` — a plan round's ANSWERS list overran its
+byte budget, the old writer stored it as `{}`, and the reader handed
+the ledger a truthy non-array. `Array.isArray` guards now stand at
+every answers/plan/results read door (48b, 91, the runner), the writer
+uses `safe_budget_list` (util.py) which keeps a list a LIST (newest
+kept) and serializes anything non-list as `[]`, and legacy `{}`
+payloads coerce to `[]` on every read door - the crash site, its
+callers, and its data are all fixed.
+
+### FIX 2/5/9 (the runner) — double-apply, memo, and one finish flight
+
+`withBusy`'s veil is a real lock now (the sync path claims the same
+one the live poller holds - a second RUN can never double-apply);
+`round_start` is memoized per (sessionId, plan) so reopening the same
+plan REUSES the same round number instead of minting a ghost; and
+`round_finish` is checked - one flight at a time, a failed refresh
+keeps the previous list.
+
+### FIX 6 (sessions) — one plan, one project, never combined
+
+"all json combine into one session of automation?? WHY? IT SHOULD BE
+A SEPARATE PROJECT IF IT'S DIFFERENT." A plan with no group of its own
+is no longer silently INHERITED into whatever session happens to be
+open: the server MINTS a taskGroupId for every plan (`/api/runbook/
+apply` returns it), the UI asks which way to route it (existing
+session / its own new one), and a one-time cleanup closes the old
+inherited rows. Two plans from one chat are two sessions unless the
+operator says otherwise - rounds continue only WITHIN a session
+(verify: round_start twice reuses the number; an older still-'running'
+round closes as 'partial'; finish then start increments).
+
+### FIX 7 (continuation) — the studio offers the next round, and can ask the AI itself
+
+Returning a model no longer dead-ends a session: a CONTINUATION
+STATUS STRIP names the round state and the next move, and ASK THE AI
+AUTOMATICALLY (auto_continue) relays the handoff prompt straight to
+the configured provider - with an honest error when none is
+configured ("add one in Settings > AI Providers, or copy the handoff
+prompt instead"), never a silent no-op.
+
+### FIX 8 (error center) — the drawer never opens itself any more
+
+An error surfaces as the bottom-right toast ONLY; the drawer opens
+when the toast (or the badge, or the button) is clicked. MUTE means no
+per-ERROR toasts, and the entry still lands in the center.
+
+### FIX 10 (generation token) — a replaced plan cannot paint over the live one
+
+Every run carries a runGen token; a poll whose generation is stale
+stops painting, so replacing a plan mid-flight can no longer bleed
+another plan's rows into the open rail.
+
+### THE SCALE SYSTEM (FIX 4) — one metre, everywhere
+
+One canonical SCALE table (styles.py, SCALE_REV 2026.12.23-6) is the
+single source every surface quotes: the model prompt's SCALE ANCHORS
+(the conflicting 12x30 teaching is gone from designbridge), the
+guide's THE SCALE section, the ops door's scaleRevision, and a lint
+that judges compiled bounds against the brief - a humanoid-named model
+at 3.75 m WARNs with the envelope and the fix; an unclassifiable name
+SKIPs (no verdict beats a wrong one); a brief asking ~2.2 m compiled at
+0.56 m is called out by number; `target_size` scopes finally reach the
+prompt as the operator's own scale target line. On the stage, a SCALE
+REFERENCE overlay (2.1 m wireframe human, 1 m / 2 m ground rings, a
+metre ladder) sits next to MEASURE and survives mode switches.
+
+### The library, sorted and focused (FIX 3-era follow-ups)
+
+Sorting by NEWEST/OLDEST now reaches the assets INSIDE folders at
+every depth, not just the top level; DOUBLE-CLICK a folder to focus it
+(the tree shows only that folder's subtree, a breadcrumb bar rides
+above the list and every segment is a jump), reveal-beats-focus so
+FIND and REVEAL still land on the match, and FIND says the folders
+follow. World loads are QUIET: one 'PLACED' toast per model on a
+20-asset world is gone - the busy bar carries the count ("7 / 20 ·
+name"), the panel repaints debounced, and ONE summary toast lands at
+the end (failures named, at most 3 plus "+n more").
+
 ## 2026.12.21-5 — THE SHIP-IT ROUND: EXPORT THE HEAD, SHOW THE LEDGER, NEVER LOSE A REPORT
 
 ### The problem this version is about

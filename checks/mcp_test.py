@@ -9,6 +9,8 @@ import os
 
 ROOT = __import__("os").path.dirname(__import__("os").path.dirname(__import__("os").path.abspath(__file__)))
 MCP = os.path.join(ROOT, "mcp_server.py")
+sys.path.insert(0, ROOT)
+from studio.http_api import BUILD_ID   # the one stamp /api/health must echo
 
 proc = subprocess.Popen(
     [sys.executable, MCP],
@@ -58,7 +60,14 @@ check("tools/list has the core set",
 
 # --- health ---
 r = call_tool("health", {})
-check("health", "Studio is up" in r["result"]["content"][0]["text"], r)
+health_txt = r["result"]["content"][0]["text"]
+check("health", "Studio is up" in health_txt, r)
+# (2026.12.23-7) WHY-FIRST: the operator demanded the MCP "WORKING
+# PROPERLY" - and the health answer used to omit the build, so nothing
+# could prove the tools were talking to the build they were promised.
+# The tool stamps it now; this is the proof it really does.
+check("health names the live build",
+      f"Build {BUILD_ID}" in health_txt, health_txt)
 
 # --- list_assets ---
 r = call_tool("list_assets", {})
@@ -81,9 +90,17 @@ r = call_tool("plan_prompt", {})
 check("plan_prompt teaches the protocol", "strata.plan.v2" in r["result"]["content"][0]["text"])
 
 # --- validate + apply a tiny plan ---
+# (2026.12.23-7) WHY-FIRST: the probe name is now UNIQUE per run. The
+# fixed name "mcp_probe" collided with the studio's trash on the second
+# run against the same workspace: delete #1 moves projects/mcp_probe to
+# trash/mcp_probe, and the next run's cleanup then 400s ("Destination
+# path .../trash/mcp_probe/mcp_probe already exists" - a storage-side
+# delete-twice bug this test must not trip over just to clean up after
+# itself). A per-run name makes the test repeatable forever.
+PROBE = f"mcp_probe_{os.getpid() % 100000:05d}"
 plan = json.dumps({"format": "strata.plan.v2", "steps": [
     {"op": "folder", "path": "mcp/test"},
-    {"op": "create", "name": "mcp_probe", "track": "model", "folder": "mcp/test"},
+    {"op": "create", "name": PROBE, "track": "model", "folder": "mcp/test"},
     {"op": "ask_human", "title": "Say hi", "message": "hello from the test", "expect": "confirm"},
 ]})
 r = call_tool("validate_plan", {"plan": plan})
@@ -94,18 +111,52 @@ text = r["result"]["content"][0]["text"]
 check("apply_plan runs steps and stops at ask_human",
       "step(s) done" in text and "STOP FOR THE HUMAN" in text, text[:400])
 
+# --- list_textures ---
+# (2026.12.23-7) WHY-FIRST: this tool used to read a key /api/bootstrap
+# never carries, so it ALWAYS said "no textures yet" - and no test
+# noticed, because the list was never compared to the real door. The
+# tool answers from /api/query?what=textures now; this check compares
+# the two, so they can never disagree again.
+import urllib.request as _ur
+with _ur.urlopen("http://127.0.0.1:8765/api/query?what=textures", timeout=10) as h:
+    _tex = json.loads(h.read().decode()).get("textures") or []
+r = call_tool("list_textures", {})
+tex_txt = r["result"]["content"][0]["text"]
+_missing = [t["name"] for t in _tex if t["name"] not in tex_txt]
+check("list_textures names every texture the real door lists",
+      not _missing, f"missing: {_missing}")
+
 # --- scopes ---
-r = call_tool("scopes", {"asset": "mcp_probe"})
+r = call_tool("scopes", {"asset": PROBE})
 check("scopes resolves", '"resolved"' in r["result"]["content"][0]["text"])
 
-# --- slotmap (scoped) ---
-mapping = json.dumps({"format": "strata.slotmap.v2",
-                      "assets": [{"asset": "mcp_probe", "bind": {}}]})
-r = call_tool("slotmap", {"mapping": mapping, "scope": "global"})
-check("slotmap answers (even an empty bind)", "result" in r)
+# --- slotmap ---
+# (2026.12.23-7) WHY-FIRST: the old check only asserted the envelope had
+# a "result" key - true even for a soft error - so the empty-bind call
+# it made was ALWAYS the server's honest refusal ("no bindings in it"),
+# and the check passed while verifying nothing. Now both halves are
+# proven: a REAL per-asset bind applies (ok: true), and the scoped
+# empty bind is refused with the honest message, not silently accepted.
+if _tex:
+    mapping = json.dumps({"format": "strata.slotmap.v2",
+                          "assets": [{"asset": PROBE,
+                                      "bind": {"#2d323f": _tex[0]["name"]}}]})
+    r = call_tool("slotmap", {"mapping": mapping})
+    check("slotmap applies a real per-asset bind",
+          '"ok": true' in r["result"]["content"][0]["text"].lower(),
+          r["result"]["content"][0]["text"][:300])
+else:
+    print("SKIP  slotmap real per-asset bind (this library has no textures yet)")
+empty_scoped = json.dumps({"format": "strata.slotmap.v2",
+                           "assets": [{"asset": PROBE, "bind": {}}]})
+r = call_tool("slotmap", {"mapping": empty_scoped, "scope": "global"})
+check("slotmap refuses a scoped mapping with no bindings (honestly)",
+      r["result"].get("isError") is True
+      and "no bindings" in r["result"]["content"][0]["text"],
+      r["result"]["content"][0]["text"][:300])
 
 # --- export ---
-r = call_tool("export_asset", {"asset": "mcp_probe", "format": "dsl"})
+r = call_tool("export_asset", {"asset": PROBE, "format": "dsl"})
 check("export_asset writes a file", "Wrote" in r["result"]["content"][0]["text"])
 
 # --- unknown tool ---
@@ -113,10 +164,15 @@ r = call_tool("does_not_exist", {})
 check("unknown tool is a soft error", r["result"].get("isError") is True)
 
 # --- cleanup the probe ---
+# (2026.12.23-7) same stamp as PROBE above: a failed cleanup used to be
+# an unhandled traceback; now it is an honest FAIL line like any other.
 import urllib.request
-urllib.request.urlopen(urllib.request.Request(
-    "http://127.0.0.1:8765/api/projects/mcp_probe", method="DELETE")).read()
-print("probe cleaned up")
+try:
+    urllib.request.urlopen(urllib.request.Request(
+        f"http://127.0.0.1:8765/api/projects/{PROBE}", method="DELETE")).read()
+    print("probe cleaned up")
+except Exception as exc:
+    check("cleanup the probe", False, f"{PROBE}: {exc}")
 
 proc.stdin.close()
 proc.wait(timeout=10)

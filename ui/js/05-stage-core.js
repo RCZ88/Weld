@@ -1,6 +1,7 @@
 /* =====================================================================
  * DesignBridge Studio - 05-stage-core.js
  * E. three.js stage: renderer, real mesh build, orbit camera.
+ *                                            (2026.12.23-6)
  *
  * Part of the ordered ui/js/*.js chain: these files share one global
  * scope, so anything defined in an earlier file is visible here.
@@ -414,6 +415,139 @@
     }
   }
   window.toggleDims = toggleDims;
+
+  /* =====================================================================
+   * (2026.12.23-6) THE SCALE REFERENCE - "solve the scale problem
+   * visually". The stage auto-fits its camera and grid, so a giant and
+   * a pistol looked exactly the same size; the only honest answer is a
+   * KNOWN OBJECT standing next to the unknown one.
+   *
+   * A wireframe humanoid at the canonical 16 x 34 x 12 voxels (16
+   * px/vox = 1 m, so it stands ~2.1 m), plus ground rings at 1 m and
+   * 2 m and a vertical ladder ticked every metre up to 4 m. Everything
+   * is built in METRES and scaled by the CURRENT payload's units
+   * (DIMS_PER_METRE above), so the silhouette is ALWAYS 2.1 m tall in
+   * the model's own stage space - a px model (u=16) gets a 34-unit
+   * human, a cells structure (u=1) gets a 2.125-block one, a mm prop
+   * (u=1000) gets a 2125-unit one.
+   *
+   * Cyan wireframe, opacity ~0.35, raycast neutered on every child (it
+   * can never eat a click meant for the model), userData.helper like
+   * every piece of stage furniture, anchored like buildDimensions: at
+   * the model's origin ground plane (the mesh builder seats models at
+   * y=0, centred on X/Z), so the silhouette stands ON the same floor
+   * the model stands on. Mode switches never wipe it (it is scene-
+   * level, not assetRoot), and the display-mode registry (112) re-
+   * asserts it through window.__scaleRefAssert after every switch.
+   * ===================================================================== */
+  let showScaleRef = false;     // the toggle (persisted with the view settings)
+  let scaleRefGroup = null;
+  let scaleRefVisible = true;   // world/scene mode hide it; a stage rebuild restores it
+  let _scalePrefAdopted = false;  // the boot-time syncSettings read happens once
+
+  /** Scene/world modes swap the whole canvas: the single-asset stage's
+   *  reference must go with the stage it belongs to. rebuildStage()
+   *  resets this to true - every stage rebuild is the CAD stage live. */
+  function setScaleRefVisible(v) {
+    scaleRefVisible = !!v;
+    if (scaleRefGroup) scaleRefGroup.visible = scaleRefVisible;
+  }
+  window.setScaleRefVisible = setScaleRefVisible;
+
+  function buildScaleRef() {
+    if (scaleRefGroup) {
+      scene.remove(scaleRefGroup);
+      scaleRefGroup.traverse(o => {
+        if (o.geometry && o.geometry.dispose) o.geometry.dispose();
+        const mats = Array.isArray(o.material) ? o.material : (o.material ? [o.material] : []);
+        mats.forEach(m => { if (m && m.dispose) m.dispose(); });
+      });
+      scaleRefGroup = null;
+    }
+    if (!HAS3D || !showScaleRef || !scene) return;
+    const perMetre = (modelUnit in DIMS_PER_METRE) ? DIMS_PER_METRE[modelUnit]
+      : (console.warn('SCALE REF: unknown unit', modelUnit, '- drawing at the px default'), 16);
+    const MAT = () => new THREE.MeshBasicMaterial({
+      color: 0x22d3ee, wireframe: true, transparent: true, opacity: 0.35,
+      depthTest: false, depthWrite: false, fog: false,
+    });
+    const group = new THREE.Group();
+    group.name = 'scale-ref';
+    group.userData.helper = true;
+    // All geometry is METRES; the group scale carries the payload's units.
+    const box = (x, y, z, w, h, d) => {
+      const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), MAT());
+      m.position.set(x, y, z);
+      m.userData.helper = true;
+      group.add(m);
+      return m;
+    };
+    // (a) THE HUMANOID SILHOUETTE - head 8 vox cubed at the top, torso
+    // 12 x 16 x 6, legs a 4 x 10 x 4 pair, thin 2-vox arms so the
+    // footprint reads 16 wide. 34 vox = 2.125 m ~ 2.1 m.
+    box(0, 1.625, 0, 0.5, 0.5, 0.5);                       // head  8x8x8
+    box(0, 1.125, 0, 0.75, 1.0, 0.375);                    // torso 12x16x6
+    box(-0.125, 0.3125, 0, 0.25, 0.625, 0.25);             // leg   4x10x4
+    box(0.125, 0.3125, 0, 0.25, 0.625, 0.25);              // leg   4x10x4
+    box(-0.4375, 1.0, 0, 0.125, 0.75, 0.25);               // arm   2x12x4
+    box(0.4375, 1.0, 0, 0.125, 0.75, 0.25);                // arm   2x12x4
+    // (b) GROUND CIRCLES at 1 m and 2 m radius - solid thin rings (a
+    // wireframe ring would read as spokes), flat on the ground plane.
+    [1, 2].forEach(r => {
+      const ring = new THREE.Mesh(
+        new THREE.RingGeometry(r - 0.012 * r, r, 72),
+        new THREE.MeshBasicMaterial({
+          color: 0x22d3ee, transparent: true, opacity: 0.4,
+          depthTest: false, depthWrite: false, side: THREE.DoubleSide, fog: false }));
+      ring.rotation.x = -Math.PI / 2;
+      ring.position.y = 0.02;
+      ring.userData.helper = true;
+      group.add(ring);
+    });
+    // (c) THE 1 m TICK LADDER - a vertical line just outside the 2 m
+    // ring, ticked at 1, 2, 3 and 4 m.
+    const line = (a, b) => {
+      const g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.Float32BufferAttribute(
+        [a[0], a[1], a[2], b[0], b[1], b[2]], 3));
+      const ln = new THREE.Line(g, new THREE.LineBasicMaterial({
+        color: 0x22d3ee, transparent: true, opacity: 0.55,
+        depthTest: false, depthWrite: false, fog: false }));
+      ln.userData.helper = true;
+      group.add(ln);
+      return ln;
+    };
+    line([2.3, 0, 0], [2.3, 4, 0]);                        // the ladder's spine
+    [1, 2, 3, 4].forEach(m => {
+      line([2.18, m, 0], [2.42, m, 0]);                    // one tick per metre
+    });
+    // Non-raycastable, always readable, and sitting at the model's own
+    // origin/ground plane: y=0 at the model's feet, X/Z centred like
+    // buildDimensions' box. The scale carries the current payload units.
+    group.traverse(o => { o.raycast = function () {}; o.renderOrder = 6; });
+    group.scale.setScalar(perMetre);
+    group.visible = scaleRefVisible;
+    scaleRefGroup = group;
+    scene.add(group);
+  }
+
+  function toggleScaleRef(force) {
+    showScaleRef = (force === undefined) ? !showScaleRef : !!force;
+    buildScaleRef();
+    renderStageBar();
+    syncSettings({ showScaleRef });
+    if (showScaleRef) {
+      toast('SCALE REF ON — the silhouette is 2.1 m (34 vox) tall',
+        'The rings are 1 m and 2 m, the ladder ticks every metre - and the whole'
+        + ' reference follows the model\u2019s own units, so scale reads at a glance.', 'ok');
+    } else {
+      toast('SCALE REF OFF', 'The 2.1 m silhouette and the metre rings are gone.', 'neutral');
+    }
+  }
+  window.toggleScaleRef = toggleScaleRef;
+  /** The display-mode registry's insurance: after any mode switch, if
+   *  the ref is on, it is re-asserted (a no-op rebuild when intact). */
+  window.__scaleRefAssert = function () { if (showScaleRef) buildScaleRef(); };
 
   /** The mesh builder as a pure function: same triangles, same part naming,
    *  same bone parenting - but no globals touched. The stage uses it for the
@@ -964,6 +1098,17 @@
     const myGen = ++_stageRebuildGen;
     const stale = () => myGen !== _stageRebuildGen;
     const p = getActiveProject(); const c = getActiveCommit();
+    // (2026.12.23-6) The stage is live again after a world/scene surface
+    // had it hidden, and the persisted SCALE REF preference arrives with
+    // the bootstrap settings - this is the first moment it can be read
+    // (02-state.js owns its showDims twin; this file adopts its own).
+    scaleRefVisible = true;
+    if (!_scalePrefAdopted) {
+      _scalePrefAdopted = true;
+      if (state.settings && state.settings.showScaleRef !== undefined) {
+        showScaleRef = !!state.settings.showScaleRef;
+      }
+    }
     clearStage();
     state.mesh = null;
     // (2026.12.16-5) the bank display's animation hook dies with the asset
@@ -975,7 +1120,7 @@
     modelDims = null;          // the old asset's extents must not measure the new one
     modelUnit = 'px';          // nor its unit outlive it
     { const b = document.getElementById('bank-stage-badge'); if (b) b.remove(); }
-    if (!p || !c) { stageBusy(false); renderOrthoBlueprints(); buildDimensions(); return; }
+    if (!p || !c) { stageBusy(false); renderOrthoBlueprints(); buildDimensions(); buildScaleRef(); return; }
     stageBusy(true, resolvedTrack(p) === 'structure'
       ? `BUILDING ${p.name.toUpperCase()}…` : `LOADING ${p.name.toUpperCase()}…`);
 
@@ -1070,6 +1215,10 @@
         // The MEASURE overlay follows the asset: rebuilt for the new
         // extents, dropped when nothing (or a failure marker) is on stage.
         buildDimensions();
+        // (2026.12.23-6) the SCALE REFERENCE follows the payload too -
+        // its units do: a px model and a mm prop get the same 2.1 m
+        // human at their own scale.
+        buildScaleRef();
       } catch (err) {
         console.warn('3D stage failed for this revision:', err.message);
       }

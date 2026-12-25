@@ -194,13 +194,13 @@ RUNBOOK_OPS = {
         "does": "scale every named asset's GEOMETRY by one factor (or fit each to a target height), filed as each asset's next revision - the batch resize. Colours, clips, timings and angles are untouched; the compiler judges the result",
     },
     "query": {
-        "fields": "what (assets|tree|catalog|unfiled|textures), folder?, track?, search?, limit?, offset?, order?",
-        "does": "the paged library read behind /api/query: full rows in the report, with total/offset/next so nothing is ever 'and N more'. Read-only, runs identically in preview and apply",
+        "fields": "what (assets|tree|catalog|unfiled|textures), folder?, track?, search?, view? ('names' = the cheapest page), limit?, offset?, order?",
+        "does": "the paged library read behind /api/query: full rows in the report, with total/offset/next so nothing is ever 'and N more'. RETRIEVE EFFICIENTLY: a sweep that only needs to know who exists should send view:'names' - a bare name page - and inspect the few assets it actually acts on. Read-only, runs identically in preview and apply",
         "read": True,
     },
     "inspect": {
-        "fields": "assets (names or ids), source? (default false since 2026.12.15-4 - pass true to include the DSL), source_offset?, source_limit? (default 12000 chars - a long document is read completely by paging)",
-        "does": "read asset definitions: track, folder, colour slots, animation clips, bounds, compile status, and the ACTUAL error messages (never just a count - a FAIL says why). Source is opt-in and PAGED (source_offset/source_limit ride each row with sourceNext, so a 70k-character rig is read completely without blowing the report). Read-only",
+        "fields": "assets (names or ids), view? ('names'|'summary'|'meta'|'full', default meta), source? (true = include the DSL, same as view:'full'), source_offset?, source_limit? (default 12000 chars - a long document is read completely by paging), max_chars? (budget the whole read - whole rows ride until it is spent, the held-back count is reported)",
+        "does": "read asset definitions: track, folder, colour slots, animation clips, bounds, compile status, and the ACTUAL error messages (never just a count - a FAIL says why). CHEAP FIRST: view:'names' to confirm who is there, 'summary' for the status facts, 'meta' (default) for slots/clips, 'full' only when the source itself is needed - and then it pages (source_offset/source_limit with sourceNext per row). Read-only",
         "read": True,
     },
     "revisions": {
@@ -230,7 +230,12 @@ RUNBOOK_OPS = {
     },
     "errors": {
         "fields": "limit? (default 60)",
-        "does": "every failing head revision, counted per folder and per asset - what the red header badge counts. Write the repair plan straight from issues-free data: each row names the asset, its folder, its track and its error count. Read-only",
+        "does": "every failing head revision, counted per FOLDER, per ASSET and per SCENE - what the red header badge counts. Write the repair plan straight from issues-free data: each row names the asset, its folder, its track and its error count, and the scenes rollup answers 'which scene is broken'. Read-only",
+        "read": True,
+    },
+    "references": {
+        "fields": "refs: [{kind: 'asset'|'folder'|'scene'|'bank', name, depth: 'name'|'card'|'full'}], or a bare list of asset names (depth 'card')",
+        "does": "(2026.12.23-9) THE OPERATOR'S PICKED REFERENCES, re-readable mid-plan: the same block the context package carries when the operator ticked exactly what you should look at, rendered per item at its chosen depth - 'name' is one line, 'card' adds track/status/bounds/issues, 'full' pages the source. Use it instead of re-deriving the operator's intent from a folder guess. Read-only",
         "read": True,
     },
     "selfcheck": {
@@ -782,11 +787,13 @@ def plan_runbook(storage, payload: dict, text: str, apply: bool = False,
             # what is in that folder, what does its source say, what is broken)
             # in preview AND apply identically, because reading changes nothing.
             # Their FULL data rides the report rows - a count with the names
-            # dropped is the bug this whole round exists to kill.
+            # dropped is the bug this whole round exists to kill. (2026.12.23-9:
+            # "retrieve efficiently" - the view/max_chars ladder rides the same
+            # rows, so cheap reads are cheap without ever dropping names.)
             if op in ("find", "query", "inspect", "validate", "snapshot", "errors",
                       "size", "lint", "world.validate", "context",
                       "selfcheck", "coverage", "audit",
-                      "revisions", "report", "validate_plan"):
+                      "revisions", "report", "validate_plan", "references"):
                 try:
                     if op == "find":
                         chk = _check_find(storage, sim, step, title)
@@ -819,6 +826,8 @@ def plan_runbook(storage, payload: dict, text: str, apply: bool = False,
                     elif op == "validate_plan":
                         chk = _check_validate_plan(storage, sim, step, title,
                                                    steps, payload, text)
+                    elif op == "references":
+                        chk = _check_references(storage, sim, step, title)
                     else:
                         chk = _check_snapshot(storage, sim, step, title)
                     rows.append(chk)
@@ -1767,9 +1776,11 @@ def _check_errors(storage, sim, step, title):
     """The failing head revisions, exactly what the red badge counts.
 
     Read-only, identical in preview and apply. The report carries every
-    broken asset row (name, folder, track, tag, error count) and the
-    per-folder rollup, so a repair plan can be written from data instead
-    of from an ask_human QA stop."""
+    broken asset row (name, folder, track, tag, error count), the
+    per-folder rollup, and (2026.12.23-9) the per-SCENE rollup - the
+    operator's word was "the ai should be able to see the groupings of
+    the errors from which scene" - so a repair plan can be written from
+    data instead of from an ask_human QA stop."""
     try:
         limit = int(step.get("limit") or 60)
     except (TypeError, ValueError):
@@ -1777,17 +1788,57 @@ def _check_errors(storage, sim, step, title):
     ov = storage.error_overview()
     assets = ov.get("assets") or []
     folders = ov.get("folders") or []
+    scenes = ov.get("scenes") or []
     total = ov.get("total") or 0
     if not assets:
         return _mkrow("errors", title, True,
                       "0 failing assets - the library compiles clean",
-                      data={"total": 0, "assets": [], "folders": []})
+                      data={"total": 0, "assets": [], "folders": [],
+                            "scenes": []})
+    scene_bit = (f" - {len(scenes)} scene group(s), worst: "
+                 + str((scenes[0] or {}).get("scene") or "?")
+                 if scenes else " - none placed in any scene")
     detail = (f"{len(assets)} failing asset(s), {total} error(s) total - "
-              "every row rides the report")
+              f"every row rides the report, grouped by folder and by scene"
+              + scene_bit)
     return _mkrow("errors", title, True, detail,
                   data={"total": total,
                         "assets": assets[:max(0, limit)],
-                        "folders": folders[:max(0, limit)]})
+                        "folders": folders[:max(0, limit)],
+                        "scenes": scenes[:max(0, limit)]})
+
+
+def _check_references(storage, sim, step, title):
+    """(2026.12.23-9) The operator's picked references, re-readable
+    mid-plan. The context package carries the same block on move 1 of the
+    AI LOOP; this op lets a later round re-fetch exactly what the operator
+    ticked (assets / folders / scenes / banks, each at its chosen depth)
+    instead of re-deriving the intent from a folder guess. Read-only,
+    identical in preview and apply; missing names are reported, never
+    silently dropped."""
+    from studio.context import render_references
+    raw = step.get("refs")
+    if raw is None:
+        raw = step.get("references")
+    if raw is None and isinstance(step.get("assets"), list) \
+            and all(isinstance(x, str) for x in step.get("assets")):
+        raw = step["assets"]           # the bare shorthand: names only
+    if not raw:
+        return _mkrow("references", title, False,
+                      'references needs "refs": [{"kind": "asset|folder|'
+                      'scene|bank", "name": "...", "depth": "name|card|'
+                      'full"}, ...] (a bare list of names means asset cards)')
+    try:
+        res = render_references(storage, raw)
+    except Exception as exc:
+        return _mkrow("references", title, False,
+                      f"the references read failed: {type(exc).__name__}: {exc}")
+    items = res.get("items") or []
+    missing = res.get("missing") or []
+    detail = (f"{len(items)} reference(s) rendered at their chosen depth"
+              + (f" - MISSING: {', '.join(str(m) for m in missing[:6])}"
+                 if missing else " - all resolved"))
+    return _mkrow("references", title, not missing, detail, data=res)
 
 
 def _head_revisions(storage, sim, entries):
@@ -1846,7 +1897,21 @@ def _check_inspect(storage, sim, step, title):
     characters of raw DSL per asset into the context while a FAIL never
     said what was wrong. Now: error messages always ride along; the DSL
     itself only on request.
+
+    (2026.12.23-9) THE VIEW LADDER, WIRED (studio/readops.py landed
+    2026.12.19-5 inert; the operator's word was "make sure we optimize
+    the system so it asks the ai to be efficient on what it retrieves"):
+    "view": "names" | "summary" | "meta" | "full" -
+      names   bare name array, the cheapest page;
+      summary track/folder/status/head/bounds/errors only;
+      meta    + slots, clips, dates (the legacy default - old plans
+              that never sent a view keep today's row exactly);
+      full    + the raw DSL source (paged source_offset/source_limit,
+              exactly like "source": true).
+    "max_chars" (optional) budgets the whole read: rows ride whole,
+    then the report says how many were HELD BACK - never a silent cut.
     """
+    from studio.readops import ReadSpec, clamp_chars
     names = step.get("assets")
     if isinstance(names, str):
         names = [x for x in (n.strip() for n in names.split(",")) if x]
@@ -1854,7 +1919,9 @@ def _check_inspect(storage, sim, step, title):
     if not names:
         return _mkrow("inspect", title, False,
                       'inspect needs "assets": ["name", ...] - the assets to read')
-    want_source = step.get("source", False)
+    spec = ReadSpec.from_step(step, default_view="meta")
+    view = spec.view
+    want_source = bool(step.get("source", False)) or view == "full"
     # (2026.12.21-5) PAGED SOURCE. batch3_weapons_fx cut mid-line at 12,928
     # chars because the whole DSL rode one row - the operator had to paste
     # two overlapping uploads to read one document. Source now pages:
@@ -1913,11 +1980,40 @@ def _check_inspect(storage, sim, step, title):
             row["source"] = full_src[src_off:src_off + src_lim]
             row["sourceNext"] = (src_off + src_lim) \
                 if src_off + src_lim < len(full_src) else None
+        # (2026.12.23-9) THE VIEW LADDER - narrow the row to what was
+        # asked. summary keeps the status/facts and drops the long lists;
+        # full keeps everything built above. An unknown view fell back to
+        # "meta" in ReadSpec.from_step, so the default path is the legacy
+        # row, unchanged.
+        if view == "summary":
+            row = {k: row.get(k) for k in (
+                "asset", "id", "track", "folder", "head", "status",
+                "errors", "bounds", "noGeometry", "errorMessages")
+                if k in row}
         rows.append(row)
     ok = not missing
+    # names view: the cheapest page there is - a bare string array, with
+    # the missing names said out loud so nothing is a silent miss.
+    if view == "names":
+        data = [r.get("asset") for r in rows]
+    else:
+        data = rows
+    # (2026.12.23-9) THE max_chars BUDGET, only when the step sent one:
+    # whole rows ride until the budget is spent, then the report names how
+    # many were held back - never a mid-row cut, never a silent drop.
+    held = 0
+    if step.get("max_chars") and view != "names":
+        budget = ReadSpec.from_step(step, default_view=view)
+        data, _used, held = clamp_chars(
+            data, budget,
+            lambda r: len(json.dumps(r, default=str)))
     detail = (f"{len(rows)} definition(s) read"
-              + (f" - missing: {', '.join(missing[:6])}" if missing else ""))
-    return _mkrow("inspect", title, ok, detail, data=rows)
+              + (f" - missing: {', '.join(missing[:6])}" if missing else "")
+              + (f" - view: {view}" if step.get("view") or view != "meta" else "")
+              + (f" - {held} row(s) held back by max_chars"
+                 f" ({budget.max_chars}); raise it or page with offset"
+                 if held else ""))
+    return _mkrow("inspect", title, ok, detail, data=data)
 
 
 # (R7, 2026.12.17-5) THE METRES A BOUNDS STRING REALLY ARE, per track.
@@ -2237,6 +2333,9 @@ def _check_query(storage, sim, step, title):
     total/count/offset and a ready-made `next` object, so a loop that
     needs all 1000 names pages through the plan itself. Read-only and
     identical in preview and apply.
+
+    (2026.12.23-9) "view": "names" narrows a page to a bare name array
+    for the cheap sweeps; every other view keeps the full rows.
     """
     what = str(step.get("what") or "assets").strip().lower()
     if what in ("list", "items"):
@@ -2358,11 +2457,24 @@ def _check_query(storage, sim, step, title):
         res = query_state(storage, q)
         page = res.get("assets") or []
         total = res.get("total") or len(page)
+        # (2026.12.23-9) THE VIEW LADDER on the paged library read: the
+        # operator asked the AI be efficient in what it retrieves, and
+        # the cheapest page is names. "names" maps the page to a bare
+        # string array (ids stay in out.total/out.next, and view rides
+        # the next object so paging never silently widens); anything
+        # else keeps the FULL rows exactly as before.
+        view = str(step.get("view") or "").strip().lower()
+        if view == "names":
+            page = [r.get("name") for r in page if isinstance(r, dict)]
         out.update({"assets": page, "total": total, "count": len(page),
                     "filters": res.get("filters") or {}})
+        if view:
+            out["view"] = view
         if res.get("next"):
             out["next"] = {"op": "query", "what": "assets",
                            "limit": limit, "offset": offset + len(page)}
+            if view:
+                out["next"]["view"] = view
             if folder:
                 out["next"]["folder"] = folder
             if search:
@@ -2370,6 +2482,8 @@ def _check_query(storage, sim, step, title):
         else:
             out["next"] = None
         detail = f"{len(page)} of {total} asset(s)"
+        if view == "names":
+            detail += " as bare names (the cheapest page - widen with view:summary, or inspect the ones you need)"
         if folder:
             detail += f" in {folder}/"
         if search:
@@ -4481,6 +4595,28 @@ def _plan_sections(storage, payload: dict):
             "  operator pastes that report back to you and you write the next",
             "  plan knowing exactly what happened. Plan for this: end read-heavy",
             "  plans with the reads that tell you your next move.",
+            "",
+            "RETRIEVE EFFICIENTLY (2026.12.23-9)",
+            "  The operator's word is law: \"not all responses from the system",
+            "  copied should be like 1000 lines\" - a giant dump is a BUG, not",
+            "  thoroughness. Read what you need; the studio pages the rest.",
+            '  - Sweep with {"op":"query","what":"assets","view":"names"} -',
+            "    the bare name page - then inspect only the assets you act on.",
+            '  - inspect "view": "names" confirms who is there; "summary" is the',
+            '    status facts; "meta" (the default) adds slots and clips; "full"',
+            '    (or "source": true) is for when the document itself is the work.',
+            '  - "max_chars" budgets a whole read: full rows ride until the',
+            "    budget is spent and the report names how many were held back.",
+            "  Big reads also waste YOUR round: the operator pastes every line",
+            "  back to you, and the next plan drowns in its own report.",
+            "",
+            "THE OPERATOR'S REFERENCES (2026.12.23-9)",
+            "  When the operator picked exactly what this round is about, the",
+            "  context package carries a references section (each item at the",
+            '  depth they chose: name / card / full). {"op":"references"} with',
+            "  the same refs re-reads it mid-plan. Start from the references -",
+            "  they are the task's brief, not a folder guess; widen with",
+            "  query/inspect only when they do not show what you need.",
             "",
             "RULES",
             "  - Reference assets by their exact name, case included.",

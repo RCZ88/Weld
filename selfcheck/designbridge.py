@@ -5512,8 +5512,8 @@ def prompt_model(brief, runnable=False):
     P.append("")
     P.append("""HOW TO THINK ABOUT A MODEL
   1. PARTS. List the body parts as bones: body, head, two arms, two legs, tail...
-  2. SIZES in pixels (16 px = 1 block). A humanoid mob is about 12 wide, 30 tall.
-     Anchor to that: a boss is just bigger. Head ~8 cube, limbs ~4 thick.
+  2. SIZES in pixels (16 px = 1 block). A humanoid stands 16 wide, 34 tall,
+     12 deep; head ~8; limbs ~4 thick. Anchor to that: a boss is just bigger.
   3. BONES and PIVOTS. Each movable part is a bone. Its pivot is the joint it
      rotates about - a shoulder pivot sits at the top of the arm, not its centre.
      Parent limbs to the body so moving the body moves everything.

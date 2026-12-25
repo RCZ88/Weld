@@ -51,6 +51,10 @@ import json
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+# (2026.12.23-7) the dynamic stamp gate imports studio.http_api, so
+# the bundle root must be importable the same way the other suites
+# make it.
+sys.path.insert(0, str(ROOT))
 UI = ROOT / "ui"
 PASS, FAIL = [], []
 
@@ -126,12 +130,15 @@ check("index: the transport cluster + host picker ids survive (v38)",
       "bank-transport-cluster" in idx and "bank-tp-host" in idx)
 check("index: the SFX dock button's title stops lying about 'blips'",
       "every synthesized cue on/off" in idx)
-check("BUILD stamped 2026.12.21-5 everywhere",
-      "window.DB_BUILD = '2026.12.21-5'" in idx
-      and api.count('BUILD_ID = "2026.12.21-5"') == 1)
-check("the changed client files carry fresh cache busters",
-      "102-bank-tab.js?v=2026.12.21-4" in idx
-      and "05-stage-core.js?v=2026.12.21-4" in idx)
+# (2026.12.23-7) the stamp gate READS the current build (server == UI)
+# instead of pinning a literal that goes stale every round.
+from studio.http_api import BUILD_ID  # noqa: E402
+check(f"BUILD stamped {BUILD_ID} everywhere",
+      f"window.DB_BUILD = '{BUILD_ID}'" in idx
+      and api.count(f'BUILD_ID = "{BUILD_ID}"') == 1)
+check("the reworked client files carry fresh cache busters",
+      f"102-bank-tab.js?v={BUILD_ID}" in idx
+      and f"05-stage-core.js?v={BUILD_ID}" in idx)
 
 # ======================================================================
 section("static: the offline stylesheet knows the new classes")

@@ -125,6 +125,75 @@
     style: 'style budget',
   };
 
+  /* =====================================================================
+   * (2026.12.23-7) THE SEQUENCES SECTION - "MAKE SURE THAT THE
+   * SEQUENTIAL ANIMATION FEATURE ... IT'S SAVED PROPERLY AND WE CAN
+   * SEE IT AND IT'S PART OF THE MODEL THING." The identity card is
+   * the model's document, and authored sequences are part of what a
+   * model IS - but they lived only inside the SETUP card, so a model
+   * with chains of its own clips read exactly like one without. The
+   * card now asks the SAME door the editor reads (/api/animcombo/get,
+   * 111-anim-combos.js) and can never disagree with it: count +
+   * names, and every name is a PLAY button.
+   *
+   * PLAY rides comboStart() - the exact player the SETUP card, the
+   * ANIMATE panel and the stage-bar chip use - but only when the card
+   * is ABOUT the open asset: the stage runs one rig, and a button that
+   * quietly fired another asset's steps would be a lie. For any other
+   * asset the names list as plain chips and the door is named. No
+   * sequences: no section at all, never a fake zero.
+   * =================================================================== */
+  async function identitySeqPaint(root, data) {
+    const token = (root.__seqToken = (root.__seqToken || 0) + 1);
+    let r = null;
+    try {
+      r = await apiCall('/api/animcombo/get', {
+        method: 'POST', body: JSON.stringify({ projectId: data.id }),
+      });
+    } catch { r = null; }                      // older server / offline: no section, no crash
+    if (token !== root.__seqToken) return;      // a newer card replaced this one mid-flight
+    const combos = (r && r.ok && Array.isArray(r.combos)) ? r.combos : [];
+    if (!combos.length) return;
+    const body = root.querySelector('#identity-body');
+    if (!body || !data.id || root.__shownId !== data.id) return;
+    const isOpen = !!(getActiveProject() && getActiveProject().id === data.id);
+    const steps = combos.reduce((n, c) => n + ((c.steps || []).length), 0);
+    const names = combos.map(c => escapeHtml(c.label || c.name)).join(', ');
+    const chipCls = 'px-1.5 py-0.5 rounded-full bg-violet-400/10 border border-violet-400/25 font-mono text-[9.5px] text-violet-200';
+    const inner =
+      _kv('sequences', `${combos.length} sequence${combos.length === 1 ? '' : 's'} · ${steps} step${steps === 1 ? '' : 's'}`)
+      + _kv('names', names)
+      + (isOpen
+          ? `<div class="flex flex-wrap gap-1 pt-1">${combos.map(c => `
+              <button class="${chipCls} hover:bg-violet-400/30 font-bold tactile-btn" data-idseq-play="${escapeHtml(c.name)}"
+                      title="Play ${escapeHtml(c.label || c.name)} on the stage - its steps run in order, each with its own speed, effect and sound">${escapeHtml(c.label || c.name)}</button>`).join('')}</div>`
+          : `<div class="flex flex-wrap gap-1 pt-1">${combos.map(c => `
+              <span class="${chipCls}" title="One of ${escapeHtml(data.name)}'s sequences">${escapeHtml(c.label || c.name)}</span>`).join('')}</div>
+              <div class="font-mono text-[8.5px] text-zinc-600 pt-0.5">Open this asset to play them - the stage runs one rig at a time. SETUP → ANIMATION COMBOS edits the set.</div>`);
+    const section = document.createElement('div');
+    section.innerHTML = _sec('ANIMATION SEQUENCES', inner, 'queue_play_next');
+    // After WHAT IT WEARS (the model's look), before the ladder (what it
+    // inherits): what it DOES sits with what it is.
+    body.insertBefore(section, body.children[2] || null);
+    if (isOpen) section.querySelectorAll('[data-idseq-play]').forEach(b =>
+      b.addEventListener('click', () => {
+        const nm = b.dataset.idseqPlay;
+        if (typeof comboStart === 'function' && comboStart(nm)) {
+          toast('SEQUENCE RUNNING', `${nm} - the stage plays the steps in order.`, 'ok');
+        } else {
+          toast('STAGE NOT READY', 'The stage is not running this asset right now - open it and try again.', 'warn');
+        }
+      }));
+    // The COPY FOR AI door carries them too: the card is the model's
+    // JSON for an AI round, and the model's sequences are part of it.
+    if (root.__data && root.__data.id === data.id) {
+      root.__data.sequences = combos.map(c => ({
+        name: c.name, label: c.label || c.name,
+        loop: !!c.loop, steps: (c.steps || []).length,
+      }));
+    }
+  }
+
   async function openIdentityCard(query) {
     const root = identityDom();
     const body = root.querySelector('#identity-body');
@@ -150,6 +219,10 @@
       return;
     }
     root.__data = data;
+    // (2026.12.23-7) which asset this card is ABOUT right now - the
+    // sequences fetch below checks it before it paints, so a slow
+    // answer for a closed card can never land on a newer one.
+    root.__shownId = data.id || null;
 
     if (data.kind === 'asset') {
       title.textContent = data.name;
@@ -189,6 +262,9 @@
         ${prov.length ? _sec('WHO MADE IT',
           prov.map(s => `<div class="font-mono text-[9.5px] text-zinc-300">${escapeHtml(s.by || '?')}${s.chat ? ` · <span class="text-zinc-500">${escapeHtml(s.chat)}</span>` : ''}${s.note ? ` · ${escapeHtml(s.note)}` : ''}</div>`).join(''), 'fingerprint') : ''}
       `;
+      // (2026.12.23-7) the model's sequences join its identity - see
+      // identitySeqPaint above for the door, the honesty and the PLAY.
+      identitySeqPaint(root, data);
     } else {
       // The folder card
       title.textContent = data.path;

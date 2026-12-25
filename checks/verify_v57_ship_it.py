@@ -41,6 +41,7 @@ Offline, self-contained, exits non-zero on any failure.
 
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -64,6 +65,7 @@ def main():
     from studio.storage import StudioStorage
     from studio.runbook import plan_runbook, validate_plan_issues, RUNBOOK_OPS
     from studio.styles import BUDGET_REV
+    from studio.http_api import BUILD_ID
 
     ws = tempfile.mkdtemp(prefix="v57ship_")
     storage = StudioStorage(Path(ws))
@@ -492,8 +494,8 @@ bone root
          and "existing preserved" in str(arow.get("detail")),
          str(arow.get("detail"))[:160])
     gate("G4 the budget carries a revision id",
-         BUDGET_REV == "2026.12.21-5"
-         and isinstance(BUDGET_REV, str) and len(BUDGET_REV) > 5,
+         isinstance(BUDGET_REV, str) and len(BUDGET_REV) > 5
+         and re.fullmatch(r"\d{4}\.\d{2}\.\d{1,2}-\d+", BUDGET_REV) is not None,
          BUDGET_REV)
     from studio.styles import style_constraints_text
     txt = style_constraints_text("model", {}, bones=4)
@@ -514,11 +516,11 @@ bone root
         for _ in range(80):
             try:
                 with urllib.request.urlopen(base + "/api/health", timeout=2) as h:
-                    up = json.loads(h.read().decode()).get("build") == "2026.12.21-5"
+                    up = json.loads(h.read().decode()).get("build") == BUILD_ID
                     break
             except Exception:
                 time.sleep(0.25)
-        gate("H1 the server boots on build 2026.12.21-5", up)
+        gate(f"the server boots on build {BUILD_ID}", up)
 
         def post(path, obj):
             req = urllib.request.Request(
@@ -537,7 +539,7 @@ bone root
         gate("H2 the ops catalogue answers, categorized",
              st == 0 and "BUILD" in cats and "EXPORT & DOWNLOAD" in cats
              and any(o["op"] == "export" for o in cats["EXPORT & DOWNLOAD"])
-             and ops.get("budgetRevision") == "2026.12.21-5",
+             and ops.get("budgetRevision") == BUDGET_REV,
              f"groups={list(cats)} rev={ops.get('budgetRevision')}")
 
         live_plan = json.dumps({"format": "strata.plan.v2", "steps": [

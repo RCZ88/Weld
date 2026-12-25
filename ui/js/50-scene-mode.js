@@ -9,6 +9,7 @@
  * them around the ground, turn and scale them by hand or by number, and
  * save the arrangement as a scene. Geometry always compiles from the live
  * source, so improving an asset improves every scene it is in.
+ *                                            (2026.12.23-6)
  *
  * Part of the ordered ui/js/*.js chain: these files share one global
  * scope, so anything defined in an earlier file is visible here.
@@ -48,6 +49,9 @@
       if (window.__worldModeOn) setWorldMode(false);
       if (typeof automateOpen !== 'undefined' && automateOpen) setAutomateOpen(false);
       assetRoot.visible = false;
+      // (2026.12.23-6) the single-asset stage's SCALE REFERENCE hides with
+      // the stage itself (05-stage-core owns it; a rebuild brings it back).
+      if (window.setScaleRefVisible) window.setScaleRefVisible(false);
       sceneRoot = sceneRoot || new THREE.Group();
       scene.add(sceneRoot);
       if (slab) slab.classList.add('scene-open');
@@ -86,6 +90,14 @@
     if (s) s.textContent = window.__worldModeOn ? 'BLOCKS · MATERIALS · ASSETS'
       : sceneModeOn ? 'PLACE · ARRANGE · SAVE'
       : auto ? 'ROLES · PROMPTS · PLANS' : 'SYNTHETIC TOPOLOGY LOOP';
+    // (2026.12.23-7) WHY: "the current state of the canvas mode is
+    // unclear. make SURE THAT IT HAS A PROPER FEATURE AND PROPER PURPOSE
+    // THERE." Every switch (CAD / AUTO / SCENE / WORLD) funnels through
+    // this one painter, so the mode purpose strip (119-mode-purpose.js)
+    // repaints with it: one line under the header naming what the live
+    // surface is for and the first move. The guard is because 119 loads
+    // after this file - the first paint before it exists is CAD's.
+    if (window._paintModePurpose) window._paintModePurpose();
   }
   window._paintSlabModeButtons = paintSlabModeButtons;
 
@@ -101,22 +113,34 @@
 
   /* ------------------------------------------------------------------ *
    * Adding assets
+   *
+   * (2026.12.23-6) QUIET PLACEMENT: loading a saved scene (or a MULTI
+   * batch) used to fire one 'PLACED' toast per model. opts.quiet kills
+   * the per-model toast and returns an outcome object {ok, name,
+   * error} for the caller to aggregate into ONE summary. Manual single
+   * placements (a picker click, a library card click) call this with no
+   * opts and keep their toast, exactly as before.
    * ------------------------------------------------------------------ */
-  async function addAssetToScene(pid) {
+  async function addAssetToScene(pid, opts = {}) {
+    const quiet = !!(opts && opts.quiet);
+    const fail = (error, title, detail, tone, name) => {
+      if (!quiet) toast(title, detail, tone);
+      return { ok: false, error, name: name || title };
+    };
     const p = state.projects[pid];
-    if (!p) return;
+    if (!p) return quiet ? { ok: false, error: 'NOT IN THE LIBRARY', name: pid } : undefined;
     await ensureProjectLoaded(pid);
     const proj = state.projects[pid];
     const head = (proj.commits || []).find(c => c.id === proj.headCommitId)
       || (proj.commits || []).slice(-1)[0];
-    if (!head) { toast('NO REVISION', `${proj.name} has nothing to place yet.`, 'warn'); return; }
-    if (head.status !== 'PASS') { toast('DOES NOT COMPILE', `${proj.name}'s head revision failed - fix it first.`, 'warn'); return; }
+    if (!head) return fail('NO REVISION', 'NO REVISION', `${proj.name} has nothing to place yet.`, 'warn', proj.name);
+    if (head.status !== 'PASS') return fail('DOES NOT COMPILE', 'DOES NOT COMPILE', `${proj.name}'s head revision failed - fix it first.`, 'warn', proj.name);
     let payload = null;
     try {
       payload = await apiCall(`/api/mesh/${encodeURIComponent(pid)}/${encodeURIComponent(head.id)}`);
-    } catch (err) { toast('MESH FAILED', err.message, 'err'); return; }
+    } catch (err) { return fail('MESH FAILED', 'MESH FAILED', err.message, 'err', proj.name); }
     if (!payload || !payload.ok || !payload.positions || !payload.positions.length) {
-      toast('NOT PLACEABLE', `${proj.name} has no geometry to place.`, 'warn'); return;
+      return fail('NOT PLACEABLE', 'NOT PLACEABLE', `${proj.name} has no geometry to place.`, 'warn', proj.name);
     }
     const built = meshGroupFromPayload(payload, { wireframe: false, edges: false });
     // Spread newcomers in an arc so ten drops do not stack invisibly.
@@ -144,7 +168,10 @@
     sceneSelIdx = sceneItems.length - 1;
     frameScene();
     renderScenePanel();
-    toast('PLACED', `${proj.name} is on the stage — drag it, or use the panel for exact numbers.`, 'ok');
+    if (!quiet) {
+      toast('PLACED', `${proj.name} is on the stage — drag it, or use the panel for exact numbers.`, 'ok');
+    }
+    return { ok: true, name: proj.name };
   }
 
   function removeSceneItem(i) {
@@ -429,8 +456,34 @@
     const host = document.getElementById('scene-items');
     if (!host) return;
     if (!sceneItems.length) {
-      host.innerHTML = `<div class="px-2 py-3 text-center font-mono text-[10px] text-zinc-500 leading-relaxed">
-        Nothing placed yet. Use ADD, or select assets in the library and press ADD SELECTED.</div>`;
+      // (2026.12.23-7) WHY: "the current state of the canvas mode is
+      // unclear. make SURE THAT IT HAS A PROPER FEATURE AND PROPER
+      // PURPOSE THERE... if there is, then implement it there and like
+      // MAKE IT ALIVE AGAIN." An empty scene stage used to say only
+      // "Nothing placed yet" - a dead end that named no purpose and no
+      // move. The empty state now carries the surface's NAME, its
+      // purpose in one sentence, and the two first moves: ADD AN ASSET
+      // (the panel's own picker door, the same handler #scene-add uses)
+      // and HOW IT WORKS (the manual packer, narrowed to THE FEATURE
+      // BRIEFING). It vanishes with the first placed asset - this
+      // branch is only painted while the stage is empty.
+      host.innerHTML = `
+        <div id="scene-empty-card" class="px-2.5 py-2.5 rounded-2xl bg-emerald-400/[0.05] border border-emerald-400/25 flex flex-col gap-1.5">
+          <div class="font-mono text-[11px] font-bold text-emerald-200 uppercase tracking-wider">SEVERAL ASSETS, ONE STAGE</div>
+          <div class="font-mono text-[9.5px] text-zinc-400 leading-relaxed">Arrange finished assets together on one lit floor — drag them on the ground, turn and scale them, light them, then save the whole arrangement as a scene you can load back.</div>
+          <div class="flex items-center gap-1.5">
+            <button id="scene-empty-add" class="flex-1 px-2.5 py-1.5 rounded-xl bg-white hover:bg-zinc-100 text-zinc-950 font-mono text-[10px] font-bold tactile-btn">ADD AN ASSET</button>
+            <button id="scene-empty-how" class="px-2.5 py-1.5 rounded-xl bg-white/[0.08] hover:bg-white/[0.18] border border-white/[0.12] font-mono text-[10px] font-semibold text-zinc-100 tactile-btn">HOW IT WORKS</button>
+          </div>
+        </div>`;
+      const addBtn = host.querySelector('#scene-empty-add');
+      if (addBtn) addBtn.addEventListener('click', () => openSceneAssetPicker());
+      const howBtn = host.querySelector('#scene-empty-how');
+      if (howBtn) howBtn.addEventListener('click', () => {
+        if (window.openManualPackerAt) window.openManualPackerAt('features',
+          'The manual packer, narrowed to THE FEATURE BRIEFING — the studio, feature by feature, the scene stage included. Tick it, COPY THE PROMPT, paste it to your AI.');
+        else if (window.openManualPacker) window.openManualPacker();
+      });
       return;
     }
     host.innerHTML = sceneItems.map((it, i) => {
@@ -602,20 +655,43 @@
     if (!s) { toast('SCENE MISSING', 'That scene is not on the server any more.', 'warn'); return; }
     if (!sceneModeOn) setSceneMode(true);
     clearSceneItems();
-    for (const it of s.items) {
-      await addAssetToScene(it.asset);
-      const placed = sceneItems[sceneItems.length - 1];
-      if (placed) {
-        placed.grp.position.set(it.pos[0], it.pos[1], it.pos[2]);
-        placed.grp.rotation.y = THREE.MathUtils.degToRad(it.rotY || 0);
-        placed.grp.scale.setScalar(it.scale || 1);
+    // (2026.12.23-6) the load loop is QUIET: the busy bar carries the
+    // count ("4 / 12 · the model's name") instead of a toast per model,
+    // and ONE summary lands at the end.
+    const total = s.items.length;
+    const failures = [];
+    let placedCount = 0;
+    await withBusy('LOADING SCENE', async () => {
+      let i = 0;
+      for (const it of s.items) {
+        i++;
+        busyProgress(i, total, ((state.projects[it.asset] || {}).name) || it.asset);
+        const out = await addAssetToScene(it.asset, { quiet: true });
+        if (out && out.ok) {
+          placedCount++;
+          const placed = sceneItems[sceneItems.length - 1];
+          if (placed) {
+            placed.grp.position.set(it.pos[0], it.pos[1], it.pos[2]);
+            placed.grp.rotation.y = THREE.MathUtils.degToRad(it.rotY || 0);
+            placed.grp.scale.setScalar(it.scale || 1);
+          }
+        } else if (out) {
+          failures.push({ name: out.name || it.asset, error: out.error });
+        }
       }
-    }
+    });
     window._lastSceneId = sid;
     window._lastSceneName = s.name;
     frameScene();
     renderScenePanel();
-    toast('SCENE LOADED', `${s.name} · ${s.items.length} item(s)`, 'ok');
+    if (failures.length) {
+      const shown = failures.slice(0, 3).map(f => `${f.name} — ${f.error}`).join(' · ');
+      const more = failures.length > 3 ? ` · +${failures.length - 3} more` : '';
+      toast(`SCENE LOADED — ${placedCount} placed, ${failures.length} failed`,
+        `${shown}${more}`, 'warn');
+    } else {
+      toast('SCENE LOADED', `${s.name} · ${s.items.length} item(s)`, 'ok');
+    }
   }
 
   /* ------------------------------------------------------------------ *
@@ -664,6 +740,15 @@
       renderScenePanel();
       toast('ARENA SET', `Everything stays inside ±${v} units - the amber ring is the edge.`, 'ok');
     });
+    // (2026.12.23-7) ENTER APPLIES here too: a typed radius needs the
+    // SET button - the number-field reflex (Enter) got nothing.
+    const arenaInput = panel.querySelector('#scene-arena-input');
+    if (arenaInput) arenaInput.addEventListener('keydown', ev => {
+      if (ev.key === 'Enter') {
+        ev.preventDefault();
+        panel.querySelector('#scene-arena-set')?.click();
+      }
+    });
     panel.querySelector('#scene-controls-link').addEventListener('click', () => {
       if (typeof openControls === 'function') openControls();
     });
@@ -671,7 +756,27 @@
     panel.querySelector('#scene-add-sel').addEventListener('click', async () => {
       const sel = (state.selection || []).filter(id => state.projects[id]);
       if (!sel.length) { toast('NONE SELECTED', 'Tick assets in the library first (ctrl-click).', 'warn'); return; }
-      for (const pid of sel) await addAssetToScene(pid);
+      // (2026.12.23-6) a batch placement is QUIET + ONE summary - the
+      // per-model toasts only belong to a single deliberate click.
+      const failures = [];
+      let placedCount = 0;
+      await withBusy(`PLACING ${sel.length} ASSET${sel.length === 1 ? '' : 'S'}`, async () => {
+        let i = 0;
+        for (const pid of sel) {
+          i++;
+          busyProgress(i, sel.length, ((state.projects[pid] || {}).name) || pid);
+          const out = await addAssetToScene(pid, { quiet: true });
+          if (out && out.ok) placedCount++;
+          else if (out) failures.push({ name: out.name || pid, error: out.error });
+        }
+      });
+      if (failures.length) {
+        const shown = failures.slice(0, 3).map(f => `${f.name} — ${f.error}`).join(' · ');
+        const more = failures.length > 3 ? ` · +${failures.length - 3} more` : '';
+        toast(`PLACED ${placedCount}`, `${failures.length} failed — ${shown}${more}`, 'warn');
+      } else {
+        toast(`PLACED ${placedCount}`, 'The selection is on the stage — drag each one to arrange it.', 'ok');
+      }
     });
     wireSceneDrag();
     // The slab header's SCENE segment enters the surface; CAD leaves it.
@@ -796,8 +901,30 @@
       const ids = [...multiPicked];
       root.classList.add('hidden');
       multiOn = false; multiPicked.clear(); paintMultiBar();
-      for (const pid of ids) await addAssetToScene(pid);
-      if (ids.length) toast('PLACED ' + ids.length, 'Tick MULTI again to place another batch.', 'ok');
+      // (2026.12.23-6) the MULTI batch is QUIET: the busy bar counts, the
+      // summary below is the ONE toast the batch makes.
+      const failures = [];
+      let placedCount = 0;
+      await withBusy(`PLACING ${ids.length} ASSET${ids.length === 1 ? '' : 'S'}`, async () => {
+        let i = 0;
+        for (const pid of ids) {
+          i++;
+          busyProgress(i, ids.length, ((state.projects[pid] || {}).name) || pid);
+          const out = await addAssetToScene(pid, { quiet: true });
+          if (out && out.ok) placedCount++;
+          else if (out) failures.push({ name: out.name || pid, error: out.error });
+        }
+      });
+      if (ids.length) {
+        if (failures.length) {
+          const shown = failures.slice(0, 3).map(f => `${f.name} — ${f.error}`).join(' · ');
+          const more = failures.length > 3 ? ` · +${failures.length - 3} more` : '';
+          toast(`PLACED ${placedCount}`,
+            `${failures.length} failed — ${shown}${more} · Tick MULTI again to place another batch.`, 'warn');
+        } else {
+          toast('PLACED ' + placedCount, 'Tick MULTI again to place another batch.', 'ok');
+        }
+      }
     });
 
     function wirePicks(grid) {

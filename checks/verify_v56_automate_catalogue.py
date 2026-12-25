@@ -322,6 +322,15 @@ const sandbox = {
   prettyBytes: (n) => n < 1024 ? n + ' B' : (n / 1024).toFixed(1) + ' KB',
   toast: (title, body, tone) => toasts.push({ title, body, tone }),
   copyTextRobust: async (t) => { copied.push(String(t)); return 'clipboard'; },
+  // (2026.12.23-9) the report-shaped copies moved onto the big-copy door
+  // (03-ui-kit's copyBigTextForAi, COMPACTIBLE): under the split maximum
+  // it IS the ordinary clipboard copy, so the stub mirrors exactly that -
+  // small texts land in `copied` unchanged, big ones would split (never
+  // tested here; these fixtures are small).
+  copyBigTextForAi: async (label, text, opts) => {
+    copied.push(String(text));
+    return { split: false, how: 'clipboard', size: String(text).length };
+  },
   askInfo: (opts) => { asked.push(opts); return Promise.resolve(true); },
   apiCall,
   planLoadSaved: () => null,

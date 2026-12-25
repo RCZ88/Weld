@@ -1,0 +1,16 @@
+=== verify_v62 (this round) ===
+
+verify_v62: 85 passed, 0 failed, 85 total
+=== prompt ops ===
+ALL OPS TESTS PASSED
+=== shared ledger gate ===
+V43 SHARED LEDGER: PASS
+=== offline sheet gate ===
+--check: the offline sheet covers every class. OK.
+=== selfcheck bundle gate ===
+SELF-CHECK BUNDLE IN SYNC - compilers, studio closure, ops registry
+=== setup prompt files gate ===
+PROMPTS/ IN SYNC - 44 prompt files + the README match the live builders (build 2026.12.25-10)
+=== verify_all battery (incl. the v62 rider) ===
+59 passed, 0 failed
+ALL VERIFICATION PASSED

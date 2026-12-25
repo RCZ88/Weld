@@ -1,6 +1,6 @@
 {
  "ledger_version": 1,
- "updated": "2026.12.21-4",
+ "updated": "2026.12.23-9",
  "root": "/home/z/my-project",
  "note": "The round-by-round claim ledger. Sources of truth: strata/CHANGELOG.md sections (what each round claimed), download/ (which zips and evidence dirs exist), and the repo tree itself (what actually shipped). Evidence is indexed, never copied: ledger/evidence/evidence_index.json. Validated by ledger/checker.py.",
  "rounds": [
@@ -203,7 +203,9 @@
     "viewport": "a failing bank renders its parsed effects with compileErrors named; textures/shapes/flipbooks are procedural, distinct per kind"
    },
    "note": "The pipeline audit: extractor, parser, diagnostics, palette scope, report transport and the viewport contract - fixed against the operator's real batch, verified with a regression suite built on that same reply.",
-   "evidence": "download/round_2026_12_20_7_pipeline"
+   "evidence": "download/round_2026_12_20_7_pipeline",
+   "zip_pruned": true,
+   "zip_note": "relocated to download/previous_rounds/ in the 2026.12.23-9 round - the operator's word: exactly ONE zip at the top level; the zip is in hand there"
   },
   {
    "stamp": "2026.12.20-8",
@@ -227,7 +229,9 @@
     "bookkeeping": "the build triple restored, the commit log repaid, the pruned history recorded instead of failing on it"
    },
    "note": "The autoplay epidemic ends: an effect fires only on the showcase of the model it was appointed to, the detect line tells the truth about how many documents came in, the error center stops drinking extension noise - and the ledger says which old zips the sandbox recycled instead of pretending they are in hand.",
-   "evidence": "download/round_2026_12_20_8_consent/evidence"
+   "evidence": "download/round_2026_12_20_8_consent/evidence",
+   "zip_pruned": true,
+   "zip_note": "relocated to download/previous_rounds/ in the 2026.12.23-9 round - the operator's word: exactly ONE zip at the top level; the zip is in hand there"
   },
   {
    "stamp": "2026.12.20-9",
@@ -248,7 +252,9 @@
     "mapping": "fixed this round (ladder mirrors the server merge; previews ride t.url; inline editor; folder-scoped automap live-tested)"
    },
    "note": "The dead chip is gone unless it can act, a selected type now teaches its own language, and the texture mapping sees its ladder, paints it, edits inline, and carries the standing button that applies it to the children.",
-   "evidence": "download/round_2026_12_20_9_chip_vocab_texbind/evidence"
+   "evidence": "download/round_2026_12_20_9_chip_vocab_texbind/evidence",
+   "zip_pruned": true,
+   "zip_note": "relocated to download/previous_rounds/ in the 2026.12.23-9 round - the operator's word: exactly ONE zip at the top level; the zip is in hand there"
   },
   {
    "stamp": "2026.12.20-10",
@@ -273,7 +279,9 @@
     "rules": "stated this round (13 greps of the built vfx prompt pass; sfx + model + spec carry the same rules)"
    },
    "note": "The bank audit's six compiler bugs are fixed at the exact lines the operator quoted, the four grammar rules are stated where the authoring AIs actually read them, and every error now names the author's own line - one ease set, one mesh syntax, one colour rail, one line scheme, everywhere.",
-   "evidence": "download/round_2026_12_20_10_grammar_rules/evidence"
+   "evidence": "download/round_2026_12_20_10_grammar_rules/evidence",
+   "zip_pruned": true,
+   "zip_note": "relocated to download/previous_rounds/ in the 2026.12.23-9 round - the operator's word: exactly ONE zip at the top level; the zip is in hand there"
   },
   {
    "stamp": "2026.12.20-11",
@@ -294,7 +302,9 @@
     "qol": "the palette runs a command start-to-finish on the keyboard (verified in-browser), the shelf lists what changed since the last visit with one-click opens, and every shortcut the CONTROLS page promises is wired"
    },
    "note": "The four asks shipped as one round because they are one architecture: the AI eyes are a READ op (so the plan, the API and MCP get them free), the speed work is the same cache the eyes ride, and the QOL is the UI half of doors the server already owned. The backlog the review found - per-card health pips, the per-stop automation Enter key, the design-token pass, the world-mode key isolation, the frozen-tailwind gate - is ranked in docs/UX_QOL_REVIEW.md, named and not started.",
-   "evidence": "download/round_2026_12_20_11_ai_eyes/evidence"
+   "evidence": "download/round_2026_12_20_11_ai_eyes/evidence",
+   "zip_pruned": true,
+   "zip_note": "relocated to download/previous_rounds/ in the 2026.12.23-9 round - the operator's word: exactly ONE zip at the top level; the zip is in hand there"
   },
   {
    "stamp": "2026.12.21-1",
@@ -315,7 +325,9 @@
     "selfcheck": "tools/build_selfcheck_bundle.py byte-copies the closure; --check caught this round's own drift and re-synced; dbcheck speaks the 45-op registry and the AI EYES (verify_v50 D)",
     "battery": "verify_v50 93/0; full battery green on 2026.12.20-11's log; zip strata_designbridge_2026.12.21-1.zip delivered to download/ with the evidence folder"
    },
-   "note": "Four asks, one round, because they were one architecture: the flora load was a compile-order bug hiding behind an honest refusal; the fx substance was grammar + atlas work; the formats were one writer set; the self-check folder is now GENERATED so it can never drift again. Delivered and green."
+   "note": "Four asks, one round, because they were one architecture: the flora load was a compile-order bug hiding behind an honest refusal; the fx substance was grammar + atlas work; the formats were one writer set; the self-check folder is now GENERATED so it can never drift again. Delivered and green.",
+   "zip_pruned": true,
+   "zip_note": "relocated to download/previous_rounds/ in the 2026.12.23-9 round - the operator's word: exactly ONE zip at the top level; the zip is in hand there"
   },
   {
    "stamp": "2026.12.21-2",
@@ -334,7 +346,9 @@
     "battery": "verify_v51 47/0, verify_v50 93/0, ledger checker green, offline stylesheet green, node/py_compile green, bundle drift gate green"
    },
    "note": "The operator's evidence file (seperated_unjustified_models) became the fixture: a 34-effect bank failing on one budget row now plays its effects and names the row. Five silent paths were found by reproduction and closed: the geometry refusal, the bare stage box, the lying READY card, the empty-model PASS, and the unclassified error-center row.",
-   "evidence": "download/round_2026_12_21_2_load_honesty/evidence"
+   "evidence": "download/round_2026_12_21_2_load_honesty/evidence",
+   "zip_pruned": true,
+   "zip_note": "relocated to download/previous_rounds/ in the 2026.12.23-9 round - the operator's word: exactly ONE zip at the top level; the zip is in hand there"
   },
   {
    "stamp": "2026.12.21-3",
@@ -350,7 +364,9 @@
     "static": "node --check on 11 touched client files; py_compile on every touched module; BUILD stamped 2026.12.21-3 in http_api + index.html"
    },
    "note": "The two asks the operator added mid-round: the errors every surface shows are now the errors the operator can copy (the fix JSON rides every package), and the prompt selection is neutral with real, opt-in customization. The runner's stage-and-step record and the change report draw the server half this round's server already stamped.",
-   "evidence": "download/round_2026_12_21_3_copy_neutral_packer/evidence"
+   "evidence": "download/round_2026_12_21_3_copy_neutral_packer/evidence",
+   "zip_pruned": true,
+   "zip_note": "relocated to download/previous_rounds/ in the 2026.12.23-9 round - the operator's word: exactly ONE zip at the top level; the zip is in hand there"
   },
   {
    "stamp": "2026.12.21-4",
@@ -370,7 +386,123 @@
     "SYNC": "implemented"
    },
    "note": "client-only round: no compiler or server data shape changed, so the self-check bundle gate stayed IN SYNC untouched; the playback law is asserted behaviorally by driving the real transport module in a node harness",
-   "evidence": "download/round_2026_12_21_4_bank_playback/evidence"
+   "evidence": "download/round_2026_12_21_4_bank_playback/evidence",
+   "zip_pruned": true,
+   "zip_note": "relocated to download/previous_rounds/ in the 2026.12.23-9 round - the operator's word: exactly ONE zip at the top level; the zip is in hand there"
+  },
+  {
+   "stamp": "2026.12.21-5",
+   "claimed": [
+    "BUG 1 (BLOCKER) EXPORT RESOLVED v1, NOT THE HEAD - every export decision now goes through storage.resolve_export_commits (the head POINTER for scope=head, every revision for all, the named ids for picked); scope is honored for real; every skip names the revision it tried, whether it was the head, and that revision's REAL error list; the same commits[0] class of bug was fixed in _changes_of; the new revisions read op diagnoses a stuck exporter in one read",
+    "BUG 2 (BLOCKER) THE SIDEBAR RENDERED NOTHING - the rail draws a real LEDGER (48b-plan-ledger.js): one row per step with state chip and elapsed ms, stage sections, failed rows expand to the exact error with COPY, read rows expand to a summary + full-JSON modal, ask rows show question + answer inline, per-round header; LIVE: /api/runbook/apply live:true streams rows via /api/runbook/live while the page runs, sync path stays the fallback",
+    "BUG 3 (BLOCKER) THE REPORT CAME BACK EMPTY - util.safe_budget_json (valid JSON always), the FULL report lands as a sidecar file before the row is written, a lost report is RECONSTRUCTED from the ledger rows marked partial:true, {\"op\":\"report\",\"round\":N} re-fetches by round; the session context prompt never says 'no report recorded' about a round that ran",
+    "BUG 4 (CORRECTNESS) TWO TOOLS, TWO ANSWERS - selfcheck reads the real clip keys (doc.anims values are Anim objects with .keys, both _clips and _lint_rig fixed, the operator's 36 clips were never missing) and validate resolves folder-scoped slot_bindings with the same scope walk selfcheck uses",
+    "FEATURE 1 EXPORT LAYOUT TEMPLATES - layout/root/manifest on the export op; tokens {track} {folder} {asset} {id} {rev} {ext} {kind} {date} {seed}; unknown token is a hard error; traversal refused; collision suffix|overwrite|fail (default suffix); manifest.json with per-asset name/id/track/revision, files+sizes, compile verdict, bounds in voxels + metres, colour-to-texture bindings; default stays the flat behavior",
+    "FEATURE 2 PRE-FLIGHT PLAN VALIDATION - {\"op\":\"validate_plan\"} read-only plus implicit at the top of every apply: compile-without-source, export-without-assets, create-after-compile, folder-not-made-before-move, animation keys naming absent bones, slotmap naming missing colours/textures, unknown ops/eases, ask_human missing message/choices; issues[] with step index + fix; apply refuses on blocking issues",
+    "SMALLER - inspect gained offset/limit (source_parts) so long sources never truncate mid-line; the animate step detail states MERGE vs REPLACE with counts; the shape budget carries a revision stamp"
+   ],
+   "status": "shipped-zipped",
+   "audit": {
+    "EXPORT": "implemented",
+    "THE": "implemented",
+    "FEATURE": "implemented"
+   },
+   "note": "the round that makes the automation loop trustworthy enough to ship a file at the end of it; verify_v57_ship_it.py (offline acceptance incl. the head-resolution repro + the ledger reconstruction) plus live-door evidence under download/round_2026_12_21_5_ship_it/evidence",
+   "evidence": "download/round_2026_12_21_5_ship_it/evidence",
+   "zip_pruned": true,
+   "zip_note": "relocated to download/previous_rounds/ in the 2026.12.23-9 round - the operator's word: exactly ONE zip at the top level; the zip is in hand there"
+  },
+  {
+   "stamp": "2026.12.23-6",
+   "claimed": [
+    "FIX 1 THE ANSWERS CRASH (TypeError: .find is not a function, 48b-plan-ledger.js:457) - safe_budget_list keeps a list a LIST, Array.isArray guards at every answers/plan/results read door, legacy '{}' coerces to [] on every read",
+    "FIX 2/5/9 THE RUNNER - withBusy's veil is a real lock the sync path claims too (no double-apply), round_start is memoized per (session, plan) so the same plan reuses its round, round_finish is one checked flight and a failed refresh keeps the previous list",
+    "FIX 6 SESSION SEPARATION - a plan with no group of its own is never silently inherited into the open session: the server MINTS a taskGroupId per plan, the UI asks which session it belongs to, one-time cleanup closes the old inherited rows; rounds continue only within one session (round_start twice reuses, an older still-running round closes as partial, finish-then-start increments)",
+    "FIX 7 CONTINUATION - the CONTINUATION STATUS STRIP names the round state and the next move, and auto_continue relays the handoff prompt to the configured provider with an honest no-provider error",
+    "FIX 8 THE ERROR DRAWER NEVER OPENS ITSELF - errors surface as the bottom-right toast only; the drawer opens on toast/badge/button click; MUTE = no per-error toasts",
+    "FIX 10 THE GENERATION TOKEN - every run carries a runGen, a stale poll stops painting, a replaced plan cannot bleed rows into the open rail",
+    "THE SCALE SYSTEM - one canonical SCALE table (styles.py, SCALE_REV 2026.12.23-6) quoted by the model prompt's anchors, the guide, and the ops door; the scale lint warns by envelope with the fix (humanoid 1.8-2.5 m), SKIPs unclassifiable names, calls out brief-vs-compiled mismatches by number, and target_size scopes reach the prompt; the stage gained the SCALE REFERENCE overlay (2.1 m human, 1 m / 2 m rings, metre ladder)",
+    "THE LIBRARY - sorting reaches the assets INSIDE folders at every depth; DOUBLE-CLICK a folder focuses it (subtree only + a breadcrumb bar of jumps, reveal-beats-focus); world loads are QUIET (busy bar carries the count, ONE summary toast, failures named)"
+   ],
+   "status": "shipped-zipped",
+   "audit": {
+    "FIX": "implemented",
+    "THE": "implemented",
+    "SESSION": "implemented"
+   },
+   "note": "28 gates in checks/verify_v58_continuation_and_scale.py, all green (offline acceptance + live HTTP doors incl. auto_continue and round_start semantics); the ledger crash, its writer, and its legacy data are all covered",
+   "evidence": "download/round_2026_12_23_6/evidence",
+   "zip_pruned": true,
+   "zip_note": "relocated to download/previous_rounds/ in the 2026.12.23-9 round - the operator's word: exactly ONE zip at the top level; the zip is in hand there"
+  },
+  {
+   "stamp": "2026.12.23-7",
+   "claimed": [
+    "THE MODEL KEEPS ITS MOVES - asset_meta (the animation SEQUENCES, block plans, every key) is first-class: the bootstrap carries metaCounts everywhere + meta in the full form, manifest.json carries the whole meta (set_meta refreshes it the MOMENT it saves), repo.zip carries <asset>/asset_meta.json, a wiped DB rebuilds WITH the sequences (sync imports absent keys, never overwrites), a duplicated rig keeps them, and the assets door's updated column reads the real updatedAt stamp",
+    "THE SEQUENCES ARE VISIBLE - a '3 SEQUENCES' chip on library rows + grid cards (the same chip language as '3 CLIPS'), an ANIMATION SEQUENCES section in the identity card (PLAY buttons + COPY-FOR-AI JSON), the SETUP header states SEQUENCES * n, and every apply door refreshes the counts immediately",
+    "THE SURFACES SAY WHAT THEY'RE FOR - a MODE PURPOSE STRIP under CAD/AUTO/SCENE/WORLD (what it is for + the first move), purpose cards on an empty WORLD canvas and an empty SCENE, the ERASE tool's dead drag-rect promise is real now (bulk undo included), form labels lost their no-op underscores, the canvas-size hint follows resizes, ENTER applies in the canvas-size and arena fields",
+    "THE COMPLETE PROMPT - the packer gained the SEQUENCES (ANIMATION COMBOS) manual (the full strata.animcombo.v1 grammar derived from the validator) + the one-click THE COMPLETE PROMPT row (every grammar + every action, 17 sections, ~120k chars, honest counts, '*' preset over HTTP and scripts)",
+    "THE ONE SETUP PROMPT - /api/setup_prompt + AI_SETUP_PROMPT.md + a COPY THE SETUP PROMPT card in Settings > AI Providers; the MCP path verified END-TO-END live (26 tools), which fixed a dead list_textures tool (it read a key the API never carried), the health tool that dropped the build stamp, blank date columns, and an MCP_SETUP.md that documented 13 tools of a 26-tool registry",
+    "WHAT CHANGED - the AUTOMATE panel's WHAT CHANGED THIS ROUND card (assets with deduped op counts + failure marks, files written, folders, answers), the round line in the totals, a CHANGES chip on every round header, VIEW CHANGES modal, COPY THE CHANGES; no-change and malformed-report paths are honest, never blank",
+    "HOUSEKEEPING - delete-same-id-twice no longer 400s + orphans (the trash target suffixes itself), and every stale BUILD-stamp gate in the checks (v44, v49, v50, v51, v52, v53) now READS the current build instead of a literal that went stale every round; the offline stylesheet was regenerated (314 utilities)"
+   ],
+   "status": "shipped-zipped",
+   "audit": {
+    "THE": "implemented",
+    "MODEL": "implemented",
+    "SEQUENCES": "implemented",
+    "WHAT": "implemented"
+   },
+   "note": "verify_v59_human_centric.py (62 gates, all green: storage round-trips incl. the wiped-DB rebuild, the visible-chip wiring, the purpose strip, the complete prompt, the setup prompt + a live MCP handshake, the what-changed card, the delete-twice repro) + the battery's v54-v59 suites wired into verify_all",
+   "evidence": "download/round_2026_12_23_7/evidence",
+   "zip_pruned": true,
+   "zip_note": "relocated to download/previous_rounds/ in the 2026.12.23-9 round - the operator's word: exactly ONE zip at the top level; the zip is in hand there"
+  },
+  {
+   "stamp": "2026.12.23-8",
+   "claimed": [
+    "FIX WITH AI - the AUTOMATE panel's WHAT CHANGED card grows a FIX WITH AI button the moment a round has failed steps (counted from the report); one modal shows the failed steps with their EXACT errors (fixpack law), the co-created fix prompt for an AI that has never seen this studio, and two ways out: COPY THE FIX PROMPT or SEND TO THE AI through the configured provider relay - the reply is shown with COPY THE REPLY, never auto-applied; no provider is the honest line; zero failures and unfetchable reports say so; Ctrl+K names it",
+    "THE COPY STATUS SAYS WHAT IT COPIES - the tooltip states it and the click opens the choice with sizes said out loud: THE FULL REPORT (every step's detail, EVERYTHING the read steps retrieved, stages, answers) or THE SUMMARY (steps + states, one-line digests, a valid strata.report.v2 that names its variant)",
+    "THE COPY SIZE LIMIT - the settings card says what OFF means (the whole text to the clipboard in one piece, no studio cap, ever; the browser-refused fallback is named honestly), the maximum stays adjustable (chars/words), and the new ZIP option exports the split as ONE .zip (numbered parts + a _WHAT_THIS_IS.txt readme, part 1 still on the clipboard) written by a dependency-free store-mode zip builder the round check parses byte-for-byte (headers, central directory, CRC-32) and python's zipfile round-trips",
+    "THE PROMPT LIBRARY - one button on the PROMPTS page + Ctrl+K opens 44 prompts (the 17 packer manuals, THE COMPLETE PROMPT, every per-track grammar, the animation + sequences manuals, the world ops, the batch asks, the plan prompt, the tools contract, the setup prompt), grouped with honest sizes and sources, full-text read-only, per-asset prompts bake against the open asset or say PLACEHOLDER; /api/prompts/library + /view answer with the build stamp",
+    "THE PROMPTS ON THEIR OWN FILES - prompts/ carries every prompt as its own .md + a README stating the storage model (round-trip prompts are templates baked with live state, code is their truthful home; static manuals are stable copies), generated by tools/export_prompt_files.py whose --check drift gate fails any round that ships a stale copy",
+    "THE SETTINGS ROOM - the rail opens with an ALL CONFIGURATION line; the AI Providers panel grows THE MCP SERVER card (live tool count from the registry, the exact mcpServers block parsed from the setup prompt, the full catalogue collapsed) + a twelve-item configuration audit recorded for the next rounds (shape budgets, slotmap prompt toggles, context switches, vfx/sfx policy forms - all live only in their own panels today)",
+    "HOUSEKEEPING - the offline stylesheet regenerated (324 utilities + rose-300 + the round's marker classes), the AI_SETUP_PROMPT.md regenerated on the -8 stamp with its generated-file header, and verify_v60 wired into the battery (v54..v60 now all ride verify_all)"
+   ],
+   "status": "shipped-zipped",
+   "audit": {
+    "FIX": "implemented",
+    "THE": "implemented",
+    "COPY": "implemented",
+    "PROMPT": "implemented"
+   },
+   "note": "verify_v60_fix_and_library.py (44 gates green: the lifted fix-prompt compiler, the byte-parsed store zip, the summary-variant report, the library list/view doors over live HTTP with a real baked asset, the prompts/ drift gate, the read-only law, the MCP card); the full battery (v24..v60 + the live suites) runs 57/57 green",
+   "evidence": "download/round_2026_12_23_8/evidence",
+   "zip_pruned": true,
+   "zip_note": "relocated to download/previous_rounds/ in the 2026.12.23-9 round - the operator's word: exactly ONE zip at the top level; the zip is in hand there"
+  },
+  {
+   "stamp": "2026.12.23-9",
+   "claimed": [
+    "THE SEVERITY SPLIT - the error center carries a third feed, NOTES: tone 'warn' advisories (PAGE DONE, PLAN IN PROGRESS, NOTHING PASTED YET, over-budget warnings) land there, never in the MODEL/SYSTEM counts, never in the error pill, and copy as DESIGNBRIDGE NOTE; the drawer still never opens itself (a click only); the pill title states the uncounted notes",
+    "THE PILE-UP IS DEAD - the same error firing N times in a burst is ONE toast whose counter bumps (xN, window 10s), the entry renders and copies its count, the toast stack caps at four, MUTE silences error AND note toasts, the live feeds group under the surface they fired on, and the browser-extension noise (chrome is not defined from an anonymous context) is filtered for good - including unhandledrejection",
+    "BATCH FIX NEVER DEAD-ENDS - the 'Rescan the folder first' toast is gone: the COPY button says the true state and fixes it (still scanning / nothing to ask / no prompt yet, it rescans itself); the offline null-answer crash is caught with an honest server line + RESCAN; a clean folder paints the pane instead of leaving it blank; a selection round keeps its scope on SOURCES/DOCTRINE rebuild and hides the folder UI that could wreck it; rapid rescans get the seq guard; FIX THE ERRORS is never dead-gated on stale client state again; the error center gains FIX THESE (a pre-ticked selection round of exactly the broken assets) and an honest unfiled door (the old one passed folder='' and scanned the WHOLE library); the workshop gains SEND TO THE AI (the /api/llm/run relay, the reply lands in the paste box for review, never auto-filed)",
+    "RETRIEVE EFFICIENTLY - the read contract that landed inert is WIRED: inspect takes view:'names'|'summary'|'meta'|'full' (meta is the legacy default; full pages the source with sourceNext), max_chars budgets whole reads (held-back rows named, never a mid-row cut), query takes view:'names' (the bare name page, view riding next); the plan prompt teaches the RETRIEVE EFFICIENTLY doctrine; the session handoff embeds a DIGEST of the latest report by default (every step, state and detail, read data as counts; FULL REPORT VERSION is one click; {\"op\":\"report\",\"round\":N} stays the door); the context package ships compact by default (one line per op; compact=false restores the full field contracts); the report-shaped copies ride a new COMPACT layer (Settings, on by default, cap 12000 chars - head + named elision + tail with the re-fetch instruction) and PROMPTS are never compacted",
+    "REFERENCES - the operator picks what the AI looks at: the AI LOOP card gains a REFERENCES picker (ASSET / FOLDER / SCENE / BANK by exact name, each at its own depth - NAME one line, CARD the facts, FULL the source paged); the picks ride the context package as their own section and re-read mid-plan via {\"op\":\"references\"}; a typo is reported in missing[], never silently dropped",
+    "ERRORS BY SCENE - error_overview grows a scenes rollup (broken assets folded by the scene that holds them, plus a '(not in any scene)' bucket); the errors plan op and /api/errors carry it; the error center's COPY THE LIST folds by scene first; the client census mirrors it",
+    "HOUSEKEEPING - the build triple stamped 2026.12.23-9 (BUILD_ID, the UI stamp + all 127 cache busts, the CHANGELOG round); MCP_SETUP.md's stale -7 stamps fixed; prompts/ regenerated (44 files + README, --check clean); AI_SETUP_PROMPT.md regenerated; the offline stylesheet regenerated; the v56 harness gained the copyBigTextForAi stub the moved copies need; JSON_FORMATS.md, PROMPT_FOR_NEXT_AI.md and the ledger message record the round; verify_v61 wired into the battery (v54..v61 all ride verify_all)"
+   ],
+   "status": "shipped-zipped",
+   "audit": {
+    "SEVERITY": "implemented",
+    "PILE-UP": "implemented",
+    "BATCH": "implemented",
+    "EFFICIENCY": "implemented",
+    "REFERENCES": "implemented",
+    "SCENES": "implemented"
+   },
+   "note": "verify_v61_error_grammar.py (59 gates green: the dead-end and offline-crash greps, the severity split, the toast collapse, the anon-source filter, the live fixbatch/unfiled/references/context/session-digest doors, the view ladder over real plan runs, the lifted compactAiText under node, the build triple); the full battery (verify_all: 58/58 green, the live API block + v43..v53 riders + v54..v61) plus verify_v35 (80/80 against the live server) and the MCP live test (26 tools) all pass",
+   "evidence": "download/round_2026_12_23_9/evidence"
   }
  ]
 }

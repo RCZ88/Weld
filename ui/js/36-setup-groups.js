@@ -104,7 +104,49 @@
       const wrap = document.getElementById(`setup-group-${g.id}`);
       if (wrap) wrap.classList.toggle('hidden', live.length === 0);
     });
+    // (2026.12.23-7) the sequences block below these groups states its
+    // count too - see seqSetupHeaderPaint.
+    seqSetupHeaderPaint();
   }
+
+  /* =====================================================================
+   * (2026.12.23-7) THE SEQUENCES COUNT IN THE SETUP CARD HEADER.
+   * "MAKE SURE THAT THE SEQUENTIAL ANIMATION FEATURE ... WE CAN SEE IT
+   * AND IT'S PART OF THE MODEL THING." The block itself (rows, PLAY,
+   * the ask and the paste doors) lives in 111-anim-combos.js, but its
+   * header only ever said the word ANIMATION COMBOS - never how many
+   * the asset actually has. The header now carries an honest count
+   * chip (SEQUENCES · n) beside the title, painted from the same
+   * state.animCombos every row reads, refreshed by renderSetupGroups
+   * and by paintComboCard (111 calls the window hook after every
+   * save/paste/batch/delete). At zero the chip hides and the rows'
+   * empty state speaks instead - "No sequences yet - ... COPY THE ASK
+   * ..." - so the card never shows a number it cannot prove.
+   * =================================================================== */
+  function seqSetupHeaderPaint() {
+    const card = document.getElementById('combo-card');
+    if (!card) return;
+    const head = card.firstElementChild;
+    if (!head) return;
+    let chip = document.getElementById('combo-card-seqcount');
+    if (!chip) {
+      // Created once, after the sub line, inside the card's header row -
+      // the markup itself is index.html's, and it is not edited here.
+      chip = document.createElement('span');
+      chip.id = 'combo-card-seqcount';
+      chip.className = 'px-1.5 py-0.5 rounded-full bg-violet-400/10 border border-violet-400/25 font-mono text-[9px] font-bold text-violet-200 shrink-0 whitespace-nowrap';
+      head.appendChild(chip);
+    }
+    const n = Array.isArray(state.animCombos) ? state.animCombos.length : 0;
+    if (n > 0) {
+      chip.textContent = `SEQUENCES · ${n}`;
+      chip.title = `${n} named chain${n === 1 ? '' : 's'} of this asset's clips - PLAY from the rows below, from the stage-bar SEQUENCES chip, or from the identity card.`;
+      chip.classList.remove('hidden');
+    } else {
+      chip.classList.add('hidden');
+    }
+  }
+  window.__seqSetupCountPaint = seqSetupHeaderPaint;
 
   /* =====================================================================
    * PER-CARD MINIMIZE

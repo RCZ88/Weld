@@ -67,6 +67,9 @@ STUDIO_COPIES = [
     "boxmodel_lint.py",
     "selfcheck.py",
     "compile_bridge.py",
+    # (2026.12.23-6) the scale tables the self-check's `scale` row reads -
+    # without this copy the bundle SKIPs the verdict honestly.
+    "styles.py",
 ]
 
 # Handwritten once, then stable across rounds. The build never touches

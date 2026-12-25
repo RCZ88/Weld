@@ -1,0 +1,62 @@
+=== A. FIX 1 - answers never crash the ledger ===
+[PASS] A1 safe_budget_list keeps a 60KB list a LIST (newest kept)
+      type=list entries=40 bytes=34001
+[PASS] A2 non-list input serializes as []
+[PASS] A3 a 60KB answers list round-trips through the round as a LIST
+      finish_ok=True answers_type=list
+[PASS] A4 round_report hands back the same list
+[PASS] A5 legacy answers_json='{}' coerces to [] on every read door
+      get=[] report=[]
+
+=== B. FIX 2 - rounds continue only within one session ===
+[PASS] B1 round_start twice without finish REUSES the same number
+      r1={'ok': True, 'round': 1, 'number': 1, 'reused': False} r2={'ok': True, 'round': 1, 'number': 1, 'reused': True}
+[PASS] B2 no ghost 'running' rows after the double start
+      [(1, 'running')]
+[PASS] B3 an older still-'running' round is closed as 'partial'
+      [(0, 'partial'), (1, 'running')]
+[PASS] B4 finish then start INCREMENTS the round number
+      {'ok': True, 'round': 2, 'number': 2, 'reused': False}
+
+=== C. FIX 4 - the scale system (one canonical source) ===
+[PASS] C1 SCALE_REV is exported and versioned
+      2026.12.23-6
+[PASS] C2 the prompt's SCALE ANCHORS carry the canonical humanoid (16 wide, 34 tall) and the revision line
+      chip id voxel_scale_anchors unchanged
+[PASS] C3 designbridge's model prompt no longer teaches 12x30
+      the conflicting anchor is gone
+[PASS] C4 the guide's THE SCALE section quotes the canonical table
+[PASS] C5 a ~60-vox humanoid-named model WARNs naming the envelope + fix
+      3.75 m tall - 'rifle_guy' looks like humanoid (expect 1.8-2.5 m). Fix: resize targetHeight 34, or restate units
+[PASS] C6 a 34-vox humanoid-named model PASSes
+      2.12 m tall - inside the humanoid envelope (1.8-2.5 m)
+[PASS] C7 an unclassifiable name SKIPs (no verdict beats a wrong one)
+      SKIP
+[PASS] C8 brief asks ~2.2 m, compiled 0.56 m -> WARN naming 2.2 m
+      brief asked ~2.2 m tall (2.2 m); compiled at 0.56 m - wrong scale. Fix: resize the document to match the brief, or restate the units
+[PASS] C9 target_size scope set -> the prompt carries the operator scale target line
+      resolved='24'
+[PASS] C10 the self-check bundle is in sync (drift gate clean)
+      SELF-CHECK BUNDLE IN SYNC - compilers, studio closure, ops registry
+
+=== D. THE LIVE DOORS, over real HTTP ===
+[PASS] D1 the server boots on build 2026.12.23-6
+[PASS] D2 create without id twice -> two DIFFERENT session ids
+      ids='alpha-project-2026-12-22-f46b' vs 'alpha-project-2026-12-22-98d9'
+[PASS] D3 apply with no taskGroupId mints + RETURNS a taskGroupId
+      minted='task-2026-12-22-9285'
+[PASS] D4 apply with a taskGroupId passes it through unchanged
+      got='fixed-group-77'
+[PASS] D5 /api/runbook/ops carries scaleRevision == SCALE_REV
+      scale=2026.12.23-6 budget=2026.12.21-5
+[PASS] D6 auto_continue with no provider -> ok:false + honest error
+      status=200 error='no AI provider configured - add one in Settings > AI Providers, or copy the handoff prompt instead'
+[PASS] D7 auto_continue on a missing session 404s (no minting)
+[PASS] D8 /api/prompt resolves target_size into the operator line
+      status=200 target-in-prompt=True
+[PASS] D9 round_start over HTTP: same number twice + reused:true
+      rs2={'ok': True, 'round': 2, 'number': 2, 'reused': True}
+
+verify_v58: 28 passed, 0 failed
+THE CONTINUATION AND SCALE ROUND VERIFIED
+(workspace kept at /tmp/v58cont_yupa5cqz for inspection)

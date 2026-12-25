@@ -12,6 +12,7 @@
  * document of operations (db.world.ops.v1) - fill a plateau, raise a
  * wall, place the tower - previewed, then applied. The world prompt
  * teaches it; the plan runner can drive it inside a plan.
+ *                                            (2026.12.23-6)
  *
  * Interactions:
  *   click        place the current block against the face you clicked
@@ -447,6 +448,10 @@
       if (sceneModeOn) setSceneMode(false);
       if (typeof automateOpen !== 'undefined' && automateOpen) setAutomateOpen(false);
       assetRoot.visible = false;
+      // (2026.12.23-6) the single-asset stage's SCALE REFERENCE hides with
+      // the stage itself (05-stage-core owns it; the rebuild on the way
+      // out of world mode brings it back).
+      if (window.setScaleRefVisible) window.setScaleRefVisible(false);
       worldRoot = worldRoot || new THREE.Group();
       worldBlocksGroup = worldBlocksGroup || new THREE.Group();
       worldAssetsGroup = worldAssetsGroup || new THREE.Group();
@@ -935,8 +940,17 @@
         hideWorldGhost();
         return;
       }
-      if (worldTool === 'fill' || worldTool === 'group') {
-        worldDragStart = worldTarget.placeAt;
+      if (worldTool === 'fill' || worldTool === 'group'
+          // (2026.12.23-7) THE ERASE DRAG IS REAL NOW. The tool's own
+          // help line promised "Drag a rectangle with the tool held to
+          // erase many at once" - but erase never armed the drag, so a
+          // held press became an orbit and the promise was dead. The
+          // rect path (worldEraseRect -> bulk undo entry) already
+          // existed; erase just never reached it. Arming it makes the
+          // promise true, and a still press still erases ONE block:
+          // the release computes the rect a->a.
+          || worldTool === 'erase') {
+        worldDragStart = worldTool === 'erase' ? worldTarget.cell : worldTarget.placeAt;
         el.setPointerCapture(ev.pointerId);
         return;
       }
@@ -1028,22 +1042,40 @@
   /* ------------------------------------------------------------------ *
    * Assets standing in the world: same payload machinery as scene mode,
    * but they live in the world document, so a save carries them.
+   *
+   * (2026.12.23-6) QUIET PLACEMENT. opts.quiet exists for the LOAD path:
+   * standing a saved world back up fired one 'PLACED IN WORLD' toast
+   * per model (plus one per failure), which buried the operator in
+   * spam. When quiet, NO per-model toast is made and no per-model panel
+   * repaint happens - the caller aggregates the outcome objects
+   * ({ok, name, error}) and reports once. Manual single placements
+   * (a library click, the picker) call this with no opts and keep
+   * their per-model toasts, exactly as before.
    * ------------------------------------------------------------------ */
-  async function worldAddAsset(pid, at) {
+  async function worldAddAsset(pid, at, opts = {}) {
+    const quiet = !!(opts && opts.quiet);
+    const fail = (error, title, detail, tone, name) => {
+      if (!quiet) toast(title, detail, tone);
+      return { ok: false, error, name: name || title };
+    };
     const p = state.projects[pid];
-    if (!p) return;
+    if (!p) {
+      // Quiet callers (the load loop) want to aggregate even this; the
+      // manual paths never see it because the picker only lists real ids.
+      return quiet ? { ok: false, error: 'NOT IN THE LIBRARY', name: pid } : undefined;
+    }
     await ensureProjectLoaded(pid);
     const proj = state.projects[pid];
     const head = (proj.commits || []).find(c => c.id === proj.headCommitId)
       || (proj.commits || []).slice(-1)[0];
-    if (!head) { toast('NO REVISION', `${proj.name} has nothing to place yet.`, 'warn'); return; }
-    if (head.status !== 'PASS') { toast('DOES NOT COMPILE', `${proj.name}'s head revision failed - fix it first.`, 'warn'); return; }
+    if (!head) return fail('NO REVISION', 'NO REVISION', `${proj.name} has nothing to place yet.`, 'warn', proj.name);
+    if (head.status !== 'PASS') return fail('DOES NOT COMPILE', 'DOES NOT COMPILE', `${proj.name}'s head revision failed - fix it first.`, 'warn', proj.name);
     let payload = null;
     try {
       payload = await apiCall(`/api/mesh/${encodeURIComponent(pid)}/${encodeURIComponent(head.id)}`);
-    } catch (err) { toast('MESH FAILED', err.message, 'err'); return; }
+    } catch (err) { return fail('MESH FAILED', 'MESH FAILED', err.message, 'err', proj.name); }
     if (!payload || !payload.ok || !payload.positions || !payload.positions.length) {
-      toast('NOT PLACEABLE', `${proj.name} has no geometry to place.`, 'warn'); return;
+      return fail('NOT PLACEABLE', 'NOT PLACEABLE', `${proj.name} has no geometry to place.`, 'warn', proj.name);
     }
     const built = meshGroupFromPayload(payload, { wireframe: false, edges: false });
     const grp = new THREE.Group();
@@ -1071,8 +1103,11 @@
                              animT: 0 });
     world.assets.push(data);
     worldDirty = true;
-    paintWorldPanel();
-    toast('PLACED IN WORLD', `${proj.name} — drag it on the ground to move it.`, 'ok');
+    if (!quiet) {
+      paintWorldPanel();
+      toast('PLACED IN WORLD', `${proj.name} — drag it on the ground to move it.`, 'ok');
+    }
+    return { ok: true, name: proj.name };
   }
 
   let worldAssetDrag = null;
@@ -1163,6 +1198,9 @@
                                world: worldDocPayload() }) });
       world.id = r.id;
       worldDirty = false;
+      // (2026.12.23-6) audit #8: a save changed the saved list (its row's
+      // block/asset counts) - the list refetch may not be skipped.
+      _worldListDirty = true;
       toast('WORLD SAVED', `${world.name} · ${world.blocks.size} block(s), ${world.assets.length} asset(s)`, 'ok');
       paintWorldPanel();
     } catch (err) { toast('SAVE FAILED', err.message, 'err'); }
@@ -1190,26 +1228,58 @@
       worldRebuildBlocks();
       applyWorldSun();
       frameWorld();
-      // Stand the assets back up (head revisions, live geometry), each
-      // playing the clip it was placed with.
-      for (const a of world.assets) {
-        if (state.projects[a.asset]) {
+      // (2026.12.23-6) Stand the assets back up (head revisions, live
+      // geometry), each playing the clip it was placed with - QUIETLY:
+      // one 'PLACED' toast per model was pure spam on a 20-asset world.
+      // The busy bar carries the count instead ("7 / 20 · the model's
+      // name"), the panel repaints once every ~5 models + at the end so
+      // it follows the load without flickering, and ONE summary toast
+      // lands when the loop is done - failures included, at most 3 named
+      // plus "+n more".
+      const toPlace = world.assets.slice();
+      const total = toPlace.length;
+      const failures = [];
+      let placedCount = 0;
+      await withBusy('LOADING WORLD', async () => {
+        let i = 0;
+        for (const a of toPlace) {
+          i++;
+          const nm = ((state.projects[a.asset] || {}).name) || a.name || a.asset;
+          busyProgress(i, total, nm);
+          if (i % 5 === 0) paintWorldPanel();      // follow the load, debounced by hand
+          if (!state.projects[a.asset]) {
+            failures.push({ name: nm, error: 'NOT IN THE LIBRARY' });
+            continue;
+          }
           const n0 = worldPlacedMeshes.length;
-          await worldAddAsset(a.asset, a.at);
-          const m = worldPlacedMeshes[n0];
-          if (m) {
-            m.data.rotY = a.rotY || 0;
-            m.data.scale = a.scale || 1;
-            m.data.anim = a.anim || '';
-            m.data.animSpeed = a.animSpeed || 1;
-            m.grp.rotation.y = (a.rotY || 0) * Math.PI / 180;
-            m.grp.scale.setScalar(a.scale || 1);
+          const out = await worldAddAsset(a.asset, a.at, { quiet: true });
+          if (out && out.ok) {
+            placedCount++;
+            const m = worldPlacedMeshes[n0];
+            if (m) {
+              m.data.rotY = a.rotY || 0;
+              m.data.scale = a.scale || 1;
+              m.data.anim = a.anim || '';
+              m.data.animSpeed = a.animSpeed || 1;
+              m.grp.rotation.y = (a.rotY || 0) * Math.PI / 180;
+              m.grp.scale.setScalar(a.scale || 1);
+            }
+          } else if (out) {
+            failures.push({ name: out.name || nm, error: out.error });
           }
         }
-      }
+      });
       worldDirty = false;
-      paintWorldPanel();
-      toast('WORLD LOADED', `${world.name} · ${world.blocks.size} block(s)`, 'ok');
+      paintWorldPanel();          // the final paint, after the loop
+      if (failures.length) {
+        const shown = failures.slice(0, 3).map(f => `${f.name} — ${f.error}`).join(' · ');
+        const more = failures.length > 3 ? ` · +${failures.length - 3} more` : '';
+        toast(`WORLD LOADED — ${placedCount} placed, ${failures.length} failed`,
+          `${world.name} · ${world.blocks.size} block(s) — ${shown}${more}`, 'warn');
+      } else {
+        toast(`WORLD LOADED — ${placedCount} model${placedCount === 1 ? '' : 's'} placed`,
+          `${world.name} · ${world.blocks.size} block(s)`, 'ok');
+      }
     } catch (err) { toast('LOAD FAILED', err.message, 'err'); }
   }
 
@@ -2017,7 +2087,7 @@
       </div>
       <div class="flex items-center gap-1.5">
         <button id="world-add-asset" class="flex-1 px-2.5 py-1.5 rounded-xl bg-white/[0.08] hover:bg-white/[0.18] border border-white/[0.12] font-mono text-[10px] font-semibold text-zinc-100 tactile-btn">ADD ASSET</button>
-        <button id="world-undo" class="px-2.5 py-1.5 rounded-xl bg-white/[0.08] hover:bg-white/[0.18] border border-white/[0.12] font-mono text-[10px] font-semibold text-zinc-100 tactile-btn" title="Undo the last block edit (ctrl+Z)">UNDO</button>
+        <button id="world-undo" class="px-2.5 py-1.5 rounded-xl bg-white/[0.08] hover:bg-white/[0.18] border border-white/[0.12] font-mono text-[10px] font-semibold text-zinc-100 tactile-btn" title="Undo the last BLOCK edit - single blocks and bulk rect erases/fills ride this stack; placed models and groups do not (ctrl+Z)">UNDO</button>
       </div>
       <div class="flex flex-col gap-1 max-h-36 overflow-y-auto pr-0.5" id="world-placed"></div>
       <!-- THE TEXTURE LIBRARY, IN THE WORLD. Every texture the studio has,
@@ -2184,9 +2254,9 @@
         'Flipped if the controls felt backwards to you.', 'ok');
     });
     const listSearch = panel.querySelector('#world-list-search');
-    if (listSearch) listSearch.addEventListener('input', () => refreshWorldList());
+    if (listSearch) listSearch.addEventListener('input', () => refilterWorldList());
     const listRefresh = panel.querySelector('#world-list-refresh');
-    if (listRefresh) listRefresh.addEventListener('click', () => refreshWorldList());
+    if (listRefresh) listRefresh.addEventListener('click', () => refreshWorldList(true));
     const manifestBtn = panel.querySelector('#world-prompt-manifest-btn');
     if (manifestBtn) manifestBtn.addEventListener('click', worldPromptManifest);
     paintWorldAssetMode();
@@ -2200,6 +2270,19 @@
       const gy = document.getElementById('world-size-y');
       const gz = document.getElementById('world-size-z');
       if (gx && gy && gz) worldResize(+gx.value, +gy.value, +gz.value);
+    });
+    // (2026.12.23-7) ENTER APPLIES. The resize inputs only took effect
+    // on the button click - an operator who types a size and presses
+    // Enter (the reflex every number field teaches) got NOTHING. Enter
+    // now triggers the same handler the button does.
+    ['world-size-x', 'world-size-y', 'world-size-z'].forEach(id => {
+      const el = document.getElementById(id);
+      if (el) el.addEventListener('keydown', ev => {
+        if (ev.key === 'Enter') {
+          ev.preventDefault();
+          document.getElementById('world-resize')?.click();
+        }
+      });
     });
     panel.querySelectorAll('[data-world-preset]').forEach(b =>
       b.addEventListener('click', () => {
@@ -2216,11 +2299,74 @@
       worldDirty = true;
       paintWorldPanel();
     });
+
+    /* (2026.12.23-7) WHY: "the current state of the canvas mode is
+     * unclear. make SURE THAT IT HAS A PROPER FEATURE AND PROPER PURPOSE
+     * THERE. if there isn't then remove, if there is, then implement it
+     * there and like MAKE IT ALIVE AGAIN." A fresh world canvas is
+     * 2000 x 128 x 2000 cells of NOTHING, and until now nothing on the
+     * surface ever said what this place is FOR or where to start - the
+     * tools said 'tools', the materials said 'materials', and the mode
+     * read as dead chrome. This card sits at the TOP of the world panel
+     * whenever the canvas is truly empty: the surface's NAME, its law
+     * (1 block = 1 metre) and the three first moves. The buttons reuse
+     * the panel's own doors - NEW WORLD is worldNew (#world-new's
+     * handler), PASTE WORLD JSON is worldPasteOps (#world-paste's
+     * handler), HOW IT WORKS opens the manual packer narrowed to the
+     * WORLD OPS manual (119-mode-purpose.js's openManualPackerAt).
+     *
+     * Visibility: worldPaintEmptyCard() decides on every panel paint,
+     * and every block edit / asset place / load / erase already
+     * funnels through paintWorldPanel - so the card vanishes with the
+     * FIRST block or asset and comes back only if the canvas is empty
+     * again. It is a plain block element toggling .hidden (never .flex
+     * + .hidden, which the frozen Tailwind order cannot hide), it
+     * never opens itself, and it leaves the busy bar and the toasts
+     * alone - those live outside the panel. */
+    const emptyCard = document.createElement('div');
+    emptyCard.id = 'world-empty-card';
+    emptyCard.className = 'hidden px-2.5 py-2.5 rounded-2xl bg-sky-400/[0.06] border border-sky-400/30';
+    emptyCard.innerHTML = `
+      <div class="flex items-center gap-1.5">
+        <span class="material-symbols-outlined text-[14px] text-sky-300">deployed_code</span>
+        <span class="font-mono text-[11px] font-bold text-white uppercase tracking-wider">THE BLOCK CANVAS</span>
+      </div>
+      <div class="font-mono text-[9.5px] text-zinc-400 leading-relaxed mt-1">1 block = 1 metre. Paint the twelve Core forms by hand (FILL drags a whole ground in one stroke), paste the AI's world JSON and watch it build, or stand models from the library on top — SAVE keeps the whole place.</div>
+      <div class="flex items-center gap-1.5 mt-1.5">
+        <button id="world-empty-new" class="px-2.5 py-1.5 rounded-xl bg-white hover:bg-zinc-100 text-zinc-950 font-mono text-[9.5px] font-bold tactile-btn">NEW WORLD</button>
+        <button id="world-empty-paste" class="px-2.5 py-1.5 rounded-xl bg-sky-400/15 hover:bg-sky-400/25 border border-sky-400/30 font-mono text-[9.5px] font-bold text-sky-200 tactile-btn">PASTE WORLD JSON</button>
+        <button id="world-empty-how" class="px-2.5 py-1.5 rounded-xl bg-white/[0.08] hover:bg-white/[0.18] border border-white/[0.12] font-mono text-[9.5px] font-semibold text-zinc-100 tactile-btn">HOW IT WORKS</button>
+      </div>`;
+    // The top of the panel: right under the World / EXIT header row,
+    // above the tools - the first thing the empty surface says.
+    panel.insertBefore(emptyCard, panel.firstElementChild ? panel.firstElementChild.nextSibling : null);
+    emptyCard.querySelector('#world-empty-new').addEventListener('click', worldNew);
+    emptyCard.querySelector('#world-empty-paste').addEventListener('click', worldPasteOps);
+    emptyCard.querySelector('#world-empty-how').addEventListener('click', () => {
+      if (window.openManualPackerAt) window.openManualPackerAt('world',
+        'The manual packer, narrowed to the WORLD OPS manual - the block canvas vocabulary the AI answers in. Tick it, COPY THE PROMPT, paste it to your AI.');
+      else if (window.openManualPacker) window.openManualPacker();
+    });
   })();
+
+  /* (2026.12.23-7) THE EMPTY-CANVAS CARD'S VISIBILITY. The card says
+   * what the block canvas is FOR while there is nothing on it; the
+   * first block or placed asset retires it. paintWorldPanel is the one
+   * funnel every world edit already repaints through (rebuilds, ops,
+   * loads, placements, erases, resizes), so ONE toggle line here keeps
+   * the card honest through all of them - including a reload that
+   * starts a genuinely fresh canvas. */
+  function worldPaintEmptyCard() {
+    const card = document.getElementById('world-empty-card');
+    if (!card) return;
+    const empty = worldModeOn && world && !world.blocks.size && !worldPlacedMeshes.length;
+    card.classList.toggle('hidden', !empty);
+  }
 
   function paintWorldPanel() {
     const panel = document.getElementById('world-panel');
     if (!panel) return;
+    worldPaintEmptyCard();
     panel.querySelectorAll('[data-world-tool]').forEach(b => {
       const on = b.dataset.worldTool === worldTool;
       b.className = `flex-1 flex flex-col items-center gap-0.5 py-1 rounded-lg border tactile-btn ${
@@ -2239,7 +2385,7 @@
     }
     if (formsHost) formsHost.querySelectorAll('[data-world-form]').forEach(b => {
       const on = b.dataset.worldForm === worldForm;
-      b.textContent = b.dataset.worldForm.replace('_', '_');
+      b.textContent = b.dataset.worldForm.replace(/_/g, ' ');
       b.className = `px-1 py-0.5 rounded font-mono text-[8px] font-semibold border tactile-btn truncate ${
         on ? 'bg-sky-400/25 text-sky-100 border-sky-400/40' : 'bg-white/[0.05] text-zinc-400 border-white/10 hover:bg-white/[0.12]'}`;
     });
@@ -2333,6 +2479,13 @@
       (world ? world.name : '') + (worldDirty ? ' •' : '');
     // The canvas fields mirror the live size (and only when not focused,
     // so typing into one is not fought by the repaint).
+    // (2026.12.23-7) THE HINT FOLLOWS THE RESIZE TOO - the old hint was a
+    // static "default 2000 x 128 x 2000", so after any resize (or a load
+    // of a smaller world) the panel said one size while the canvas was
+    // another. The hint now states the LIVE canvas, always.
+    const hintEl = document.getElementById('world-canvas-hint');
+    if (hintEl) hintEl.textContent =
+      `canvas ${world.size.join(' x ')} · up to ${WORLD_MAX.join(' x ')}`;
     const szIn = id => document.getElementById(id);
     ['world-size-x', 'world-size-y', 'world-size-z'].forEach((id, i) => {
       const el = szIn(id);
@@ -2437,7 +2590,13 @@
         + (worldDirty ? ' · unsaved' : '');
     }
     paintWorldViewMode();     // the block count on the view row stays live
-    refreshWorldList();
+    // (2026.12.23-6) audit #8: the saved-list refetch is DEBOUNCED now -
+    // this panel repaints many times a second while a load loop or a drag
+    // runs, and every repaint used to POST /api/world and race to paint
+    // the answer. scheduleWorldListRefresh() collapses the burst into one
+    // fetch (and refreshWorldList itself skips the POST when the list is
+    // fresh and unmutated).
+    scheduleWorldListRefresh();
   }
 
   /** The GROUPS section: each group with its motion. Kind, amp, speed,
@@ -2517,12 +2676,41 @@
       }));
   }
 
-  async function refreshWorldList() {
+  /* (2026.12.23-6) audit #8: THE SAVED-LIST DOOR IS DEBOUNCED AND
+   * VERSIONED. refreshWorldList used to POST /api/world on EVERY panel
+   * paint - a load loop with 20 assets fired 20+ fetches, and an answer
+   * that came back late painted a list that was already stale. Now:
+   *   - scheduleWorldListRefresh() collapses a burst of paints into one
+   *     fetch 250ms after the last call (paintWorldPanel uses it);
+   *   - the fetch carries a sequence number: only the newest response
+   *     is allowed to paint, so overlapping answers cannot regress the
+   *     list;
+   *   - the list is CACHED, and a repaint within 2s of a fresh, unmutated
+   *     fetch filters the cache instead of refetching. Save/delete set the
+   *     dirty flag so their repaint can never be skipped.
+   * The REFRESH button and the search box keep their own doors: the
+   * button forces a real fetch, the search only refilters the cache. */
+  let _worldListCache = null;        // the last fetched [world rows]
+  let _worldListFetchedAt = 0;
+  let _worldListDirty = true;        // set by save/delete; starts dirty
+  let _worldListSeq = 0;             // request generation - latest wins
+  let _worldListTimer = null;
+
+  function scheduleWorldListRefresh(delay = 250) {
+    clearTimeout(_worldListTimer);
+    _worldListTimer = setTimeout(() => refreshWorldList(), delay);
+  }
+
+  /** Refilter without refetching: the search box narrows what is already
+   *  known; a keystroke must never become a POST. */
+  function refilterWorldList() {
+    if (_worldListCache) paintWorldList(_worldListCache);
+    else scheduleWorldListRefresh(0);
+  }
+
+  function paintWorldList(worlds) {
     const host = document.getElementById('world-list');
     if (!host) return;
-    let worlds = [];
-    try { worlds = (await apiCall('/api/world', { method: 'POST', body: '{"action":"list"}' })).worlds || []; }
-    catch { return; }
     const countEl = document.getElementById('world-list-count');
     if (countEl) countEl.textContent = String(worlds.length);
     const q = (document.getElementById('world-list-search') || {}).value || '';
@@ -2553,10 +2741,35 @@
         try {
           await apiCall('/api/world', { method: 'POST',
             body: JSON.stringify({ action: 'delete', id: b.dataset.worldDel }) });
+          // (2026.12.23-6) the row is gone on the server - the next list
+          // paint must be a real fetch, never a filtered cache.
+          _worldListDirty = true;
+          _worldListCache = null;
           if (world && world.id === b.dataset.worldDel) { world.id = ''; worldDirty = true; }
-          paintWorldPanel();
+          paintWorldPanel();          // stats line + the rest of the panel
+          refreshWorldList(true);     // the list itself, right now
         } catch (err) { toast('DELETE FAILED', err.message, 'err'); }
       }));
+  }
+
+  /** The door itself. force: a real fetch even when the cache is fresh
+   *  (the REFRESH button, and the paths that mutated the list). */
+  async function refreshWorldList(force) {
+    const host = document.getElementById('world-list');
+    if (!host) return;
+    const fresh = _worldListCache && !_worldListDirty
+      && (Date.now() - _worldListFetchedAt) < 2000;
+    if (fresh && !force) { paintWorldList(_worldListCache); return; }
+    const mySeq = ++_worldListSeq;
+    let worlds = [];
+    try {
+      worlds = (await apiCall('/api/world', { method: 'POST', body: '{"action":"list"}' })).worlds || [];
+    } catch { return; }
+    if (mySeq !== _worldListSeq) return;   // a newer request owns the paint
+    _worldListCache = worlds;
+    _worldListFetchedAt = Date.now();
+    _worldListDirty = false;
+    paintWorldList(worlds);
   }
 
   /** The asset picker: the scene picker's grid, aimed at the world. */

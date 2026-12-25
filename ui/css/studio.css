@@ -1,4 +1,5 @@
 /* DesignBridge Studio - stylesheet.
+ *                                            (2026.12.23-6)
  *
  * Design tokens, glass pods, form overrides, scrollbars, keyframes,
  * pod resizers and DSL syntax tokens. Everything visual that is not
@@ -1078,13 +1079,28 @@
    * tooltips survive every step, so nothing becomes unlabeled.
    * =================================================================== */
   #bottom-dock-content {
-    max-width: min(1320px, calc(100vw - 56px));
+    max-width: min(1060px, calc(100vw - 56px));
   }
+  /* (2026.12.25-10, RECONCILIATION) The round's markup carried
+   * max-w-[1060px] for a week of probes and the live audit proved the
+   * id rule here simply outranked it (the dock measured 1291px). One
+   * authority now: this id rule carries the round's tighter cap so
+   * the centre rack gets its width back and the pill stops sprawling
+   * to the old 1320. */
   /* The anim cluster is the dock's one flexible citizen: it may always
    * compress, and the timeline row inside it shrinks with it instead of
    * holding the floor at its content width. */
   #dock-anim-cluster { min-width: 0; }
-  #dock-anim-cluster .flex-1 { min-width: 0; }
+  /* (2026.12.25-10, THE SABOTAGE FIX) `.flex-1 { min-width: 0 }` used to
+   * hit EVERY flex-1 inside the cluster - including #anim-rack-track,
+   * which is a .flex-1 too. That is precisely how the operator's "THE
+   * LINE OF TIMELINE DOESN'T FIT" happened: the track's floor rule
+   * below (2026.12.18-6) was written to guarantee 200px, and this very
+   * adjacent line silently zeroed it - the floor never applied once,
+   * not in 18-6 and not in this round's utility form either. The
+   * blanket now exempts the track; everything else in the cluster
+   * keeps compressing. */
+  #dock-anim-cluster .flex-1:not(#anim-rack-track) { min-width: 0; }
   /* (2026.12.18-6) THE TIMELINE KEEPS A REAL, VISIBLE LENGTH. "when I say
    * the timeline should be made shorter, I meant by like a half - you
    * completely made it so short it doesn't fit the timeline at all. The
@@ -1098,6 +1114,11 @@
     min-width: 200px;
     max-width: 460px;
   }
+  /* (2026.12.25-10) THE FLOOR IS REAL NOW: with the .flex-1 sabotage
+   * gone this block finally applies - floor 200, cap 460, basis 380
+   * (the operator-approved "about half, always scrubbable"). The
+   * markup's min-w-[120px] max-w-[420px] utilities were removed so
+   * this id block is the ONE authority for the timeline's length. */
   /* (2026.12.6-1) The db-tabs-visible shed rules are GONE along with the
    * in-dock tabs bar: the corner bar never rides the dock, so the anim
    * cluster keeps its clip chip and its speed selector at every width.
@@ -1505,6 +1526,93 @@
   /* The popup's own X is retired: the fixed close drives it. */
   .db-win-native-close { display: none !important; }
 
+  /* ===================================================================
+   * (2026.12.25-10) THE WORKBENCH ROUND, CSS HALF. The operator,
+   * verbatim: "MAKE SURE EVERY POPUP, WE'RE ABLE TO RESIZE THE HEIGHT
+   * AND WIDTH OF THAT UI POPUP ... i like be able to toggle the blur
+   * so that we can turn the blur background on and off." The JS
+   * half (73-windows.js) builds the handles and the toggle; these
+   * rules make the handles subtle, discoverable, and inert while a
+   * card is folded.
+   * =================================================================== */
+
+  /* THE RESIZE HANDLES: one chrome container per popup card holding
+   * three hit zones - right edge, bottom edge, south-east corner.
+   * The sheet itself is transparent to the pointer (only the zones
+   * catch), and the edge zones start 22px down so they never fight
+   * the fixed control cluster's band for a press. The edges are
+   * invisible until the pointer finds them; the corner carries a
+   * three-dash diagonal grip that is visible on its own, the way
+   * professional tools hint at the resize corner before the pointer
+   * ever reaches it. */
+  .db-win-rz {
+    position: absolute; top: 0; left: 0; right: 0; bottom: 0;
+    z-index: 9; pointer-events: none;
+  }
+  .db-win-rz-e, .db-win-rz-s, .db-win-rz-se {
+    position: absolute; pointer-events: auto; touch-action: none;
+    opacity: 0; transition: opacity .15s ease;
+  }
+  /* (2026.12.25-10, FIX) THE ZONES LIVE INSIDE THE CARD. The first cut
+   * hung the lips 4px OUTSIDE the card - and a card with a rounded
+   * corner (rounded-2xl, rounded-[26px]) plus overflow hidden CLIPS
+   * that lip away: the corner crescent outside the border-radius is
+   * not part of the element, so a real pointer at the zone's center
+   * fell straight through to the backdrop and the handle felt dead
+   * (synthetic events bypass hit-testing, which is exactly why the
+   * harness missed it). Inside placement keeps every zone's center
+   * under the pointer: the corner is 24x24, sized so its center clears
+   * even a 34px radius, and the mid-edges sit where the radius never
+   * reaches. */
+  .db-win-rz-e { right: 0; top: 26px; bottom: 0; width: 9px; cursor: ew-resize; }
+  .db-win-rz-s { left: 0; right: 0; bottom: 0; height: 9px; cursor: ns-resize; }
+  .db-win-rz-se {
+    right: 0; bottom: 0; width: 24px; height: 24px;
+    cursor: nwse-resize; opacity: .5;
+    background: repeating-linear-gradient(135deg,
+      rgba(255, 255, 255, 0.45) 0 1.5px,
+      rgba(255, 255, 255, 0) 1.5px 5px);
+    background-position: 6px 6px;
+  }
+  .db-win-rz-e:hover, .db-win-rz-s:hover, .db-win-rz-se:hover { opacity: .9; }
+  /* The CARD is the discovery surface, not just the 10px lip: the pointer
+   * anywhere over the popup lights every handle at once, so the operator
+   * sees where the card can be pulled from before committing to a
+   * corner (the zones' own :hover above keeps the outside 4px lip lit
+   * too, where the pointer has already left the card). [data-win-rz] is
+   * the mark dbWinMakeResizable leaves on every resizable card. */
+  [data-win-rz="1"]:hover > .db-win-rz > .db-win-rz-e,
+  [data-win-rz="1"]:hover > .db-win-rz > .db-win-rz-s,
+  [data-win-rz="1"]:hover > .db-win-rz > .db-win-rz-se { opacity: .9; }
+  /* While a resize is in flight (the card carries .db-win-rz-active)
+   * the whole set stays lit, no text under the card gets selected by
+   * the crossing pointer, and the glass pods' own `transition: all`
+   * is FROZEN: a card that eases its width for 300ms lags the pointer,
+   * and the release would snapshot the lagged rectangle instead of
+   * where the operator actually stopped. The freeze lifts at release,
+   * so the final grid snap glides on the same glass curve. */
+  .db-win-rz-active .db-win-rz-e, .db-win-rz-active .db-win-rz-s,
+  .db-win-rz-active .db-win-rz-se { opacity: .9; }
+  .db-win-rz-active { user-select: none; transition: none !important; }
+  /* A folded card is a header bar - there is nothing to resize, so
+   * the handles do not render and the JS refuses them as well. */
+  .db-win-folded .db-win-rz { display: none; }
+
+  /* THE BLUR TOGGLE'S OFF STATE: the dim layer behind a popup drops
+   * its darkening and its blur but keeps EVERYTHING else - the layer
+   * still catches clicks, so close-on-outside behaves exactly as
+   * before; only the visual hides (73-windows.js toggles this class
+   * and remembers the choice per popup). */
+  .db-win-novisual {
+    background: transparent !important;
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+  }
+  /* The blur button rides the fixed control cluster; its glyph reads
+   * one step larger than the pair beside it - a beam icon at the
+   * pair's 14px reads as a smudge. */
+  .db-win-ctrl.db-win-blur .material-symbols-outlined { font-size: 16px; }
+
   /* THE TASKBAR: a minimized popup docks here instead of folding into a
    * floating header nobody can find again. One chip per minimized popup:
    * click restores, x closes properly. */
@@ -1846,7 +1954,11 @@
    * this sheet, and the reservation must win over any padding utility
    * the header already carries.
    * =================================================================== */
-  .db-win-clear { padding-right: 86px !important; }
+  /* (2026.12.25-10) The cluster grew a third button (the blur toggle):
+   *  three 24px buttons plus their chrome clear ~91px from the right
+   *  edge, so the reservation band widens with it - header content
+   *  still never renders or clicks under the buttons. */
+  .db-win-clear { padding-right: 96px !important; }
 
   /* The pair itself, tightened: 24px buttons, a 30px band, so short
    * title rows clear it comfortably. */
@@ -1996,8 +2108,10 @@
   /* ==================================================================
    * (2026.12.16-4) THE ERROR CENTER - the drawer every error lands in.
    * Docked bottom-right, above the toast stack's corner, below the
-   * busy bar. It slides open when a new error lands and STAYS open
-   * until the operator minimizes it - no timer kills an error again.
+   * busy bar. (2026.12.23-6, FIX 8) it NEVER opens itself: an error
+   * surfaces as the toast (whose VIEW chip opens this drawer) and the
+   * pill counts; the drawer opens only on a click - toast, pill or
+   * palette - and STAYS open until the operator minimizes it.
    * ================================================================== */
   .ec-drawer {
     position: fixed;
@@ -2492,3 +2606,67 @@
   }
   .db-desc-pop .db-desc-x:hover { background: rgba(255, 255, 255, 0.14); color: #fff; }
   .db-desc-pop .db-desc-x .material-symbols-outlined { font-size: 12px; }
+
+  /* ===== 2026.12.23-6 round additions ===== */
+  /* (1) THE FOCUS BREADCRUMB BAR (15-render.js) - the row above the
+   *     library list that names the focused folder path. Only the pieces
+   *     Tailwind cannot express live here; colours/spacing ride utility
+   *     classes on the bar itself.
+   * (2) SCALE REF button state - the DISPLAY grid tile gets the same
+   *     is-on lighting MEASURE/BORDERS already use (09-stage-bar.js
+   *     toggles the class; the base .db-pop-toggle.is-on rules above do
+   *     the rest, so only the cyan accent for the scale tool is added).
+   * (3) World-load progress needed nothing structural: the shared busy
+   *     bar already counts; only the sub-label gets tabular figures so
+   *     "7 / 20" does not jitter while the model names change. */
+
+  .lib-focus-bar { overflow-x: auto; scrollbar-width: none; }
+  .lib-focus-bar::-webkit-scrollbar { display: none; }
+
+  .lib-crumb {
+    flex: 0 1 auto;
+    min-width: 0;
+    padding: 1.5px 7px;
+    border-radius: 9999px;
+    font-family: var(--font-mono, ui-monospace, monospace);
+    font-size: 10px;
+    font-weight: 600;
+    letter-spacing: 0.02em;
+    color: #bae6fd;
+    background: rgba(56, 189, 248, 0.06);
+    border: 1px solid rgba(56, 189, 248, 0.18);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .lib-crumb:hover { background: rgba(56, 189, 248, 0.16); color: #f0f9ff; }
+  .lib-crumb-cur {
+    color: #e2e8f0;
+    background: rgba(56, 189, 248, 0.14);
+    border-color: rgba(56, 189, 248, 0.45);
+    cursor: default;
+  }
+  .lib-crumb-sep { pointer-events: none; }
+
+  .lib-crumb-clear {
+    flex: 0 0 auto;
+    padding: 1.5px 8px;
+    border-radius: 9999px;
+    font-family: var(--font-mono, ui-monospace, monospace);
+    font-size: 9.5px;
+    font-weight: 700;
+    color: #fca5a5;
+    background: rgba(248, 113, 113, 0.08);
+    border: 1px solid rgba(248, 113, 113, 0.25);
+    white-space: nowrap;
+  }
+  .lib-crumb-clear:hover { background: rgba(248, 113, 113, 0.2); color: #fee2e2; }
+
+  #sb-scaleref.is-on {
+    background: #164e63;
+    border-color: rgba(34, 211, 238, 0.55);
+  }
+  #sb-scaleref.is-on .material-symbols-outlined { color: #67e8f9; }
+  #sb-scaleref.is-on .db-pop-toggle-label { color: #a5f3fc; }
+
+  #busy-count, #busy-sub { font-variant-numeric: tabular-nums; }

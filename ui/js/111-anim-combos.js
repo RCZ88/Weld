@@ -51,15 +51,61 @@
       state.comboClips = (r && r.clips) || [];
       state.comboFx = (r && r.fx) || [];
       state.comboSfx = (r && r.sfx) || [];
+      // (2026.12.23-7) THE COUNT THE CHIPS READ. The library rows and
+      // the grid cards now count this asset's sequences off
+      // metaCounts.anim_combos (121-seq-badges.js, the backend's slim+
+      // full contract). The server just told the truth for THIS asset,
+      // so the mirror is kept in step here - only on an answered read,
+      // never on a failure, and only while p is still the live entry.
+      if (r && r.ok && state.projects[p.id] === p) {
+        if (!p.metaCounts || typeof p.metaCounts !== 'object') p.metaCounts = {};
+        p.metaCounts.anim_combos = (state.animCombos || []).length;
+      }
     } catch {
       state.animCombos = [];
     }
     paintComboCard();
     comboPaintChip();
+    // (2026.12.23-7) the SETUP card header's SEQUENCES · n chip
+    // (36-setup-groups.js owns the node) rides every combo mutation.
+    if (window.__seqSetupCountPaint) { try { window.__seqSetupCountPaint(); } catch {} }
     // (2026.12.21-3) the ANIMATE modal's sequences panel stays in
     // breath with every combo door: an editor save, a pasted reply, a
     // plan's sequence step - all of them land here.
     if (window.__seqRowsPaint) { try { window.__seqRowsPaint(); } catch {} }
+  }
+
+  /* ------------------------------------------------------------------
+   * (2026.12.23-7) VISIBILITY ON APPLY - "MAKE SURE THAT THE
+   * SEQUENTIAL ANIMATION FEATURE ... IT'S SAVED PROPERLY AND WE CAN
+   * SEE IT AND IT'S PART OF THE MODEL THING." A paste landed, the
+   * toast said so, and the library rows still looked like the model
+   * had nothing: the counts the seq chips read (metaCounts, the
+   * 121-seq-badges.js contract) were never refreshed. Every apply
+   * path now funnels through seqAfterApply - the door's own rows
+   * carry each touched asset's honest `total`, those land in
+   * state.projects[..].metaCounts.anim_combos, the open asset's
+   * count is re-read from the server by loadCombos(), and the
+   * existing renderAll() repaints the rows so the chips appear the
+   * moment the sequences do: single paste, editor save, batch apply
+   * and delete alike. Absent or non-number totals are skipped, so
+   * an older server simply keeps its silence.
+   * ------------------------------------------------------------------ */
+  function seqCountsFromRows(rows) {
+    (rows || []).forEach(row => {
+      if (!row || row.status !== 'OK') return;
+      const p = row.projectId && state.projects[row.projectId];
+      const total = row.total;
+      if (!p || typeof total !== 'number' || !Number.isFinite(total) || total < 0) return;
+      if (!p.metaCounts || typeof p.metaCounts !== 'object') p.metaCounts = {};
+      p.metaCounts.anim_combos = total;
+    });
+  }
+
+  async function seqAfterApply(r) {
+    try { seqCountsFromRows(r && r.rows); } catch {}
+    await loadCombos();       // truth for the open asset + its count sync
+    if (typeof renderAll === 'function') { try { renderAll(); } catch {} }
   }
 
   /** The clip inventory the editor offers: the mesh payload when the
@@ -142,11 +188,11 @@
         if (!go) return;
         const rest = (state.animCombos || []).filter(c => c.name !== nm);
         try {
-          await withBusy('SAVING…', () => apiCall('/api/animcombo/apply', {
+          const r = await withBusy('SAVING…', () => apiCall('/api/animcombo/apply', {
             method: 'POST',
             body: JSON.stringify({ projectId: getActiveProject().id, combos: rest, replace: true }),
           }));
-          await loadCombos();
+          await seqAfterApply(r);        // (2026.12.23-7) rows + count + repaint
           toast('COMBO DELETED', nm, 'ok');
         } catch (err) { toast('DELETE FAILED', err.message, 'err'); }
       }));
@@ -376,7 +422,7 @@
         toast('COMBO SAVED', `${ceCombo.name}: ${(ceCombo.steps || []).length} step(s).`, 'ok');
       }
       comboEditorClose();
-      await loadCombos();
+      await seqAfterApply(r);            // (2026.12.23-7) rows + count + repaint
     } catch (err) { toast('SAVE FAILED', err.message, 'err'); }
   }
 
@@ -429,10 +475,10 @@
         confirmLabel: 'APPLY',
       });
       if (!go) return;
-      await withBusy('APPLYING…', () => apiCall('/api/animcombo/apply', {
+      const done = await withBusy('APPLYING…', () => apiCall('/api/animcombo/apply', {
         method: 'POST', body: JSON.stringify({ projectId: p.id, text }),
       }));
-      await loadCombos();
+      await seqAfterApply(done);        // (2026.12.23-7) rows + count + repaint
       toast('COMBOS APPLIED', `${row.combos.length} sequence(s) on ${p.name}.`, 'ok');
     } catch (err) { toast('PASTE FAILED', err.message, 'err'); }
   }
@@ -618,59 +664,391 @@
       toast('BATCH APPLIED',
         `${ok.length} rig(s) now carry the set${skipped ? ` · ${skipped} combo(s) skipped where clips were missing (named per rig)` : ''}.`, skipped ? 'warn' : 'ok');
       comboBatchClose();
-      await loadCombos();
+      await seqAfterApply(r);           // (2026.12.23-7) every rig's count + repaint
     } catch (err) { toast('BATCH FAILED', err.message, 'err'); }
   }
 
   /* ------------------------------------------------------------------
-   * THE STAGE-BAR CHIP - pick a combo from the transport.
+   * (2026.12.25-10) THE STAGE-BAR CHIP - THE SEQUENCE PICKER, the same
+   * door as the animation chip's. The operator's demand, verbatim:
+   *
+   *   "another thing to fix is the sequence of move thing. we need to
+   *    make sure that the sequence of move should be the same design ui
+   *    wise as the animation. IT SHOULD POP UPWARDS NOT DOWNWARDS AND
+   *    SHOULD WHEN HOVERED SHOW THE DISPLAY FIRST. EXACTLY THE SAME UI
+   *    TYPE AS THE ANIMATION DESIGN."
+   *
+   * The SEQUENCES chip sits in the same bottom dock as the ANIMATION
+   * chip, but its menu was a bare list that popped DOWNWARD from a chip
+   * already at the screen's edge - no glass, no stats, no preview, no
+   * edit door - while its sibling opens the real clip picker
+   * (82-clip-picker.js): a glass pod, per-row stats, a detached hover
+   * display, an edit pencil, smart placement. This is that exact UI
+   * for sequences, the differences being only what a sequence IS:
+   *
+   *   - UP FIRST: the picker sits ABOVE the dock chip (the same
+   *     geometry the clip picker holds from its anchor), falling under
+   *     it only on an impossibly short screen.
+   *   - THE DISPLAY FIRST: hovering a row paints the sequence display -
+   *     the whole step chain, each step's speed / wait / hold / fx /
+   *     sfx, a red "missing" where a step names a clip the rig no
+   *     longer has - BEFORE any click; the only pointer-active thing on
+   *     the display is its deliberate PLAY button.
+   *   - rows carry honest stats (steps, loop/once, an estimate computed
+   *     from the rig's REAL clips); the pencil opens the editor; a live
+   *     sequence gets the red STOP row; the LIVE SPEED footer rides on
+   *     top of every step's own authored speed, and is not painted at
+   *     all when the stage's global-speed hooks are absent.
    * ------------------------------------------------------------------ */
-  function comboChipMenu() {
+
+  /** One chain's honest length, computed from the rig's REAL clips
+   *  (clipsOf() is the stage's own inventory, so the estimate is what
+   *  will actually play): every step contributes its clip's duration at
+   *  the step's clamped speed plus its wait and hold. Every read is
+   *  guarded, planArr-style - a corrupt combo never paints NaN - and a
+   *  step whose clip is missing keeps its row but contributes no
+   *  duration. */
+  function seqPickComboEstimate(combo) {
+    const clips = (typeof clipsOf === 'function') ? (clipsOf() || {}) : {};
+    const steps = (combo && Array.isArray(combo.steps)) ? combo.steps : [];
+    let total = 0;
+    steps.forEach(st => {
+      if (!st || typeof st !== 'object') return;
+      const clip = st.clip != null ? clips[st.clip] : null;
+      const dur = (clip && Number.isFinite(+clip.duration)) ? +clip.duration : 0;
+      const spd = Math.max(0.25, Math.min(2, +st.speed || 1));
+      if (dur > 0) total += dur / spd;
+      total += Math.max(0, +st.wait || 0) + Math.max(0, +st.hold || 0);
+    });
+    return Math.round((total || 0) * 10) / 10;
+  }
+
+  /** One step's chip row on the hover display. `clips` is the rig's
+   *  real inventory, so a step naming a clip the rig lost shows red and
+   *  says "missing" - the honest display, read BEFORE anything runs. */
+  function seqPickStepRow(st, i, clips) {
+    st = (st && typeof st === 'object') ? st : {};
+    const clipName = String(st.clip ?? '');
+    const has = !!clipName
+      && Object.prototype.hasOwnProperty.call(clips, clipName)
+      && !!clips[clipName];
+    const num = v => Math.round(v * 100) / 100;
+    const spd = Math.max(0.25, Math.min(2, +st.speed || 1));
+    const wait = Math.max(0, +st.wait || 0);
+    const hold = Math.max(0, +st.hold || 0);
+    const vfx = st.vfx ? String(st.vfx) : '';
+    const sfx = st.sfx ? String(st.sfx) : '';
+    return `
+      <div class="flex items-center gap-1.5 min-w-0">
+        <span class="relative z-10 w-5 h-5 rounded-full bg-violet-400/15 border border-violet-400/30 font-mono text-[9.5px] font-bold text-violet-200 flex items-center justify-center shrink-0">${i + 1}</span>
+        <span class="font-mono text-[9.5px] truncate ${has ? 'text-emerald-200' : 'text-red-300'}">${escapeHtml(clipName || 'unnamed clip')}</span>
+        ${has ? '' : '<span class="px-1 rounded-md bg-red-400/10 border border-red-400/25 font-mono text-[8px] text-red-300 shrink-0">missing</span>'}
+        ${Math.abs(spd - 1) > 0.001 ? `<span class="px-1 rounded-md bg-sky-400/10 border border-sky-400/25 font-mono text-[8px] text-sky-200 shrink-0" title="This step's own playback speed">×${num(spd)}</span>` : ''}
+        ${wait > 0 ? `<span class="px-1 rounded-md bg-amber-400/10 border border-amber-400/25 font-mono text-[8px] text-amber-200 shrink-0" title="Waits this long before this step starts">wait ${num(wait)}s</span>` : ''}
+        ${hold > 0 ? `<span class="px-1 rounded-md bg-white/[0.06] border border-white/[0.1] font-mono text-[8px] text-zinc-300 shrink-0" title="Freezes the pose this long at the step's end">hold ${num(hold)}s</span>` : ''}
+        ${vfx ? `<span class="material-symbols-outlined text-[12px] text-violet-300 shrink-0" title="${escapeHtml('fx: ' + vfx)}">blur_on</span>` : ''}
+        ${sfx ? `<span class="material-symbols-outlined text-[12px] text-sky-300 shrink-0" title="${escapeHtml('sfx: ' + sfx)}">graphic_eq</span>` : ''}
+      </div>`;
+  }
+
+  let seqHoverGraceId = 0;   // the 150ms hide grace - reaching the display's PLAY button cancels it
+
+  function seqPickHoverGraceStart() {
+    if (seqHoverGraceId) clearTimeout(seqHoverGraceId);
+    seqHoverGraceId = setTimeout(() => { seqHoverGraceId = 0; seqPickHoverHide(); }, 150);
+  }
+
+  function seqPickHoverHide() {
+    if (seqHoverGraceId) { clearTimeout(seqHoverGraceId); seqHoverGraceId = 0; }
+    const card = document.getElementById('seq-hover-pop');
+    if (card) card.classList.add('hidden');
+  }
+
+  /** THE DISPLAY - created on demand, one detached card that mirrors
+   *  the clip hover card's chrome (#clip-hover-pop) and floats one
+   *  z-step above the picker. It is a ghost - pointer-events-none -
+   *  except the single deliberate act it offers: the PLAY button. */
+  function seqPickHoverCard() {
+    let card = document.getElementById('seq-hover-pop');
+    if (card) return card;
+    card = document.createElement('div');
+    card.id = 'seq-hover-pop';
+    card.className = 'hidden fixed z-[150] w-[268px] rounded-2xl glass-pod-panel border border-white/15 shadow-2xl overflow-hidden pointer-events-none';
+    card.innerHTML = `
+      <div class="flex items-center gap-1.5 px-2.5 py-1.5 border-b border-white/[0.08]">
+        <span class="material-symbols-outlined text-[14px] text-violet-300">queue_play_next</span>
+        <span class="font-mono text-[10px] font-bold text-white truncate" data-sh-name>sequence</span>
+        <span class="font-mono text-[9px] text-zinc-500 ml-auto shrink-0" data-sh-total>≈0.0s</span>
+      </div>
+      <div class="relative flex flex-col gap-1 px-2.5 py-2 max-h-[52vh] overflow-y-auto" data-sh-steps></div>
+      <div class="px-2.5 py-1.5 border-t border-white/[0.08]">
+        <button class="w-full px-2 py-1 rounded-full bg-violet-400/15 hover:bg-violet-400/30 border border-violet-400/35 font-mono text-[9px] font-bold text-violet-200 tactile-btn pointer-events-auto" data-sh-play>PLAY THIS SEQUENCE</button>
+        <div class="font-mono text-[8px] text-zinc-500 mt-1 leading-tight text-center">the main stage is not touched — click the row to play it</div>
+      </div>`;
+    document.body.appendChild(card);
+    const play = card.querySelector('[data-sh-play]');
+    // reaching the button keeps the display up; leaving it lets the
+    // grace close it; clicking it plays and closes everything.
+    play.addEventListener('pointerenter', () => {
+      if (seqHoverGraceId) { clearTimeout(seqHoverGraceId); seqHoverGraceId = 0; }
+    });
+    play.addEventListener('pointerleave', () => seqPickHoverGraceStart());
+    play.addEventListener('click', () => {
+      const nm = card._ccName;
+      seqPickClose();
+      if (nm && typeof comboStart === 'function') { try { comboStart(nm); } catch {} }
+    });
+    return card;
+  }
+
+  /** Paint THE SEQUENCE DISPLAY for one combo and place it beside the
+   *  picker: LEFT-BESIDE when there is room, RIGHT-BESIDE otherwise,
+   *  tops aligned, clamped on screen - placed after the content paints,
+   *  the same doctrine the picker itself holds. */
+  function seqPickHoverShow(name, picker) {
+    const combo = (state.animCombos || []).find(c => c && c.name === name);
+    if (!combo || !picker) return;
+    const card = seqPickHoverCard();
+    card._ccName = combo.name;
+    card.querySelector('[data-sh-name]').textContent = String(combo.label || combo.name || '');
+    card.querySelector('[data-sh-total]').textContent = `≈${seqPickComboEstimate(combo).toFixed(1)}s`;
+    const stepsBox = card.querySelector('[data-sh-steps]');
+    const clips = (typeof clipsOf === 'function') ? (clipsOf() || {}) : {};
+    const steps = Array.isArray(combo.steps) ? combo.steps : [];
+    // the connector is the vertical ordering plus the left rail that
+    // threads the step dots together
+    stepsBox.innerHTML = steps.length
+      ? '<div class="absolute left-[19.5px] top-[10px] bottom-[10px] w-px bg-violet-400/25"></div>'
+        + steps.map((st, i) => seqPickStepRow(st, i, clips)).join('')
+      : '<div class="font-mono text-[9px] text-zinc-500 py-1">no steps yet - the pencil edits this sequence</div>';
+    card.classList.remove('hidden');
+    const pr = picker.getBoundingClientRect();
+    const cr = card.getBoundingClientRect();
+    let left = pr.left - cr.width - 10;         // LEFT-BESIDE is preferred
+    if (left < 8) left = pr.right + 10;         // no room: RIGHT-BESIDE
+    if (left + cr.width > window.innerWidth - 8) left = Math.max(8, window.innerWidth - cr.width - 8);
+    let top = pr.top;                           // tops aligned with the picker
+    if (top < 8) top = 8;
+    if (top + cr.height > window.innerHeight - 8) top = Math.max(8, window.innerHeight - cr.height - 8);
+    card.style.left = Math.round(left) + 'px';
+    card.style.top = Math.round(top) + 'px';
+    if (seqHoverGraceId) { clearTimeout(seqHoverGraceId); seqHoverGraceId = 0; }
+  }
+
+  /** The one close path: cleanup, remove, display down. The clip
+   *  picker keeps a module-level close for the same reason - anything
+   *  (the display's PLAY button included) can end the door. */
+  function seqPickClose() {
+    const root = document.getElementById('combo-chip-menu');
+    if (root) {
+      if (root._ccCleanup) { try { root._ccCleanup(); } catch {} }
+      root.remove();
+    }
+    seqPickHoverHide();
+  }
+
+  /** THE PICKER - openClipPicker's skeleton, over sequences. */
+  function comboSeqPicker() {
     const chip = document.getElementById('combo-chip');
     if (!chip) return;
-    let menu = document.getElementById('combo-chip-menu');
-    if (menu) { menu.remove(); return; }
+    if (document.getElementById('combo-chip-menu')) { seqPickClose(); return; }  // the toggle, as ever
     const combos = state.animCombos || [];
-    if (!combos.length) return;
-    menu = document.createElement('div');
-    menu.id = 'combo-chip-menu';
-    menu.className = 'fixed z-[500] flex flex-col gap-1 p-2 rounded-2xl bg-[#0d0f14]/95 border border-white/[0.14] shadow-2xl backdrop-blur-md';
-    menu.style.minWidth = '220px';
-    const r = chip.getBoundingClientRect();
-    menu.style.left = `${Math.max(8, r.left)}px`;
-    menu.style.top = `${r.bottom + 6}px`;
-    const live = window.__studio && window.__studio.combo;
-    menu.innerHTML = combos.map(c => `
-      <button class="flex items-center gap-2 px-2.5 py-1.5 rounded-xl hover:bg-white/[0.08] font-mono text-[10.5px] text-zinc-200 tactile-btn text-left"
-              data-cc-play="${escapeHtml(c.name)}">
+    const liveInfo = (window.__studio && window.__studio.combo) || null;
+    const liveName = liveInfo ? String(liveInfo.name || '') : '';
+
+    const root = document.createElement('div');
+    root.id = 'combo-chip-menu';    // the id the old menu owned - the toggle and any test keep finding it
+    root.className = 'fixed z-[140] w-72 max-h-[62vh] overflow-y-auto rounded-2xl glass-pod-panel p-2 flex flex-col gap-1 shadow-2xl';
+    root.style.border = '1px solid rgba(255,255,255,0.14)';
+    root.style.overscrollBehavior = 'contain';   // #clip-picker-pop's css rule, inline: this file owns no css
+
+    const row = c => {
+      const name = String((c && c.name) || '');
+      const label = String((c && (c.label || c.name)) || '');
+      const steps = (c && Array.isArray(c.steps)) ? c.steps : [];
+      const loop = !!(c && c.loop);
+      const on = !!liveName && name === liveName;
+      const est = seqPickComboEstimate(c);
+      return `<div class="group flex items-center gap-0.5 ${on ? 'bg-white/[0.10] rounded-xl' : ''}">
+        <button data-cc-pick="${escapeHtml(name)}" data-cc-hover="${escapeHtml(name)}"
+          class="cc-row flex-1 min-w-0 flex flex-col gap-0.5 px-2 py-1.5 rounded-xl text-left tactile-btn ${on ? '' : 'hover:bg-white/[0.08]'}">
+          <span class="flex items-center gap-1.5 min-w-0">
+            <span class="material-symbols-outlined text-[13px] shrink-0 ${on ? 'text-emerald-300' : 'text-violet-300/90'}">queue_play_next</span>
+            <span class="font-mono text-[10px] truncate ${on ? 'text-white font-semibold' : 'text-zinc-200'}">${escapeHtml(label)}</span>
+            ${loop ? '<span class="material-symbols-outlined text-[11px] text-sky-300 shrink-0" title="the whole chain repeats">replay</span>' : ''}
+            ${on ? '<span class="material-symbols-outlined text-[12px] text-emerald-300 shrink-0 ml-auto" title="playing now">graphic_eq</span>' : ''}
+          </span>
+          <span class="font-mono text-[8.5px] text-zinc-500 flex items-center gap-1.5 pl-[22px]">
+            <span>${steps.length} step${steps.length === 1 ? '' : 's'}</span><span>·</span>
+            <span>${loop ? 'loop' : 'once'}</span><span>·</span>
+            <span>≈${est.toFixed(1)}s</span>
+          </span>
+        </button>
+        <button data-cc-edit="${escapeHtml(name)}" title="Edit this sequence - steps, speeds, effects"
+          class="w-6 h-6 shrink-0 rounded-lg text-zinc-600 hover:text-white hover:bg-white/[0.12] flex items-center justify-center tactile-btn opacity-0 group-hover:opacity-100 transition-opacity">
+          <span class="material-symbols-outlined text-[13px]">edit</span></button>
+      </div>`;
+    };
+
+    // the live-speed footer only paints on a stage that owns the knobs
+    const speedOk = typeof window.__comboGlobalSpeed === 'function'
+      && typeof window.__comboSetGlobalSpeed === 'function';
+
+    root.innerHTML = `
+      <div class="flex items-center gap-1.5 px-1 pb-1 pt-0.5 shrink-0">
         <span class="material-symbols-outlined text-[13px] text-violet-300">queue_play_next</span>
-        <span class="truncate flex-1">${escapeHtml(c.label || c.name)}</span>
-        <span class="font-mono text-[8.5px] text-zinc-500">${(c.steps || []).length} steps${c.loop ? ' ↻' : ''}</span>
-      </button>`).join('')
-      + (live ? `<button class="flex items-center gap-2 px-2.5 py-1.5 rounded-xl hover:bg-red-500/15 font-mono text-[10.5px] text-red-300 tactile-btn text-left" data-cc-stop>
-            <span class="material-symbols-outlined text-[13px]">stop_circle</span> STOP THE SEQUENCE</button>` : '');
-    document.body.appendChild(menu);
-    menu.querySelectorAll('[data-cc-play]').forEach(b =>
+        <span class="font-mono text-[9.5px] font-bold text-zinc-200 uppercase tracking-wide">Sequences</span>
+        <span class="font-mono text-[8.5px] text-zinc-500 truncate">${combos.length} combo${combos.length === 1 ? '' : 's'}</span>
+        <div class="flex-1"></div>
+        <span class="font-mono text-[8px] text-zinc-600">hover previews</span>
+      </div>
+      ${combos.length ? combos.map(c => row(c || {})).join('') : `
+        <div class="px-2 py-3 flex flex-col items-center gap-2 text-center">
+          <div class="font-mono text-[10px] text-zinc-300">No sequences yet.</div>
+          <div class="font-mono text-[9px] text-zinc-500 leading-relaxed">Sequences are named chains of this asset's clips - compose one here, in the SETUP card's ANIMATION COMBOS, or write them with a plan's {"op":"sequence"} step.</div>
+          <button data-cc-compose class="mt-0.5 px-3.5 py-1.5 rounded-full bg-white hover:bg-zinc-100 text-zinc-950 font-mono text-[10px] font-bold shadow-glow-white tactile-btn">COMPOSE ONE</button>
+        </div>`}
+      ${liveInfo ? `
+        <button data-cc-stop class="flex items-center gap-2 px-2.5 py-1.5 rounded-xl hover:bg-red-500/15 font-mono text-[10.5px] text-red-300 tactile-btn text-left shrink-0">
+          <span class="material-symbols-outlined text-[13px]">stop_circle</span> STOP THE SEQUENCE</button>` : ''}
+      ${speedOk ? `
+        <div class="flex items-center gap-2 px-2 pt-1 mt-0.5 border-t border-white/[0.08] shrink-0" title="Rides on top of every step's own authored speed - the stage keeps running; nothing rewrites the preset.">
+          <span class="font-mono text-[8.5px] font-bold text-zinc-400 uppercase tracking-wide shrink-0">Live speed</span>
+          <input type="range" min="0.25" max="2" step="0.05" value="1" class="flex-1 min-w-0 accent-violet-400" data-cc-speed/>
+          <span class="font-mono text-[9px] text-zinc-300 tabular-nums w-9 text-right shrink-0" data-cc-speedval>×1.00</span>
+        </div>` : ''}`;
+    document.body.appendChild(root);
+
+    // PLACEMENT - UP FIRST. The chip lives in the bottom dock, so the
+    // picker sits ABOVE it, exactly like the animation picker beside
+    // it. Measure after the append; flip and clamp as one final truth.
+    const chipRect = chip.getBoundingClientRect();
+    const r = root.getBoundingClientRect();
+    let left = chipRect.left;
+    if (left + r.width > window.innerWidth - 8) left = window.innerWidth - r.width - 8;
+    if (left < 8) left = 8;
+    let top = chipRect.top - r.height - 8;     // POP UPWARDS, NOT DOWNWARDS
+    if (top < 8) top = chipRect.bottom + 6;     // impossibly short screen: fall below
+    top = Math.min(top, Math.max(8, window.innerHeight - r.height - 8));
+    root.style.left = Math.round(left) + 'px';
+    root.style.top = Math.round(top) + 'px';
+
+    // (2026.12.16-2, mirrored from the clip picker) THE POINTER'S SIDE:
+    // the root is the scroll container, so focusing it puts the wheel
+    // and the keyboard on the list where they belong; no focus ring -
+    // focus here means input ownership, not a visual state.
+    root.tabIndex = -1;
+    root.style.outline = 'none';
+    try { root.focus({ preventScroll: true }); } catch {}
+
+    // the rows: click plays, the pencil edits
+    root.querySelectorAll('[data-cc-pick]').forEach(b =>
       b.addEventListener('click', () => {
-        if (typeof comboStart === 'function') comboStart(b.dataset.ccPlay);
-        menu.remove();
+        const nm = b.dataset.ccPick;
+        seqPickClose();
+        if (nm && typeof comboStart === 'function') { try { comboStart(nm); } catch {} }
       }));
-    const stop = menu.querySelector('[data-cc-stop]');
-    if (stop) stop.addEventListener('click', () => {
-      if (window.__studio) window.__studio.comboStop();
-      menu.remove();
+    root.querySelectorAll('[data-cc-edit]').forEach(b =>
+      b.addEventListener('click', e => {
+        e.stopPropagation();
+        seqPickClose();
+        openComboEditor(b.dataset.ccEdit);
+      }));
+    const stopBtn = root.querySelector('[data-cc-stop]');
+    if (stopBtn) stopBtn.addEventListener('click', () => {
+      seqPickClose();
+      if (window.__studio && typeof window.__studio.comboStop === 'function') window.__studio.comboStop();
     });
+    const composeBtn = root.querySelector('[data-cc-compose]');
+    if (composeBtn) composeBtn.addEventListener('click', () => {
+      seqPickClose();
+      openComboEditor(null);
+    });
+
+    // LIVE SPEED - the row is only painted when both hooks exist, and
+    // the calls are guarded again, so an older stage never carries a
+    // dead knob.
+    const slider = root.querySelector('[data-cc-speed]');
+    const readout = root.querySelector('[data-cc-speedval]');
+    if (slider) {
+      let cur = 1;
+      try { cur = +window.__comboGlobalSpeed() || 1; } catch { cur = 1; }
+      slider.value = String(Math.max(0.25, Math.min(2, cur)));
+      if (readout) readout.textContent = `×${(+slider.value).toFixed(2)}`;
+      slider.addEventListener('input', () => {
+        const v = Math.max(0.25, Math.min(2, +slider.value || 1));
+        if (readout) readout.textContent = `×${v.toFixed(2)}`;
+        try { window.__comboSetGlobalSpeed(v); } catch {}
+      });
+    }
+
+    // THE DISPLAY FIRST: a row's pointerenter paints the sequence
+    // display before any click - what the chain IS, on the card.
+    root.querySelectorAll('[data-cc-hover]').forEach(b =>
+      b.addEventListener('pointerenter', () => seqPickHoverShow(b.dataset.ccHover, root)));
+    // leaving the PICKER starts the 150ms grace; landing on the
+    // display's PLAY button cancels it, so the display can be read.
+    root.addEventListener('pointerleave', e => {
+      const card = document.getElementById('seq-hover-pop');
+      if (card && e.relatedTarget && card.contains(e.relatedTarget)) return;
+      seqPickHoverGraceStart();
+    });
+
+    // the close contract, exactly the clip picker's: outside
+    // pointerdown, Escape, and a scroll that is not the list's own.
+    function ccOutside(e) {
+      const card = document.getElementById('seq-hover-pop');
+      if (root.contains(e.target)
+          || (chip.contains && chip.contains(e.target))
+          || (card && card.contains(e.target))) return;
+      seqPickClose();
+    }
+    function ccEsc(e) {
+      if (e.key !== 'Escape') return;
+      e.stopPropagation();
+      seqPickClose();
+    }
+    function ccScroll(e) {
+      // a real scroll's target is the element that scrolled (a Node);
+      // a synthetic scroll dispatched straight at window is not one,
+      // and contains() would throw - killing the close contract with
+      // it - so the Node test keeps every scroll honest.
+      if (e.target instanceof Node && root.contains(e.target)) return;   // the list's own wheel - keep it open
+      seqPickClose();                        // anything under us moved: the anchor is lost
+    }
     setTimeout(() => {
-      const away = e => {
-        if (menu && !menu.contains(e.target) && e.target !== chip
-            && !(chip.contains && chip.contains(e.target))) {
-          menu.remove();
-          document.removeEventListener('pointerdown', away);
-        }
-      };
-      document.addEventListener('pointerdown', away);
+      document.addEventListener('pointerdown', ccOutside, true);
+      window.addEventListener('keydown', ccEsc, true);
+      window.addEventListener('scroll', ccScroll, true);
     }, 0);
+    root._ccCleanup = () => {
+      seqPickHoverHide();
+      document.removeEventListener('pointerdown', ccOutside, true);
+      window.removeEventListener('keydown', ccEsc, true);
+      window.removeEventListener('scroll', ccScroll, true);
+    };
   }
+
+  /** The old name stays as the door's alias - the DOMContentLoaded
+   *  wiring below keeps working untouched. */
+  function comboChipMenu() { return comboSeqPicker(); }
+
+  /** The test hook: one honest read of the door - open, whether it
+   *  sits ABOVE its chip (the demanded direction), how many sequence
+   *  rows it carries, and whether the hover display is up right now. */
+  window.__seqPickerInfo = () => {
+    const root = document.getElementById('combo-chip-menu');
+    const chip = document.getElementById('combo-chip');
+    let up = false;
+    if (root && chip) up = root.getBoundingClientRect().top < chip.getBoundingClientRect().top;
+    const card = document.getElementById('seq-hover-pop');
+    return {
+      open: !!root,
+      up,
+      rows: root ? root.querySelectorAll('[data-cc-pick]').length : 0,
+      hoverCard: !!card && !card.classList.contains('hidden'),
+    };
+  };
 
   /* ------------------------------------------------------------------
    * WIRING

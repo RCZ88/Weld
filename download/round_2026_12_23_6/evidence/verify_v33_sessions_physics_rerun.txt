@@ -1,0 +1,63 @@
+A. SESSIONS - the store, the rounds, the lifecycle
+  PASS  create with id
+  PASS  create is idempotent (no reset)
+  PASS  create without id derives one
+  PASS  round 1 starts
+  PASS  round 1 finishes
+  PASS  round 1 report stored verbatim
+  PASS  round done leaves session WAITING_FOR_AI (not completed)
+  PASS  round 2 appended to the SAME session
+  PASS  round 1 record untouched after round 2
+  PASS  answers ride the round
+  PASS  context: identity + current round
+  PASS  context: earlier rounds summarised, latest report COMPLETE
+  PASS  context_prompt: continuation + phase + completion contracts
+  PASS  context_prompt: the complete report rides verbatim
+  PASS  context_prompt: earlier round summarised
+  PASS  the AI's complete directive does NOT complete the session by itself (operator confirms)
+  PASS  explicit complete completes
+  PASS  reopen keeps history and returns to open
+  PASS  event log records the transitions
+  PASS  archive hides from the active list; unarchive restores
+  PASS  list carries rounds + last round status
+  PASS  live status set (waiting_for_relay)
+  PASS  unknown action rejected
+B. THE DIRECTIVE PROTOCOL (read_session_directive)
+  PASS  absent session field -> continue
+  PASS  fenced complete marker -> complete + summary
+  PASS  an invalid status is ignored (continue)
+C. THE PLAN PROMPT TEACHES THE PROTOCOL
+  PASS  plan prompt carries MARK THE SESSION
+  PASS  plan prompt carries PHASED DELIVERY
+D. PHYSICS - hand-checkable statics
+  PASS  waterline/current/ground_extend parse
+  PASS  declared strength override honoured
+  PASS  texture keywords give foot stone numbers (2.60/24)
+  PASS  centre of mass is exact
+  PASS  buoyancy numbers (waterline=6)
+  PASS  drag runs with the declared current
+  PASS  report prints the PHYSICS section
+  PASS  tipping: COM outside the footprint errors
+  PASS  crush: heavy over weak errors with the numbers
+  PASS  cantilever: 3-cell reach warns with the limit
+  PASS  buoyancy: light + unanchored warns it floats free
+  PASS  drag is porosity-aware (plate wall < cube wall)
+  PASS  a strong current on a light tall build errors
+  PASS  a sound build passes every physics check
+E. BOTANY IS PHYSICS-AWARE
+  PASS  generated tree declares waterline + current
+  PASS  generated tree declares its wood strength
+  PASS  generated XL mangrove passes with physics in force
+  PASS  reaction wood present (bark mass grew)
+F. THE INLINE AI PASTE - dry-run preview + section prompts
+  PASS  dry_run runs and previews every valid row
+  PASS  dry_run reports refusals without applying
+  PASS  dry_run carries the CURRENT value as the 'was' side
+  PASS  the real apply still writes through
+  PASS  object-kind section refuses a bare string with a reason
+  PASS  palette section prompt: scoped schema + current values
+  PASS  prose section prompt names its fields
+  PASS  unknown style section rejected with the valid list
+  PASS  the whole-spec prompt is unchanged (no section)
+
+RESULT: 55 passed, 0 failed

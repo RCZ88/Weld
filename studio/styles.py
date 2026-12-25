@@ -85,6 +85,270 @@ BUDGET = {
 CLIP_BUDGET = {1: (2, 3), 2: (3, 4), 3: (5, 5), 4: (6, 6), 5: (8, 8)}
 
 
+# ======================================================================
+# THE SCALE SYSTEM (2026.12.23-6)
+# ----------------------------------------------------------------------
+# "find a SOLUTION TO THE SCALE PROBLEM so the AI has proper sense of
+# scale." The studio had two CONFLICTING humanoid anchors (16x34x12 in
+# the SCALE ANCHORS prompt, "about 12 wide, 30 tall" in designbridge's
+# model prompt), briefs that asked for prose metres ("about 2.2m tall")
+# which nothing ever parsed, and no lint that compared a compiled
+# bounding box to any expected range - so a "2.2 m boss" shipped at
+# 0.42 m and nothing said a word.
+#
+# This block is the ONE source:
+#   CANONICAL_ANCHORS  the voxel anchors every prompt quotes (prompts.py's
+#                      SCALE ANCHORS module, guides.py's THE SCALE section
+#                      and designbridge's model prompt all derive from
+#                      these numbers - no prompt may re-type them);
+#   KIND_SIZES         per-kind size envelopes, in metres, with the label
+#                      and the resize hint the lint quotes;
+#   KIND_PATTERNS      ordered name patterns that pick the envelope;
+#   bounds_metres      the compiled bounds -> metres conversion, per the
+#                      unit suffix the compiler itself wrote;
+#   extract_brief_metres   the prose-metre reader ("about 2.2m tall").
+#
+# The revision stamp follows the BUDGET_REV contract above: every scale
+# line a prompt carries says `scale reference revision <id>`, the ops
+# catalogue (/api/runbook/ops) exposes the same id, and a future change
+# to these numbers MUST bump it.
+# ======================================================================
+
+SCALE_REV = "2026.12.23-6"
+
+# The anchors, in voxels (16 vox = 1 m = 1 block). ONE source for the
+# prompt text everywhere - see the module note above.
+CANONICAL_ANCHORS = {
+    "humanoid_vox": (16, 34, 12),   # w x h x d of a standing humanoid
+    "block_vox": 16,                # one block, 16 vox on a side = 1 m
+    "door_vox": (16, 32, 8),        # a two-block-tall door
+}
+
+# Units-per-metre by the track's own document units: models and flora are
+# px/vox at 16 to the metre, structures are cells at one metre, props are
+# millimetres. Mirrors runbook._METRES_PER_UNIT (R7, 2026.12.17-5).
+METRES_PER_UNIT = {"cells": 1.0, "px": 1.0 / CANONICAL_ANCHORS["block_vox"],
+                   "vox": 1.0 / CANONICAL_ANCHORS["block_vox"],
+                   "mm": 0.001, "m": 1.0}
+
+# Per-kind size envelopes, in METRES, for the compiled bounds' LARGEST
+# dimension (height when the bounds say which way is up). `label` and
+# `resize_hint` are quoted verbatim by the self-check's scale verdict.
+KIND_SIZES = {
+    "humanoid": {
+        "label": "humanoid - a standing person, mob or boss",
+        "range": (1.8, 2.5),
+        "resize_hint": "resize targetHeight "
+                       f"{CANONICAL_ANCHORS['humanoid_vox'][1]}, or restate units",
+    },
+    "pet": {
+        "label": "pet - cat, dog, cub, small companion",
+        "range": (0.6, 1.2),
+        "resize_hint": "aim about 10-19 vox tall (16 vox = 1 m)",
+    },
+    "weapon_pistol": {
+        "label": "pistol / sidearm",
+        "range": (0.25, 0.5),
+        "resize_hint": "aim 4-8 vox on its longest side",
+    },
+    "rifle": {
+        "label": "rifle / cannon / launcher",
+        "range": (0.7, 1.4),
+        "resize_hint": "aim 11-22 vox on its longest side",
+    },
+    "sword": {
+        "label": "sword / blade / axe",
+        "range": (0.6, 1.3),
+        "resize_hint": "aim 10-21 vox on its longest side",
+    },
+    "tree": {
+        "label": "tree",
+        "range": (3.0, 15.0),
+        "resize_hint": "aim 48-240 vox tall (16 vox = 1 m)",
+    },
+    "shrub": {
+        "label": "shrub / bush / fern",
+        "range": (0.4, 2.0),
+        "resize_hint": "aim 6-32 vox tall",
+    },
+    "door": {
+        "label": "door / gate",
+        "range": (1.8, 2.4),
+        "resize_hint": f"aim {CANONICAL_ANCHORS['door_vox'][1]} vox tall "
+                       "(the two-block door)",
+    },
+    "vehicle": {
+        "label": "vehicle / cart / wagon",
+        "range": (2.5, 7.0),
+        "resize_hint": "aim 40-112 vox on its longest side",
+    },
+    # the prop track's own units are millimetres
+    "handheld": {
+        "label": "handheld prop (tool, torch, vessel)",
+        "range": (0.05, 0.5),          # 50-500 mm
+        "resize_hint": "aim 50-500 mm on its longest side",
+    },
+    "furniture": {
+        "label": "furniture (chair, table, shelf)",
+        "range": (0.2, 2.0),           # 200-2000 mm
+        "resize_hint": "aim 200-2000 mm on its longest side",
+    },
+    # track-level defaults: every flora / structure is in these envelopes
+    # even when its name matches nothing - a plant is a plant.
+    "flora_default": {
+        "label": "flora (the whole flora track's envelope)",
+        "range": (0.3, 20.0),
+        "resize_hint": "aim 0.3-20 m (5-320 px at 16 px = 1 m)",
+    },
+    "structure_default": {
+        "label": "structure (a generic building's envelope)",
+        "range": (4.0, 48.0),
+        "resize_hint": "aim 4-48 m of cells (1 cell = 1 m)",
+    },
+}
+
+# Ordered name patterns -> kind. FIRST MATCH WINS (a 'rifle_guy' is a
+# humanoid that carries a rifle, not a rifle). Names are matched with
+# '_', '-' and '/' treated as separators, so snake_case words hit.
+KIND_PATTERNS = [
+    (re.compile(r"\bhumanoid\b|\bhuman\b|\bmob\b|\bgolem\b|\bboss\b|\bgiant\b"
+                r"|\btitan\b|\bperson\b|\bvillager\b|\bzombie\b|\bskeleton\b"
+                r"|\bwarrior\b|\bknight\b|\bbrute\b|\bsoldier\b|\bguy\b"
+                r"|\bman\b|\bwoman\b|\belf\b|\bdwarf\b|\borc\b"), "humanoid"),
+    (re.compile(r"\bpet\b|\bpup\b|\bcub\b|\bkitten\b|\bpuppy\b|\bcat\b"
+                r"|\bdog\b|\bhound\b|\bfoal\b"), "pet"),
+    (re.compile(r"\bpistol\b|\bsidearm\b|\bhandgun\b|\brevolver\b"
+                r"|\bderringer\b"), "weapon_pistol"),
+    (re.compile(r"\brifle\b|\bcannon\b|\blauncher\b|\bshotgun\b|\bblaster\b"
+                r"|\bmusket\b|\bcrossbow\b|\barbalest\b|\bbow\b"), "rifle"),
+    (re.compile(r"\bsword\b|\bblade\b|\baxe\b|\bsaber\b|\bsabre\b|\bkatana\b"
+                r"|\bscimitar\b|\bcleaver\b|\bscythe\b|\bspear\b"
+                r"|\bhalberd\b|\blance\b"), "sword"),
+    (re.compile(r"\btree\b|\boak\b|\bpine\b|\bbirch\b|\bwillow\b|\bmaple\b"
+                r"|\bspruce\b|\bpalm\b|\bmangrove\b|\bbaobab\b|\bsequoia\b"),
+     "tree"),
+    (re.compile(r"\bshrub\b|\bbush\b|\bfern\b|\bhedge\b|\bbramble\b"),
+     "shrub"),
+    (re.compile(r"\bdoor\b|\bgate\b|\btrapdoor\b|\bportcullis\b"), "door"),
+    (re.compile(r"\bcart\b|\bwagon\b|\bvehicle\b|\btruck\b|\bchariot\b"
+                r"|\bcarriage\b|\bcar\b|\bjeep\b|\btank\b|\btractor\b"
+                r"|\bvan\b"), "vehicle"),
+    (re.compile(r"\bchair\b|\btable\b|\bdesk\b|\bbench\b|\bstool\b"
+                r"|\bshelf\b|\bbookcase\b|\bcabinet\b|\bcupboard\b"
+                r"|\bsofa\b|\bbed\b|\bwardrobe\b|\bdresser\b"), "furniture"),
+    (re.compile(r"\bhandheld\b|\btorch\b|\blantern\b|\bwand\b|\bhammer\b"
+                r"|\bpickaxe\b|\bpick\b|\bshovel\b|\bgoblet\b|\bchalice\b"
+                r"|\bflask\b|\bbottle\b|\bcompass\b|\bkey\b"), "handheld"),
+]
+
+# The track-level fallback when no pattern matches. Flora and structure
+# carry one (see KIND_SIZES); a model or prop name that matches nothing
+# gets NO envelope - the scale lint SKIPs rather than guessing.
+KIND_TRACK_DEFAULTS = {"flora": "flora_default",
+                       "structure": "structure_default"}
+
+
+def match_scale_kind(name: str, track: str = ""):
+    """(kind, KIND_SIZES[kind], matched_by_pattern) for an asset name.
+
+    The name decides; the track only supplies the fallback envelope for
+    flora and structure. Returns (None, None, False) when nothing is
+    known - the caller SKIPs (better no verdict than a wrong one).
+    """
+    text = re.sub(r"[_\-/\s]+", " ", str(name or "").lower()).strip()
+    for pat, kind in KIND_PATTERNS:
+        if pat.search(text):
+            return kind, KIND_SIZES.get(kind), True
+    default = KIND_TRACK_DEFAULTS.get(str(track or "").lower())
+    if default:
+        return default, KIND_SIZES.get(default), False
+    return None, None, False
+
+
+def bounds_metres(bounds, track: str = ""):
+    """('34x34x12 px') -> {'w','h','d'} in METRES, or None.
+
+    Mirrors runbook._parse_bounds_metres: the unit suffix the compiler
+    wrote decides the conversion (cells 1 m, px/vox 16-to-the-metre, mm
+    0.001). A unitless bounds string keeps the legacy 16-to-the-metre
+    read; a structure track with no suffix reads as cells.
+    """
+    m = re.match(r"\s*([0-9.]+)\s*x\s*([0-9.]+)\s*x\s*([0-9.]+)\s*"
+                 r"(cells|px|vox|mm|m)?", str(bounds or ""))
+    if not m:
+        return None
+    nums = [float(m.group(i)) for i in (1, 2, 3)]
+    unit = (m.group(4) or ("cells" if str(track).lower() == "structure"
+                           else "px")).lower()
+    per = METRES_PER_UNIT.get(unit)
+    if per is None:
+        return None
+    w, h, d = (round(v * per, 3) for v in nums)
+    return {"w": w, "h": h, "d": d}
+
+
+def extract_brief_metres(text: str) -> list:
+    """The prose metres a brief asks for: "about 2.2m tall", "roughly 3
+    metres wide", "a 1.5-meter blade". Returns [{'value': 2.2,
+    'context': 'tall', 'text': '2.2m'}, ...] - the number, and which
+    dimension the words around it suggest ('tall' -> height, 'wide' ->
+    width, 'long' -> length, else 'size'). Suffixes like mm and cm do
+    NOT match, and neither do absurd sizes (>200 m is not an asset)."""
+    out = []
+    for m in re.finditer(r"(\d+(?:\.\d+)?)\s*(?:m\b|metres?|meters?)",
+                         str(text or ""), re.I):
+        try:
+            v = float(m.group(1))
+        except ValueError:
+            continue
+        if v <= 0 or v > 200:
+            continue
+        low = str(text or "").lower()
+        window = (low[max(0, m.start() - 30):m.start()]
+                  + " " + low[m.end():m.end() + 30])
+        if re.search(r"\btall\b|\bheight\b|\bhigh\b", window):
+            ctx = "tall"
+        elif re.search(r"\bwide\b|\bwidth\b|\bbroad\b", window):
+            ctx = "wide"
+        elif re.search(r"\blong\b|\blength\b|\bdeep\b", window):
+            ctx = "long"
+        else:
+            ctx = "size"
+        out.append({"value": v, "context": ctx, "text": m.group(0).strip()})
+    return out
+
+
+def scale_anchors_text(kind: str) -> str:
+    """The STRATA SCALE ANCHORS module every geometry prompt carries -
+    DERIVED from CANONICAL_ANCHORS / KIND_SIZES so the prompts and the
+    scale lint can never disagree about what a humanoid is. (The chip id
+    the prompt gates on stays 'voxel_scale_anchors'.)"""
+    w, h, d = CANONICAL_ANCHORS["humanoid_vox"]
+    blk = CANONICAL_ANCHORS["block_vox"]
+    dw, dh, dd = CANONICAL_ANCHORS["door_vox"]
+    L = ["STRATA SCALE ANCHORS - 16 px = 1 m = 1 block",
+         f"  scale reference revision {SCALE_REV} - sizes below are "
+         f"canonical, one block = {blk} vox = 1 m",
+         "  Judge every proportion against these before sending:",
+         f"    humanoid standing     {w} x {h} x {d} voxels",
+         f"    one block              {blk} x {blk} x {blk}",
+         f"    a two-block door        {dw} x {dh} x {dd}",
+         "  Kind envelopes the studio's scale check enforces after the",
+         "  compile (largest dimension, 16 vox = 1 m):"]
+    for kk in ("humanoid", "pet", "sword", "rifle", "tree", "door",
+               "vehicle"):
+        e = KIND_SIZES.get(kk)
+        if e:
+            lo, hi = e["range"]
+            L.append(f"    {kk:<20} {lo:.1f}-{hi:.1f} m")
+    L += [
+        "  The ground is y=0 and the model touches it exactly. Fractions are",
+        "  legal. Check your bounds against the anchors - a head wider than the",
+        "  torso reads as a toy, and legs shorter than two blocks read as a pet.",
+    ]
+    return "\n".join(L)
+
+
 
 # Measured in GRAMMAR_NOTES.md: these layers do not wrap across the tile edge,
 # so they are bugs on a block face and perfectly good on a panel that never

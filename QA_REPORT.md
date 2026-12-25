@@ -3,6 +3,62 @@
 Date: 2026-12-4 · Everything below was produced by running the code in this
 bundle; no claim is based on a compile alone.
 
+## 0z5. QA log — 2026.12.25-10 (the workbench round)
+
+| suite | command | result |
+|---|---|---|
+| this build's verifier | `python3 checks/verify_v62_workbench_round.py 8901` | **85 passed, 0 failed** |
+| live browser audit (Playwright, real pointer) | sections 1-3 + the picker harness | **13/13 + 15/15 + 6/6 + 42/42 = 76/76** |
+| full regression battery | `python3 checks/verify_all.py 8901` | **58 passed, 0 failed** |
+| recent rounds' verifiers | v54 · v55 · v56 · v57 · v58 · v59 | **all green** (v52/v61 pins advanced with the shipped build; v59's setup-prompt drift check made port-stable) |
+| prompt ops | `python3 checks/verify_prompt_ops.py` | **ALL OPS TESTS PASSED** |
+| the shared ledger gate | `python3 checks/verify_v43_shared_ledger.py` | **PASS** |
+| the self-check bundle gate | `python3 tools/build_selfcheck_bundle.py --check` | **IN SYNC** (client-only round - no compiler changed) |
+| offline stylesheet gate | `python3 tools/patch_tailwind_fallback.py --check` | **OK (340 utilities regenerated)** |
+| the setup prompt files gate | `python3 tools/export_prompt_files.py --check` | **IN SYNC (44 files, build 2026.12.25-10)** |
+| js syntax sweep | `node --check` on 48 · 91 · 73 · 111 | OK |
+
+The workbench round's findings, all verified by DRIVING THE REAL UI:
+
+- **RESIZE (real mouse, not synthetic)**: a genuine SE-corner drag on
+  the settings card grew it and persisted `{w,h,blur}` in one record;
+  the first cut hung the handles OUTSIDE the card where the rounded
+  corner + overflow hidden clipped the corner crescent away - a real
+  pointer fell through to the backdrop (synthetic events bypass
+  hit-testing, which is exactly why the harness first missed it). The
+  second cut let `dbWinToAbsolute` re-write `min(92vh, ...)` over a
+  lifted cap, so a second resize DRAGGED THE HEIGHT DOWN (832px +28
+  landed at 828); a resize-wired card never gets that cap back.
+- **Z-ORDER**: the counter originally started at 281, below the modals'
+  own class z's (settings z-[330], ask z-[420]) - dbWinRaise silently
+  SKIPPED windows whose class z was already above it, so a freshly
+  opened popup was born UNDER the last-clicked one. The counter starts
+  at 500 now and RAISE ON SHOW makes an opening panel the active one.
+- **THE DOCK SABOTAGE (months old, caught live)**: a 2026.12.18-6 rule
+  `#dock-anim-cluster .flex-1 { min-width: 0 }` hit the timeline track
+  (it is a .flex-1 too), silently zeroing the 200px floor a rule ten
+  lines below was written to guarantee. The operator's "THE LINE OF
+  TIMELINE DOESN'T FIT" was that sabotage; the floor never applied
+  once. The blanket exempts the track; the id rule is the one
+  authority; at 1100px the audit measures the timeline at its floor
+  with zero dock overflow.
+- **THE COMPOSER**: STEP-1 strip + `COPY THE HANDOFF FOR YOUR AI` live
+  beside the paste box; the WHAT THE PROMPT CONTAINS card lists every
+  section with live facts; LOAD THE REAL TEXT fetches the actual
+  digest and splits it by the server builder's own headings; every
+  section gains a size badge and a VIEW excerpt. Footer digest door
+  removed while the composer shows.
+- **THE OPEN-FLOW GATES**: a same-id plan warns (SAME AUTOMATION
+  DETECTED) and SEPARATE rewrites the taskGroupId to a fresh mint;
+  a second plan while one is open and unfinished queues behind it
+  (ANOTHER PLAN IS ALREADY OPEN), the queue chip parks it, and the
+  chip opens it; a mid-run open can only queue or bring the runner
+  front - there is no replace.
+- **THE SEQUENCE PICKER** pops UP from the dock, mirrors the clip
+  picker's chrome, and hover shows the step-chain DISPLAY first, with
+  per-step speed/wait/hold/fx/sfx and an honest red `missing` mark for
+  a clip the rig lost.
+
 ## 0z3. QA log — 2026.12.21-4 (the playback round)
 
 | suite | command | result |

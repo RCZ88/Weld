@@ -522,237 +522,6 @@
    * THE ROUND SCREEN - the old dead-end, rebuilt as the session's
    * home: summary, timeline, composer, explicit completion.
    * ------------------------------------------------------------------ */
-  /* ================================================================== *
-   * (2026.12.25-10) WHAT THE HANDOFF PROMPT CONTAINS.
-   *
-   * The operator's words, verbatim: "the prompt sections, THE PROMPT
-   * SHOULD SHOW DIFFERENT SECTIONS THAT IS INCLUDED in the prompt, like
-   * if there's any errors, or the reports, what are the contents of the
-   * report, maybe something that has been made properly, or a texture
-   * that is missing - it should show WHAT IS INCLUDED IN THE PROMPT
-   * PROPERLY" and "IT NEEDS TO BE PLACED WITHIN RANGE OF THE PASTE BACK
-   * TEXT BOX so that IT IS CLEAR WHICH BUTTON TO PRESS so that THE AI
-   * CAN GENERATE THE NEXT ROUND."
-   *
-   * So the composer's copy action moves INTO the composer - a STEP 1
-   * strip right above the paste box - and it stops being a mystery
-   * blob: a WHAT THE PROMPT CONTAINS card lists every section the
-   * server's builder (studio/sessionloop.py session_context_prompt)
-   * puts in the handoff, with live counts from THIS round's real data
-   * (steps ran/failed, reads, written assets, answers, earlier rounds),
-   * and a LOAD THE REAL TEXT door that fetches the actual digest and
-   * splits it into those sections with sizes and expandable excerpts.
-   * The section list mirrors the server builder's structure; the peek
-   * shows the real artifact - the panel never invents a fact the prompt
-   * does not carry.
-   * ================================================================== */
-  let sessSectionsPeek = null;   // {key: '<sid>#<round>', sections: [...], text}
-
-  const SESS_READ_OPS = (typeof PLAN_READ_OPS !== 'undefined' && PLAN_READ_OPS)
-    ? PLAN_READ_OPS
-    : new Set(['find', 'query', 'inspect', 'validate', 'snapshot', 'context',
-               'errors', 'size', 'lint', 'selfcheck', 'coverage', 'audit',
-               'revisions', 'report']);
-
-  /** The live facts behind the panel's rows - computed from the same
-   *  planState/activeSession the server serializes, so the counts and
-   *  the prompt can never disagree about the round. */
-  function sessSectionsFacts(s, ps, n) {
-    const rows = planArr(ps && ps.results);
-    const ran = rows.filter(r => r && r.ok === true).length;
-    const failedRows = rows.filter(r => r && r.ok === false);
-    const reads = rows.filter(r => r && r.ok === true && SESS_READ_OPS.has(r.op)).length;
-    const wrote = [];
-    rows.forEach(r => planArr(r && r.changes)
-      .forEach(c => { if (c && (c.name || c.id)) wrote.push(c.name || c.id); }));
-    const answers = planArr(ps && ps.answers).length;
-    const earlier = Math.max(0, (n || 1) - 1);
-    return { ran, failedRows, reads, wrote, answers, earlier, total: rows.length };
-  }
-
-  /** Split the REAL handoff text into the builder's sections. The
-   *  markers are the exact headings session_context_prompt emits; a
-   * heading change on the server surfaces here as a section that says
-   * so, never a silent mislabel. */
-  function sessParsePromptSections(text) {
-    const lines = String(text || '').split('\n');
-    const RE = /^(EARLIER ROUNDS|THE ROUND \d+ REPORT.*|OPERATOR ANSWERS.*|THE CONTINUATION CONTRACT|THE PHASED DELIVERY CONTRACT.*|THE COMPLETION MARKER|format reminder.*)$/;
-    const out = [];
-    let cur = null;
-    let firstIdx = -1;
-    lines.forEach((ln, i) => {
-      if (RE.test(ln)) {
-        if (firstIdx < 0) firstIdx = i;
-        if (cur) out.push(cur);
-        cur = { head: ln.trim(), lines: [ln] };
-        return;
-      }
-      if (cur) cur.lines.push(ln);
-    });
-    if (cur) out.push(cur);
-    const identity = firstIdx > 0 ? lines.slice(0, firstIdx).join('\n') : lines.slice(0, 6).join('\n');
-    out.unshift({ head: 'WHO / WHERE - session identity', lines: identity.split('\n') });
-    return out.map(sec => {
-      const txt = sec.lines.join('\n');
-      return { head: sec.head, text: txt, chars: txt.length };
-    });
-  }
-
-  function sessCharsBadge(chars) {
-    if (typeof chars !== 'number') return '';
-    const label = chars >= 1000 ? (chars / 1000).toFixed(1) + 'k' : String(chars);
-    return `<span class="px-1.5 py-px rounded-full bg-white/[0.07] border border-white/10 font-mono text-[8px] text-zinc-400 shrink-0 whitespace-nowrap">${label} ch</span>`;
-  }
-
-  /** One section row: icon + label + live facts (+ size once the real
-   *  text is loaded) + an excerpt toggle the peek enables. */
-  function sessSectionRow(icon, tone, label, facts, chars, excerpt, idx) {
-    const ex = (typeof excerpt === 'string' && excerpt.length)
-      ? `<pre class="hidden mt-1 px-2 py-1.5 rounded-lg bg-black/40 border border-white/[0.06] font-mono text-[8.5px] leading-relaxed text-zinc-300 whitespace-pre-wrap max-h-40 overflow-y-auto" data-sec-ex="${idx}">${escapeHtml(excerpt)}</pre>` : '';
-    const view = (typeof excerpt === 'string' && excerpt.length)
-      ? `<button type="button" class="px-2 py-0.5 rounded-full bg-white/[0.07] hover:bg-white/[0.15] border border-white/10 font-mono text-[8px] font-bold text-zinc-300 tactile-btn shrink-0" data-sec-view="${idx}">VIEW</button>` : '';
-    return `
-      <div class="px-2.5 py-1.5 rounded-xl bg-white/[0.03] border border-white/[0.06] flex flex-col">
-        <div class="flex items-center gap-1.5 min-w-0">
-          <span class="material-symbols-outlined text-[12px] ${tone} shrink-0">${icon}</span>
-          <span class="font-mono text-[9.5px] font-bold text-zinc-200 truncate">${escapeHtml(label)}</span>
-          <span class="flex-1"></span>
-          ${sessCharsBadge(chars)}
-          ${view}
-        </div>
-        <div class="font-mono text-[8.5px] text-zinc-500 leading-snug mt-0.5 pl-[20px]">${facts}</div>
-        ${ex}
-      </div>`;
-  }
-
-  /** The whole WHAT THE PROMPT CONTAINS card, built from live facts
-   *  and (when loaded) the real digest's split sections. */
-  function sessSectionsCardHtml(s, ps, n) {
-    const f = sessSectionsFacts(s, ps, n);
-    const key = `${(s && s.id) || (ps && ps.sessionId) || ''}#${n || 1}`;
-    const peek = (sessSectionsPeek && sessSectionsPeek.key === key) ? sessSectionsPeek : null;
-    const secs = peek ? peek.sections : null;
-    const charsOf = (needle) => {
-      if (!secs) return null;
-      const sec = secs.find(x => x.head.toUpperCase().startsWith(needle));
-      return sec ? sec.chars : null;
-    };
-    const exOf = (needle) => {
-      if (!secs) return '';
-      const sec = secs.find(x => x.head.toUpperCase().startsWith(needle));
-      if (!sec) return '';
-      const t = sec.text.trim();
-      return t.length > 600 ? t.slice(0, 600) + '\n… (copy the handoff for the whole section)' : t;
-    };
-    const wrote = f.wrote.slice(0, 4).map(escapeHtml).join(', ')
-      + (f.wrote.length > 4 ? ` +${f.wrote.length - 4} more` : '');
-    const fails = f.failedRows.slice(0, 2).map(r =>
-      `${escapeHtml(r.op)} — ${escapeHtml(String(r.detail || r.message || r.title || '').slice(0, 90))}`)
-      .join(' · ')
-      + (f.failedRows.length > 2 ? ` · +${f.failedRows.length - 2} more` : '');
-    const rows = [
-      sessSectionRow('badge', 'text-sky-300', 'WHO / WHERE — session identity',
-        `"${escapeHtml(s.title)}" · taskGroupId ${escapeHtml(s.id)} · this handoff asks for round ${(n || 1) + 1}`,
-        charsOf('WHO / WHERE'), exOf('WHO / WHERE'), 0),
-      sessSectionRow('history', 'text-zinc-300', 'EARLIER ROUNDS — one line each',
-        `${f.earlier} earlier round${f.earlier === 1 ? '' : 's'} of this session${f.earlier ? ', each with its step counts' : ' (this is round 1)'}`,
-        charsOf('EARLIER ROUNDS'), exOf('EARLIER ROUNDS'), 1),
-      sessSectionRow('receipt_long', 'text-emerald-300', `THE ROUND ${n || 1} REPORT — the digest`,
-        `${f.total} step(s): ${f.ran} ran${f.failedRows.length ? `, ${f.failedRows.length} failed` : ''}${f.reads ? `, ${f.reads} read(s) reported as counts` : ''}${wrote ? ` · made: ${wrote}` : ' · no asset was written this round'}`,
-        charsOf('THE ROUND'), exOf('THE ROUND'), 2),
-    ];
-    if (f.failedRows.length) {
-      rows.push(sessSectionRow('error', 'text-red-300', 'THE ERRORS THE AI WILL SEE',
-        `${f.failedRows.length} failed step(s) ride the report verbatim: ${fails}`,
-        null, '', -1));
-    }
-    rows.push(sessSectionRow('front_hand', 'text-amber-300', 'OPERATOR ANSWERS',
-      f.answers ? `${f.answers} answer(s) you gave at the round's stops, quoted with their questions` : 'none this round - the stops asked nothing',
-      charsOf('OPERATOR ANSWERS'), exOf('OPERATOR ANSWERS'), 3));
-    rows.push(sessSectionRow('all_inclusive', 'text-emerald-300', 'THE CONTINUATION CONTRACT',
-      'answer with ONE valid strata.plan.v2 JSON · keep the same taskGroupId · ask with read ops, never redo done work',
-      charsOf('THE CONTINUATION'), exOf('THE CONTINUATION'), 4));
-    rows.push(sessSectionRow('stairs', 'text-amber-300', 'THE PHASED DELIVERY CONTRACT',
-      'one plan = one bounded phase of the task (~30 machine steps) - giant plans are a bug',
-      charsOf('THE PHASED'), exOf('THE PHASED'), 5));
-    rows.push(sessSectionRow('flag_circle', 'text-emerald-300', 'THE COMPLETION MARKER',
-      'session.status=complete ONLY when the WHOLE task is finished - otherwise the session stays open',
-      charsOf('THE COMPLETION'), exOf('THE COMPLETION'), 6));
-    rows.push(sessSectionRow('data_object', 'text-zinc-300', 'FORMAT REMINDER',
-      'the strata.plan.v2 skeleton with THIS session\'s id already in it',
-      charsOf('FORMAT REMINDER'), exOf('FORMAT REMINDER'), 7));
-    const hint = peek
-      ? `the real digest: ${peek.text.length.toLocaleString()} chars, ${secs.length} section(s)`
-      : 'inspect before you copy — LOAD THE REAL TEXT sizes every section';
-    return `
-      <details id="sess-prompt-sections" class="rounded-xl bg-black/30 border border-white/[0.07]">
-        <summary class="px-3 py-2 font-mono text-[9.5px] font-bold text-zinc-300 cursor-pointer select-none uppercase tracking-wide flex items-center gap-1.5">
-          <span class="material-symbols-outlined text-[13px] text-sky-300">plagiarism</span>
-          WHAT THE PROMPT CONTAINS
-          <span class="flex-1"></span>
-          <span class="font-mono text-[8.5px] text-zinc-500 normal-case tracking-normal" id="sess-sections-hint">${escapeHtml(hint)}</span>
-        </summary>
-        <div class="px-3 pb-3 pt-1 flex flex-col gap-1.5" id="sess-sections-body">
-          ${rows.join('')}
-          <button type="button" id="sess-sections-peek" class="mt-1 px-3 py-1.5 rounded-xl bg-white/[0.06] hover:bg-white/[0.14] border border-white/10 font-mono text-[9px] font-bold text-zinc-200 tactile-btn">${peek ? 'RELOAD THE REAL TEXT' : 'LOAD THE REAL TEXT (sections + sizes)'}</button>
-        </div>
-      </details>`;
-  }
-
-  /** Fetch the real digest once per (session, round), cache it, and
-   *  repaint the card from the split sections. */
-  async function sessSectionsLoadPeek(sessionId, key) {
-    const btn = document.getElementById('sess-sections-peek');
-    if (!btn) return;
-    if (!(sessSectionsPeek && sessSectionsPeek.key === key)) {
-      btn.disabled = true;
-      btn.textContent = 'LOADING THE REAL TEXT…';
-      try {
-        const r = await sessionsApi('context_prompt', { sessionId, full: false });
-        if (!r || !r.ok || !r.prompt) throw new Error((r && r.error) || 'no prompt came back');
-        sessSectionsPeek = { key, text: String(r.prompt), sections: sessParsePromptSections(r.prompt) };
-      } catch (err) {
-        btn.disabled = false;
-        btn.textContent = 'LOAD THE REAL TEXT (sections + sizes)';
-        toast('PEEK FAILED', String((err && err.message) || err), 'err');
-        return;
-      }
-    }
-    // repaint the card with the peek present, then rewire its buttons
-    const card = document.getElementById('sess-prompt-sections');
-    const ps = planState;
-    const s = activeSession || { id: ps.sessionId, title: ps.taskTitle || 'automation task', rounds: [] };
-    const n = (ps && ps.roundNumber) || 1;
-    if (card) {
-      const range = document.createRange();
-      range.selectNode(card);
-      const frag = range.createContextualFragment(sessSectionsCardHtml(s, ps, n));
-      card.replaceWith(frag);
-      sessSectionsWire(document.getElementById('plan-page-body'), sessionId, key);
-    }
-  }
-
-  /** Wire the card's own buttons (peek + per-section VIEW toggles). */
-  function sessSectionsWire(root, sessionId, key) {
-    if (!root) return;
-    const btn = root.querySelector('#sess-sections-peek');
-    if (btn && !btn.dataset.sessWired) {
-      btn.dataset.sessWired = '1';
-      btn.addEventListener('click', () => sessSectionsLoadPeek(sessionId, key));
-    }
-    root.querySelectorAll('[data-sec-view]').forEach(b => {
-      if (b.dataset.sessWired) return;
-      b.dataset.sessWired = '1';
-      b.addEventListener('click', () => {
-        const ex = root.querySelector(`[data-sec-ex="${b.dataset.secView}"]`);
-        if (ex) {
-          ex.classList.toggle('hidden');
-          b.textContent = ex.classList.contains('hidden') ? 'VIEW' : 'HIDE';
-        }
-      });
-    });
-  }
-
   function sessionsRenderRoundScreen() {
     const body = document.getElementById('plan-page-body');
     const footer = document.getElementById('plan-footer');
@@ -884,22 +653,6 @@
             <span class="font-mono text-[10.5px] font-bold text-amber-200 uppercase tracking-wide">Continue this session - paste the AI's next plan</span>
             <span class="font-mono text-[9px] text-zinc-500">it becomes round ${n + 1} of "${escapeHtml(s.title)}"</span>
           </div>
-          <!-- (2026.12.25-10) THE STEP-1 HANDOFF STRIP - the copy action
-               the AI needs sits WITHIN REACH of the paste box it feeds:
-               copy (1) -> paste (2) -> RUN NEXT ROUND (3), one unbroken
-               line of sight, no hunting through the footer. -->
-          <div class="rounded-2xl bg-emerald-400/[0.07] border border-emerald-400/25 px-3.5 py-3 flex flex-col gap-2">
-            <div class="flex items-center gap-2 flex-wrap">
-              <span class="px-1.5 py-0.5 rounded-full bg-emerald-400/15 border border-emerald-400/30 font-mono text-[8px] font-bold text-emerald-200 shrink-0">STEP 1</span>
-              <span class="font-mono text-[10px] font-bold text-emerald-200 uppercase tracking-wide">Give this round back to your AI</span>
-              <span class="flex-1"></span>
-              <button id="sess-copy-context2" class="px-4 py-2 rounded-full bg-emerald-400 hover:bg-emerald-300 text-zinc-950 font-mono text-[11px] font-bold tactile-btn" title="Copies the handoff your AI needs: this round's complete report (digest), the earlier rounds, and the continuation + phased-delivery contracts">
-                <span class="material-symbols-outlined text-[13px] align-middle mr-1">content_copy</span>COPY THE HANDOFF FOR YOUR AI
-              </button>
-            </div>
-            <div class="font-mono text-[9px] text-zinc-400 leading-snug">This is THE button that lets the AI write the next round. STEP 2: paste its plan in the box below. STEP 3: RUN NEXT ROUND.</div>
-            ${sessSectionsCardHtml(s, ps, n)}
-          </div>
           <textarea id="sess-next-plan" rows="6" spellcheck="false" data-db-lang="json"
             class="w-full rounded-xl recessed-well px-3 py-2.5 font-mono text-[10.5px] leading-relaxed text-white placeholder-zinc-600 resize-y"
             placeholder='{"format":"strata.plan.v2","taskGroupId":"${escapeHtml(s.id)}","session":{"status":"continue"},"steps":[ ... ]} - paste the AI&#39;s whole reply; fenced JSON is fine'></textarea>
@@ -916,12 +669,8 @@
       </div>`;
 
     footer.innerHTML = `
-      ${hideComposer ? `
-      <button id="sess-copy-context" class="px-5 py-2 rounded-full bg-emerald-400/20 hover:bg-emerald-400/30 border border-emerald-400/35 font-mono text-xs font-bold text-emerald-200 tactile-btn" title="The recommended copy: session identity + earlier rounds + the latest report as a DIGEST (every step and detail, read data as counts) + the continuation and phased-delivery contracts">
-        <span class="material-symbols-outlined text-[13px] align-middle mr-1">content_copy</span>COPY SESSION CONTEXT (DIGEST)
-      </button>` : ''}
-      <button id="sess-copy-context-full" class="px-3.5 py-2 rounded-full bg-white/[0.07] hover:bg-white/[0.15] border border-white/15 font-mono text-[11px] font-bold text-zinc-200 tactile-btn" title="The same handoff with the COMPLETE verbatim round report - for the rare round that needs every read row in the paste">
-        <span class="material-symbols-outlined text-[13px] align-middle mr-1">receipt_long</span>FULL REPORT VERSION
+      <button id="sess-copy-context" class="px-5 py-2 rounded-full bg-emerald-400/20 hover:bg-emerald-400/30 border border-emerald-400/35 font-mono text-xs font-bold text-emerald-200 tactile-btn" title="The recommended copy: session identity + earlier rounds + the complete latest report + the continuation and phased-delivery contracts">
+        <span class="material-symbols-outlined text-[13px] align-middle mr-1">content_copy</span>COPY SESSION CONTEXT FOR THE AI
       </button>
       ${hideComposer ? '' : `
       <button id="sess-auto-next" class="px-4 py-2 rounded-full bg-amber-400/20 hover:bg-amber-400/30 border border-amber-400/35 font-mono text-[11px] font-bold text-amber-200 tactile-btn" title="The studio asks the AI for the next plan itself - the reply lands in the box above for your review; NOTHING runs without you">
@@ -937,20 +686,7 @@
     // --- wiring -------------------------------------------------
     const wire = (id, fn) => { const el = footer.querySelector('#' + id) || body.querySelector('#' + id); if (el) el.addEventListener('click', fn); };
     _roundReportWire();   // (2026.12.21-3) the change report's own buttons
-    wire('sess-copy-context', () => sessionsCopyContext(false));
-    // (2026.12.25-10) THE COMPOSER'S OWN COPY - the primary action now
-    // lives beside the paste box (STEP 1); the footer keeps the digest
-    // door only for the composer-less completed view.
-    wire('sess-copy-context2', () => sessionsCopyContext(false));
-    {
-      const _ps = ps, _sid = String(ps.sessionId || s.id || '');
-      const _key = `${String(s.id || _sid)}#${n || 1}`;
-      sessSectionsWire(body, _sid, _key);
-    }
-    // (2026.12.23-9) THE FULL VARIANT, one click away - the digest is the
-    // default; a round that truly needs the verbatim report gets it
-    // without touching the settings.
-    wire('sess-copy-context-full', () => sessionsCopyContext(true));
+    wire('sess-copy-context', () => sessionsCopyContext());
     wire('sess-auto-next', () => sessionsAutoContinue(document.getElementById('sess-auto-next')));
     wire('sess-copy-report', () => copyPlanStatus());
     wire('sess-complete-btn', () => sessionsCompleteFlow(ps.sessionId, 'operator'));
@@ -1248,36 +984,23 @@
   /* ------------------------------------------------------------------ *
    * The copies.
    * ------------------------------------------------------------------ */
-  async function sessionsCopyContext(full) {
+  async function sessionsCopyContext() {
     if (!planState || !planState.sessionId) return;
-    // (2026.12.23-9) DIGEST BY DEFAULT, FULL ON DEMAND. The operator's
-    // word: "not all responses from the system copied should be like 1000
-    // lines." The handoff now embeds every step's state and detail with
-    // the read data as COUNTS; full=true restores the complete verbatim
-    // report for the rounds that need it. The default is the operator's
-    // click: the button menu offers both.
-    const wantFull = full === true;
     try {
-      const r = await withBusy(wantFull
-        ? 'BUILDING THE SESSION CONTEXT (FULL REPORT)\u2026'
-        : 'BUILDING THE SESSION CONTEXT (DIGEST)\u2026', () =>
-        sessionsApi('context_prompt', { sessionId: planState.sessionId,
-                                        full: wantFull }));
+      const r = await withBusy('BUILDING THE SESSION CONTEXT\u2026', () =>
+        sessionsApi('context_prompt', { sessionId: planState.sessionId }));
       if (!r || !r.ok) throw new Error((r && r.error) || 'no context came back');
       // (2026.12.16-1) The copy-back can outgrow any one paste: the full
       // report + the earlier rounds + the contracts grow with the work.
       // Over the split maximum it lands as numbered .txt files instead -
       // the relay pastes them in order and nothing truncates the tail.
-      const res = await copyBigTextForAi(wantFull ? 'session-context-full' : 'session-context', r.prompt, {
-        what: wantFull ? 'the session context (full report)' : 'the session context (digest)',
+      const res = await copyBigTextForAi('session-context', r.prompt, {
+        what: 'the session context',
         note: 'Paste the parts to your AI in order - part 1 is on the clipboard.',
-        compactible: !wantFull,
       });
       if (!res.split) {
         toast('SESSION CONTEXT COPIED',
-          `Round ${r.round} - paste it to your AI. It carries ${wantFull
-            ? 'the COMPLETE verbatim report'
-            : 'every step and its detail, with the read data as counts (full rows: one {"op":"report"} away)'},`
+          `Round ${r.round} - paste it to your AI. It carries the full report,`
           + ' the earlier rounds, and the phased-delivery contract.', 'ok');
       }
     } catch (err) {

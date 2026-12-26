@@ -1112,12 +1112,6 @@
     if (spUnit) spUnit.value = s.splitCopyUnit === 'words' ? 'words' : 'chars';
     if (spMax) spMax.value = s.splitCopyMax || 20000;
     if (spZip) spZip.checked = s.splitCopyZip === true;
-    // (2026.12.23-9) the compact layer rides the same card: report-shaped
-    // copies over the cap ship as digests (prompts are never compacted).
-    const cpOn = document.getElementById('set-ai-compact-on');
-    const cpMax = document.getElementById('set-ai-compact-max');
-    if (cpOn) cpOn.checked = s.aiCompactOn !== false;
-    if (cpMax) cpMax.value = s.aiCompactMax || 12000;
     updateEngineBadge();
   }
   /* The masked key status under the relay form: the vault answers
@@ -1154,7 +1148,6 @@
     // maximum is clamped the same way copyBigTextForAi clamps it, so a
     // typo can never make every copy split into confetti.
     const spMax = Math.max(500, parseInt(document.getElementById('set-split-max').value, 10) || 20000);
-    const cpMax = Math.max(2000, parseInt((document.getElementById('set-ai-compact-max') || {}).value, 10) || 12000);
     syncSettings({
       llmEnabled: document.getElementById('set-llm-enabled').checked,
       llmAutoCompile: document.getElementById('set-llm-autocompile').checked,
@@ -1168,10 +1161,6 @@
       splitCopyMax: spMax,
       // (2026.12.23-8) the zip default rides the same save.
       splitCopyZip: !!(document.getElementById('set-split-zip') || {}).checked,
-      // (2026.12.23-9) the compact layer: digests for report-shaped
-      // copies over the cap - prompts are never compacted.
-      aiCompactOn: !!(document.getElementById('set-ai-compact-on') || {}).checked,
-      aiCompactMax: cpMax,
     }, true);
     closeSettings();
     toast('SETTINGS SAVED', API.LIVE ? 'Written to the local SQLite store' : 'Session only — no server connected', API.LIVE ? 'ok' : 'warn');

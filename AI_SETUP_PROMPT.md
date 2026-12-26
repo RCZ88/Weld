@@ -1,3 +1,15 @@
+<!-- GENERATED FILE - studio/mcp.py build_setup_prompt(), build 2026.12.23-8 -->
+<!-- This is THE ONE SETUP PROMPT: the text to paste into a fresh AI chat so
+     it can set up and drive this studio (MCP + HTTP + the tool catalogue +
+     the honesty rules). It is served live at GET /api/setup_prompt and
+     copied by the Settings > AI Providers card. NEVER edit by hand:
+     regenerate it after every build bump with:
+
+         python3 -c "from studio.mcp import build_setup_prompt; \
+             print(build_setup_prompt('http://127.0.0.1:8765'))" > AI_SETUP_PROMPT.md
+
+     (the file must end with the prompt text itself, no trailing header) -->
+
 SET UP DESIGNBRIDGE STUDIO - READ THIS FIRST
 
 WHAT THIS IS
@@ -116,8 +128,8 @@ VERIFY THE CONNECTION (do this before anything else)
 Call the health tool (MCP), or:
     GET http://127.0.0.1:8765/api/health
 A GOOD ANSWER looks like:
-    {"ok": true, "engine": "DESIGNBRIDGE_CORE", "build": "2026.12.25-10", ...}
-ok must be true, and build must be exactly "2026.12.25-10" - if the build is
+    {"ok": true, "engine": "DESIGNBRIDGE_CORE", "build": "2026.12.23-8", ...}
+ok must be true, and build must be exactly "2026.12.23-8" - if the build is
 older, say so and stop: the studio was not restarted after the upgrade.
 If nothing answers, the studio server is not running - say so and stop.
 Then call list_assets (or GET http://127.0.0.1:8765/api/query?what=assets) to see the
@@ -136,4 +148,3 @@ HONESTY RULES (binding)
    never answer one yourself.
 5. Everything stays on this machine - do not send studio data anywhere
    else.
-

@@ -57,15 +57,6 @@
     return out;
   }
 
-  /* (2026.12.23-9) THE REFERENCES STATE - what the operator picked for
-   * THIS round, at the depth they chose. Window-held so a card rebuild
-   * never silently drops the operator's picks; each chip is
-   * {kind, name, depth} exactly as the context package expects. */
-  function aiLoopRefs() {
-    if (!Array.isArray(window.AI_LOOP_REFS)) window.AI_LOOP_REFS = [];
-    return window.AI_LOOP_REFS;
-  }
-
   function aiLoopPayload() {
     const card = document.getElementById('ai-loop-card');
     if (!card) return null;
@@ -82,8 +73,6 @@
         .map(id => (state.projects[id] || {}).name).filter(Boolean);
       payload.stage = 'asset';
     }
-    const refs = aiLoopRefs();
-    if (refs.length) payload.references = refs.slice();
     return payload;
   }
 
@@ -121,14 +110,11 @@
       const res = await copyBigTextForAi('context-package', lines.join('\n'), {
         what: 'the context package',
         note: 'Paste the parts to your AI as the FIRST message(s) of the task, in order.',
-        compactible: true,
       });
       if (!res.split) {
         const n = ((pkg.library && pkg.library.matchingTotal) || 0);
-        const nref = (pkg.references && pkg.references.items || []).length;
         toast('CONTEXT COPIED', 'Paste it to your AI as the FIRST message of the'
-          + ' task. ' + n + ' matching asset(s), build ' + ((pkg.studio && pkg.studio.build) || '?')
-          + (nref ? `, ${nref} picked reference(s) riding their own section.` : '.'), 'ok');
+          + ' task. ' + n + ' matching asset(s), build ' + ((pkg.studio && pkg.studio.build) || '?') + '.', 'ok');
       }
     } catch (err) {
       toast('COPY FAILED', err.message, 'err');
@@ -237,36 +223,6 @@
           this scope's assets, folders, textures · every resolved lock with
           its provenance. The AI answers with a plan; nothing here changes
           the library.</div>
-        <!-- (2026.12.23-9) REFERENCES - "the user can like select which model
-             they refer to... the controls of how the AI can see or view
-             stuff should be customizable" - each pick rides the package at
-             the depth chosen HERE, and the AI is told these are the
-             operator's picks, not a folder guess. -->
-        <div class="flex items-center gap-1.5 flex-wrap pt-0.5">
-          <span class="font-mono text-[9px] font-bold text-emerald-200 uppercase tracking-wider shrink-0">REFERENCES</span>
-          <span class="font-mono text-[8px] text-zinc-500" id="ail-refs-count">0 picked</span>
-          <div class="flex-1"></div>
-          <button type="button" id="ail-refs-clear" class="px-2 py-0.5 rounded-full bg-white/[0.06] hover:bg-white/[0.14] border border-white/10 font-mono text-[8px] text-zinc-400 tactile-btn" title="Drop every picked reference">CLEAR</button>
-        </div>
-        <div class="flex items-center gap-1">
-          <select id="ail-ref-kind" class="rounded-lg bg-black/50 border border-white/[0.1] px-1.5 py-1 font-mono text-[9px] text-zinc-200 shrink-0" title="What kind of thing you are pointing the AI at">
-            <option value="asset">ASSET</option>
-            <option value="folder">FOLDER</option>
-            <option value="scene">SCENE</option>
-            <option value="bank">BANK</option>
-          </select>
-          <input id="ail-ref-name" list="ail-ref-names" spellcheck="false"
-            class="flex-1 min-w-0 rounded-lg bg-black/50 border border-white/[0.1] px-2 py-1 font-mono text-[9.5px] text-zinc-200 placeholder-zinc-600"
-            placeholder="the exact name - the studio reports a typo, it never guesses">
-          <datalist id="ail-ref-names"></datalist>
-          <select id="ail-ref-depth" class="rounded-lg bg-black/50 border border-white/[0.1] px-1.5 py-1 font-mono text-[9px] text-zinc-200 shrink-0" title="How deep this one reference is shown to the AI">
-            <option value="name">NAME — one line</option>
-            <option value="card" selected>CARD — the facts</option>
-            <option value="full">FULL — the source, paged</option>
-          </select>
-          <button type="button" id="ail-ref-add" class="px-2.5 py-1 rounded-full bg-emerald-400/20 hover:bg-emerald-400/30 border border-emerald-400/40 font-mono text-[9px] font-bold text-emerald-200 tactile-btn shrink-0">+ ADD</button>
-        </div>
-        <div class="flex flex-wrap gap-1" id="ail-ref-chips"></div>
         <button type="button" id="ail-audit" class="self-start px-2.5 py-1 rounded-full bg-white/[0.06] hover:bg-white/[0.15] border border-white/10 font-mono text-[9px] font-semibold text-zinc-300 tactile-btn">
           COPY THE AUDIT PLAN — the read-only first plan
         </button>
@@ -304,86 +260,6 @@
       aiLoopCopyContext(e.currentTarget));
     card.querySelector('#ail-audit').addEventListener('click', (e) =>
       aiLoopCopyAuditPlan(e.currentTarget));
-
-    /* (2026.12.23-9) THE REFERENCES PICKER: tick what THIS round is about,
-     * at the depth the AI should see it. The datalist carries the live
-     * asset + folder names so the exact-name rule is one click away; a
-     * typed name the studio does not know is reported by the package
-     * (missing[]), never silently dropped. */
-    const refNames = card.querySelector('#ail-ref-names');
-    const refillNames = () => {
-      if (!refNames) return;
-      const proj = (typeof state !== 'undefined' && state.projects) || {};
-      const names = Object.values(proj).map(p => p.name || '').filter(Boolean)
-        .sort((a, b) => a.toLowerCase().localeCompare(b.toLowerCase()));
-      const folders = [...new Set(Object.values(proj)
-        .map(p => p.folder || '').filter(Boolean))].sort();
-      refNames.innerHTML = [...names, ...folders]
-        .map(n => `<option value="${escapeHtml(n)}"></option>`).join('');
-    };
-    refillNames();
-    card.querySelector('#ail-ref-kind').addEventListener('change', () => {
-      const k = card.querySelector('#ail-ref-kind').value;
-      card.querySelector('#ail-ref-name').placeholder =
-        k === 'folder' ? 'the folder path, e.g. STRATA/weapons'
-        : k === 'scene' ? 'the scene name, exactly'
-        : k === 'bank' ? 'the bank name, e.g. player_vanguard_fx'
-        : 'the exact asset name';
-    });
-    card.querySelector('#ail-ref-add').addEventListener('click', () => {
-      const kind = card.querySelector('#ail-ref-kind').value;
-      const name = (card.querySelector('#ail-ref-name').value || '').trim();
-      const depth = card.querySelector('#ail-ref-depth').value;
-      if (!name) {
-        toast('NAME THE REFERENCE',
-          'Type the exact name first - the package reports a typo instead of guessing.', 'warn');
-        return;
-      }
-      const refs = aiLoopRefs();
-      if (refs.some(r => r.kind === kind && r.name.toLowerCase() === name.toLowerCase())) {
-        toast('ALREADY PICKED', 'That reference is already in the round - change its depth by removing and re-adding it.', 'warn');
-        return;
-      }
-      if (refs.length >= 12) {
-        toast('TWELVE IS THE ROOF', 'Keep the round focused - twelve references is already a big brief; widen with read ops instead.', 'warn');
-        return;
-      }
-      refs.push({ kind, name, depth });
-      card.querySelector('#ail-ref-name').value = '';
-      aiLoopPaintRefs();
-    });
-    card.querySelector('#ail-ref-name').addEventListener('keydown', e => {
-      if (e.key === 'Enter') { e.preventDefault(); card.querySelector('#ail-ref-add').click(); }
-    });
-    card.querySelector('#ail-refs-clear').addEventListener('click', () => {
-      aiLoopRefs().length = 0;
-      aiLoopPaintRefs();
-    });
-    card.querySelector('#ail-ref-chips').addEventListener('click', e => {
-      const x = e.target.closest('[data-ail-unref]');
-      if (!x) return;
-      const i = Number(x.dataset.ailUnref);
-      aiLoopRefs().splice(i, 1);
-      aiLoopPaintRefs();
-    });
-
-    function aiLoopPaintRefs() {
-      const host = card.querySelector('#ail-ref-chips');
-      const count = card.querySelector('#ail-refs-count');
-      const refs = aiLoopRefs();
-      if (count) count.textContent = `${refs.length} picked`;
-      if (!host) return;
-      host.innerHTML = refs.map((r, i) => `
-        <span class="flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-400/10 border border-emerald-400/30" title="${escapeHtml(r.kind)} at depth ${escapeHtml(r.depth)}">
-          <span class="font-mono text-[8px] text-emerald-300/70 uppercase">${escapeHtml(r.kind)}</span>
-          <span class="font-mono text-[9px] font-bold text-emerald-100">${escapeHtml(r.name)}</span>
-          <span class="font-mono text-[8px] text-emerald-200/60 uppercase">${escapeHtml(r.depth)}</span>
-          <button class="w-4 h-4 rounded-full hover:bg-red-400/25 text-zinc-500 hover:text-red-300 flex items-center justify-center tactile-btn shrink-0" data-ail-unref="${i}" title="Take this reference out">
-            <span class="material-symbols-outlined text-[10px]">close</span></button>
-        </span>`).join('')
-        || '<span class="font-mono text-[8px] text-zinc-600">none picked - the package carries the whole scope; pick the few things this round is ABOUT to point the AI at them by name</span>';
-    }
-    aiLoopPaintRefs();
     // Enter in the goal field copies the package directly - the fastest
     // path the surface has.
     card.querySelector('#ail-goal').addEventListener('keydown', (e) => {

@@ -1594,7 +1594,7 @@ def _lock_runs(rows: list) -> list:
 
 
 def fixbatch_scan(storage, folder: str = "", project_ids: list = None,
-                 folders: list = None, unfiled: bool = False) -> list:
+                 folders: list = None) -> list:
     """Every asset in a folder - or in SEVERAL folders at once - whose
     head FAILS.
 
@@ -1602,18 +1602,12 @@ def fixbatch_scan(storage, folder: str = "", project_ids: list = None,
     sees WHAT is broken and HOW MANY before committing to a round. Each
     row carries its own folder, so a multi-folder round stays legible.
 
-    (2026.12.23-9) unfiled=True scopes the scan to assets with NO folder -
-    the honest form of the error center's "(unfiled)" FIX FOLDER door,
-    which used to pass folder="" and silently scan the WHOLE library.
-
     (2026.12.20-7) Each row carries STRUCTURED diagnostics first - the
     exact {line, code, message, fix} rows persisted on the commit at
     compile time - falling back to the report text only when a commit
     predates them. `error_count > 0` with an empty list is impossible.
     """
     rows = _multi_folder_projects(storage, folder, folders)
-    if unfiled:
-        rows = [r for r in rows if not (r.get("folder") or "").strip("/")]
     if project_ids is not None:
         want = {str(x) for x in project_ids}
         rows = [r for r in rows if r["id"] in want or r["name"] in want]
@@ -1648,7 +1642,7 @@ def fixbatch_scan(storage, folder: str = "", project_ids: list = None,
 
 def fixbatch_prompt(storage, folder: str = "", project_ids: list = None,
                     include_source: bool = True, doctrine: bool = True,
-                    folders: list = None, unfiled: bool = False) -> dict:
+                    folders: list = None) -> dict:
     """ONE repair prompt for every broken asset in a folder - or in
     SEVERAL folders at once (2026.12.4-9: the multi-folder batch fix
     round; each asset carries its own folder so the reply stays
@@ -1660,11 +1654,9 @@ def fixbatch_prompt(storage, folder: str = "", project_ids: list = None,
     its full current document. The answer is one fenced block per asset,
     which the studio files as new revisions of the SAME assets.
     """
-    broken = fixbatch_scan(storage, folder, project_ids, folders=folders,
-                           unfiled=unfiled)
+    broken = fixbatch_scan(storage, folder, project_ids, folders=folders)
     if not broken:
         return {"ok": True, "prompt": "", "broken": [], "count": 0,
-                "unfiled": bool(unfiled),
                 "folders": folders or ([folder] if folder else [])}
     # The intake caps one paste at 24 documents; a bigger repair set is
     # split into rounds, worst (most errors) first.

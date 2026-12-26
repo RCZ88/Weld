@@ -27,42 +27,6 @@
 'use strict';
 
   /* ===================================================================
-   * (2026.12.25-10) THE WORKBENCH ROUND — RESIZE, BLUR, Z-ORDER.
-   *
-   * The operator's demand, verbatim: "MAKE SURE EVERY POPUP, WE'RE
-   * ABLE TO RESIZE THE HEIGHT AND WIDTH OF THAT UI POPUP, so like the
-   * automation popup for example, we should be able to adjust the
-   * height and the weight of it. and then i like be able to toggle the
-   * blur so that we can turn the blur background on and off. and also
-   * like we should be able to open multiple panels at the same time,
-   * collapse it minimize and everything. so like everything is A
-   * PROFESSIONAL SETUP."
-   *
-   * Popups already drag, fold, dock and remember their position. Three
-   * behaviours were still missing before a popup behaves like a real
-   * tool window, and all three land in this round:
-   *   - RESIZE (dbWinMakeResizable): every popup card grows edge and
-   *     corner handles; the size snaps onto the same invisible grid as
-   *     the drag, is clamped to the viewport and a per-window floor,
-   *     is remembered per window next to the position, and a
-   *     double-click on any handle returns the popup to the size its
-   *     classes designed for it. Class-baked caps (the plan runner's
-   *     max-w-5xl / h-[86vh]) are lifted ON RECORD on the first resize,
-   *     so the operator's inline override is honest and reversible.
-   *   - BLUR TOGGLE (.db-win-blur in the fixed control cluster): the
-   *     darkening + blur behind a popup can be switched off and back
-   *     on, per popup, remembered. The dim layer keeps catching
-   *     clicks - only the VISUAL hides, so close-on-outside is
-   *     untouched.
-   *   - Z-ORDER (dbWinRaise): a press anywhere in a window raises it
-   *     above the others, so several panels stay open at once and the
-   *     active one is simply the last touched. Blocking confirmations
-   *     (the ask dialog, the session-choice veil) are re-lifted above
-   *     every raised window, so a question can never sink under the
-   *     panels it suspends.
-   * ===================================================================== */
-
-  /* ===================================================================
    * THE WINDOW ENGINE
    * =================================================================== */
   const DB_WIN_GRID = 16;          // the invisible coordinate grid (px)
@@ -200,22 +164,7 @@
     el.style.bottom = 'auto';
     el.style.margin = '0';
     el.style.transform = 'none';
-    // (2026.12.25-10, FIX) A RESIZE-WIRED CARD NEVER GETS THE DRAG-ERA
-    // CAP BACK. dbWinUncapSize is deliberately idempotent (it returns
-    // the moment a winSizeRestore record exists), so a card that was
-    // resized once would keep whatever max-height this line writes for
-    // ever after: the boot-restore applied the operator's remembered
-    // size, a later gesture converted the card to absolute again, this
-    // line re-wrote min(92vh, ...) over the lifted cap, and the uncap
-    // refused to run a second time - the card then fought its own cap
-    // for the rest of the session (a resize DRAGGED THE HEIGHT DOWN in
-    // the live audit: 832px pulled +28 landed at 828). For resizable
-    // cards the resize system owns the caps: it lifts them on first
-    // pull, clamps to the viewport itself, and a double-click restores
-    // the design. Non-resizable cards keep the original guard.
-    if (el.dataset.winRz !== '1') {
-      el.style.maxHeight = 'min(92vh, ' + Math.round(window.innerHeight - 24) + 'px)';
-    }
+    el.style.maxHeight = 'min(92vh, ' + Math.round(window.innerHeight - 24) + 'px)';
     if (modal) modal.style.alignItems = 'flex-start';
     el.dataset.winAbsolute = '1';
   }
@@ -308,15 +257,7 @@
             const [fx, fy] = dbWinClamp(el, tx, ty);
             el.style.left = Math.round(fx) + 'px';
             el.style.top = Math.round(fy) + 'px';
-            // (2026.12.25-10) The saved record now carries size and
-            // blur next to position, so a drag MERGES its new position
-            // into the record instead of replacing it - resizing a
-            // popup and then dragging it must not forget the size.
-            if (opts.persist) {
-              const rec = dbWinLoad(opts.persist) || {};
-              rec.x = fx; rec.y = fy;
-              dbWinSave(opts.persist, rec);
-            }
+            if (opts.persist) dbWinSave(opts.persist, { x: fx, y: fy });
             if (typeof opts.onDragEnd === 'function') opts.onDragEnd();
           }
         };
@@ -325,95 +266,6 @@
       window.addEventListener('pointermove', onMove);
       window.addEventListener('pointerup', onUp);
     });
-  }
-
-  /* ===================================================================
-   * (2026.12.25-10) THE Z-ORDER — THE ACTIVE WINDOW.
-   *
-   * The operator, verbatim: "and also like we should be able to open
-   * multiple panels at the same time, collapse it minimize and
-   * everything. so like everything is A PROFESSIONAL SETUP."
-   *
-   * WHY: stacked overlays with class-baked z-indexes have no ACTIVE
-   * window at all - the last-opened modal covers the first forever,
-   * and which restored popup lands on top is a coin flip. A press
-   * anywhere in a window now raises that window above every other
-   * one, so many panels can stay open at once and the active one is
-   * simply the last touched. Nothing auto-closes; the raise is pure
-   * layering.
-   *
-   * THE COUNTER starts at 500: ABOVE EVERY DESIGNED LAYER IN THE APP.
-   * The first cut started it at 281 ("just above the plan runner's
-   * z-[280]") - but the studio's modals carry their own class z's up
-   * here too (the settings overlay is z-[330], the ask dialog
-   * z-[420], the plan-open choice veil z-[410]), and dbWinRaise's
-   * already-top check silently SKIPPED any window whose class z was
-   * already above the counter: settings opened, stayed at its class
-   * 330, and a freshly raised popup (283) was born UNDER it. A raise
-   * system only works if the counter outranks every static layer, so
-   * it starts at 500 and the poplayer (z-140), the plan runner (280)
-   * and every modal's own z all live beneath it. It only grows by
-   * raises, and past 30000 it is renumbered (500.. in current order)
-   * so the integer stays sane.
-   *
-   * THE TOPMOST EXEMPTS: the ask dialog and the session-choice veil
-   * are BLOCKING confirmations. After every raise each VISIBLE one is
-   * re-lifted - and never lowered: the guard takes Math.max with the
-   * counter, so a confirmation keeps its designed class z when that is
-   * already higher, yet always sits above a freshly raised window
-   * once the counter passes it.
-   * =================================================================== */
-  let DB_WIN_Z = 500;
-  const DB_WIN_TOPMOST = ['ask-modal', 'sess-choice-veil', 'plan-open-veil'];
-
-  /** Keep the blocking confirmations above the window stack. Runs
-   *  after every raise and on every popup show; each VISIBLE exempt
-   *  is lifted to max(its own z, ++counter), so it can never sink
-   *  under a raised window and never drops below its designed z. */
-  function dbWinTopmostGuard() {
-    DB_WIN_TOPMOST.forEach(id => {
-      const el = document.getElementById(id);
-      if (!el || el.classList.contains('hidden')) return;
-      try {
-        if (el.getBoundingClientRect().width <= 0) return;   // not really shown
-      } catch { return; }
-      let now = 0;
-      try { now = parseInt(getComputedStyle(el).zIndex, 10) || 0; } catch {}
-      el.style.zIndex = String(Math.max(now, ++DB_WIN_Z));
-    });
-  }
-
-  /** The runaway-counter cap: past 30000 the raised set is renumbered
-   *  lowest-first into 500.., so the integer stays small and the
-   *  stacking order is exactly preserved. Only elements this system
-   *  raised take part - static chrome keeps its designed z. */
-  function dbWinRenumberZ() {
-    const els = [...document.querySelectorAll('[data-win-z="1"]')];
-    els.sort((a, b) => (parseInt(getComputedStyle(a).zIndex, 10) || 0)
-                    - (parseInt(getComputedStyle(b).zIndex, 10) || 0));
-    let z = 499;
-    els.forEach(el => { el.style.zIndex = String(++z); });
-    DB_WIN_Z = z;
-    dbWinTopmostGuard();
-  }
-
-  /** Raise one window to the top of the window stack. The target is
-   *  the BACKDROP when the card has one (the backdrop is the layer
-   *  that actually stacks); an already-topmost target is left alone -
-   *  the cheap check that keeps a click storm from burning numbers.
-   *  Every raise re-lifts the blocking confirmations afterwards. */
-  function dbWinRaise(card) {
-    if (!card) return;
-    const modal = dbWinModalEl(card);
-    const target = (modal && modal !== card) ? modal : card;
-    let z = 0;
-    try { z = parseInt(getComputedStyle(target).zIndex, 10) || 0; }
-    catch { return; }
-    if (z >= DB_WIN_Z) return;                 // already the active window
-    target.dataset.winZ = '1';                 // joins the renumber set
-    target.style.zIndex = String(++DB_WIN_Z);
-    if (DB_WIN_Z > 30000) dbWinRenumberZ();
-    dbWinTopmostGuard();
   }
 
   /* ------------------------------------------------------------------
@@ -625,20 +477,10 @@
       bar = document.createElement('div');
       bar.className = 'db-win-controls';
       bar.innerHTML =
-        '<button type="button" class="db-win-ctrl db-win-blur tactile-btn" title="Backdrop dim + blur: ON — click to hide the darkening behind this panel">'
-        + '<span class="material-symbols-outlined">blur_on</span></button>'
-        + '<button type="button" class="db-win-ctrl db-win-min tactile-btn" title="Minimize to the tab bar">'
+        '<button type="button" class="db-win-ctrl db-win-min tactile-btn" title="Minimize to the tab bar">'
         + '<span class="material-symbols-outlined">remove</span></button>'
         + '<button type="button" class="db-win-ctrl db-win-close tactile-btn" title="Close this popup">'
         + '<span class="material-symbols-outlined">close</span></button>';
-      // (2026.12.25-10) THE BLUR TOGGLE, before the minimize: it hides
-      // and restores this popup's own darkening. Kept display:none
-      // whenever no dim layer exists (dbWinUpdateBlurButton) - never
-      // a dead button.
-      bar.querySelector('.db-win-blur').addEventListener('click', e => {
-        e.stopPropagation();
-        dbWinBlurToggle(card);
-      });
       bar.querySelector('.db-win-min').addEventListener('click', e => {
         e.stopPropagation();
         dbTabMinimize(card);
@@ -671,12 +513,6 @@
     dbWinReserveCorner(card);
     clearTimeout(card._dbWinReserveT);
     card._dbWinReserveT = setTimeout(() => dbWinReserveCorner(card), 240);
-    // (2026.12.25-10) The cluster's fellow chrome re-seats here too:
-    // the blur button's truth (hidden when this popup has no dim
-    // layer) and the resize handles, when a rebuild wiped them - the
-    // same self-healing the pair itself already gets on this path.
-    dbWinUpdateBlurButton(card);
-    dbWinEnsureResize(card);
     return bar;
   }
 
@@ -692,24 +528,6 @@
    * own marks first. Rows too tall to be headers are left alone - the
    * pair is 34px tall and only ever claims the top band.
    * ------------------------------------------------------------------ */
-  /* ------------------------------------------------------------------
-   * (2026.12.25-10) RAISE ON SHOW. Clicking a window brings it to
-   * front (dbWinRaise, below) - but a popup that OPENS while another
-   * raised window is above it used to appear UNDERNEATH: nobody
-   * clicked it yet, so nobody raised it. Every show (hidden -> flex)
-   * now raises the card once, through the same stack the clicks use,
-   * so "multiple panels at the same time" reads like a professional
-   * workspace: the panel you just opened is the active one.
-   * ------------------------------------------------------------------ */
-  function dbWinRaiseOnShow(modal, card) {
-    if (!modal || !card) return;
-    const visible = !modal.classList.contains('hidden');
-    if (visible && modal._dbWinWasHidden) {
-      try { dbWinRaise(card); } catch {}
-    }
-    modal._dbWinWasHidden = !visible;
-  }
-
   function dbWinReserveCorner(card) {
     if (!card) return;
     const bar = card.querySelector(':scope > .db-win-controls');
@@ -722,10 +540,6 @@
     if (!cr.width) return;
     [...card.children].forEach(el => {
       if (el === bar || typeof el.getBoundingClientRect !== 'function') return;
-      // (2026.12.25-10) The resize handle container is chrome, not a
-      // row - it spans the whole card, so the row test would happily
-      // tag it and a short card's padding would creep in.
-      if (el.classList.contains('db-win-rz')) return;
       const r = el.getBoundingClientRect();
       if (!r.width || !r.height) return;
       if (r.height < 8) return;                      // a gradient strip, not a row
@@ -749,390 +563,11 @@
     card._dbWinReserveT = setTimeout(() => dbWinReserveCorner(card), 240);
   }
 
-  /* ===================================================================
-   * (2026.12.25-10) THE RESIZE — EDGE + CORNER HANDLES ON EVERY POPUP.
-   *
-   * The operator, verbatim: "MAKE SURE EVERY POPUP, WE'RE ABLE TO
-   * RESIZE THE HEIGHT AND WIDTH OF THAT UI POPUP, so like the
-   * automation popup for example, we should be able to adjust the
-   * height and the weight of it."
-   *
-   * THE MAX-W DANCE, and why it exists: the big cards ship utility
-   * caps - the plan runner's card is "w-full max-w-5xl h-[86vh]", so
-   * an inline width is silently CLAMPED by the class max-width and
-   * the first pull of the east handle would look dead past 1024px.
-   * On the FIRST resize the computed caps are read; when one would
-   * clamp the growth, an inline 'none' (written with priority, so
-   * sheet-level !important caps like .ask-wide cannot win either)
-   * takes over, and the PREVIOUS inline values plus the computed
-   * caps that forced the override are recorded on the card
-   * (dataset.winSizeRestore). The class caps are the DEFAULT DESIGN;
-   * the inline 'none' is the OPERATOR'S OVERRIDE; the record is what
-   * lets a double-click (and the RESET ALL escape hatch) put the
-   * design back honestly instead of guessing.
-   * =================================================================== */
-
-  /** Resolve a size cap to pixels for the "would it clamp the growth?"
-   *  test. Chromium's getComputedStyle hands back plain px, but that is
-   *  not portable: the computed max-height can surface as the raw CSS
-   *  this very file writes - 'min(92vh, 876px)', which Firefox keeps in
-   *  its specified form - and a parseFloat on that is NaN, silently
-   *  skipping the override and leaving the first pull of the south
-   *  handle capped at 92vh forever. A min() is capped by its smallest
-   *  resolvable argument, so every length inside the value is resolved
-   *  against the current viewport and the smallest one wins; a bare
-   *  number reads as px (percentages cannot be resolved from the card
-   *  alone, and treating them small only ever LIFTS a cap - the override
-   *  this file records and can undo, never adds one). 'none' and empty
-   *  answer NaN: no cap, no override, no pointless record. */
-  function dbWinCapPx(val) {
-    const s = String(val || '').trim();
-    if (!s || s === 'none') return NaN;
-    if (/^-?\d+(\.\d+)?px?$/.test(s)) return parseFloat(s);
-    const px = [];
-    const re = /(-?\d+(?:\.\d+)?)(px|vh|vw|rem|em)?/g;
-    let m;
-    while ((m = re.exec(s))) {
-      const n = parseFloat(m[1]);
-      const u = m[2] || 'px';
-      if (u === 'px') px.push(n);
-      else if (u === 'vh') px.push(n * window.innerHeight / 100);
-      else if (u === 'vw') px.push(n * window.innerWidth / 100);
-      else if (u === 'rem') px.push(n * 16);
-      // em is left out on purpose: resolving it needs the element's own
-      // font box, and a wrong em would guess a cap that is not there.
-    }
-    return px.length ? Math.min(...px) : NaN;
-  }
-
-  /** Lift the class-driven size caps once, recording what they were:
-   *  the resize can then actually grow the card, and a reset can
-   *  actually put the design back. Idempotent - the second call is a
-   *  no-op, so restores and gestures can both run it freely. */
-  function dbWinUncapSize(card) {
-    if (card.dataset.winSizeRestore) return;
-    // The computed style object is LIVE - it re-reads after every write,
-    // so the caps are snapshotted as strings BEFORE any override lands,
-    // or the record would log the override instead of the design.
-    const cs = getComputedStyle(card);
-    const capWs = cs.maxWidth, capHs = cs.maxHeight;
-    const restore = {
-      maxWidth: card.style.maxWidth || '',
-      maxHeight: card.style.maxHeight || '',
-      width: card.style.width || '',
-      height: card.style.height || '',
-      capped: {},   // the computed class caps that forced the override
-    };
-    const vpW = window.innerWidth - 16, vpH = window.innerHeight - 16;
-    let touched = false;
-    const capW = dbWinCapPx(capWs);
-    if (!Number.isNaN(capW) && capW < vpW) {
-      card.style.setProperty('max-width', 'none', 'important');
-      restore.capped.maxWidth = capWs;
-      touched = true;
-    }
-    const capH = dbWinCapPx(capHs);
-    if (!Number.isNaN(capH) && capH < vpH) {
-      card.style.setProperty('max-height', 'none', 'important');
-      restore.capped.maxHeight = capHs;
-      touched = true;
-    }
-    if (touched) card.dataset.winSizeRestore = JSON.stringify(restore);
-  }
-
-  /** Apply a remembered size: lift the caps, clamp against the
-   *  per-window floors and the viewport, snap onto the same invisible
-   *  grid the drag uses, and write it inline. The floor never GROWS a
-   *  card - a remembered size below the configured floor (saved from
-   *  a card designed that small) restores exactly as it was. */
-  function dbWinApplySize(card, w, h) {
-    if (typeof w !== 'number' || typeof h !== 'number') return;
-    dbWinUncapSize(card);
-    const cfgW = parseInt(card.dataset.winRzMinW, 10) || 340;
-    const cfgH = parseInt(card.dataset.winRzMinH, 10) || 240;
-    const minW = Math.min(cfgW, w);
-    const minH = Math.min(cfgH, h);
-    const maxW = Math.max(minW, window.innerWidth - 16);
-    const maxH = Math.max(minH, window.innerHeight - 16);
-    card.style.width = Math.round(Math.max(minW, Math.min(maxW, dbWinSnap(w)))) + 'px';
-    card.style.height = Math.round(Math.max(minH, Math.min(maxH, dbWinSnap(h)))) + 'px';
-  }
-
-  /** The per-window escape hatch: a double-click on any handle drops
-   *  every inline size override, restores the recorded caps, forgets
-   *  the size in the saved record, and the card springs back to the
-   *  size its classes designed for it. */
-  function dbWinResetSize(card) {
-    if (!card) return;
-    let rec = null;
-    if (card.dataset.winSizeRestore) {
-      try { rec = JSON.parse(card.dataset.winSizeRestore); } catch { rec = null; }
-      delete card.dataset.winSizeRestore;
-    }
-    card.style.width = '';
-    card.style.height = '';
-    card.style.maxWidth = (rec && rec.maxWidth) || '';
-    card.style.maxHeight = (rec && rec.maxHeight) || '';
-    const persist = card.dataset.winPersist;
-    if (persist) {
-      const saved = dbWinLoad(persist) || {};
-      delete saved.w;
-      delete saved.h;
-      dbWinSave(persist, saved);
-    }
-    dbWinReserveCornerSoon(card);   // the card's geometry just changed
-  }
-
-  /** ONE resize gesture on one handle. Pointer capture keeps the
-   *  events on the handle; the move writes the raw size inline
-   *  (floored per window, and ceilinged to the viewport minus 16 -
-   *  narrowed by the card's own live LEFT/TOP, so a card parked at an
-   *  edge grows exactly TO the edge, never under the screen); the
-   *  release snaps onto the invisible grid and persists the WHOLE
-   *  record, so the size never clobbers remembered position or blur.
-   *  The floor never grows the card on grab: a popup designed smaller
-   *  than the configured minimum keeps its own size as the floor. */
-  function dbWinWireResizeZone(card, zone, dirX, dirY) {
-    if (!card || !zone || zone.dataset.winRzZone === '1') return;
-    zone.dataset.winRzZone = '1';
-    zone.title = 'Drag to resize — it snaps to the invisible grid; double-click returns this popup to its designed size';
-    zone.addEventListener('pointerdown', e => {
-      if (e.button !== 0) return;
-      // Folded or hidden: the handles are chrome for a live card only.
-      if (card.dataset.winFolded === '1') return;
-      if (card.classList.contains('hidden')) return;
-      // NOTE: NO preventDefault here - preventDefault on pointerdown
-      // suppresses the compatibility mouse events, and the double-click
-      // reset lives on the click family. Text selection is covered by
-      // the .db-win-rz-active user-select rule instead.
-      e.stopPropagation();
-      // Anchor first: a centered flex card re-centers as it grows, so
-      // the far edge would lag the pointer by half the growth. The
-      // same absolute conversion a drag does pins the near edges, and
-      // the edges then track the pointer 1:1. The CURRENT size is
-      // captured BEFORE the conversion and written inline right after:
-      // a class-driven w-full/h-full card would otherwise blow up to
-      // the whole viewport the moment the absolute conversion (and
-      // the uncap below) frees it from the flex centre and the caps.
-      if (card.dataset.winAbsolute !== '1') {
-        const pre = card.getBoundingClientRect();
-        dbWinToAbsolute(card, dbWinModalEl(card));
-        card.style.width = Math.round(pre.width) + 'px';
-        card.style.height = Math.round(pre.height) + 'px';
-      }
-      // Then lift the class-driven caps (max-w-5xl and friends)
-      // BEFORE the first measurement, or the first pull of an east
-      // handle past the cap looks dead.
-      dbWinUncapSize(card);
-      const r0 = card.getBoundingClientRect();
-      const startW = r0.width, startH = r0.height;
-      const cfgW = parseInt(card.dataset.winRzMinW, 10) || 340;
-      const cfgH = parseInt(card.dataset.winRzMinH, 10) || 240;
-      const minW = Math.min(cfgW, Math.round(startW));
-      const minH = Math.min(cfgH, Math.round(startH));
-      const px = e.clientX, py = e.clientY;
-      card.classList.add('db-win-rz-active');
-      try { zone.setPointerCapture(e.pointerId); } catch {}
-      const onMove = ev => {
-        const vw = window.innerWidth, vh = window.innerHeight;
-        const rr = card.getBoundingClientRect();
-        const maxW = Math.max(minW, Math.min(vw - 16,
-          vw - 16 - Math.max(0, Math.round(rr.left))));
-        const maxH = Math.max(minH, Math.min(vh - 16,
-          vh - 16 - Math.max(0, Math.round(rr.top))));
-        if (dirX) {
-          const w = Math.max(minW, Math.min(maxW, startW + (ev.clientX - px)));
-          card.style.width = Math.round(w) + 'px';
-        }
-        if (dirY) {
-          const h = Math.max(minH, Math.min(maxH, startH + (ev.clientY - py)));
-          card.style.height = Math.round(h) + 'px';
-        }
-        ev.preventDefault();
-      };
-      const onUp = () => {
-        zone.removeEventListener('pointermove', onMove);
-        zone.removeEventListener('pointerup', onUp);
-        zone.removeEventListener('pointercancel', onUp);
-        card.classList.remove('db-win-rz-active');
-        const rr = card.getBoundingClientRect();
-        // The release: onto the invisible grid, like every other
-        // window motion; then the WHOLE record persists (position and
-        // blur merge in - the size never clobbers them).
-        let fw = Math.round(rr.width), fh = Math.round(rr.height);
-        if (dirX) {
-          fw = Math.round(Math.max(minW,
-            Math.min(window.innerWidth - 16, dbWinSnap(rr.width))));
-          card.style.width = fw + 'px';
-        }
-        if (dirY) {
-          fh = Math.round(Math.max(minH,
-            Math.min(window.innerHeight - 16, dbWinSnap(rr.height))));
-          card.style.height = fh + 'px';
-        }
-        const persist = card.dataset.winPersist;
-        if (persist) {
-          const rec = dbWinLoad(persist) || {};
-          rec.w = fw; rec.h = fh;
-          dbWinSave(persist, rec);
-        }
-      };
-      zone.addEventListener('pointermove', onMove);
-      zone.addEventListener('pointerup', onUp);
-      zone.addEventListener('pointercancel', onUp);
-    });
-    // The per-window escape hatch: a double-click on any handle drops
-    // the operator's overrides and the card springs back to its
-    // designed size.
-    zone.addEventListener('dblclick', e => {
-      e.preventDefault();
-      e.stopPropagation();
-      dbWinResetSize(card);
-    });
-  }
-
-  /** Turn ONE popup card resizable: the floors (minW/minH) are
-   *  recorded on the card for every later gesture and restore to
-   *  read, then the handle container is built. Linear transport
-   *  strips never resize - a 1px divider has no size of its own to
-   *  adjust. */
-  function dbWinMakeResizable(card, opts = {}) {
-    if (!card || card.dataset.winRz === '1') return;
-    if (opts.noResize || dbWinIsStrip(card)) return;
-    card.dataset.winRz = '1';
-    card.dataset.winRzMinW = String(opts.minW || 340);
-    card.dataset.winRzMinH = String(opts.minH || 240);
-    dbWinBuildResizeBox(card);
-  }
-
-  /** (Re)build the handle container: ONE chrome node on the card
-   *  holding the three hit zones. Pure append - the card's own
-   *  children are never touched, so the flex + overflow layout keeps
-   *  scrolling at whatever size the operator picks. */
-  function dbWinBuildResizeBox(card) {
-    if (!card || card.querySelector(':scope > .db-win-rz')) return null;
-    const box = document.createElement('div');
-    box.className = 'db-win-rz';
-    box.innerHTML = '<div class="db-win-rz-e"></div>'
-      + '<div class="db-win-rz-s"></div>'
-      + '<div class="db-win-rz-se"></div>';
-    card.appendChild(box);
-    dbWinWireResizeZone(card, box.children[0], true, false);
-    dbWinWireResizeZone(card, box.children[1], false, true);
-    dbWinWireResizeZone(card, box.children[2], true, true);
-    return box;
-  }
-
-  /** The self-healing half, the same contract the fixed pair has: a
-   *  render function that rebuilds a card's innards takes the handles
-   *  with it, so any path that re-seats the controls rebuilds the
-   *  handles too - but only where resize was ever enabled. */
-  function dbWinEnsureResize(card) {
-    if (!card || card.dataset.winRz !== '1') return;
-    if (card.querySelector(':scope > .db-win-rz')) return;
-    dbWinBuildResizeBox(card);
-  }
-
-  /* ===================================================================
-   * (2026.12.25-10) THE BLUR TOGGLE — THE BACKDROP, PER POPUP.
-   *
-   * The operator, verbatim: "and then i like be able to toggle the
-   * blur so that we can turn the blur background on and off."
-   *
-   * Every popup's fixed control cluster grows a THIRD button, before
-   * the minimize: it hides and restores THIS popup's own darkening
-   * + blur veil, and the choice is remembered per window. The dim
-   * layer keeps every pointer event (close-on-outside behaves
-   * exactly as before) - only the VISUAL hides, via the
-   * .db-win-novisual class in studio.css. Popups with no dim layer
-   * at all hide the button outright: never a dead button.
-   * =================================================================== */
-
-  /** The dim layer behind a popup: the backdrop that darkens and
-   *  blurs the studio while a modal sits on it. Two shapes exist -
-   *  the backdrop that IS the dim (bg-black + backdrop-blur on the
-   *  fixed inset-0 element itself, like the ask dialog), and the
-   *  backdrop that carries a separate veil child (the plan runner's
-   *  .absolute.inset-0.bg-black/70 veil). The card and anything
-   *  inside it are content, never the veil. Null when this popup has
-   *  no darkening at all. */
-  function dbWinDimLayer(card) {
-    if (!card) return null;
-    const modal = dbWinModalEl(card);
-    if (!modal) return null;
-    if (modal !== card && /bg-black|backdrop-blur/.test(String(modal.className || ''))) {
-      return modal;
-    }
-    for (const el of modal.children) {
-      if (!(el instanceof HTMLElement)) continue;
-      if (card === el || card.contains(el)) continue;   // content, not the veil
-      if (/bg-black\/|backdrop-blur/.test(String(el.className || ''))) return el;
-    }
-    return null;
-  }
-
-  /** Paint one blur state onto the dim layer and the button: 'off'
-   *  adds .db-win-novisual (the veil keeps catching clicks - the CSS
-   *  only hides the visual), anything else - 'on', the default, an
-   *  old record with no blur key - shows the darkening again. */
-  function dbWinApplyBlur(card, state) {
-    const dim = dbWinDimLayer(card);
-    if (!dim) return;
-    const off = state === 'off';
-    dim.classList.toggle('db-win-novisual', off);
-    const btn = card.querySelector(':scope > .db-win-controls .db-win-blur');
-    if (btn) {
-      const icon = btn.querySelector('.material-symbols-outlined');
-      if (icon) icon.textContent = off ? 'blur_off' : 'blur_on';
-      btn.title = off
-        ? 'Backdrop dim + blur: OFF — click to bring the darkening back'
-        : 'Backdrop dim + blur: ON — click to hide the darkening behind this panel';
-    }
-  }
-
-  /** The button's truth, re-read from the record and the live DOM:
-   *  hidden outright when no dim layer exists, otherwise icon, title
-   *  and veil class synced to what was remembered. Idempotent, so
-   *  windowize, every show and every rebuild can all call it. */
-  function dbWinUpdateBlurButton(card) {
-    if (!card) return;
-    const btn = card.querySelector(':scope > .db-win-controls .db-win-blur');
-    if (!btn) return;
-    if (!dbWinDimLayer(card)) {
-      btn.style.display = 'none';   // no veil here - never a dead button
-      return;
-    }
-    btn.style.display = '';
-    const saved = card.dataset.winPersist ? dbWinLoad(card.dataset.winPersist) : null;
-    dbWinApplyBlur(card, saved && saved.blur === 'off' ? 'off' : 'on');
-  }
-
-  /** The click: flip the veil, remember the choice. The record is
-   *  MERGED - remembered position and size ride along untouched. */
-  function dbWinBlurToggle(card) {
-    const dim = dbWinDimLayer(card);
-    if (!dim) return;
-    const off = !dim.classList.contains('db-win-novisual');
-    dbWinApplyBlur(card, off ? 'off' : 'on');
-    const persist = card.dataset.winPersist;
-    if (persist) {
-      const rec = dbWinLoad(persist) || {};
-      rec.blur = off ? 'off' : 'on';
-      dbWinSave(persist, rec);
-    }
-  }
-
   /** Make ONE popup card a window. opts: { modal, persist, header, noCollapse } */
   function dbWindowizeCard(card, opts = {}) {
     if (!card || card.dataset.winWired === '1') return;
     card.dataset.winWired = '1';
     if (opts.modal) card.dataset.winModal = opts.modal;
-    // (2026.12.25-10) Z-ORDER, wired once, CAPTURE so it beats every
-    // other press handler in the card: the first press anywhere in a
-    // window raises it. This is what makes "multiple panels at the
-    // same time" workable - clicking a window makes it the active
-    // one without closing anything else.
-    card.addEventListener('pointerdown', () => dbWinRaise(card), true);
     // IDENTITY FIRST. The old code fell back to the shared key "dyn" for
     // every popup built on the fly, which is exactly how one fold came to
     // collapse every dynamic popup. Identity is: explicit key > backdrop id
@@ -1179,23 +614,9 @@
     if (handle) dbWinDrag(card, handle, { persist });
     placeControls();   // the fixed pair exists from the first paint
 
-    // (2026.12.25-10) RESIZE, wired once, right beside the pair: every
-    // popup grows edge + corner handles. The two big surfaces (the
-    // plan runner - "the automation popup" - and the plan-steps
-    // modal) get bigger floors: a 340px-wide automation panel is a
-    // keyhole. The blur button picks its truth up now too (hidden
-    // when this popup has no dim layer at all).
-    const bigSurface = persist === 'plan-runner' || persist === 'plan-steps-modal';
-    dbWinMakeResizable(card, bigSurface ? { minW: 560, minH: 400 } : {});
-    dbWinUpdateBlurButton(card);
-
     // Restore a remembered position the moment the window shows.
     const savedPos = persist ? dbWinLoad(persist) : null;
     const applySaved = () => {
-      // (2026.12.25-10) RAISE ON SHOW rides the same observer: every
-      // callback tracks the modal's visibility, so the hidden -> flex
-      // flip raises this window exactly once.
-      dbWinRaiseOnShow(opts.modal ? document.getElementById(opts.modal) : null, card);
       const hidden = card.classList.contains('hidden')
         || (opts.modal && document.getElementById(opts.modal)?.classList.contains('hidden'));
       if (hidden) return;
@@ -1208,30 +629,12 @@
           placeControls();   // move the one cluster onto the real header
         }
       }
-      // (2026.12.25-10) THE RECORD IS RE-READ ON EVERY SHOW. It now
-      // carries size and blur next to position, and the operator may
-      // have resized or un-blurred this window since this closure was
-      // built - the stale windowize-time copy would replay the old
-      // state and undo their own changes on every minimize/restore.
-      const saved = (persist && dbWinLoad(persist)) || savedPos;
-      if (saved && typeof saved.x === 'number') {
+      if (savedPos && typeof savedPos.x === 'number') {
         dbWinToAbsolute(card, opts.modal ? document.getElementById(opts.modal) : null);
-        // Size lands AFTER the absolute conversion (whose inline
-        // maxHeight is one of the caps the uncap dance lifts) and
-        // BEFORE the clamp, which reads the rectangle to keep the
-        // card on screen.
-        if (typeof saved.w === 'number' && typeof saved.h === 'number') {
-          dbWinApplySize(card, saved.w, saved.h);
-        }
-        const [x, y] = dbWinClamp(card, saved.x, saved.y);
+        const [x, y] = dbWinClamp(card, savedPos.x, savedPos.y);
         card.style.left = Math.round(x) + 'px';
         card.style.top = Math.round(y) + 'px';
-      } else if (saved && typeof saved.w === 'number' && typeof saved.h === 'number') {
-        // Resized, never dragged: the size is remembered on its own.
-        dbWinApplySize(card, saved.w, saved.h);
       }
-      // (2026.12.25-10) The blur preference rides with every show.
-      dbWinUpdateBlurButton(card);
       // A popup is never re-folded on show. Minimize docks it into the tab
       // bar; only the tab bar (or a deliberate unfold) brings it back.
       if (card.dataset.winFolded === '1' && handle) applyFold(card, handle, false, null);
@@ -1244,25 +647,11 @@
       }
     } else if (savedPos && typeof savedPos.x === 'number') {
       dbWinToAbsolute(card, null);
-      if (typeof savedPos.w === 'number' && typeof savedPos.h === 'number') {
-        dbWinApplySize(card, savedPos.w, savedPos.h);
-      }
       const [x, y] = dbWinClamp(card, savedPos.x, savedPos.y);
       card.style.left = Math.round(x) + 'px';
       card.style.top = Math.round(y) + 'px';
-    } else if (savedPos && typeof savedPos.w === 'number' && typeof savedPos.h === 'number') {
-      dbWinApplySize(card, savedPos.w, savedPos.h);
     }
     dbTabWatch(card, opts.modal || '');
-    // (2026.12.25-10) THE SAME-TASK SHOW. A popup built AND shown in one
-    // synchronous block (the plan runner's DOM is appended and unhidden
-    // before this file's body observer even runs) never fires the class
-    // observer above - the flip happened before it existed, so the first
-    // show after a reload silently skipped the remembered size, blur and
-    // position. One deferred pass catches that show; it early-returns
-    // while hidden, so a static popup pays one no-op timer at boot and
-    // nothing else changes.
-    setTimeout(applySaved, 0);
   }
 
   /* THE ESCAPE HATCH. One call forgets every saved window position and
@@ -1285,31 +674,6 @@
     document.querySelectorAll('[data-win-folded="1"]').forEach(card => {
       const handle = dbWinFindHeader(card);
       if (handle) applyFold(card, handle, false, null);
-    });
-    // (2026.12.25-10) The remembered SIZE goes with the position: the
-    // keys above are gone, so the cards drop the operator's inline
-    // size overrides too - the recorded caps (dataset.winSizeRestore)
-    // are restored honestly, and widths/heights go back to whatever
-    // the card's classes design. Runs BEFORE the absolute pass below
-    // so that pass's maxHeight sweep leaves the fully clean slate.
-    document.querySelectorAll('[data-win-size-restore]').forEach(el => {
-      let rec = null;
-      try { rec = JSON.parse(el.dataset.winSizeRestore || '{}'); } catch {}
-      el.style.width = '';
-      el.style.height = '';
-      el.style.maxWidth = (rec && rec.maxWidth) || '';
-      el.style.maxHeight = (rec && rec.maxHeight) || '';
-      delete el.dataset.winSizeRestore;
-    });
-    // The remembered BLUR goes too: every hidden dim layer comes back,
-    // and every blur button is re-seated to its ON truth.
-    document.querySelectorAll('.db-win-novisual')
-      .forEach(el => el.classList.remove('db-win-novisual'));
-    document.querySelectorAll('.db-win-controls .db-win-blur').forEach(btn => {
-      const icon = btn.querySelector('.material-symbols-outlined');
-      if (icon) icon.textContent = 'blur_on';
-      btn.title = 'Backdrop dim + blur: ON — click to hide the darkening behind this panel';
-      btn.style.display = '';
     });
     document.querySelectorAll('[data-win-absolute="1"]').forEach(el => {
       el.style.left = ''; el.style.top = ''; el.style.maxHeight = '';
@@ -1588,11 +952,6 @@
         t.minimized = false;
         t.dormant = false;
         t.title = dbTabTitle(live || card);
-        // (2026.12.25-10) Any show re-lifts the blocking confirmations:
-        // a popup opened programmatically (an ask dialog born by a
-        // plan step) must never render under a window the operator
-        // raised high in this session.
-        dbWinTopmostGuard();
         dbTabSave(); dbTabRender();
       } else if (!t.minimized) {
         // A normal close removes the tab from the bar; a minimize keeps
@@ -1668,17 +1027,12 @@
     if (modal) {
       modal.classList.remove('hidden');
       modal.classList.add('flex');
-      // (2026.12.25-10) The old 390-capped focus z-line is retired: the
-      // raise below goes through the ONE z-order stack, which keeps
-      // the counter consistent and re-lifts the blocking
-      // confirmations above the restored window.
+      modal.style.zIndex = String(Math.min(390, ++dbWinZ));
     } else {
       card.classList.remove('hidden');
     }
     const handle = dbWinFindHeader(card);
     if (card.dataset.winFolded === '1' && handle) applyFold(card, handle, false, null);
-    // (2026.12.25-10) A restored window becomes the ACTIVE one.
-    if (typeof dbWinRaise === 'function') dbWinRaise(card);
     // (2026.12.20-7) land the captured state: the scroll positions the
     // tab had when it was minimized or last saved.
     dbTabRestoreState(key);
@@ -1956,15 +1310,7 @@
           // must never land on freshly painted content. The SOON variant
           // re-measures after the modalIn motion settles.
           dbWinReserveCornerSoon(card);
-          // (2026.12.25-10) And the resize handles self-heal here too,
-          // exactly like the pair: a rebuild that kept the controls
-          // but dropped the handles gets them back.
-          dbWinEnsureResize(card);
         }
-        // (2026.12.25-10) RAISE ON SHOW: a hidden -> flex flip sends the
-        // popup through the z-order stack once, so the panel that just
-        // opened is the active one even before its first click.
-        dbWinRaiseOnShow(modal, card);
       };
       wire();
       // class changes too: a popup's SHOW is a class flip on the modal,
@@ -1995,13 +1341,7 @@
             const card = [...bd.children].find(c => c instanceof HTMLElement
               && (String(c.className).includes('rounded-') || c.id))
               || bd.firstElementChild;
-            if (card) {
-              dbWindowizeCard(card, { modal: bd.id || '', persist: bd.id || card.id || '' });
-              // (2026.12.25-10) the dynamic popup is BORN visible - raise
-              // it through the same stack, and mark its visibility state
-              // so a later hide -> show cycle raises it again exactly once.
-              try { dbWinRaise(card); bd._dbWinWasHidden = false; } catch {}
-            }
+            if (card) dbWindowizeCard(card, { modal: bd.id || '', persist: bd.id || card.id || '' });
           });
           // Registry-named modals built at runtime: wire the card now AND
           // keep watching the modal for later rebuilds (self-healing).
@@ -2022,7 +1362,6 @@
                 dbWinEnsureControls(card, dbWinFindHeader(card), {});
               } else {
                 dbWinReserveCornerSoon(card);
-                dbWinEnsureResize(card);   // (2026.12.25-10) handles self-heal
               }
             };
             wire();
@@ -2126,25 +1465,6 @@
   window.dbWindowizeCard = dbWindowizeCard;   // for future modules
   window.dbWinResetAll = dbWinResetAll;       // console escape hatch
   window.dbTabs = dbTabs;                     // inspect the tab store
-  // (2026.12.25-10) The workbench round's surface for the verification
-  // harness and the console: the resize probe reads a card's live and
-  // persisted geometry; the raise and the resize wiring are drivable
-  // by hand the same way dbWindowizeCard is.
-  window.dbWinResizeInfo = card => {
-    const info = { wired: false, w: 0, h: 0, minW: 0, minH: 0, persisted: null };
-    if (!card) return info;
-    info.wired = card.dataset.winRz === '1';
-    const r = card.getBoundingClientRect();
-    info.w = Math.round(r.width);
-    info.h = Math.round(r.height);
-    info.minW = parseInt(card.dataset.winRzMinW, 10) || 0;
-    info.minH = parseInt(card.dataset.winRzMinH, 10) || 0;
-    const persist = card.dataset.winPersist;
-    info.persisted = persist ? (dbWinLoad(persist) || null) : null;
-    return info;
-  };
-  window.dbWinRaise = dbWinRaise;
-  window.dbWinMakeResizable = dbWinMakeResizable;
 
   /* The settings modal gets a permanent "RESET WINDOWS" button: the
    * operator-facing way back from any bad remembered state - the answer
@@ -2160,7 +1480,7 @@
       <span class="text-zinc-400">PANELS &amp; POPUPS</span>
       <span class="flex items-center gap-1.5">
         <button id="restore-tabs-btn" class="px-2.5 py-1 rounded-full bg-white/[0.06] hover:bg-white/[0.14] border border-white/10 font-mono text-[9.5px] text-zinc-300 hover:text-white tactile-btn" title="After a reload, the tabs that were open come back as chips in the tab bar - one click restores each">RESTORE TABS: ON</button>
-        <button id="reset-windows-btn" class="px-2.5 py-1 rounded-full bg-white/[0.06] hover:bg-white/[0.14] border border-white/10 font-mono text-[9.5px] text-zinc-300 hover:text-white tactile-btn" title="Clears every remembered window position, SIZE and backdrop-BLUR state - every panel back to its designed place, size and dimming">RESET ALL WINDOWS</button>
+        <button id="reset-windows-btn" class="px-2.5 py-1 rounded-full bg-white/[0.06] hover:bg-white/[0.14] border border-white/10 font-mono text-[9.5px] text-zinc-300 hover:text-white tactile-btn">RESET ALL WINDOWS</button>
       </span>`;
     well.appendChild(row);
     row.querySelector('#reset-windows-btn').addEventListener('click', () => {

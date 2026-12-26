@@ -368,9 +368,7 @@ check("the sequence segments + the selectable lint rows are styled",
       ".rack-combo-seg" in css and "user-select: text" in css, "")
 check("the dock FX group is one pill in the HTML",
       'id="vfx-fx-btn"' in idx
-      # (2026.12.25-10) the FX pill's fold moved 1200 -> 1366 (the dock
-      # floor+fold contract): lesser readouts yield BEFORE the timeline.
-      and idx.index('min-[1366px]:flex items-center gap-1 px-1.5 py-1 rounded-full')
+      and idx.index('min-[1200px]:flex items-center gap-1 px-1.5 py-1 rounded-full')
       < idx.index('id="vfx-fx-btn"'), "")
 
 section("I. the BUILD stamp - one answer everywhere")

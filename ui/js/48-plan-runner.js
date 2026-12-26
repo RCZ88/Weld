@@ -72,11 +72,6 @@ body.plan-running #automate-resume{opacity:.35;pointer-events:none}
 #sess-choice-veil{position:fixed;inset:0;z-index:400;background:rgba(0,0,0,.72);backdrop-filter:blur(5px);display:flex;align-items:center;justify-content:center;padding:24px}
 #sess-choice-card{width:100%;max-width:500px;border-radius:26px;background:rgba(14,15,19,.98);border:1px solid rgba(255,255,255,.12);box-shadow:0 24px 64px rgba(0,0,0,.55)}
 #sess-choice-veil .sc-pick{transition:background .15s ease,border-color .15s ease}
-/* (2026.12.25-10) THE OPEN-FLOW CHOICE - same glass, one step above the
-   session choice so the two can never share a screen undetected */
-#plan-open-veil{position:fixed;inset:0;z-index:410;background:rgba(0,0,0,.72);backdrop-filter:blur(5px);display:flex;align-items:center;justify-content:center;padding:24px}
-#plan-open-card{width:100%;max-width:520px;border-radius:26px;background:rgba(14,15,19,.98);border:1px solid rgba(255,255,255,.12);box-shadow:0 24px 64px rgba(0,0,0,.55)}
-#plan-open-veil .poc-pick{transition:background .15s ease,border-color .15s ease}
 /* FIX 8 - the error toast's VIEW chip (the drawer opens on click) */
 .ec-toast-click{cursor:pointer}
 .ec-toast-click:hover{border-color:rgba(248,113,113,.65)}
@@ -111,304 +106,6 @@ body.plan-running #automate-resume{opacity:.35;pointer-events:none}
         if (veil) veil.remove();
       }
     } catch { /* the veil is a nicety - never break a run for it */ }
-  }
-
-  /* ================================================================== *
-   * (2026.12.25-10) THE OPEN-FLOW GUARDS.
-   *
-   * The operator's words, verbatim: "there's the problem with like A NEW
-   * AUTOMATION DISTURBING THE EXISTING AUTOMATION THAT IS RUNNING. when
-   * the new automation with the AI planning is created, it SHOULD BE A
-   * SEPARATE AUTOMATION. if it detects the same name or id, it should
-   * warn the user that it's going to continue on the same thing."
-   *
-   * The runner is one window walking one planState - opening plan B on
-   * top of a live plan A used to clobber planState mid-flight and
-   * silence A forever. Three gates now stand between a pasted plan and
-   * that clobber, in priority order:
-   *
-   *   1. MID-RUN: nothing replaces a plan while it executes. The new
-   *      plan either waits in THE QUEUE (a chip in the plan rail, opened
-   *      from there the moment the run stops) or the running one is
-   *      brought to front. There is no "replace anyway" - the in-flight
-   *      walk holds references into planState; stepping on it is the
-   *      exact disturbance being fixed, consent or not.
-   *   2. SAME NAME OR ID: a plan whose taskGroupId (or taskTitle)
-   *      matches an existing session SAYS SO before it opens - the
-   *      operator picks CONTINUE the same automation (round N+1 of
-   *      that session) or START A SEPARATE AUTOMATION (the plan text is
-   *      rewritten with a freshly minted taskGroupId, so it lands as
-   *      its own session, round 1). Never a silent join again.
-   *   3. A DIFFERENT, UNFINISHED PLAN IS OPEN: focus it, queue the new
-   *      one, or swap - and a swap KEEPS the current plan in RECENT
-   *      PLANS at its live cursor, so nothing is lost, only parked.
-   *
-   * The composer's own continuation (RUN NEXT ROUND with opts.sessionId)
-   * and a plain reopen of the same text pass every gate untouched.
-   * ================================================================== */
-  const planQueue = [];
-  let planOpeningFromQueue = false;
-
-  /** The choice veil itself: one card, up to three picks, Esc and
-   *  outside-click answer null. Reuses the round-6 choice glass so the
-   *  two dialogs are one design language. */
-  function planOpenChoice(cfg) {
-    return new Promise(resolve => {
-      let done = false;
-      const finish = v => {
-        if (done) return;
-        done = true;
-        document.removeEventListener('keydown', onKey, true);
-        const veil = document.getElementById('plan-open-veil');
-        if (veil) veil.remove();
-        resolve(v);
-      };
-      const onKey = e => {
-        if (e.key === 'Escape') { try { e.stopPropagation(); } catch {} finish(null); }
-      };
-      document.addEventListener('keydown', onKey, true);
-      try { round6EnsureCss(); } catch {}
-      const toneMap = {
-        emerald: 'bg-emerald-400/[0.13] hover:bg-emerald-400/25 border border-emerald-400/40 text-emerald-200',
-        amber:   'bg-amber-400/[0.13] hover:bg-amber-400/25 border border-amber-400/40 text-amber-200',
-        sky:     'bg-sky-400/[0.13] hover:bg-sky-400/25 border border-sky-400/40 text-sky-200',
-        red:     'bg-red-400/[0.10] hover:bg-red-400/20 border border-red-400/35 text-red-200',
-        zinc:    'bg-white/[0.06] hover:bg-white/[0.14] border border-white/[0.12] text-zinc-200',
-      };
-      const veil = document.createElement('div');
-      veil.id = 'plan-open-veil';
-      veil.addEventListener('click', ev => { if (ev.target === veil) finish(null); });
-      veil.innerHTML = `
-        <div id="plan-open-card" role="dialog" aria-modal="true">
-          <div class="px-5 pt-5 pb-1 flex items-start gap-3">
-            <span class="material-symbols-outlined text-[22px] text-amber-300 shrink-0">${escapeHtml(cfg.icon || 'alt_route')}</span>
-            <div class="min-w-0 flex-1">
-              <div class="font-mono text-[13px] font-bold text-white uppercase tracking-wide">${escapeHtml(cfg.title || '')}</div>
-              <div class="font-mono text-[9.5px] text-zinc-400 leading-snug mt-1">${escapeHtml(cfg.body || '')}</div>
-            </div>
-          </div>
-          <div class="px-5 pb-5 pt-2 flex flex-col gap-2">
-            ${(cfg.picks || []).map(p => `
-              <button type="button" class="poc-pick w-full text-left px-3.5 py-2.5 rounded-2xl flex items-center gap-2.5 tactile-btn ${toneMap[p.tone] || toneMap.zinc}" data-poc="${escapeHtml(p.value)}">
-                <span class="material-symbols-outlined text-[17px] shrink-0">${escapeHtml(p.icon || 'chevron_right')}</span>
-                <span class="min-w-0 flex-1">
-                  <span class="block font-mono text-[11px] font-bold">${escapeHtml(p.label || p.value)}${p.def ? ' <span class="ml-1 px-1.5 py-0.5 rounded-full bg-white/10 border border-white/20 font-mono text-[7.5px] text-zinc-300 align-middle">DEFAULT</span>' : ''}</span>
-                  <span class="block font-mono text-[9px] text-zinc-400 leading-snug">${escapeHtml(p.sub || '')}</span>
-                </span>
-              </button>`).join('')}
-          </div>
-        </div>`;
-      document.body.appendChild(veil);
-      veil.querySelectorAll('[data-poc]').forEach(b =>
-        b.addEventListener('click', () => finish(b.dataset.poc)));
-    });
-  }
-
-  /** A best-effort fresh session list for the same-id detector. Falls
-   *  back to the sessions module's own rows when the server is busy -
-   *  a stale list only changes the WORDING of a warning, never a gate. */
-  async function planSessionsSnapshot() {
-    try {
-      const r = await apiCall('/api/sessions', {
-        method: 'POST', body: JSON.stringify({ action: 'list' }),
-      });
-      if (r && Array.isArray(r.sessions)) return r.sessions;
-    } catch { /* offline: the fallback below is still honest */ }
-    try {
-      if (typeof sessionsList !== 'undefined' && Array.isArray(sessionsList))
-        return sessionsList;
-    } catch {}
-    return [];
-  }
-
-  /** Mint a session-grade taskGroupId locally when the sessions module
-   *  is somehow not loaded - same shape as its own minter. */
-  function planMintGroupId(title) {
-    if (typeof sessMintGroupId === 'function') return sessMintGroupId(title);
-    const d = new Date(); const p = n => String(n).padStart(2, '0');
-    const slug = String(title || 'task').toLowerCase()
-      .replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 32) || 'task';
-    return `plan-${slug}-${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-`
-      + `${p(d.getHours())}${p(d.getMinutes())}`;
-  }
-
-  /** Rewrite the plan's taskGroupId so it lands as a SEPARATE
-   *  automation. Surgical: only the id's own quoted value changes, so
-   *  the rest of the pasted plan is untouched. Answers {ok, id, text}
-   *  or {ok:false} when the text carries no rewritable id. */
-  function planSeparateGroupId(text, oldId, title) {
-    if (!oldId) return { ok: false };
-    const esc = oldId.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    const re = new RegExp('("taskGroupId"\\s*:\\s*")' + esc + '(")');
-    if (!re.test(text)) return { ok: false };
-    const nid = planMintGroupId(title);
-    return { ok: true, id: nid, text: text.replace(re, '$1' + nid + '$2') };
-  }
-
-  /** THE QUEUE. Parked plans paint as one chip in the plan rail - it
-   *  opens the next one when no run is in flight, and says so when one
-   *  is. Deduped by text, capped at six: a queue is a courtesy, not a
-   *  warehouse. */
-  function planQueuePush(text, opts) {
-    if (planQueue.some(q => q.text === text)) return;
-    planQueue.push({ text, opts: opts || {} });
-    if (planQueue.length > 6) planQueue.shift();
-    planQueuePaint();
-  }
-
-  function planQueuePaint() {
-    const chip = document.getElementById('plan-queue-chip');
-    if (!chip) return;
-    const n = planQueue.length;
-    chip.classList.toggle('hidden', !n);
-    if (!n) return;
-    const cnt = chip.querySelector('#plan-queue-count');
-    if (cnt) cnt.textContent = String(n);
-    chip.title = `${n} plan(s) waiting - click to open the next one once nothing is running`;
-  }
-
-  async function planQueueOpenNext() {
-    if (!planQueue.length) return;
-    if (planRunning) { planRunRefuseToast(); return; }
-    const next = planQueue.shift();
-    planQueuePaint();
-    // the queue's own pick skips the unfinished-plan gate once - the
-    // operator already chose this moment.
-    planOpeningFromQueue = true;
-    try { await openPlanRunner(next.text, next.opts); }
-    finally { planOpeningFromQueue = false; }
-  }
-
-  /** The gate itself. Returns {ok:false} (handled: queued / focused /
-   *  dismissed) or {ok:true, text} with a possibly rewritten text. */
-  async function planOpenGate(raw, opts) {
-    const sameReopen = !!(planState && planState.text === raw);
-
-    /* --- GATE 1: a run is in flight -------------------------------- */
-    if (planRunning && !sameReopen) {
-      const rt = (planState && planState.taskTitle)
-        || (planArr(planState && planState.pages)[0] || {}).title || 'the running plan';
-      const pick = await planOpenChoice({
-        icon: 'progress_activity',
-        title: 'AN AUTOMATION IS RUNNING',
-        body: `"${rt}" is mid-step. Nothing may step on a running plan - this is exactly the disturbance the guards exist to stop.`,
-        picks: [
-          { value: 'queue', label: 'THIS ONE WAITS IN THE QUEUE',
-            sub: 'it opens from the plan rail the moment the run stops',
-            icon: 'queue', tone: 'amber', def: true },
-          { value: 'front', label: 'BRING THE RUNNING ONE IN FRONT',
-            sub: 'its window is already open - nothing else changes',
-            icon: 'visibility', tone: 'emerald' },
-          { value: 'cancel', label: 'NEVER MIND', sub: 'nothing opens, nothing is parked',
-            icon: 'close', tone: 'zinc' },
-        ],
-      });
-      if (pick === 'queue') {
-        planQueuePush(raw, opts);
-        const qt = ((typeof sessParsePlanMeta === 'function' ? sessParsePlanMeta(raw) : {}) || {}).title
-          || 'the new plan';
-        toast('QUEUED - THE RUN IS UNTOUCHED',
-          `"${qt}" waits in the plan rail (bottom of The plan) and opens the moment "${rt}" stops.`, 'ok');
-      } else if (pick === 'front') {
-        const r = planRunnerDom();
-        r.classList.remove('hidden'); r.classList.add('flex');
-      }
-      return { ok: false };
-    }
-
-    /* --- GATE 2: same name or id as an existing session ------------- */
-    let meta = { id: '', title: '' };
-    try { if (typeof sessParsePlanMeta === 'function') meta = sessParsePlanMeta(raw) || meta; } catch {}
-    const ownContinuation = !!(opts.sessionId && meta.id && opts.sessionId === meta.id);
-    if (!ownContinuation && !sameReopen && (meta.id || meta.title)
-        && typeof sessParsePlanMeta === 'function') {
-      const list = await planSessionsSnapshot();
-      const idHit = meta.id ? list.find(s => s && s.id === meta.id) : null;
-      const titleHit = !idHit && meta.title
-        ? list.find(s => s && String(s.title || '').toLowerCase() === meta.title.toLowerCase()) : null;
-      const hit = idHit || titleHit;
-      if (hit) {
-        const rounds = Array.isArray(hit.rounds) ? hit.rounds.length : 0;
-        const byId = !!idHit;
-        const pick = await planOpenChoice({
-          icon: 'alt_route',
-          title: 'SAME AUTOMATION DETECTED',
-          body: `This plan carries the ${byId ? 'same taskGroupId' : 'same task name'} as "${hit.title || 'an existing session'}" - continuing it appends its round ${rounds + 1} to THAT automation.`,
-          picks: [
-            { value: 'continue', label: `CONTINUE "${(hit.title || 'the session').slice(0, 40)}"`,
-              sub: `round ${rounds + 1} joins the same session - its history, reports and contracts ride along`,
-              icon: 'all_inclusive', tone: 'emerald', def: byId },
-            { value: 'separate', label: 'START A SEPARATE AUTOMATION',
-              sub: 'the plan is rewritten with a fresh taskGroupId - a new session, round 1',
-              icon: 'call_split', tone: 'sky', def: !byId },
-            { value: 'cancel', label: 'NEVER MIND', sub: 'nothing opens',
-              icon: 'close', tone: 'zinc' },
-          ],
-        });
-        if (!pick) return { ok: false };
-        if (pick === 'separate') {
-          const sep = planSeparateGroupId(raw, meta.id,
-            meta.title || (planArr(planState && planState.pages)[0] || {}).title || 'plan');
-          if (sep.ok) {
-            raw = sep.text;
-            toast('SEPARATE AUTOMATION',
-              `taskGroupId rewritten to ${sep.id} - this plan opens as its OWN session, round 1.`, 'ok');
-          } else {
-            toast('COULD NOT SPLIT IT',
-              'the pasted text carries no rewritable taskGroupId - the plan continues the same session after all.', 'warn');
-          }
-        }
-      }
-    }
-
-    /* --- GATE 3: a different, unfinished plan is already open ------- */
-    const cur = planState;
-    const continuation = !!(opts.sessionId && cur && cur.sessionId === opts.sessionId);
-    if (cur && cur.text !== raw && !continuation && !sameReopen
-        && !planOpeningFromQueue) {
-      const finished = cur.cursor >= planArr(cur.pages).length - 1;
-      if (!finished) {
-        const ct = cur.taskTitle
-          || (planArr(cur.pages)[0] || {}).title || 'the open plan';
-        const pick = await planOpenChoice({
-          icon: 'layers',
-          title: 'ANOTHER PLAN IS ALREADY OPEN',
-          body: `"${ct}" is unfinished (page ${(cur.cursor || 0) + 1} of ${planArr(cur.pages).length}). Opening this one on top of it would disturb it - pick what happens:`,
-          picks: [
-            { value: 'front', label: 'BRING THE OPEN ONE IN FRONT',
-              sub: 'you forgot it was there - it shows, nothing changes',
-              icon: 'visibility', tone: 'emerald', def: true },
-            { value: 'queue', label: 'THIS ONE WAITS IN THE QUEUE',
-              sub: 'it opens from the plan rail when the current one stops',
-              icon: 'queue', tone: 'amber' },
-            { value: 'swap', label: 'SWAP - OPEN THE NEW ONE',
-              sub: `"${ct}" stays in RECENT PLANS at its live page - one click resumes it`,
-              icon: 'swap_horiz', tone: 'sky' },
-            { value: 'cancel', label: 'NEVER MIND', sub: 'nothing opens',
-              icon: 'close', tone: 'zinc' },
-          ],
-        });
-        if (!pick) return { ok: false };
-        if (pick === 'front') {
-          const r = planRunnerDom();
-          r.classList.remove('hidden'); r.classList.add('flex');
-          return { ok: false };
-        }
-        if (pick === 'queue') {
-          planQueuePush(raw, opts);
-          toast('QUEUED BESIDE THE OPEN PLAN',
-            'The plan rail carries it now - it opens when the current one is not mid-run.', 'ok');
-          return { ok: false };
-        }
-        if (pick !== 'swap') return { ok: false };
-        // SWAP: the current plan keeps its live cursor in RECENT PLANS
-        // before the new text takes the runner - reopen, not restart.
-        try { planHistoryPush(cur.text, cur.pages, cur.results, cur.cursor); } catch {}
-        toast('PLANS SWAPPED',
-          `"${ct}" is in RECENT PLANS at page ${(cur.cursor || 0) + 1} - reopen it there any time.`, 'ok');
-      }
-    }
-    return { ok: true, text: raw };
   }
 
   /* ------------------------------------------------------------------ *
@@ -603,10 +300,6 @@ body.plan-running #automate-resume{opacity:.35;pointer-events:none}
           <div class="font-mono text-[9px] px-4 pb-2 hidden text-sky-300 bg-sky-950/40 rounded mx-3 mb-1 py-1 px-2 border border-sky-900" id="plan-scope-chip"></div>
           <div class="flex-1 overflow-y-auto px-2 pb-2 flex flex-col gap-1" id="plan-rail"></div>
           <div class="p-2 border-t border-white/[0.08] flex flex-col gap-1">
-            <button id="plan-queue-chip" class="hidden w-full px-3 py-1.5 rounded-xl bg-amber-400/10 hover:bg-amber-400/20 border border-amber-400/30 font-mono text-[9.5px] font-bold text-amber-200 tactile-btn flex items-center justify-center gap-1.5" title="Plans that wait because a run was in flight - click to open the next one">
-              <span class="material-symbols-outlined text-[12px]">queue</span>
-              <span id="plan-queue-count">0</span> PLAN(S) WAITING - OPEN THE NEXT
-            </button>
             <button id="plan-copy-status" class="w-full px-3 py-1.5 rounded-xl bg-emerald-400/15 hover:bg-emerald-400/25 border border-emerald-400/30 font-mono text-[10px] font-bold text-emerald-200 tactile-btn" title="Hands your AI the FULL round report: every step's result, everything the read steps retrieved, the stages, your answers, and where the plan stopped.">COPY STATUS FOR THE AI</button>
             <button id="plan-copy-link" class="w-full px-3 py-1.5 rounded-xl bg-white/[0.06] hover:bg-white/[0.14] border border-white/[0.1] font-mono text-[10px] font-semibold text-zinc-300 tactile-btn">COPY AS A LINK</button>
             <button id="plan-close" class="w-full px-3 py-1.5 rounded-xl bg-white/[0.06] hover:bg-white/[0.14] border border-white/[0.1] font-mono text-[10px] font-semibold text-zinc-300 tactile-btn">CLOSE</button>
@@ -630,10 +323,6 @@ body.plan-running #automate-resume{opacity:.35;pointer-events:none}
     root.querySelector('#plan-close').addEventListener('click', closePlanRunner);
     root.querySelector('#plan-copy-status').addEventListener('click', copyPlanStatus);
     root.querySelector('#plan-copy-link').addEventListener('click', copyPlanAsLink);
-    // (2026.12.25-10) the queue chip: parked plans live in the rail until
-    // no run is in flight - one click opens the next one.
-    const pq = root.querySelector('#plan-queue-chip');
-    if (pq) pq.addEventListener('click', () => { planQueueOpenNext(); });
     return root;
   }
 
@@ -646,14 +335,8 @@ body.plan-running #automate-resume{opacity:.35;pointer-events:none}
    * Opening: validate the whole plan once, then walk it.
    * ------------------------------------------------------------------ */
   async function openPlanRunner(text, opts = {}) {
-    let raw = String(text || '').trim();
+    const raw = String(text || '').trim();
     if (!raw) return;
-    // (2026.12.25-10) THE OPEN-FLOW GATES run BEFORE anything is touched:
-    // mid-run plans are never clobbered, same-name/same-id plans warn,
-    // unfinished plans are never silently replaced.
-    const gate = await planOpenGate(raw, opts);
-    if (!gate.ok) return;
-    raw = gate.text;
     const root = planRunnerDom();
     // The window system reads this: a minimized plan tab carries its text
     // in the tab record, so restoring it after a reload re-runs the whole
@@ -1158,9 +841,6 @@ body.plan-running #automate-resume{opacity:.35;pointer-events:none}
     if (isRelay) renderRelayPage(p, body, footer);
     else if (p.kind === 'ask') renderAskPage(p, body, footer);
     else renderAutoPage(p, body, footer);
-    // (2026.12.25-10) every render repaints the queue chip - a plan
-    // parked mid-run reappears on every page this cheap way.
-    planQueuePaint();
   }
 
   /* (2026.12.21-1) THE PARSE-PAGE RESTYLE - "the fonts and the
@@ -1223,12 +903,9 @@ body.plan-running #automate-resume{opacity:.35;pointer-events:none}
     try {
       // (2026.12.16-1) page reports carry read-op data in full, so they
       // can outgrow one paste; the split door handles both sizes.
-      // (2026.12.23-9) COMPACTIBLE: over the compact cap the page report
-      // ships as a digest - the operator's "not 1000 lines" rule.
       const res = await copyBigTextForAi('page-report', planPageReport(p), {
         what: 'the page report',
         note: 'Paste the parts to your AI in order - part 1 is on the clipboard.',
-        compactible: true,
       });
       if (!res.split) {
         toast('PAGE REPORT COPIED', 'Paste it to your AI; it sees exactly what ran and what failed.', 'ok');
@@ -1266,16 +943,9 @@ body.plan-running #automate-resume{opacity:.35;pointer-events:none}
       </div>`);
     body.querySelector('#plan-copy-err').addEventListener('click', async () => {
       try {
-        // (2026.12.23-9) the error copy rides the big-copy door too - a
-        // failed page's report plus the error can outgrow a paste, and
-        // compactible keeps the whole thing digest-sized.
-        const res = await copyBigTextForAi('page-error',
-          planPageReport(p) + '\n\nERROR: ' + planState._lastError.message, {
-            what: 'the page report with the error',
-            note: 'Paste it to your AI so it can fix the plan.',
-            compactible: true,
-          });
-        if (!res.split) toast('ERROR COPIED', 'Paste it to your AI so it can fix the plan.', 'ok');
+        await copyTextRobust(planPageReport(p)
+          + '\n\nERROR: ' + planState._lastError.message);
+        toast('ERROR COPIED', 'Paste it to your AI so it can fix the plan.', 'ok');
       } catch (err) { toast('COPY FAILED', err.message, 'err'); }
     });
     body.querySelector('#plan-retry-err').addEventListener('click', () => runPlanPage(p));
@@ -1489,17 +1159,9 @@ body.plan-running #automate-resume{opacity:.35;pointer-events:none}
         const i = Number(b.dataset.planDi);
         const r = planState.results[p.from - 1 + i];
         try {
-          // (2026.12.23-9) read data rides the big-copy door, compactible
-          // - a 500-row query page ships as a digest with the re-fetch
-          // instruction instead of a 1000-line paste.
-          const res = await copyBigTextForAi('step-data',
-            JSON.stringify({ op: r.op, detail: r.detail, data: r.data,
-              ...(r.changes ? { changed: r.changes.map(c => c.name) } : {}) }, null, 2), {
-              what: `the ${r.op} read data`,
-              note: 'Paste it to your AI - over the cap it ships as a digest.',
-              compactible: true,
-            });
-          if (!res.split) toast('DATA COPIED', 'The full answer of that step, for your AI.', 'ok');
+          await copyTextRobust(JSON.stringify({ op: r.op, detail: r.detail, data: r.data,
+            ...(r.changes ? { changed: r.changes.map(c => c.name) } : {}) }, null, 2));
+          toast('DATA COPIED', 'The full answer of that step, for your AI.', 'ok');
         } catch (err) { toast('COPY FAILED', err.message, 'err'); }
       }));
     planWireChangeCards(body);
@@ -1856,13 +1518,6 @@ body.plan-running #automate-resume{opacity:.35;pointer-events:none}
         }
         if (pages[i + 1] && pages[i + 1].kind === 'ask') break;
         i += 1;
-      }
-      // (2026.12.25-10) the walk stopped (an ask page or the plan's
-      // end) - if plans are parked in the queue, THIS is the moment
-      // they become openable, and the operator hears it once.
-      if (planQueue.length) {
-        toast('ANOTHER AUTOMATION IS WAITING',
-          `${planQueue.length} plan(s) sit in the plan rail (bottom of The plan) - open the next one whenever you are ready.`, 'warn');
       }
     } finally {
       planRunning = false; planRunVeilSync();

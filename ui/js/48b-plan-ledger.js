@@ -630,14 +630,8 @@
     const btn = document.getElementById('plan-ledger-copy');
     if (btn) btn.addEventListener('click', async () => {
       try {
-        // (2026.12.23-9) the big-copy door, compactible - read data over
-        // the cap ships as a digest with the re-fetch instruction.
-        const res = await copyBigTextForAi('ledger-data', json, {
-          what: 'the step data',
-          note: 'Paste it to your AI - over the cap it ships as a digest.',
-          compactible: true,
-        });
-        if (!res.split) toast('DATA COPIED', 'The full answer of that step, for your AI.', 'ok');
+        await copyTextRobust(json);
+        toast('DATA COPIED', 'The full answer of that step, for your AI.', 'ok');
       } catch (err) { toast('COPY FAILED', err.message, 'err'); }
     });
   }
@@ -687,15 +681,8 @@
         const r = planLedgerRowReg.get(String(b.dataset.plCopydata));
         if (!r) return;
         try {
-          // (2026.12.23-9) compactible: a big read page ships as a digest
-          // with the re-fetch instruction, not as a 1000-line paste.
-          const res = await copyBigTextForAi('ledger-data',
-            JSON.stringify({ op: r.op, detail: r.detail, data: r.data }, null, 2), {
-              what: `the ${r.op} read data`,
-              note: 'Paste it to your AI - over the cap it ships as a digest.',
-              compactible: true,
-            });
-          if (!res.split) toast('DATA COPIED', 'The full answer of that step, for your AI.', 'ok');
+          await copyTextRobust(JSON.stringify({ op: r.op, detail: r.detail, data: r.data }, null, 2));
+          toast('DATA COPIED', 'The full answer of that step, for your AI.', 'ok');
         } catch (err) { toast('COPY FAILED', err.message, 'err'); }
       });
     });

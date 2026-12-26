@@ -1,4 +1,4 @@
-<!-- GENERATED FILE - tools/export_prompt_files.py, build 2026.12.25-10. -->
+<!-- GENERATED FILE - tools/export_prompt_files.py, build 2026.12.23-8. -->
 <!-- The in-app PROMPT LIBRARY is the live truth. Edit the builders in studio/,
      never this file; then re-run the tool (its --check gate fails any stale copy). -->
 

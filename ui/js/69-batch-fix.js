@@ -26,11 +26,10 @@
 'use strict';
 
   const BW = {
-    mode: 'fix',          // 'fix' | 'restyle' | 'custom'
+    mode: 'fix',          // 'fix' | 'restyle'
     folder: '',
     folders: [],          // 2026.12.4-9: the MULTI-folder scope (fix rounds)
     selIds: [],           // non-empty: the round is aimed at these ids
-    unfiled: false,       // (2026.12.23-9) fix round scoped to UNFILED assets
     broken: [],           // scan rows: {id,name,kind,folder,tag,errors}
     waiting: [],          // names beyond the 24-doc round cap
     prompt: '',
@@ -124,7 +123,6 @@
             <span class="font-mono text-[11px] text-zinc-400 uppercase">The prompt</span>
             <span class="font-mono text-[10px] text-zinc-500" id="bw-prompt-meta"></span>
             <div class="flex-1"></div>
-            <button class="px-3 py-1.5 rounded-xl bg-white/[0.07] hover:bg-white/[0.15] border border-white/15 font-mono text-[10.5px] font-bold text-zinc-100 tactile-btn" id="bw-relay" title="POST /api/llm/run - the studio sends this prompt to the configured provider and drops the reply in the paste box below. Nothing is filed until you press the button">SEND TO THE AI</button>
             <button class="px-3 py-1.5 rounded-xl bg-white text-black font-mono text-[10.5px] font-bold tactile-btn" id="bw-copy">COPY</button>
           </div>
           <pre class="h-52 overflow-auto rounded-xl bg-black/50 border border-white/[0.09] p-2.5 font-mono text-[10px] text-zinc-300 whitespace-pre-wrap" id="bw-prompt"></pre>
@@ -157,20 +155,12 @@
     root.querySelector('#bw-cancel').addEventListener('click', bwClose);
     root.querySelector('#bw-rescan').addEventListener('click', () => bwRescan());
     root.querySelector('#bw-folder').addEventListener('change', () => {
-      // A selection round ignores the folder UI entirely (2026.12.23-9:
-      // the old handler reset the scope mid-selection, so the picker's
-      // inert presence could silently wreck the round).
-      if ((BW.selIds || []).length) return;
       // One-folder picker: setting it RESETS the scope to that folder.
       BW.folders = [];
       bwRescan();
     });
     // The chips: remove a folder from the scope; + ADD FOLDER grows it.
     root.querySelector('#bw-addfolder-btn').addEventListener('click', () => {
-      if ((BW.selIds || []).length) {
-        toast('A SELECTION ROUND', 'The scope is the ticked assets - clear the round and open a folder round to change it.', 'warn');
-        return;
-      }
       const sel = document.getElementById('bw-addfolder');
       const f = (sel.value || '').trim();
       if (!f) { toast('PICK A FOLDER', 'Choose the folder to add, then this.', 'warn'); return; }
@@ -205,37 +195,12 @@
       });
     }
     root.querySelector('#bw-copy').addEventListener('click', async () => {
-      // (2026.12.23-9) THE DEAD END IS DEAD. The old "rescan-first" toast
-      // was the one dead-end this modal had: it fired on a selection
-      // round where "rescan" is nonsense, it never explained what was
-      // wrong, and it landed in the error center as a fake SYSTEM fault.
-      // The copy button now says the TRUE state and fixes it itself.
-      if (BW.scanning) {
-        toast('STILL SCANNING', 'The round is being compiled - the button unlocks the moment the prompt lands.', 'warn');
-        return;
-      }
-      if (!BW.prompt) {
-        if (BW.scanDone && !(BW.broken || []).length) {
-          toast('NOTHING TO ASK', 'Every asset in this round compiles - there is no repair to prompt for.', 'ok');
-        } else {
-          toast('NO PROMPT YET', 'The scan has not produced a prompt - rescanning now.', 'warn');
-          bwRescan();
-        }
-        return;
-      }
+      if (!BW.prompt) { toast('NOTHING TO COPY', 'Rescan the folder first.', 'warn'); return; }
       try {
         copyResultToast(await copyTextRobust(BW.prompt), 'PROMPT COPIED',
-          (BW.selIds || []).length
-            ? 'One prompt for the ticked assets. Paste the answer back here.'
-            : 'One prompt for the whole round. Paste the answer back here.');
+          'One prompt for the whole folder. Paste the answer back here.');
       } catch { toast('COPY FAILED', 'Select the text and copy it by hand.', 'warn'); }
     });
-    // (2026.12.23-9) THE RELAY, IN THE WORKSHOP TOO: 124-fix-with-ai.js
-    // had SEND TO THE AI; the batch workshop only had COPY, so a
-    // provider-configured studio still forced the copy-paste detour.
-    // Same door, same honesty: the reply lands in the paste box for the
-    // operator to review - NOTHING is filed until they press the button.
-    root.querySelector('#bw-relay').addEventListener('click', () => bwRelay());
     root.querySelector('#bw-file').addEventListener('click', () => bwFile());
     return root;
   }
@@ -314,16 +279,10 @@
     }
   }
 
-  function bwOpen(mode, folder, folders, opts) {
-    const o = opts || {};
-    // (2026.12.23-9) THE OFFLINE CRASH, FIXED: opening the workshop with
-    // no server used to dereference a null scan answer and leave the
-    // modal stuck on "scanning..." forever. The server door says it now.
-    if (typeof requireServer === 'function' && !requireServer()) return;
+  function bwOpen(mode, folder, folders) {
     const root = bwDom();
     BW.mode = mode;
     BW.selIds = [];          // folder rounds; a selection round sets its own
-    BW.unfiled = !!o.unfiled;
     BW.folders = (folders && folders.length) ? folders.slice() : [];
     root.classList.remove('hidden');
     root.classList.add('flex');
@@ -333,14 +292,10 @@
     if (mode === 'fix') {
       title.textContent = multi
         ? `BATCH FIX — ${BW.folders.length} FOLDERS AT ONCE`
-        : BW.unfiled
-          ? 'BATCH FIX — THE UNFILED ASSETS'
-          : 'BATCH FIX — A WHOLE FOLDER';
+        : 'BATCH FIX — A WHOLE FOLDER';
       sub.textContent = multi
         ? 'every error in every scoped folder, one prompt, one reply, all fixed at once'
-        : BW.unfiled
-          ? 'every error among the assets with no folder - and ONLY those, never the whole library'
-          : 'every error in the folder, one prompt, one reply, all fixed at once';
+        : 'every error in the folder, one prompt, one reply, all fixed at once';
     } else {
       title.textContent = 'BATCH RESTYLE — A WHOLE FOLDER';
       sub.textContent = 'one style lock applied to every asset, filed as their next revisions';
@@ -357,13 +312,9 @@
     }
     const sel = document.getElementById('bw-folder');
     sel.innerHTML = folderOptionsHtml();
-    sel.disabled = false;   // a selection round disables it again (70)
-    const rb0 = document.getElementById('bw-rescan');
-    if (rb0) rb0.textContent = 'RESCAN';
-    if (folder && [...sel.options].some(o2 => o2.value === folder)) sel.value = folder;
-    else if (BW.unfiled) sel.value = '';
+    if (folder && [...sel.options].some(o => o.value === folder)) sel.value = folder;
     BW.folder = sel.value;
-    if (mode === 'fix' && !BW.folders.length && BW.folder && !BW.unfiled) BW.folders = [BW.folder];
+    if (mode === 'fix' && !BW.folders.length && BW.folder) BW.folders = [BW.folder];
     document.getElementById('bw-answer').value = '';
     bwRenderFiling();
     bwPaintChips();
@@ -382,11 +333,10 @@
       BW.folder = BW.folders[0] || '';
     } else {
       BW.folder = sel.value;
-      if (BW.mode === 'fix' && BW.folder && !BW.unfiled) BW.folders = [BW.folder];
+      if (BW.mode === 'fix' && BW.folder) BW.folders = [BW.folder];
     }
     bwPaintChips();
     BW.broken = []; BW.prompt = ''; BW.waiting = [];
-    BW.scanDone = false; BW.scanning = true;
     const scanHost = document.getElementById('bw-scan');
     const seq = ++BW.seq;
     scanHost.innerHTML = '<div class="font-mono text-[10px] text-zinc-500">scanning…</div>';
@@ -402,35 +352,17 @@
     const body = BW.mode === 'fix'
       ? (multi
           ? { folders: BW.folders, includeSource: BW.includeSource, doctrine: BW.doctrine }
-          : { folder: BW.folder, includeSource: BW.includeSource, doctrine: BW.doctrine,
-              ...(BW.unfiled ? { unfiled: true } : {}) })
+          : { folder: BW.folder, includeSource: BW.includeSource, doctrine: BW.doctrine })
       : { folder: BW.folder, includeSource: BW.includeSource, doctrine: BW.doctrine,
           styleLock: (document.getElementById('bw-lock').value || '').trim() };
     let r = null;
     try {
       r = await withBusy('SCANNING THE FOLDER…', () => apiCall(ep, { method: 'POST', body: JSON.stringify(body) }));
     } catch (err) {
-      BW.scanning = false;
-      scanHost.innerHTML = `<div class="font-mono text-[10px] text-red-300">scan failed: ${escapeHtml(err.message)}
-        <button class="ec-act ml-2" id="bw-scan-retry">RESCAN</button></div>`;
-      const rb = scanHost.querySelector('#bw-scan-retry');
-      if (rb) rb.addEventListener('click', () => bwRescan());
+      scanHost.innerHTML = `<div class="font-mono text-[10px] text-red-300">scan failed: ${escapeHtml(err.message)}</div>`;
       return;
     }
-    // (2026.12.23-9) THE OFFLINE NULL, CAUGHT: apiCall answers null (no
-    // server, bounded retry) instead of throwing - the old code read
-    // r.broken and died as an unhandled rejection with the modal stuck
-    // on "scanning...".
     if (seq !== BW.seq) return;
-    if (!r) {
-      BW.scanning = false;
-      scanHost.innerHTML = `<div class="font-mono text-[10px] text-red-300">the studio server is not answering - start studio_server.py, then RESCAN.
-        <button class="ec-act ml-2" id="bw-scan-retry">RESCAN</button></div>`;
-      const rb = scanHost.querySelector('#bw-scan-retry');
-      if (rb) rb.addEventListener('click', () => bwRescan());
-      return;
-    }
-    BW.scanning = false; BW.scanDone = true;
 
     if (BW.mode === 'restyle') {
       // The restyle endpoint resolves the folder's own lock when the box
@@ -464,11 +396,8 @@
             <span class="material-symbols-outlined text-[14px] text-emerald-300">verified</span>
             <span class="font-mono text-[10.5px] text-emerald-200">Nothing is broken in ${scopeLabel} — every head revision compiles.</span>
           </div>`;
-        // (2026.12.23-9) NO BLANK PANE ANY MORE: the old early-return left
-        // the prompt pane empty here - exactly what "the prompt doesn't
-        // load" looked like. The flow falls through to bwBuild, which
-        // paints the honest "(nothing to ask)" line instead of silence.
-      } else {
+        return;
+      }
       scanHost.innerHTML = `
         <div class="flex items-center gap-2 flex-wrap">
           <span class="material-symbols-outlined text-[14px] text-amber-300">error</span>
@@ -484,98 +413,34 @@
             <span class="font-mono text-[9px] text-zinc-500 shrink-0">${b.kind} · ${b.tag}</span>
             <span class="font-mono text-[9px] ${b.errors > 2 ? 'text-red-300' : 'text-amber-300'} shrink-0">${b.errors} err</span>
           </div>`).join('')}</div>`;
-      }
     }
     bwBuild(r);
   }
 
   async function bwBuild(prefetched) {
-    // (2026.12.23-9) ONE BUILDER, EVERY ROUND SHAPE. The old builder knew
-    // folder rounds only: it bailed on the whole-library fix round (no
-    // folder, no folders) and - worse - a SELECTION round rebuilt the
-    // prompt from the most-common folder, silently widening the ticked
-    // set to whoever else lived there. The round's own scope is the only
-    // scope any rebuild uses now.
-    const isSel = (BW.selIds || []).length;
-    if (!isSel && !BW.unfiled && !BW.folder && !(BW.folders || []).length
-        && BW.mode !== 'fix') return;
+    if (!BW.folder && !(BW.folders || []).length) return;
     let r = prefetched;
     if (!r) {
-      const ep = isSel
-        ? (BW.mode === 'custom' ? '/api/prompt/editbatch' : '/api/prompt/fixbatch')
-        : (BW.mode === 'fix' ? '/api/prompt/fixbatch' : '/api/prompt/restyle');
-      const multiB = !isSel && BW.mode === 'fix' && (BW.folders || []).length;
-      const body = isSel
-        ? { projectIds: BW.selIds, includeSource: BW.includeSource,
-            doctrine: BW.doctrine,
-            ...(BW.mode === 'custom' ? { instruction: BW.instruction || '' } : {}) }
-        : (BW.mode === 'fix'
-            ? (multiB
-                ? { folders: BW.folders, includeSource: BW.includeSource, doctrine: BW.doctrine }
-                : { folder: BW.folder, includeSource: BW.includeSource,
-                    doctrine: BW.doctrine,
-                    ...(BW.unfiled ? { unfiled: true } : {}) })
-            : { folder: BW.folder, includeSource: BW.includeSource,
-                doctrine: BW.doctrine,
-                styleLock: (document.getElementById('bw-lock').value || '').trim() });
+      const ep = BW.mode === 'fix' ? '/api/prompt/fixbatch' : '/api/prompt/restyle';
+      const multiB = BW.mode === 'fix' && (BW.folders || []).length;
+      const body = BW.mode === 'fix'
+        ? (multiB
+            ? { folders: BW.folders, includeSource: BW.includeSource, doctrine: BW.doctrine }
+            : { folder: BW.folder, includeSource: BW.includeSource, doctrine: BW.doctrine })
+        : { folder: BW.folder, includeSource: BW.includeSource, doctrine: BW.doctrine,
+            styleLock: (document.getElementById('bw-lock').value || '').trim() };
       try {
         r = await withBusy('BUILDING THE PROMPT…', () => apiCall(ep, { method: 'POST', body: JSON.stringify(body) }));
       } catch (err) {
         document.getElementById('bw-prompt').textContent = 'Could not build: ' + err.message;
         return;
       }
-      // (2026.12.23-9) the offline null, caught here too - a stuck pane
-      // that says nothing is worse than a pane that says the truth.
-      if (!r) {
-        document.getElementById('bw-prompt').textContent =
-          'the studio server is not answering - start studio_server.py, then RESCAN.';
-        return;
-      }
     }
     BW.prompt = r.prompt || '';
-    BW.scanDone = true;
-    document.getElementById('bw-prompt').textContent =
-      BW.prompt || '(nothing to ask - every asset in this round compiles)';
+    document.getElementById('bw-prompt').textContent = BW.prompt || '(nothing to ask)';
     document.getElementById('bw-prompt-meta').textContent = BW.prompt
       ? `${BW.prompt.length.toLocaleString()} chars` + (r.kinds ? ` · grammar ${r.kinds.length}x` : '')
       : '';
-  }
-
-  /* (2026.12.23-9) THE RELAY, IN THE WORKSHOP. The same /api/llm/run door
-   * 124-fix-with-ai.js uses: the compiled prompt goes to the configured
-   * provider, the reply lands in the paste box for review. NEVER
-   * auto-filed - the FILE button stays the operator's move. */
-  async function bwRelay() {
-    const btn = document.getElementById('bw-relay');
-    if (!BW.prompt) {
-      toast('NOTHING TO SEND', 'The scan has not produced a prompt yet - RESCAN first.', 'warn');
-      return;
-    }
-    const was = btn.textContent;
-    btn.disabled = true; btn.textContent = 'ASKING…';
-    try {
-      const base = (typeof API !== 'undefined' && API && API.BASE) ? API.BASE : '';
-      const res = await fetch(base + '/api/llm/run', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ prompt: BW.prompt }),
-      });
-      let data = {};
-      try { data = await res.json(); } catch { /* the error path says it */ }
-      if (data && data.ok === true && typeof data.rawAiResponse === 'string'
-          && data.rawAiResponse.trim()) {
-        document.getElementById('bw-answer').value = data.rawAiResponse;
-        toast('AI REPLIED', 'The reply is in the paste box - review it, then FILE when it looks right. Nothing is written yet.', 'ok');
-      } else {
-        toast('AI NOT ASKED', String((data && data.error) || ('HTTP ' + res.status))
-          + ' - configure a provider in Settings, or COPY and paste to your AI by hand.', 'err');
-      }
-    } catch (err) {
-      toast('RELAY FAILED', String(err.message || err)
-        + ' - the relay lives on the studio server; is it running?', 'err');
-    } finally {
-      btn.disabled = false; btn.textContent = was;
-    }
   }
 
   async function bwFile() {

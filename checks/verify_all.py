@@ -395,10 +395,7 @@ for _suite in ("verify_v54_selfcheck_clip_keys",
                "verify_v57_ship_it",
                "verify_v58_continuation_and_scale",
                "verify_v59_human_centric",
-               "verify_v60_fix_and_library",
-               "verify_v61_error_grammar",
-               # (2026.12.25-10) the workbench round joins the battery.
-               "verify_v62_workbench_round"):
+               "verify_v60_fix_and_library"):
     _r = subprocess.run(
         [sys.executable, str(Path(__file__).resolve().parent / f"{_suite}.py")],
         capture_output=True, text=True)

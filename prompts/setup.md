@@ -1,4 +1,4 @@
-<!-- GENERATED FILE - tools/export_prompt_files.py, build 2026.12.25-10. -->
+<!-- GENERATED FILE - tools/export_prompt_files.py, build 2026.12.23-8. -->
 <!-- The in-app PROMPT LIBRARY is the live truth. Edit the builders in studio/,
      never this file; then re-run the tool (its --check gate fails any stale copy). -->
 
@@ -6,7 +6,7 @@
 
 - **id**: `setup`  ·  **group**: SYSTEM & SETUP  ·  **kind**: system
 - **source**: `studio.mcp.build_setup_prompt`
-- **size**: 8,388 chars · **state**: static reference
+- **size**: 8,386 chars · **state**: static reference
 - THE ONE SETUP PROMPT - the whole connect story (MCP config, HTTP doors, the tool catalogue, the honesty rules), built from the live tool registry. One-way.
 
 ---
@@ -129,8 +129,8 @@ VERIFY THE CONNECTION (do this before anything else)
 Call the health tool (MCP), or:
     GET http://127.0.0.1:8765/api/health
 A GOOD ANSWER looks like:
-    {"ok": true, "engine": "DESIGNBRIDGE_CORE", "build": "2026.12.25-10", ...}
-ok must be true, and build must be exactly "2026.12.25-10" - if the build is
+    {"ok": true, "engine": "DESIGNBRIDGE_CORE", "build": "2026.12.23-8", ...}
+ok must be true, and build must be exactly "2026.12.23-8" - if the build is
 older, say so and stop: the studio was not restarted after the upgrade.
 If nothing answers, the studio server is not running - say so and stop.
 Then call list_assets (or GET http://127.0.0.1:8765/api/query?what=assets) to see the

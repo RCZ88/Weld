@@ -219,42 +219,8 @@
       unit: s.splitCopyUnit === 'words' ? 'words' : 'chars',
       max: Math.max(500, parseInt(s.splitCopyMax, 10) || 20000),
       zip: s.splitCopyZip === true,
-      // (2026.12.23-9) THE COMPACT LAYER - a digest cap for the
-      // report-shaped copies. Prompts are NEVER compacted; a caller opts
-      // in with opts.compactible. ON by default: the operator's word was
-      // "not all responses from the system copied should be like 1000
-      // lines".
-      compactOn: s.aiCompactOn !== false,
-      compactMax: Math.max(2000, parseInt(s.aiCompactMax, 10) || 12000),
     };
   }
-
-  /* (2026.12.23-9) THE DIGEST CUT - head + named elision + tail. Reports
-   * are front-loaded (the summary first) and tail-loaded (the contracts
-   * last); the middle is what a digest drops. The elision says what was
-   * elided and how to get it back, so the AI never mistakes a digest for
-   * the whole thing. */
-  function compactAiText(label, text, maxChars) {
-    const s = String(text ?? '');
-    const cap = Math.max(2000, maxChars | 0);
-    if (s.length <= cap) return { text: s, compacted: false, chars: s.length };
-    const headLen = Math.floor(cap * 0.85);
-    const tailLen = Math.max(200, cap - headLen);
-    const head = s.slice(0, headLen).replace(/\n+$/, '');
-    const tail = s.slice(s.length - tailLen).replace(/^\n+/, '');
-    const elided = s.length - head.length - tail.length;
-    const marker = [
-      '',
-      '\u2500'.repeat(46),
-      `[DIGEST] ${label}: ${elided.toLocaleString()} chars (${(elided / s.length * 100).toFixed(0)}%) elided here - the studio is set to keep report-shaped copies under ${cap.toLocaleString()} chars.`,
-      'The head and the tail are verbatim. Need the elided middle? Re-run the same read op (query/inspect/errors/report) - it pages, and its rows answer exactly. Do NOT ask the operator to paste more by hand.',
-      '\u2500'.repeat(46),
-      '',
-    ].join('\n');
-    return { text: head + marker + tail, compacted: true,
-             chars: s.length, kept: headLen + tailLen };
-  }
-  window.compactAiText = compactAiText;
 
   function _measureText(text, unit) {
     if (unit === 'words') return String(text).trim() ? String(text).trim().split(/\s+/).length : 0;
@@ -448,25 +414,12 @@
    *  land as ONE .zip instead of N loose .txt downloads. */
   async function copyBigTextForAi(label, text, opts) {
     const o = opts || {};
-    let s = String(text ?? '');
+    const s = String(text ?? '');
     const cfg = splitCopySettings();
-    // (2026.12.23-9) THE COMPACT LAYER, only for the copies that declared
-    // themselves compactible (report-shaped): the digest cut runs FIRST,
-    // the split then sees the digest. Prompts ride untouched, verbatim,
-    // exactly as before.
-    let compacted = false;
-    if (o.compactible && cfg.compactOn && s.length > cfg.compactMax) {
-      const res = compactAiText(String(label || 'the report'), s, cfg.compactMax);
-      s = res.text;
-      compacted = true;
-      const linesBefore = String(text ?? '').split('\n').length;
-      toast('COMPACTED FOR THE AI',
-        `${linesBefore.toLocaleString()} lines were about to ride this copy - it ships as a digest under the ${cfg.compactMax.toLocaleString()}-char cap instead (head + tail, the elision named). Re-run the read op for the middle.`, 'ok');
-    }
     const size = _measureText(s, cfg.unit);
     if (!cfg.on || size <= cfg.max) {
       const how = await copyTextRobust(s);
-      return { split: false, how, size, compacted };
+      return { split: false, how, size };
     }
     const parts = splitTextParts(s, cfg.unit, cfg.max);
     const slug = String(label || 'designbridge-copy')
@@ -516,9 +469,8 @@
         `${size.toLocaleString()} ${cfg.unit} is over the ${cfg.max.toLocaleString()} ${cfg.unit} maximum`
         + ` — one .zip (${prettyBytes(bytes.length)}) with the ${n} numbered part(s) and _WHAT_THIS_IS.txt inside,`
         + ' part 1 on the clipboard.'
-        + (compacted ? ' (the text was compacted to a digest first)' : '')
         + (o.note ? ' ' + o.note : ''), 'ok');
-      return { split: true, zip: true, how, size, parts: n, compacted };
+      return { split: true, zip: true, how, size, parts: n };
     }
     parts.forEach((p, k) => {
       _downloadTextFile(partName(k) + '_' + stamp + '.txt', headerFor(k) + p);
@@ -530,9 +482,8 @@
     toast('SPLIT INTO ' + n + ' FILE' + (n === 1 ? '' : 'S'),
       `${size.toLocaleString()} ${cfg.unit} is over the ${cfg.max.toLocaleString()} ${cfg.unit} maximum`
       + ` - ${n} .txt file(s) downloaded, part 1 on the clipboard.`
-      + (compacted ? ' (the text was compacted to a digest first)' : '')
       + (o.note ? ' ' + o.note : ''), 'ok');
-    return { split: true, how, size, parts: n, compacted };
+    return { split: true, how, size, parts: n };
   }
   window.copyBigTextForAi = copyBigTextForAi;
   window.splitTextParts = splitTextParts;
@@ -550,10 +501,6 @@
     el.className = `pointer-events-auto glass-pod-panel px-3.5 py-2.5 rounded-2xl border ${tones[tone] || tones.neutral} font-mono text-[11px] flex flex-col gap-0.5 max-w-xs animate-modal-in`;
     el.innerHTML = `<span class="font-bold tracking-wide">${escapeHtml(title)}</span>${detail ? `<span class="text-zinc-400 text-[10.5px] leading-snug">${escapeHtml(detail)}</span>` : ''}`;
     stack.appendChild(el);
-    // (2026.12.23-9) THE STACK CAP: "the error just showing as a
-    // notification and shouldn't pile up". More than four live toasts
-    // and the oldest fold away - a burst can never build a wall.
-    while (stack.children.length > 4) stack.firstElementChild.remove();
     setTimeout(() => {
       el.style.transition = 'all 0.22s ease';
       el.style.opacity = '0';

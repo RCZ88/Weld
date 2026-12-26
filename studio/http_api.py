@@ -57,7 +57,7 @@ SCRIPT_DIR = Path(__file__).resolve().parent.parent
 # shows it in the header (#build-stamp) and /api/health reports it, so
 # "which build is running?" always has a one-glance answer. Keep it in
 # sync with the stamp in ui/index.html when you bump it.
-BUILD_ID = "2026.12.25-10"
+BUILD_ID = "2026.12.23-8"
 
 
 def _derive_task_group_id(title: str = "") -> str:
@@ -1791,13 +1791,7 @@ def make_handler(storage: StudioStorage, html_path: Path):
                         include_source=str(body.get("includeSource", "true")).lower()
                         not in ("false", "0", "no"),
                         doctrine=str(body.get("doctrine", "true")).lower()
-                        not in ("false", "0", "no"),
-                        # (2026.12.23-9) unfiled=true scopes the round to the
-                        # UNFILED assets only. The old lie: the error center's
-                        # "(unfiled)" FIX FOLDER button passed folder="", which
-                        # the scan reads as THE WHOLE LIBRARY - a round
-                        # labeled "unfiled" silently repaired everything.
-                        unfiled=bool(body.get("unfiled")))
+                        not in ("false", "0", "no"))
                     r["folders"] = storage.list_folders()
                     return self._send_json(r)
                 # ---- THE BOTANICAL MODE (2026.12.6-6) ----------------------
@@ -2646,13 +2640,7 @@ def make_handler(storage: StudioStorage, html_path: Path):
                         # the copy-back TEXT for the AI: the package plus
                         # the continuation, phased-delivery and completion
                         # contracts. Built server-side like every prompt.
-                        # (2026.12.23-9) full=true restores the COMPLETE
-                        # verbatim round report; the default is the DIGEST
-                        # (every step + state + detail, read data as
-                        # counts) - the operator's efficiency rule.
-                        res = session_context_prompt(
-                            storage, sid, BUILD_ID,
-                            full=bool(body.get("full")))
+                        res = session_context_prompt(storage, sid, BUILD_ID)
                         return self._send_json(res,
                                                200 if res.get("ok") else 404)
                     if action == "auto_continue":

@@ -1,4 +1,4 @@
-<!-- GENERATED FILE - tools/export_prompt_files.py, build 2026.12.25-10. -->
+<!-- GENERATED FILE - tools/export_prompt_files.py, build 2026.12.23-8. -->
 <!-- The in-app PROMPT LIBRARY is the live truth. Edit the builders in studio/,
      never this file; then re-run the tool (its --check gate fails any stale copy). -->
 
@@ -6,7 +6,7 @@
 
 - **id**: `plan`  ·  **group**: AUTOMATION & TOOLS  ·  **kind**: round-trip
 - **source**: `studio.runbook.runbook_prompt`
-- **size**: 36,050 chars · **state**: live-baked
+- **size**: 34,810 chars · **state**: live-baked
 - Baked over your live library right now - the same build the RUNBOOK door copies; the reply is pasted back as a plan.
 - Baked over a throwaway sample workspace (the three seeded demo assets a fresh workspace ships) at generation time - in the app this prompt bakes YOUR live library instead.
 
@@ -456,28 +456,6 @@ THE RELAY LOOP - what happens to your plan
   operator pastes that report back to you and you write the next
   plan knowing exactly what happened. Plan for this: end read-heavy
   plans with the reads that tell you your next move.
-
-RETRIEVE EFFICIENTLY (2026.12.23-9)
-  The operator's word is law: "not all responses from the system
-  copied should be like 1000 lines" - a giant dump is a BUG, not
-  thoroughness. Read what you need; the studio pages the rest.
-  - Sweep with {"op":"query","what":"assets","view":"names"} -
-    the bare name page - then inspect only the assets you act on.
-  - inspect "view": "names" confirms who is there; "summary" is the
-    status facts; "meta" (the default) adds slots and clips; "full"
-    (or "source": true) is for when the document itself is the work.
-  - "max_chars" budgets a whole read: full rows ride until the
-    budget is spent and the report names how many were held back.
-  Big reads also waste YOUR round: the operator pastes every line
-  back to you, and the next plan drowns in its own report.
-
-THE OPERATOR'S REFERENCES (2026.12.23-9)
-  When the operator picked exactly what this round is about, the
-  context package carries a references section (each item at the
-  depth they chose: name / card / full). {"op":"references"} with
-  the same refs re-reads it mid-plan. Start from the references -
-  they are the task's brief, not a folder guess; widen with
-  query/inspect only when they do not show what you need.
 
 RULES
   - Reference assets by their exact name, case included.

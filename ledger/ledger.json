@@ -1,6 +1,6 @@
 {
  "ledger_version": 1,
- "updated": "2026.12.23-9",
+ "updated": "2026.12.23-8",
  "root": "/home/z/my-project",
  "note": "The round-by-round claim ledger. Sources of truth: strata/CHANGELOG.md sections (what each round claimed), download/ (which zips and evidence dirs exist), and the repo tree itself (what actually shipped). Evidence is indexed, never copied: ledger/evidence/evidence_index.json. Validated by ledger/checker.py.",
  "rounds": [
@@ -203,9 +203,7 @@
     "viewport": "a failing bank renders its parsed effects with compileErrors named; textures/shapes/flipbooks are procedural, distinct per kind"
    },
    "note": "The pipeline audit: extractor, parser, diagnostics, palette scope, report transport and the viewport contract - fixed against the operator's real batch, verified with a regression suite built on that same reply.",
-   "evidence": "download/round_2026_12_20_7_pipeline",
-   "zip_pruned": true,
-   "zip_note": "relocated to download/previous_rounds/ in the 2026.12.23-9 round - the operator's word: exactly ONE zip at the top level; the zip is in hand there"
+   "evidence": "download/round_2026_12_20_7_pipeline"
   },
   {
    "stamp": "2026.12.20-8",
@@ -229,9 +227,7 @@
     "bookkeeping": "the build triple restored, the commit log repaid, the pruned history recorded instead of failing on it"
    },
    "note": "The autoplay epidemic ends: an effect fires only on the showcase of the model it was appointed to, the detect line tells the truth about how many documents came in, the error center stops drinking extension noise - and the ledger says which old zips the sandbox recycled instead of pretending they are in hand.",
-   "evidence": "download/round_2026_12_20_8_consent/evidence",
-   "zip_pruned": true,
-   "zip_note": "relocated to download/previous_rounds/ in the 2026.12.23-9 round - the operator's word: exactly ONE zip at the top level; the zip is in hand there"
+   "evidence": "download/round_2026_12_20_8_consent/evidence"
   },
   {
    "stamp": "2026.12.20-9",
@@ -252,9 +248,7 @@
     "mapping": "fixed this round (ladder mirrors the server merge; previews ride t.url; inline editor; folder-scoped automap live-tested)"
    },
    "note": "The dead chip is gone unless it can act, a selected type now teaches its own language, and the texture mapping sees its ladder, paints it, edits inline, and carries the standing button that applies it to the children.",
-   "evidence": "download/round_2026_12_20_9_chip_vocab_texbind/evidence",
-   "zip_pruned": true,
-   "zip_note": "relocated to download/previous_rounds/ in the 2026.12.23-9 round - the operator's word: exactly ONE zip at the top level; the zip is in hand there"
+   "evidence": "download/round_2026_12_20_9_chip_vocab_texbind/evidence"
   },
   {
    "stamp": "2026.12.20-10",
@@ -279,9 +273,7 @@
     "rules": "stated this round (13 greps of the built vfx prompt pass; sfx + model + spec carry the same rules)"
    },
    "note": "The bank audit's six compiler bugs are fixed at the exact lines the operator quoted, the four grammar rules are stated where the authoring AIs actually read them, and every error now names the author's own line - one ease set, one mesh syntax, one colour rail, one line scheme, everywhere.",
-   "evidence": "download/round_2026_12_20_10_grammar_rules/evidence",
-   "zip_pruned": true,
-   "zip_note": "relocated to download/previous_rounds/ in the 2026.12.23-9 round - the operator's word: exactly ONE zip at the top level; the zip is in hand there"
+   "evidence": "download/round_2026_12_20_10_grammar_rules/evidence"
   },
   {
    "stamp": "2026.12.20-11",
@@ -302,9 +294,7 @@
     "qol": "the palette runs a command start-to-finish on the keyboard (verified in-browser), the shelf lists what changed since the last visit with one-click opens, and every shortcut the CONTROLS page promises is wired"
    },
    "note": "The four asks shipped as one round because they are one architecture: the AI eyes are a READ op (so the plan, the API and MCP get them free), the speed work is the same cache the eyes ride, and the QOL is the UI half of doors the server already owned. The backlog the review found - per-card health pips, the per-stop automation Enter key, the design-token pass, the world-mode key isolation, the frozen-tailwind gate - is ranked in docs/UX_QOL_REVIEW.md, named and not started.",
-   "evidence": "download/round_2026_12_20_11_ai_eyes/evidence",
-   "zip_pruned": true,
-   "zip_note": "relocated to download/previous_rounds/ in the 2026.12.23-9 round - the operator's word: exactly ONE zip at the top level; the zip is in hand there"
+   "evidence": "download/round_2026_12_20_11_ai_eyes/evidence"
   },
   {
    "stamp": "2026.12.21-1",
@@ -325,9 +315,7 @@
     "selfcheck": "tools/build_selfcheck_bundle.py byte-copies the closure; --check caught this round's own drift and re-synced; dbcheck speaks the 45-op registry and the AI EYES (verify_v50 D)",
     "battery": "verify_v50 93/0; full battery green on 2026.12.20-11's log; zip strata_designbridge_2026.12.21-1.zip delivered to download/ with the evidence folder"
    },
-   "note": "Four asks, one round, because they were one architecture: the flora load was a compile-order bug hiding behind an honest refusal; the fx substance was grammar + atlas work; the formats were one writer set; the self-check folder is now GENERATED so it can never drift again. Delivered and green.",
-   "zip_pruned": true,
-   "zip_note": "relocated to download/previous_rounds/ in the 2026.12.23-9 round - the operator's word: exactly ONE zip at the top level; the zip is in hand there"
+   "note": "Four asks, one round, because they were one architecture: the flora load was a compile-order bug hiding behind an honest refusal; the fx substance was grammar + atlas work; the formats were one writer set; the self-check folder is now GENERATED so it can never drift again. Delivered and green."
   },
   {
    "stamp": "2026.12.21-2",
@@ -346,9 +334,7 @@
     "battery": "verify_v51 47/0, verify_v50 93/0, ledger checker green, offline stylesheet green, node/py_compile green, bundle drift gate green"
    },
    "note": "The operator's evidence file (seperated_unjustified_models) became the fixture: a 34-effect bank failing on one budget row now plays its effects and names the row. Five silent paths were found by reproduction and closed: the geometry refusal, the bare stage box, the lying READY card, the empty-model PASS, and the unclassified error-center row.",
-   "evidence": "download/round_2026_12_21_2_load_honesty/evidence",
-   "zip_pruned": true,
-   "zip_note": "relocated to download/previous_rounds/ in the 2026.12.23-9 round - the operator's word: exactly ONE zip at the top level; the zip is in hand there"
+   "evidence": "download/round_2026_12_21_2_load_honesty/evidence"
   },
   {
    "stamp": "2026.12.21-3",
@@ -364,9 +350,7 @@
     "static": "node --check on 11 touched client files; py_compile on every touched module; BUILD stamped 2026.12.21-3 in http_api + index.html"
    },
    "note": "The two asks the operator added mid-round: the errors every surface shows are now the errors the operator can copy (the fix JSON rides every package), and the prompt selection is neutral with real, opt-in customization. The runner's stage-and-step record and the change report draw the server half this round's server already stamped.",
-   "evidence": "download/round_2026_12_21_3_copy_neutral_packer/evidence",
-   "zip_pruned": true,
-   "zip_note": "relocated to download/previous_rounds/ in the 2026.12.23-9 round - the operator's word: exactly ONE zip at the top level; the zip is in hand there"
+   "evidence": "download/round_2026_12_21_3_copy_neutral_packer/evidence"
   },
   {
    "stamp": "2026.12.21-4",
@@ -386,9 +370,7 @@
     "SYNC": "implemented"
    },
    "note": "client-only round: no compiler or server data shape changed, so the self-check bundle gate stayed IN SYNC untouched; the playback law is asserted behaviorally by driving the real transport module in a node harness",
-   "evidence": "download/round_2026_12_21_4_bank_playback/evidence",
-   "zip_pruned": true,
-   "zip_note": "relocated to download/previous_rounds/ in the 2026.12.23-9 round - the operator's word: exactly ONE zip at the top level; the zip is in hand there"
+   "evidence": "download/round_2026_12_21_4_bank_playback/evidence"
   },
   {
    "stamp": "2026.12.21-5",
@@ -408,9 +390,7 @@
     "FEATURE": "implemented"
    },
    "note": "the round that makes the automation loop trustworthy enough to ship a file at the end of it; verify_v57_ship_it.py (offline acceptance incl. the head-resolution repro + the ledger reconstruction) plus live-door evidence under download/round_2026_12_21_5_ship_it/evidence",
-   "evidence": "download/round_2026_12_21_5_ship_it/evidence",
-   "zip_pruned": true,
-   "zip_note": "relocated to download/previous_rounds/ in the 2026.12.23-9 round - the operator's word: exactly ONE zip at the top level; the zip is in hand there"
+   "evidence": "download/round_2026_12_21_5_ship_it/evidence"
   },
   {
    "stamp": "2026.12.23-6",
@@ -431,9 +411,7 @@
     "SESSION": "implemented"
    },
    "note": "28 gates in checks/verify_v58_continuation_and_scale.py, all green (offline acceptance + live HTTP doors incl. auto_continue and round_start semantics); the ledger crash, its writer, and its legacy data are all covered",
-   "evidence": "download/round_2026_12_23_6/evidence",
-   "zip_pruned": true,
-   "zip_note": "relocated to download/previous_rounds/ in the 2026.12.23-9 round - the operator's word: exactly ONE zip at the top level; the zip is in hand there"
+   "evidence": "download/round_2026_12_23_6/evidence"
   },
   {
    "stamp": "2026.12.23-7",
@@ -454,9 +432,7 @@
     "WHAT": "implemented"
    },
    "note": "verify_v59_human_centric.py (62 gates, all green: storage round-trips incl. the wiped-DB rebuild, the visible-chip wiring, the purpose strip, the complete prompt, the setup prompt + a live MCP handshake, the what-changed card, the delete-twice repro) + the battery's v54-v59 suites wired into verify_all",
-   "evidence": "download/round_2026_12_23_7/evidence",
-   "zip_pruned": true,
-   "zip_note": "relocated to download/previous_rounds/ in the 2026.12.23-9 round - the operator's word: exactly ONE zip at the top level; the zip is in hand there"
+   "evidence": "download/round_2026_12_23_7/evidence"
   },
   {
    "stamp": "2026.12.23-8",
@@ -477,32 +453,7 @@
     "PROMPT": "implemented"
    },
    "note": "verify_v60_fix_and_library.py (44 gates green: the lifted fix-prompt compiler, the byte-parsed store zip, the summary-variant report, the library list/view doors over live HTTP with a real baked asset, the prompts/ drift gate, the read-only law, the MCP card); the full battery (v24..v60 + the live suites) runs 57/57 green",
-   "evidence": "download/round_2026_12_23_8/evidence",
-   "zip_pruned": true,
-   "zip_note": "relocated to download/previous_rounds/ in the 2026.12.23-9 round - the operator's word: exactly ONE zip at the top level; the zip is in hand there"
-  },
-  {
-   "stamp": "2026.12.23-9",
-   "claimed": [
-    "THE SEVERITY SPLIT - the error center carries a third feed, NOTES: tone 'warn' advisories (PAGE DONE, PLAN IN PROGRESS, NOTHING PASTED YET, over-budget warnings) land there, never in the MODEL/SYSTEM counts, never in the error pill, and copy as DESIGNBRIDGE NOTE; the drawer still never opens itself (a click only); the pill title states the uncounted notes",
-    "THE PILE-UP IS DEAD - the same error firing N times in a burst is ONE toast whose counter bumps (xN, window 10s), the entry renders and copies its count, the toast stack caps at four, MUTE silences error AND note toasts, the live feeds group under the surface they fired on, and the browser-extension noise (chrome is not defined from an anonymous context) is filtered for good - including unhandledrejection",
-    "BATCH FIX NEVER DEAD-ENDS - the 'Rescan the folder first' toast is gone: the COPY button says the true state and fixes it (still scanning / nothing to ask / no prompt yet, it rescans itself); the offline null-answer crash is caught with an honest server line + RESCAN; a clean folder paints the pane instead of leaving it blank; a selection round keeps its scope on SOURCES/DOCTRINE rebuild and hides the folder UI that could wreck it; rapid rescans get the seq guard; FIX THE ERRORS is never dead-gated on stale client state again; the error center gains FIX THESE (a pre-ticked selection round of exactly the broken assets) and an honest unfiled door (the old one passed folder='' and scanned the WHOLE library); the workshop gains SEND TO THE AI (the /api/llm/run relay, the reply lands in the paste box for review, never auto-filed)",
-    "RETRIEVE EFFICIENTLY - the read contract that landed inert is WIRED: inspect takes view:'names'|'summary'|'meta'|'full' (meta is the legacy default; full pages the source with sourceNext), max_chars budgets whole reads (held-back rows named, never a mid-row cut), query takes view:'names' (the bare name page, view riding next); the plan prompt teaches the RETRIEVE EFFICIENTLY doctrine; the session handoff embeds a DIGEST of the latest report by default (every step, state and detail, read data as counts; FULL REPORT VERSION is one click; {\"op\":\"report\",\"round\":N} stays the door); the context package ships compact by default (one line per op; compact=false restores the full field contracts); the report-shaped copies ride a new COMPACT layer (Settings, on by default, cap 12000 chars - head + named elision + tail with the re-fetch instruction) and PROMPTS are never compacted",
-    "REFERENCES - the operator picks what the AI looks at: the AI LOOP card gains a REFERENCES picker (ASSET / FOLDER / SCENE / BANK by exact name, each at its own depth - NAME one line, CARD the facts, FULL the source paged); the picks ride the context package as their own section and re-read mid-plan via {\"op\":\"references\"}; a typo is reported in missing[], never silently dropped",
-    "ERRORS BY SCENE - error_overview grows a scenes rollup (broken assets folded by the scene that holds them, plus a '(not in any scene)' bucket); the errors plan op and /api/errors carry it; the error center's COPY THE LIST folds by scene first; the client census mirrors it",
-    "HOUSEKEEPING - the build triple stamped 2026.12.23-9 (BUILD_ID, the UI stamp + all 127 cache busts, the CHANGELOG round); MCP_SETUP.md's stale -7 stamps fixed; prompts/ regenerated (44 files + README, --check clean); AI_SETUP_PROMPT.md regenerated; the offline stylesheet regenerated; the v56 harness gained the copyBigTextForAi stub the moved copies need; JSON_FORMATS.md, PROMPT_FOR_NEXT_AI.md and the ledger message record the round; verify_v61 wired into the battery (v54..v61 all ride verify_all)"
-   ],
-   "status": "shipped-zipped",
-   "audit": {
-    "SEVERITY": "implemented",
-    "PILE-UP": "implemented",
-    "BATCH": "implemented",
-    "EFFICIENCY": "implemented",
-    "REFERENCES": "implemented",
-    "SCENES": "implemented"
-   },
-   "note": "verify_v61_error_grammar.py (59 gates green: the dead-end and offline-crash greps, the severity split, the toast collapse, the anon-source filter, the live fixbatch/unfiled/references/context/session-digest doors, the view ladder over real plan runs, the lifted compactAiText under node, the build triple); the full battery (verify_all: 58/58 green, the live API block + v43..v53 riders + v54..v61) plus verify_v35 (80/80 against the live server) and the MCP live test (26 tools) all pass",
-   "evidence": "download/round_2026_12_23_9/evidence"
+   "evidence": "download/round_2026_12_23_8/evidence"
   }
  ]
 }

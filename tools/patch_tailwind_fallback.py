@@ -88,12 +88,6 @@ MARKERS = {
     # <style id="round6-plan-css">; sc-pick buttons wear their Tailwind
     # utilities inline; scale-ref is a THREE.Group NAME, not a class.
     "ec-toast-view", "plan-veil-note", "sc-pick", "scale-ref",
-    # (2026.12.25-10) this round's query-hook tokens: cc-row is the
-    # sequence picker's row hook (111-anim-combos, styled by its inline
-    # utilities); poc-pick is the plan open-flow choice button
-    # (48-plan-runner, styled by its inline utilities + the round-6
-    # <style id="round6-plan-css"> block). Neither needs sheet CSS.
-    "cc-row", "poc-pick",
     # (2026.12.17-2) getElementById / querySelector hooks surfaced by the
     # ternary-aware collector, plus CSS-value words that ride in quoted
     # style strings. None of these need utility CSS.

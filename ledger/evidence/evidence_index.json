@@ -1,6 +1,6 @@
 {
  "index_version": 1,
- "updated": "2026.12.23-9",
+ "updated": "2026.12.23-8",
  "root": "/home/z/my-project",
  "note": "INDEX ONLY - the evidence files stay under download/ and are never copied into the ledger. round stamp -> { dir, exists, files }.",
  "evidence": {
@@ -178,12 +178,6 @@
    "exists": true,
    "files": 9,
    "note": ""
-  },
-  "2026.12.23-9": {
-   "dir": "download/round_2026_12_23_9/evidence",
-   "exists": true,
-   "files": 15,
-   "note": "the error-grammar round: severity split, batch-fix honesty, retrieve-efficiently, references, errors by scene"
   }
  }
 }

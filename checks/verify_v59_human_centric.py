@@ -293,15 +293,7 @@ def main():
          prompt in file_prompt or file_prompt.strip().endswith(prompt.strip()),
          f"file_chars={len(file_prompt)}")
 
-    # (2026.12.25-10, FIX) THE SETUP-PROMPT DRIFT CHECK IS PORT-STABLE
-    # NOW. E3 compares the file against the prompt built for THIS spawn,
-    # and the spawn used to sit on a random port (8761 + pid%40) - the
-    # file is saved from whatever server the operator generated it on
-    # (the documented default, 8765), so the check only passed when the
-    # two ports collided by luck. The spawn now uses the documented
-    # default port; the file regenerated from a :8765 server passes
-    # every time, on any machine.
-    port = 8765
+    port = 8761 + (os.getpid() % 40)
     proc = subprocess.Popen(
         [sys.executable, str(ROOT / "studio_server.py"),
          "--port", str(port), "--workspace", str(ws)],

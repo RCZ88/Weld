@@ -163,9 +163,8 @@
       `THE FIX: bind one of the colours the model actually wears - open the TEXTURE BINDINGS ` +
       `modal (its COLOURS ON THIS ASSET row offers them as one-click chips), or set the model's ` +
       `box colours to the bound hexes.`;
-    // Straight into the error center (which never opens itself - 2026.12.23-6,
-    // FIX 8; the pill counts it, the toast's VIEW chip is the door): the
-    // toast wrapper would push a SECOND, thinner entry - one entry with the
+    // Straight into the error center (which opens itself): the toast
+    // wrapper would push a SECOND, thinner entry - one entry with the
     // whole answer is the contract.
     if (window.errorCenter) {
       try {

@@ -1,4 +1,4 @@
-<!-- GENERATED FILE - tools/export_prompt_files.py, build 2026.12.25-10. -->
+<!-- GENERATED FILE - tools/export_prompt_files.py, build 2026.12.23-8. -->
 <!-- Regenerate with: python3 tools/export_prompt_files.py -->
 
 # PROMPTS/ — every prompt the studio can produce, as its own file

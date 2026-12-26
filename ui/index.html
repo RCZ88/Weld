@@ -54,8 +54,8 @@
     }
   };
 </script>
-<link rel="stylesheet" href="ui/css/studio.css?v=2026.12.25-10">
-<script>window.DB_BUILD = '2026.12.25-10';</script>
+<link rel="stylesheet" href="ui/css/studio.css?v=2026.12.23-8">
+<script>window.DB_BUILD = '2026.12.23-8';</script>
 </head>
 <body class="h-screen w-screen relative overflow-hidden bg-[#08090c] cad-technical-workbench font-sans antialiased">
 
@@ -1989,12 +1989,10 @@
        always, so a static model still dragged a full-width timeline
        across the viewport - "the time bar... it's too big." Two changes:
        w-fit (the dock is only as wide as what it carries, capped at
-       1060px), and the playback rack folds into a STATIC chip when the
+       880px), and the playback rack folds into a STATIC chip when the
        open asset has no clips (paintDockAnimState, 15-render.js, sets
-       data-anim on #dock-anim-cluster; the CSS does the folding).
-       (2026.12.25-10) The cap rose 880 to 1060px: the timeline now has
-       a floor, and a wide screen should hand it width, not crush it. -->
-  <div class="pointer-events-auto flex items-center gap-4 glass-pod-panel px-4 py-2 rounded-full w-fit justify-between relative overflow-hidden" id="bottom-dock-content">
+       data-anim on #dock-anim-cluster; the CSS does the folding). -->
+  <div class="pointer-events-auto flex items-center gap-4 glass-pod-panel px-4 py-2 rounded-full w-fit max-w-[880px] justify-between relative overflow-hidden" id="bottom-dock-content">
     <div class="absolute inset-x-0 top-0 h-[1px] bg-gradient-to-r from-transparent via-white/35 to-transparent"></div>
 
     <!-- (2026.12.15-3) THE DOCK: THREE VIEW DOORS, THEN PLAYBACK.
@@ -2019,19 +2017,19 @@
     <div class="flex items-center gap-1.5 shrink-0" id="dock-console-cluster">
       <button class="flex items-center gap-1.5 h-8 px-2.5 rounded-full bg-black/50 border border-white/[0.08] shadow-glass-well font-mono text-[11px] font-semibold text-zinc-300 hover:text-white tactile-btn" id="dock-view-btn" title="The camera angle — ISO / FRONT / SIDE / TOP (1-4), reset (F)">
         <span class="material-symbols-outlined text-[15px] text-zinc-400">videocam</span>
-        <span class="hidden min-[1280px]:inline">VIEW</span>
-        <span class="font-mono text-[9.5px] text-zinc-500 hidden min-[1500px]:inline" id="dock-view-current">ISO</span>
+        <span class="hidden min-[1400px]:inline">VIEW</span>
+        <span class="font-mono text-[9.5px] text-zinc-500" id="dock-view-current">ISO</span>
         <span class="material-symbols-outlined text-[13px] text-zinc-500">expand_more</span>
       </button>
       <button class="flex items-center gap-1.5 h-8 px-2.5 rounded-full bg-black/50 border border-white/[0.08] shadow-glass-well font-mono text-[11px] font-semibold text-zinc-300 hover:text-white tactile-btn" id="dock-display-btn" title="The surface — structure mode / bones (W), LIT (L), borders, measure (M), auto-rotate (R), floor (G)">
         <span class="material-symbols-outlined text-[15px] text-zinc-400">layers</span>
-        <span class="hidden min-[1280px]:inline">DISPLAY</span>
+        <span class="hidden min-[1400px]:inline">DISPLAY</span>
         <span class="material-symbols-outlined text-[13px] text-zinc-500">expand_more</span>
       </button>
       <button class="flex items-center gap-1.5 h-8 px-2.5 rounded-full bg-black/50 border border-white/[0.08] shadow-glass-well font-mono text-[11px] font-semibold text-zinc-300 hover:text-white tactile-btn" id="dock-light-btn" title="The lighting — the sun (direction, height, sky) and the display's exposure. Works for every kind of asset, textures included.">
         <span class="material-symbols-outlined text-[15px] text-zinc-400">wb_twilight</span>
-        <span class="hidden min-[1280px]:inline">LIGHT</span>
-        <span class="font-mono text-[9.5px] text-zinc-500 hidden min-[1500px]:inline" id="dock-light-current">SUN OFF</span>
+        <span class="hidden min-[1400px]:inline">LIGHT</span>
+        <span class="font-mono text-[9.5px] text-zinc-500" id="dock-light-current">SUN OFF</span>
         <span class="material-symbols-outlined text-[13px] text-zinc-500">expand_more</span>
       </button>
     </div>
@@ -2125,7 +2123,7 @@
            it; the select stays in the DOM but is never shown. -->
       <div class="flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-black/50 border border-white/[0.08] font-mono text-[11px] font-medium text-zinc-300 shadow-glass-well shrink-0 cursor-pointer hover:border-white/25 transition-colors tactile-btn" id="anim-chip-btn" title="The animation clips on this asset — click anywhere on the chip to browse, hover to preview, pencil to edit">
         <span class="w-1.5 h-1.5 rounded-full bg-emerald-400" id="anim-dot"></span>
-        <span class="truncate max-w-[140px]" id="anim-name-label">static</span>
+        <span id="anim-name-label">static</span>
         <select class="hidden bg-transparent font-mono text-[11px] text-zinc-200 focus:outline-none cursor-pointer" id="anim-clip-select" title="Which clip to play" tabindex="-1" aria-hidden="true"></select>
         <span class="material-symbols-outlined text-[13px] text-zinc-500">expand_more</span>
       </div>
@@ -2136,17 +2134,12 @@
            data-desc="Play a sequence: the asset's combos chained step after step, each step at its own speed with its own effect and sound. Pick one to run it; it shows the live step while it plays."
            data-desc-key="combo-chip">
         <span class="w-1.5 h-1.5 rounded-full bg-violet-400" id="combo-dot"></span>
-        <span class="truncate max-w-[150px]" id="combo-chip-label">combo</span>
-        <span class="material-symbols-outlined text-[13px] text-zinc-500">expand_less</span>
+        <span id="combo-chip-label">combo</span>
+        <span class="material-symbols-outlined text-[13px] text-zinc-500">expand_more</span>
       </div>
-      <!-- (2026.12.25-10) FLOOR + FOLD: the timeline never collapses
-           below its floor (the id-scoped rule in studio.css owns the
-           floor/cap/basis after the live audit proved the old
-           `.flex-1{min-width:0}` blanket was silently zeroing it);
-           lesser readouts fold first as the viewport narrows. -->
       <div class="flex items-center gap-2 flex-1 min-w-0" id="anim-rack-cluster">
-        <span class="font-mono text-[10.5px] font-medium text-zinc-300 shrink-0 tabular-nums hidden min-[1440px]:inline" id="scrubber-time">0.000s</span>
-        <div class="flex-1 flex flex-col justify-center" id="anim-rack-track">
+        <span class="font-mono text-[10.5px] font-medium text-zinc-300 shrink-0 tabular-nums" id="scrubber-time">0.000s</span>
+        <div class="flex-1 flex flex-col justify-center min-w-0" id="anim-rack-track">
           <div class="relative py-2 -my-1 cursor-pointer group" id="timeline-scrubber" role="slider" tabindex="0"
                aria-label="Timeline — drag or arrow keys to seek"
                title="Drag to scrub · hover for the exact time · arrow keys nudge ±50ms">
@@ -2157,9 +2150,9 @@
             <div class="relative h-[5px] mt-[3px] rounded-full overflow-hidden" id="rack-keys-row" title="One tick per bone key on the clip"></div>
           </div>
         </div>
-        <span class="font-mono text-[10.5px] font-medium text-zinc-500 shrink-0 tabular-nums hidden min-[1700px]:inline" id="scrubber-total">0.500s</span>
+        <span class="font-mono text-[10.5px] font-medium text-zinc-500 shrink-0 tabular-nums" id="scrubber-total">0.500s</span>
       </div>
-      <div class="hidden min-[1280px]:flex items-center gap-1 px-1.5 py-1 rounded-full bg-black/50 border border-white/[0.08] font-mono text-[10.5px] text-zinc-400 shadow-glass-well shrink-0" title="Playback speed — events, fx and hit-stop scale with it, so an attack-speed upgrade is a setting, not a re-author">
+      <div class="flex items-center gap-1 px-1.5 py-1 rounded-full bg-black/50 border border-white/[0.08] font-mono text-[10.5px] text-zinc-400 shadow-glass-well shrink-0" title="Playback speed — events, fx and hit-stop scale with it, so an attack-speed upgrade is a setting, not a re-author">
         <span class="material-symbols-outlined text-[13px] text-zinc-500 hidden min-[1600px]:inline">speed</span>
         <select class="bg-transparent font-mono text-[10.5px] text-zinc-300 focus:outline-none cursor-pointer" id="anim-speed-select">
           <option value="0.25">0.25x</option>
@@ -2175,7 +2168,7 @@
            recessed pill carries FX · SFX · MUTE and the honest audio
            chip, the same design language as the console doors on the
            left end. -->
-      <div class="hidden min-[1366px]:flex items-center gap-1 px-1.5 py-1 rounded-full bg-black/50 border border-white/[0.08] shadow-glass-well shrink-0" title="The stage's effects and sound: particles on/off, cue blips on/off, the global mute, and the browser's real audio state">
+      <div class="hidden min-[1200px]:flex items-center gap-1 px-1.5 py-1 rounded-full bg-black/50 border border-white/[0.08] shadow-glass-well shrink-0" title="The stage's effects and sound: particles on/off, cue blips on/off, the global mute, and the browser's real audio state">
         <span class="material-symbols-outlined text-[13px] text-zinc-600 hidden min-[1600px]:inline" title="The stage's effects and sound">graphic_eq</span>
         <button class="w-7 h-7 rounded-full bg-white/[0.08] hover:bg-white/[0.16] border border-white/15 flex items-center justify-center text-zinc-400 hover:text-white tactile-btn shrink-0" id="vfx-fx-btn" title="Toggle particle FX (events still fire and export)">
           <span class="material-symbols-outlined text-[15px]">blur_on</span>
@@ -2196,7 +2189,7 @@
              failed) / "audio: unavailable" (no AudioContext). It repaints on
              every onstatechange and after every play attempt, and clicking it
              attempts resume() and reports the result. 52-vfx.js paints it. -->
-        <button class="hidden min-[1600px]:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full font-mono text-[10.5px] text-zinc-400 shrink-0 cursor-pointer hover:text-white transition-colors tactile-btn" id="audio-state-chip" title="The shared AudioContext state — click to attempt resume">
+        <button class="flex items-center gap-1.5 px-2.5 py-1 rounded-full font-mono text-[10.5px] text-zinc-400 shrink-0 cursor-pointer hover:text-white transition-colors tactile-btn" id="audio-state-chip" title="The shared AudioContext state — click to attempt resume">
           <span class="w-1.5 h-1.5 rounded-full" id="audio-state-dot" style="background:#52525b"></span>
           <span id="audio-state-label">audio: —</span>
         </button>
@@ -3520,7 +3513,7 @@
                can outgrow what a chat paste survives; over the maximum it lands as
                numbered .txt files, one paste each, in order. The unit and the maximum
                are the operator's.
-               (2026.12.25-10) THE OPERATOR'S WORDS: "make sure there's the settings for
+               (2026.12.23-8) THE OPERATOR'S WORDS: "make sure there's the settings for
                the copy size limit or we can even turn it off. so if it's off NO MATTER
                HOW BIG it should be copied into the clipboard ... also should be a
                setting that allows us to default export those copy thing in a zip" -
@@ -3565,27 +3558,6 @@
               the maximum the copy is the ordinary clipboard paste; over it, the text is cut into
               numbered parts — .txt files, or ONE .zip when the zip option is on (part 1 also
               lands on the clipboard) — so no chat truncates the tail.
-            </p>
-            <!-- (2026.12.25-10) THE COMPACT LAYER: digests for the report-shaped
-                 copies, before any split. The operator's word: "not all responses
-                 from the system copied should be like 1000 lines". PROMPTS are
-                 never compacted - only report-shaped copies, and they say so. -->
-            <div class="flex items-center gap-1.5 flex-wrap pt-1">
-              <label class="flex items-center gap-1.5 cursor-pointer font-mono text-[10px] text-zinc-300">
-                <input class="rounded bg-black/60 border-white/20 text-zinc-300 focus:ring-0 w-3.5 h-3.5" id="set-ai-compact-on" type="checkbox"/>
-                <span>COMPACT THE REPORT-SHAPED COPIES (digests by default)</span>
-              </label>
-              <label class="flex items-center gap-1.5 cursor-pointer font-mono text-[10px] text-zinc-400">
-                <span>cap</span>
-                <input class="w-20 px-2 py-1 rounded-lg recessed-well font-mono text-[10px] text-white placeholder-zinc-500 focus:outline-none" id="set-ai-compact-max" placeholder="12000" type="number" min="2000" step="1000"/>
-                <span>chars</span>
-              </label>
-            </div>
-            <p class="font-mono text-[9px] text-zinc-500 leading-snug">
-              Applies to SESSION CONTEXT, page reports, the status copy, error digests and read-op
-              data: over the cap they ship as a digest (head + tail with a named elision), and the
-              AI is told which read op re-fetches the full rows. Prompts, sources and the files you
-              explicitly asked for are NEVER compacted - the split settings above still govern size.
             </p>
           </div>
         </div>
@@ -3797,144 +3769,144 @@
 
 <!-- The Studio app: ordered classic scripts sharing one scope.
      01-api.js loads first, 45-boot.js last. See ui/js/ headers. -->
-<script src="ui/js/01-api.js?v=2026.12.25-10"></script>
-<script src="ui/js/02-state.js?v=2026.12.25-10"></script>
-<script src="ui/js/03-ui-kit.js?v=2026.12.25-10"></script>
-<script src="ui/js/03b-combo.js?v=2026.12.25-10"></script>
-<script src="ui/js/04-pods.js?v=2026.12.25-10"></script>
-<script src="ui/js/05-stage-core.js?v=2026.12.25-10"></script>
-<script src="ui/js/06-lit-mode.js?v=2026.12.25-10"></script>
-<script src="ui/js/07-slot-textures.js?v=2026.12.25-10"></script>
-<script src="ui/js/08-build-inspector.js?v=2026.12.25-10"></script>
-<script src="ui/js/09-stage-bar.js?v=2026.12.25-10"></script>
-<script src="ui/js/10-blueprints.js?v=2026.12.25-10"></script>
-<script src="ui/js/11-components.js?v=2026.12.25-10"></script>
-<script src="ui/js/12-prompt-engine.js?v=2026.12.25-10"></script>
-<script src="ui/js/13-dsl-well.js?v=2026.12.25-10"></script>
-<script src="ui/js/14-style-controls.js?v=2026.12.25-10"></script>
-<script src="ui/js/15-render.js?v=2026.12.25-10"></script>
-<script src="ui/js/16-crud.js?v=2026.12.25-10"></script>
-<script src="ui/js/17-wiring.js?v=2026.12.25-10"></script>
-<script src="ui/js/18-tracks.js?v=2026.12.25-10"></script>
-<script src="ui/js/19-forms.js?v=2026.12.25-10"></script>
-<script src="ui/js/20-reuse.js?v=2026.12.25-10"></script>
-<script src="ui/js/21-selection.js?v=2026.12.25-10"></script>
-<script src="ui/js/21b-filing.js?v=2026.12.25-10"></script>
-<script src="ui/js/22-bulk-create.js?v=2026.12.25-10"></script>
-<script src="ui/js/23-batch-prompts.js?v=2026.12.25-10"></script>
-<script src="ui/js/24-hover-preview.js?v=2026.12.25-10"></script>
-<script src="ui/js/25-intake.js?v=2026.12.25-10"></script>
-<script src="ui/js/26-rename.js?v=2026.12.25-10"></script>
-<script src="ui/js/27-ctx-menu.js?v=2026.12.25-10"></script>
-<script src="ui/js/28-versions.js?v=2026.12.25-10"></script>
-<script src="ui/js/29-split.js?v=2026.12.25-10"></script>
-<script src="ui/js/30-selbar.js?v=2026.12.25-10"></script>
-<script src="ui/js/31-find.js?v=2026.12.25-10"></script>
-<script src="ui/js/32-ask-dialogs.js?v=2026.12.25-10"></script>
-<script src="ui/js/33-dragdrop.js?v=2026.12.25-10"></script>
-<script src="ui/js/34-jsonpick.js?v=2026.12.25-10"></script>
-<script src="ui/js/35-animate.js?v=2026.12.25-10"></script>
-<script src="ui/js/36-setup-groups.js?v=2026.12.25-10"></script>
-<script src="ui/js/37-palettes.js?v=2026.12.25-10"></script>
-<script src="ui/js/38-prompt-shelf.js?v=2026.12.25-10"></script>
-<script src="ui/js/39-textures-slots.js?v=2026.12.25-10"></script>
-<script src="ui/js/40-texture-library.js?v=2026.12.25-10"></script>
-<script src="ui/js/41-blockplan.js?v=2026.12.25-10"></script>
-<script src="ui/js/42-botany.js?v=2026.12.25-10"></script>
+<script src="ui/js/01-api.js?v=2026.12.23-8"></script>
+<script src="ui/js/02-state.js?v=2026.12.23-8"></script>
+<script src="ui/js/03-ui-kit.js?v=2026.12.23-8"></script>
+<script src="ui/js/03b-combo.js?v=2026.12.23-8"></script>
+<script src="ui/js/04-pods.js?v=2026.12.23-8"></script>
+<script src="ui/js/05-stage-core.js?v=2026.12.23-8"></script>
+<script src="ui/js/06-lit-mode.js?v=2026.12.23-8"></script>
+<script src="ui/js/07-slot-textures.js?v=2026.12.23-8"></script>
+<script src="ui/js/08-build-inspector.js?v=2026.12.23-8"></script>
+<script src="ui/js/09-stage-bar.js?v=2026.12.23-8"></script>
+<script src="ui/js/10-blueprints.js?v=2026.12.23-8"></script>
+<script src="ui/js/11-components.js?v=2026.12.23-8"></script>
+<script src="ui/js/12-prompt-engine.js?v=2026.12.23-8"></script>
+<script src="ui/js/13-dsl-well.js?v=2026.12.23-8"></script>
+<script src="ui/js/14-style-controls.js?v=2026.12.23-8"></script>
+<script src="ui/js/15-render.js?v=2026.12.23-8"></script>
+<script src="ui/js/16-crud.js?v=2026.12.23-8"></script>
+<script src="ui/js/17-wiring.js?v=2026.12.23-8"></script>
+<script src="ui/js/18-tracks.js?v=2026.12.23-8"></script>
+<script src="ui/js/19-forms.js?v=2026.12.23-8"></script>
+<script src="ui/js/20-reuse.js?v=2026.12.23-8"></script>
+<script src="ui/js/21-selection.js?v=2026.12.23-8"></script>
+<script src="ui/js/21b-filing.js?v=2026.12.23-8"></script>
+<script src="ui/js/22-bulk-create.js?v=2026.12.23-8"></script>
+<script src="ui/js/23-batch-prompts.js?v=2026.12.23-8"></script>
+<script src="ui/js/24-hover-preview.js?v=2026.12.23-8"></script>
+<script src="ui/js/25-intake.js?v=2026.12.23-8"></script>
+<script src="ui/js/26-rename.js?v=2026.12.23-8"></script>
+<script src="ui/js/27-ctx-menu.js?v=2026.12.23-8"></script>
+<script src="ui/js/28-versions.js?v=2026.12.23-8"></script>
+<script src="ui/js/29-split.js?v=2026.12.23-8"></script>
+<script src="ui/js/30-selbar.js?v=2026.12.23-8"></script>
+<script src="ui/js/31-find.js?v=2026.12.23-8"></script>
+<script src="ui/js/32-ask-dialogs.js?v=2026.12.23-8"></script>
+<script src="ui/js/33-dragdrop.js?v=2026.12.23-8"></script>
+<script src="ui/js/34-jsonpick.js?v=2026.12.23-8"></script>
+<script src="ui/js/35-animate.js?v=2026.12.23-8"></script>
+<script src="ui/js/36-setup-groups.js?v=2026.12.23-8"></script>
+<script src="ui/js/37-palettes.js?v=2026.12.23-8"></script>
+<script src="ui/js/38-prompt-shelf.js?v=2026.12.23-8"></script>
+<script src="ui/js/39-textures-slots.js?v=2026.12.23-8"></script>
+<script src="ui/js/40-texture-library.js?v=2026.12.23-8"></script>
+<script src="ui/js/41-blockplan.js?v=2026.12.23-8"></script>
+<script src="ui/js/42-botany.js?v=2026.12.23-8"></script>
 <!-- (2026.12.6-5) 42-workspaces.js was a dead tag: the file never existed
      (the 41→43 gap is real), and every boot paid a 404 console error for
      it - the same class of bug as the #slab-mode-automate id. Removed. -->
-<script src="ui/js/43-blockshape-mode.js?v=2026.12.25-10"></script>
-<script src="ui/js/44-slotmap-doors.js?v=2026.12.25-10"></script>
-<script src="ui/js/46-runbook.js?v=2026.12.25-10"></script>
-<script src="ui/js/47-scoped-defaults.js?v=2026.12.25-10"></script>
-<script src="ui/js/48-plan-runner.js?v=2026.12.25-10"></script>
+<script src="ui/js/43-blockshape-mode.js?v=2026.12.23-8"></script>
+<script src="ui/js/44-slotmap-doors.js?v=2026.12.23-8"></script>
+<script src="ui/js/46-runbook.js?v=2026.12.23-8"></script>
+<script src="ui/js/47-scoped-defaults.js?v=2026.12.23-8"></script>
+<script src="ui/js/48-plan-runner.js?v=2026.12.23-8"></script>
 <!-- (2026.12.21-5) THE RUNNER'S LEFT LEDGER + THE LIVE RUN - the plan
      rail as a real per-step ledger (rows with numbers, ops, state chips,
      ms; stage sections with dates; failed/read rows expandable; session
      rounds with report recovery) and the contract §1 live polling that
      paints rows while the server works, falling back to the synchronous
      apply whenever the new endpoints are not there yet. -->
-<script src="ui/js/48b-plan-ledger.js?v=2026.12.25-10"></script>
-<script src="ui/js/50-scene-mode.js?v=2026.12.25-10"></script>
-<script src="ui/js/51-automate-panel.js?v=2026.12.25-10"></script>
-<script src="ui/js/52-vfx.js?v=2026.12.25-10"></script>
-<script src="ui/js/53-prompt-palette.js?v=2026.12.25-10"></script>
-<script src="ui/js/54-batch-mapping.js?v=2026.12.25-10"></script>
-<script src="ui/js/56-clipboard-keys.js?v=2026.12.25-10"></script>
-<script src="ui/js/57-light-controls.js?v=2026.12.25-10"></script>
-<script src="ui/js/58-automate-extras.js?v=2026.12.25-10"></script>
-<script src="ui/js/59-style-locks-page.js?v=2026.12.25-10"></script>
-<script src="ui/js/60-bulk-bar.js?v=2026.12.25-10"></script>
-<script src="ui/js/61-feature-matrix.js?v=2026.12.25-10"></script>
-<script src="ui/js/62-hw-stats.js?v=2026.12.25-10"></script>
-<script src="ui/js/63-world-builder.js?v=2026.12.25-10"></script>
-<script src="ui/js/64-dates-stats.js?v=2026.12.25-10"></script>
-<script src="ui/js/65-texture-shapes.js?v=2026.12.25-10"></script>
-<script src="ui/js/66-identity-card.js?v=2026.12.25-10"></script>
-<script src="ui/js/67-plan-steps.js?v=2026.12.25-10"></script>
-<script src="ui/js/68-setup-applied.js?v=2026.12.25-10"></script>
-<script src="ui/js/69-batch-fix.js?v=2026.12.25-10"></script>
-<script src="ui/js/70-selbatch.js?v=2026.12.25-10"></script>
-<script src="ui/js/71-errors-badge.js?v=2026.12.25-10"></script>
-<script src="ui/js/72-texgroups.js?v=2026.12.25-10"></script>
-<script src="ui/js/73-windows.js?v=2026.12.25-10"></script>
-<script src="ui/js/74-project-vcs.js?v=2026.12.25-10"></script>
-<script src="ui/js/75-world-light.js?v=2026.12.25-10"></script>
-<script src="ui/js/76-parts-batch.js?v=2026.12.25-10"></script>
-<script src="ui/js/77-sfx-track.js?v=2026.12.25-10"></script>
+<script src="ui/js/48b-plan-ledger.js?v=2026.12.23-8"></script>
+<script src="ui/js/50-scene-mode.js?v=2026.12.23-8"></script>
+<script src="ui/js/51-automate-panel.js?v=2026.12.23-8"></script>
+<script src="ui/js/52-vfx.js?v=2026.12.23-8"></script>
+<script src="ui/js/53-prompt-palette.js?v=2026.12.23-8"></script>
+<script src="ui/js/54-batch-mapping.js?v=2026.12.23-8"></script>
+<script src="ui/js/56-clipboard-keys.js?v=2026.12.23-8"></script>
+<script src="ui/js/57-light-controls.js?v=2026.12.23-8"></script>
+<script src="ui/js/58-automate-extras.js?v=2026.12.23-8"></script>
+<script src="ui/js/59-style-locks-page.js?v=2026.12.23-8"></script>
+<script src="ui/js/60-bulk-bar.js?v=2026.12.23-8"></script>
+<script src="ui/js/61-feature-matrix.js?v=2026.12.23-8"></script>
+<script src="ui/js/62-hw-stats.js?v=2026.12.23-8"></script>
+<script src="ui/js/63-world-builder.js?v=2026.12.23-8"></script>
+<script src="ui/js/64-dates-stats.js?v=2026.12.23-8"></script>
+<script src="ui/js/65-texture-shapes.js?v=2026.12.23-8"></script>
+<script src="ui/js/66-identity-card.js?v=2026.12.23-8"></script>
+<script src="ui/js/67-plan-steps.js?v=2026.12.23-8"></script>
+<script src="ui/js/68-setup-applied.js?v=2026.12.23-8"></script>
+<script src="ui/js/69-batch-fix.js?v=2026.12.23-8"></script>
+<script src="ui/js/70-selbatch.js?v=2026.12.23-8"></script>
+<script src="ui/js/71-errors-badge.js?v=2026.12.23-8"></script>
+<script src="ui/js/72-texgroups.js?v=2026.12.23-8"></script>
+<script src="ui/js/73-windows.js?v=2026.12.23-8"></script>
+<script src="ui/js/74-project-vcs.js?v=2026.12.23-8"></script>
+<script src="ui/js/75-world-light.js?v=2026.12.23-8"></script>
+<script src="ui/js/76-parts-batch.js?v=2026.12.23-8"></script>
+<script src="ui/js/77-sfx-track.js?v=2026.12.23-8"></script>
 <!-- (2026.12.6-2) THE VFX BANK CARD - the visual effects bank as a
      first-class track: every effect listed with a live looping mini
      preview, one-click full-size stage previews, PLAY ALL, and the JSON
      export. The visual sibling of 77-sfx-track.js. -->
-<script src="ui/js/84-vfx-bank-card.js?v=2026.12.25-10"></script>
+<script src="ui/js/84-vfx-bank-card.js?v=2026.12.23-8"></script>
 <!-- (2026.12.6-2) BATCH CUSTOMIZE - one AI-authored JSON for every
      configuration surface (animation requirements, art style, palettes,
      texture bindings, blockshape, sizes, export formats, track, folder,
      rename) applied to a FOLDER or to the individually selected models.
      Copy the ask, paste the answer, preview, apply. -->
-<script src="ui/js/85-customize.js?v=2026.12.25-10"></script>
-<script src="ui/js/78-scene-timeline.js?v=2026.12.25-10"></script>
-<script src="ui/js/79-settings-page.js?v=2026.12.25-10"></script>
-<script src="ui/js/80-export-jobs.js?v=2026.12.25-10"></script>
-<script src="ui/js/81-history-ui.js?v=2026.12.25-10"></script>
+<script src="ui/js/85-customize.js?v=2026.12.23-8"></script>
+<script src="ui/js/78-scene-timeline.js?v=2026.12.23-8"></script>
+<script src="ui/js/79-settings-page.js?v=2026.12.23-8"></script>
+<script src="ui/js/80-export-jobs.js?v=2026.12.23-8"></script>
+<script src="ui/js/81-history-ui.js?v=2026.12.23-8"></script>
 <!-- (2026.12.5-3) THE CLIP PICKER - the custom popup every animation
      selection uses: clip details, hover-to-preview, and the pencil that
      edits the clip's own lines as a new revision. -->
-<script src="ui/js/82-clip-picker.js?v=2026.12.25-10"></script>
+<script src="ui/js/82-clip-picker.js?v=2026.12.23-8"></script>
 <!-- (2026.12.6-1) THE PROFILER - RAM history, long tasks, loop lag,
      render quality, and the detachable hardware buffer. -->
-<script src="ui/js/83-profiler.js?v=2026.12.25-10"></script>
+<script src="ui/js/83-profiler.js?v=2026.12.23-8"></script>
 <!-- (2026.12.6-3) PROJECTS - the missing layer the 12.6-2 build shipped
      call sites for but never implemented: the active project (a top-level
      folder treated as one repo), the header chip's menu, the projects
      manager and the project history. This file is also why renderAll
      works again - activeWorkspaceRoot() was called by it and never
      defined, so the library painted nothing. -->
-<script src="ui/js/86-projects.js?v=2026.12.25-10"></script>
+<script src="ui/js/86-projects.js?v=2026.12.23-8"></script>
 <!-- (2026.12.6-3) THE ACTION MATRIX - every action surface on one screen:
      which door to use for which combination, which prompt to copy, which
      settings change where. No guessing games. -->
-<script src="ui/js/87-action-matrix.js?v=2026.12.25-10"></script>
+<script src="ui/js/87-action-matrix.js?v=2026.12.23-8"></script>
 <!-- (2026.12.6-3) THE EXPORT MENU - one export button on the dock that
      opens the real menu (settings-driven mapping first, every format
      with its description, the bundles) instead of six keys. -->
-<script src="ui/js/88-export-menu.js?v=2026.12.25-10"></script>
+<script src="ui/js/88-export-menu.js?v=2026.12.23-8"></script>
 <!-- (2026.12.6-3) THE ANIMATION RACK - the video-player layer over the
      scrubber: key/event/fx/sfx markers on the track, a second.millisecond
      readout, and hover previews on clip names. -->
-<script src="ui/js/89-anim-rack.js?v=2026.12.25-10"></script>
+<script src="ui/js/89-anim-rack.js?v=2026.12.23-8"></script>
 
   <!-- (2026.12.6-5) THE AI LOOP - the relay as four numbered moves,
        with THE CONTEXT BUILDER (strata.context.v1) inside it. -->
-  <script src="ui/js/90-ai-loop.js?v=2026.12.25-10"></script>
+  <script src="ui/js/90-ai-loop.js?v=2026.12.23-8"></script>
 
   <!-- (2026.12.15-1) THE SESSION LAYER - continuous automation sessions:
        the multi-round container around the plan runner. A round ends at
        the continuation composer (timeline + paste-the-next-plan + the
        session-aware copy), a session ends only on the AI's explicit
        session.status=complete marker or the operator's own action. -->
-  <script src="ui/js/91-sessions.js?v=2026.12.25-10"></script>
+  <script src="ui/js/91-sessions.js?v=2026.12.23-8"></script>
 
   <!-- (2026.12.15-1) THE INLINE AI ROUND-TRIP - paste lives IN the
        setting it serves. One component for every AI prompt/paste pair:
@@ -3942,18 +3914,18 @@
        palette/budget/prose sections on the SETUP tab. Copy the section's
        prompt, paste the reply inline, PREVIEW the real diff dry, APPLY
        through the one applier. -->
-  <script src="ui/js/92-ai-paste.js?v=2026.12.25-10"></script>
+  <script src="ui/js/92-ai-paste.js?v=2026.12.23-8"></script>
   <!-- (2026.12.15-2, unchanged in -3) THE LIBRARY NAVIGATOR - search that directs (the
        tree stays whole, matches are ringed and walked) and the reveal on
        load (every creation path lands the tree on the fresh asset). -->
-  <script src="ui/js/93-library-nav.js?v=2026.12.25-10"></script>
-  <script src="ui/js/94-poplayer.js?v=2026.12.25-10"></script>
-  <script src="ui/js/95-syntax.js?v=2026.12.25-10"></script>
-  <script src="ui/js/96-texbind.js?v=2026.12.25-10"></script>
-  <script src="ui/js/97-livelint.js?v=2026.12.25-10"></script>
-  <script src="ui/js/98-prompt-panel.js?v=2026.12.25-10"></script>
-<script src="ui/js/99-error-center.js?v=2026.12.25-10"></script>
-<script src="ui/js/100-controls.js?v=2026.12.25-10"></script>
+  <script src="ui/js/93-library-nav.js?v=2026.12.23-8"></script>
+  <script src="ui/js/94-poplayer.js?v=2026.12.23-8"></script>
+  <script src="ui/js/95-syntax.js?v=2026.12.23-8"></script>
+  <script src="ui/js/96-texbind.js?v=2026.12.23-8"></script>
+  <script src="ui/js/97-livelint.js?v=2026.12.23-8"></script>
+  <script src="ui/js/98-prompt-panel.js?v=2026.12.23-8"></script>
+<script src="ui/js/99-error-center.js?v=2026.12.23-8"></script>
+<script src="ui/js/100-controls.js?v=2026.12.23-8"></script>
 <!-- (2026.12.16-7) THE CLIP HOVER MINI-PREVIEW. Hovering a clip row used
      to hijack the MAIN viewport's clip - interrupting whatever pose or
      inspection was in progress. The preview is a detached floating card
@@ -4024,25 +3996,25 @@
      HEAD says what it is: hover for the one-line meaning, click for the
      full translation with cross-references (which event fires which
      effect, which bank a cue came from). Default closed. -->
-<script src="ui/js/101-source-annotations.js?v=2026.12.25-10"></script>
-<script src="ui/js/102-bank-tab.js?v=2026.12.25-10"></script>
-<script src="ui/js/103-clip-hover.js?v=2026.12.25-10"></script>
-<script src="ui/js/104-scope-batch.js?v=2026.12.25-10"></script>
-<script src="ui/js/105-history-calendar.js?v=2026.12.25-10"></script>
-<script src="ui/js/106-quality-strip.js?v=2026.12.25-10"></script>
-<script src="ui/js/107-action-ledger.js?v=2026.12.25-10"></script>
-<script src="ui/js/107b-mapping-doors.js?v=2026.12.25-10"></script>
-<script src="ui/js/108-panel-mgr.js?v=2026.12.25-10"></script>
-<script src="ui/js/109-settings-providers.js?v=2026.12.25-10"></script>
-<script src="ui/js/110-descriptions.js?v=2026.12.25-10"></script>
-<script src="ui/js/111-anim-combos.js?v=2026.12.25-10"></script>
-<script src="ui/js/112-display-modes.js?v=2026.12.25-10"></script>
-<script src="ui/js/113-fx2-engine.js?v=2026.12.25-10"></script>
-<script src="ui/js/114-fx-showcase.js?v=2026.12.25-10"></script>
-<script src="ui/js/115-selfcheck.js?v=2026.12.25-10"></script>
-<script src="ui/js/116-perf-rec.js?v=2026.12.25-10"></script>
-<script src="ui/js/117-recents.js?v=2026.12.25-10"></script>
-<script src="ui/js/118-fixpack.js?v=2026.12.25-10"></script>
+<script src="ui/js/101-source-annotations.js?v=2026.12.23-8"></script>
+<script src="ui/js/102-bank-tab.js?v=2026.12.23-8"></script>
+<script src="ui/js/103-clip-hover.js?v=2026.12.23-8"></script>
+<script src="ui/js/104-scope-batch.js?v=2026.12.23-8"></script>
+<script src="ui/js/105-history-calendar.js?v=2026.12.23-8"></script>
+<script src="ui/js/106-quality-strip.js?v=2026.12.23-8"></script>
+<script src="ui/js/107-action-ledger.js?v=2026.12.23-8"></script>
+<script src="ui/js/107b-mapping-doors.js?v=2026.12.23-8"></script>
+<script src="ui/js/108-panel-mgr.js?v=2026.12.23-8"></script>
+<script src="ui/js/109-settings-providers.js?v=2026.12.23-8"></script>
+<script src="ui/js/110-descriptions.js?v=2026.12.23-8"></script>
+<script src="ui/js/111-anim-combos.js?v=2026.12.23-8"></script>
+<script src="ui/js/112-display-modes.js?v=2026.12.23-8"></script>
+<script src="ui/js/113-fx2-engine.js?v=2026.12.23-8"></script>
+<script src="ui/js/114-fx-showcase.js?v=2026.12.23-8"></script>
+<script src="ui/js/115-selfcheck.js?v=2026.12.23-8"></script>
+<script src="ui/js/116-perf-rec.js?v=2026.12.23-8"></script>
+<script src="ui/js/117-recents.js?v=2026.12.23-8"></script>
+<script src="ui/js/118-fixpack.js?v=2026.12.23-8"></script>
 <!-- (2026.12.23-7) THE HUMAN-CENTRIC ROUND's two new modules:
      119-mode-purpose.js - the MODE PURPOSE STRIP (every surface says
      what it is FOR, the first move spelled out - "the current state of
@@ -4054,9 +4026,9 @@
      same way it says "3 CLIPS"). Both are leaf modules: they define
      guarded globals, paint through the existing renderers, and work
      in any position at the chain's tail. -->
-<script src="ui/js/119-mode-purpose.js?v=2026.12.25-10"></script>
-<script src="ui/js/121-seq-badges.js?v=2026.12.25-10"></script>
-<!-- (2026.12.25-10) THE FIX-AND-LIBRARY ROUND's two new modules:
+<script src="ui/js/119-mode-purpose.js?v=2026.12.23-8"></script>
+<script src="ui/js/121-seq-badges.js?v=2026.12.23-8"></script>
+<!-- (2026.12.23-8) THE FIX-AND-LIBRARY ROUND's two new modules:
      123-prompt-library.js - the read-only PROMPT LIBRARY ("i should be
      able to see all of the prompts ... just for me to check them"): every
      prompt the studio can produce, grouped, honest sizes, viewed in-app;
@@ -4065,8 +4037,8 @@
      utilize the ai to fix it properly"): the failed steps of a round,
      compiled into one fix prompt, sent to the configured provider or
      copied. Both are leaf modules behind guarded window doors. -->
-<script src="ui/js/123-prompt-library.js?v=2026.12.25-10"></script>
-<script src="ui/js/124-fix-with-ai.js?v=2026.12.25-10"></script>
-<script src="ui/js/45-boot.js?v=2026.12.25-10"></script>
+<script src="ui/js/123-prompt-library.js?v=2026.12.23-8"></script>
+<script src="ui/js/124-fix-with-ai.js?v=2026.12.23-8"></script>
+<script src="ui/js/45-boot.js?v=2026.12.23-8"></script>
 </body>
 </html>

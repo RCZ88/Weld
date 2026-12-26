@@ -22,17 +22,11 @@
   function selBatchOps(ids) {
     const n = ids.length;
     const models = ids.filter(id => !['texture'].includes(resolvedTrack(state.projects[id] || {})));
-    // (2026.12.23-9) THE FIX OP IS NEVER DEAD-GATED AGAIN. "it doesnt
-    // select" - the op was disabled when the CLIENT's stale project cache
-    // said all was clean, while the server census (other tabs, MCP, the
-    // plan runner) knew better. The badge still hints what the client
-    // believes; the SERVER scan decides what the round really holds.
-    const clientBroken = ids.filter(id => {
+    const broken = ids.filter(id => {
       const p = state.projects[id] || {};
       const head = (p.commits || []).find(c => c.id === p.headCommitId) || (p.commits || []).slice(-1)[0];
       return head && ((head.status || 'PASS') !== 'PASS' || head.errors);
     });
-    const broken = clientBroken;
     const rigs = ids.filter(id => {
       const p = state.projects[id] || {};
       return resolvedTrack(p) === 'model';
@@ -41,8 +35,9 @@
     return [
       { id: 'fix', icon: 'healing', label: 'FIX THE ERRORS',
         title: `One repair prompt for every broken asset in the selection, one reply, filed as their next revisions`,
-        badge: clientBroken.length ? `${clientBroken.length} broken` : `no known errors - the scan decides`,
-        run: () => selBatchFix(ids, ids) },
+        badge: broken.length ? `${broken.length} broken` : 'all compile',
+        disabled: !broken.length,
+        run: () => selBatchFix(ids, broken) },
       // (2026.12.5-3) THE CUSTOM EDIT ROUND - "basically all of the
       // features of what you can do on a single model should have their
       // batch version... where the user can edit and give custom
@@ -353,27 +348,17 @@
    * ------------------------------------------------------------------ */
   async function selBatchFix(ids, broken) {
     const root = bwDom();
-    if (typeof requireServer === 'function' && !requireServer()) return;
     BW.mode = 'fix';
     BW.selIds = ids.slice();
-    BW.unfiled = false;
     root.classList.remove('hidden');
     root.classList.add('flex');
     document.getElementById('bw-title').textContent = 'BATCH FIX — THE SELECTION';
     document.getElementById('bw-sub').textContent =
-      `${ids.length} ticked asset(s) in the round; one prompt, one reply, all fixed at once`;
+      `${broken.length} of ${ids.length} ticked asset(s) fail; one prompt, one reply, all fixed at once`;
     document.getElementById('bw-lock-wrap').classList.add('hidden');
     document.getElementById('bw-lock-wrap').classList.remove('flex');
-    // (2026.12.23-9) THE SCOPE UI TELLS THE TRUTH. The chips row and the
-    // folder picker belonged to folder rounds; on a selection round they
-    // were live controls that silently rescoped nothing - now they are
-    // hidden, and the picker is inert, so a misclick cannot wreck the
-    // ticked set. "FIX THESE" from the error center arrives here too.
-    const chipsWrap = document.getElementById('bw-chips-wrap');
-    if (chipsWrap) chipsWrap.classList.add('hidden');
     const sel = document.getElementById('bw-folder');
     sel.innerHTML = folderOptionsHtml();
-    sel.disabled = true;
     // The folder select is inert for a selection round; the label says so.
     const note = sel.parentElement.querySelector('label');
     if (note) note.textContent = 'Folder (a selection round ignores this)';
@@ -388,18 +373,10 @@
     });
     BW.folder = Object.keys(folders).sort((a, b) => folders[b] - folders[a])[0] || '';
     bwRenderFiling();
-    // The RESCAN button names the round it rescans.
-    const rb = document.getElementById('bw-rescan');
-    if (rb) rb.textContent = 'RESCAN THE SELECTION';
     await selBatchScan();
   }
 
   async function selBatchScan() {
-    // (2026.12.23-9) THE SAME PROTECTIONS THE FOLDER SCAN HAS: a seq guard
-    // (two rapid RESCANs painted out of order before) and the offline
-    // null answer (which crashed the scan with an unhandled rejection).
-    const seq = ++BW.seq;
-    BW.scanDone = false; BW.scanning = true;
     const scanHost = document.getElementById('bw-scan');
     scanHost.innerHTML = '<div class="font-mono text-[10px] text-zinc-500">scanning the selection…</div>';
     document.getElementById('bw-prompt').textContent = '';
@@ -417,23 +394,9 @@
         method: 'POST',
         body: JSON.stringify(body) }));
     } catch (err) {
-      BW.scanning = false;
-      scanHost.innerHTML = `<div class="font-mono text-[10px] text-red-300">scan failed: ${escapeHtml(err.message)}
-        <button class="ec-act ml-2" id="bw-scan-retry">RESCAN THE SELECTION</button></div>`;
-      const rb2 = scanHost.querySelector('#bw-scan-retry');
-      if (rb2) rb2.addEventListener('click', () => selBatchScan());
+      scanHost.innerHTML = `<div class="font-mono text-[10px] text-red-300">scan failed: ${escapeHtml(err.message)}</div>`;
       return;
     }
-    if (seq !== BW.seq) return;
-    if (!r) {
-      BW.scanning = false;
-      scanHost.innerHTML = `<div class="font-mono text-[10px] text-red-300">the studio server is not answering - start studio_server.py, then rescan.
-        <button class="ec-act ml-2" id="bw-scan-retry">RESCAN THE SELECTION</button></div>`;
-      const rb2 = scanHost.querySelector('#bw-scan-retry');
-      if (rb2) rb2.addEventListener('click', () => selBatchScan());
-      return;
-    }
-    BW.scanning = false; BW.scanDone = true;
     if (BW.mode === 'custom') {
       const items = r.items || [];
       const skipped = r.skipped || [];
@@ -474,7 +437,7 @@
       }
     }
     BW.prompt = r.prompt || '';
-    document.getElementById('bw-prompt').textContent = BW.prompt || '(nothing to ask - every ticked asset compiles)';
+    document.getElementById('bw-prompt').textContent = BW.prompt || '(nothing to ask)';
     document.getElementById('bw-prompt-meta').textContent = BW.prompt
       ? `${BW.prompt.length.toLocaleString()} chars` : '';
   }

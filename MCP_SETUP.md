@@ -8,7 +8,7 @@ No copy-paste ping-pong.
 
 ## 0. The one-prompt shortcut
 
-(2026.12.23-9 — "there's a prompt that I CAN USE TO TELL MY AI SET IT UP")
+(2026.12.23-7 — "there's a prompt that I CAN USE TO TELL MY AI SET IT UP")
 Before configuring anything by hand, copy **the setup prompt**: one text
 that tells a fresh AI chat what the studio is, the exact MCP config below,
 the HTTP doors, every tool, and how to verify the build it is talking to.
@@ -31,7 +31,7 @@ python3 studio_server.py            # http://127.0.0.1:8765
 ```
 
 Check it answered: `curl http://127.0.0.1:8765/api/health` →
-`{"ok": true, ..., "build": "2026.12.23-9"}`.
+`{"ok": true, ..., "build": "2026.12.23-7"}`.
 
 ## 2. Register the MCP server with your client
 
@@ -91,14 +91,14 @@ claude mcp add designbridge-studio -- python3 /ABSOLUTE/PATH/TO/glmDesignBridgeB
 
 ## 3. The tools
 
-(2026.12.23-9 — the table below mirrors `TOOLS` in `studio/mcp.py`; the
+(2026.12.23-7 — the table below mirrors `TOOLS` in `studio/mcp.py`; the
 same list is served live at `GET /api/mcp/info` and rides the setup
 prompt, so all three can be checked against each other. If you add a
 tool to the registry, add its row here.)
 
 | Tool | What it does |
 | --- | --- |
-| `health` | Is the studio up, which engine — and which build (must say `Build 2026.12.23-9`) |
+| `health` | Is the studio up, which engine — and which build (must say `Build 2026.12.23-7`) |
 | `list_assets` | The library one page at a time: name, track, folder, stamp, with total/offset to page on |
 | `catalog` | The library at a glance: totals by track and folder |
 | `get_asset` | One asset in full: source, report, colour slots, bindings, branches, history |
